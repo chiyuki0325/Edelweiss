@@ -62,12 +62,13 @@ const usage: Usage = {
   cacheReadTokens: -1,
 };
 
-const chatConfig = (debounce: ResolvedChatConfig['debounce']): ResolvedChatConfig => ({
+const chatConfig = (debounce: ResolvedChatConfig['debounce'], interruptInFlight: boolean): ResolvedChatConfig => ({
   platform: 'telegram',
   identityName: 'Edelweiss',
   primaryModel: endpoint,
   primaryApiFormat: 'openai-chat',
   systemFiles: [],
+  interruptInFlight,
   compaction: {
     maxContextEstTokens: 100_000,
     workingWindowEstTokens: 50_000,
@@ -147,9 +148,10 @@ const createTestDriver = (
   debounce: ResolvedChatConfig['debounce'],
   onDebounceStateChange?: (chatId: string, isDebouncing: boolean) => void,
   overrides: Partial<Parameters<typeof createDriver>[1]> = {},
+  interruptInFlight = true,
 ) => createDriver({
   chatIds: ['chat'],
-  resolveChatConfig: () => chatConfig(debounce),
+  resolveChatConfig: () => chatConfig(debounce, interruptInFlight),
 }, {
   loadTurnResponses: async () => [],
   persistTurnResponse: async () => {},
@@ -425,7 +427,8 @@ describe('createDriver debounce scheduling', () => {
     }
   });
 
-  it('blocks the chat loop and queues new messages until manual compaction finishes', async () => {
+  it.each([true, false])('queues new messages during manual compaction with interruptInFlight=%s', async interruptInFlight => {
+    const firstRun = deferred();
     const completion = deferred<{
       oldCursorMs: number;
       newCursorMs: number;
@@ -435,9 +438,11 @@ describe('createDriver debounce scheduling', () => {
     }>();
     let callCount = 0;
     mocks.callModelStep.mockImplementation(async (_working, params) => {
+      const requestedAtMs = Date.now();
       callCount++;
-      if (callCount === 1) await waitForAbort(params.signal);
-      return { entries: [], toolCalls: [], usage, requestedAtMs: Date.now() };
+      if (callCount === 1)
+        await (interruptInFlight ? waitForAbort(params.signal) : firstRun.promise);
+      return { entries: [], toolCalls: [], usage, requestedAtMs };
     });
     mocks.runCompaction.mockImplementation(() => completion.promise);
     const driver = createTestDriver({
@@ -445,7 +450,7 @@ describe('createDriver debounce scheduling', () => {
       typingExtendMs: 200,
       maxDelayMs: 5000,
       typingExemptUsers: [],
-    });
+    }, undefined, {}, interruptInFlight);
 
     try {
       const initialRc: RenderedContext = [
@@ -459,13 +464,23 @@ describe('createDriver debounce scheduling', () => {
       expect(mocks.callModelStep).toHaveBeenCalledOnce();
 
       const firstCall = mocks.callModelStep.mock.calls[0]![1] as { signal: AbortSignal };
+      const updatedRc = [...initialRc, ...rc(Date.now() + 1)];
+      if (!interruptInFlight) {
+        driver.handleEvent('chat', updatedRc);
+        expect(firstCall.signal.aborted).toBe(false);
+      }
       const compaction = driver.requestCompaction('chat');
-      expect(firstCall.signal.aborted).toBe(true);
+      expect(firstCall.signal.aborted).toBe(interruptInFlight);
+      if (!interruptInFlight) {
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(mocks.runCompaction).not.toHaveBeenCalled();
+        firstRun.resolve();
+      }
       await vi.waitFor(() => expect(mocks.runCompaction).toHaveBeenCalledOnce());
 
       driver.handleEvent('chat', [
-        ...initialRc,
-        { receivedAtMs: 300, content: [{ type: 'text', text: 'arrived while compacting' }] },
+        ...updatedRc,
+        { receivedAtMs: Date.now() + 1, content: [{ type: 'text', text: 'arrived while compacting' }] },
       ]);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(mocks.callModelStep).toHaveBeenCalledOnce();

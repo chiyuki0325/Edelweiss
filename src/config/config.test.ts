@@ -18,6 +18,21 @@ const loadFixture = (chats: Record<string, unknown> = {}, endpoint: Record<strin
 
 beforeEach(() => vi.clearAllMocks());
 
+describe('interruptInFlight config', () => {
+  it('defaults to enabled and allows per-chat overrides in either direction', () => {
+    const config = loadFixture({ a: { interruptInFlight: false } });
+    expect(resolveChatConfig(config, 'other').interruptInFlight).toBe(true);
+    expect(resolveChatConfig(config, 'a').interruptInFlight).toBe(false);
+
+    const disabled = loadFixture({
+      default: { interruptInFlight: false, tools: { webSearch: { tavilyKey: 'test' } } },
+      a: { interruptInFlight: true },
+    });
+    expect(resolveChatConfig(disabled, 'other').interruptInFlight).toBe(false);
+    expect(resolveChatConfig(disabled, 'a').interruptInFlight).toBe(true);
+  });
+});
+
 describe('dongpo review config', () => {
   it('defaults to enabled and supports per-chat overrides', () => {
     const config = loadFixture({ a: { humanLikeness: { notDongpo: false } } });

@@ -42,6 +42,7 @@ const ChatConfigSchema = v.object({
   model: v.optional(v.string(), 'primary'),
   identityName: v.optional(v.string(), 'Edelweiss'),
   systemFiles: v.optional(v.array(v.string()), []),
+  interruptInFlight: v.optional(v.boolean(), true),
   compaction: v.optional(v.object({
     maxContextEstTokens: v.optional(v.number(), 200000),
     workingWindowEstTokens: v.optional(v.number(), 8000),
@@ -121,6 +122,7 @@ const ChatOverrideSchema = v.optional(v.partial(v.object({
   model: v.string(),
   identityName: v.string(),
   systemFiles: v.array(v.string()),
+  interruptInFlight: v.boolean(),
   compaction: v.partial(v.object({
     maxContextEstTokens: v.number(),
     workingWindowEstTokens: v.number(),
@@ -253,6 +255,7 @@ export interface ResolvedChatConfig {
   primaryModel: LlmEndpoint;
   primaryApiFormat: ProviderFormat;
   systemFiles: { filename: string; content: string }[];
+  interruptInFlight: boolean;
   compaction: CompactionConfig;
   subagents: {
     enabled: boolean;
@@ -347,6 +350,7 @@ export const resolveChatConfig = (config: Config, chatId: string): ResolvedChatC
     primaryModel,
     primaryApiFormat,
     systemFiles,
+    interruptInFlight: merged.interruptInFlight,
     compaction: {
       ...merged.compaction,
       model: merged.compaction.model ? resolveModel(config, merged.compaction.model) : undefined,

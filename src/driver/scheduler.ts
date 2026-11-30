@@ -166,10 +166,7 @@ export interface DriverSchedulerScope {
   getActiveTurn?: () => TurnState | null;
 }
 
-export interface DriverSchedulerOptions {
-  initialDelayMs: number;
-  typingExtendMs: number;
-  maxDelayMs: number;
+export interface DriverSchedulerOptions extends SchedulingConfig {
   startTurn: (turn: StartedTurnInfo) => void;
   onDebounceStateChange?: (chatId: string, isDebouncing: boolean) => void;
   log: Logger;
@@ -217,6 +214,7 @@ export interface SchedulingConfig {
   initialDelayMs: number;
   typingExtendMs: number;
   maxDelayMs: number;
+  interruptInFlight: boolean;
 }
 
 const hasPendingMentionOrReply = (rc: RenderedContext, lastProcessedMs: number): boolean =>
@@ -272,9 +270,9 @@ export const evaluateScheduling = (
   const deadlineMs = snapshot.replyBatchDeadlineMs ?? nowMs + config.maxDelayMs;
   const deadlineExpired = nowMs >= deadlineMs;
 
-  // Compaction 拿到 chat loop 后，正在运行的 Turn 会进入中断收尾。
+  // Compaction 接管 chat loop 后不再启动新 Turn；关闭击落时等当前 Turn 自然结束。
   if (snapshot.chatLoopBlocked) {
-    return snapshot.running
+    return snapshot.running && config.interruptInFlight
       ? { type: 'interrupt', reason: 'compaction' }
       : { type: 'idle', reason: 'compaction-blocked', resetBatch: false };
   }
@@ -283,7 +281,8 @@ export const evaluateScheduling = (
     // Turn 已经在跑时，新输入通常会触发中断。focus mode 或 deadline 到达后，
     // 当前 Turn 会继续完成，这一批回复也就有了稳定的收束点。
     if (
-      hasInterruptingInputDuringActiveRun(snapshot)
+      config.interruptInFlight
+      && hasInterruptingInputDuringActiveRun(snapshot)
       && !deadlineExpired
       && !snapshot.focusMode
     ) {
@@ -462,11 +461,7 @@ export const createDriverScheduler = (
    */
   const evaluateAndApply = (cause: SchedulingCause): void => {
     if (stopped) return;
-    const decision = evaluateScheduling(readSnapshot(), cause, now(), {
-      initialDelayMs: options.initialDelayMs,
-      typingExtendMs: options.typingExtendMs,
-      maxDelayMs: options.maxDelayMs,
-    });
+    const decision = evaluateScheduling(readSnapshot(), cause, now(), options);
     applyDecision(decision, cause);
   };
 

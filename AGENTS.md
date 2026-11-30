@@ -477,6 +477,8 @@ Projection runs immediately on every event — IC is always current. Scheduling 
 - `typingExtendMs` (number, default `5000`): delay reset on new messages or typing events.
 - `maxDelayMs` (number, default `30000`): per-batch hard deadline — forces an LLM call and, after expiry, prevents ordinary new messages from endlessly aborting it.
 
+`interruptInFlight` (boolean, default `true`) is a chat-level setting, inherited from `chats.default` and overridable per chat. When disabled, new messages and manual `/compact` wait for the active turn instead of aborting its request. Debounce and runtime-event handling at step boundaries are unchanged.
+
 Scheduling lives in Driver (not a separate orchestration layer) because it coordinates Driver-owned turn state, interruption, compaction blocking, and mailbox wake-ups. Signals still hold shared per-chat values, but scheduling transitions are triggered explicitly.
 
 **Offline mode** uses a per-chat `offline` signal. While offline, message-triggered starts require an unprocessed external mention or reply. Mailbox wake-ups and interrupted tool loops can still start turns. The Driver automatically returns online only when a turn starts offline with an unprocessed external mention or reply, starts outside an explicit wake-up, and completes without interruption. Each mode command advances the scheduler's offline version, so a command issued during a turn takes precedence over that turn's automatic transition.

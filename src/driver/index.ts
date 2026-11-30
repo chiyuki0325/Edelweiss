@@ -416,6 +416,7 @@ export const createDriver = (config: DriverConfig, deps: {
       initialDelayMs,
       typingExtendMs,
       maxDelayMs,
+      interruptInFlight: chatConfig.interruptInFlight,
       startTurn: executeLlmCall,
       onDebounceStateChange: deps.onDebounceStateChange,
       log,

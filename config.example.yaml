@@ -63,6 +63,7 @@ chats:
     # Passive incoming reactions are unaffected. [] permits all Telegram-allowed reactions.
     disabledReactions: ["😁", "🖕", "😇"]
     identityName: "Edelweiss"  # identity name passed to the primary system prompt
+    interruptInFlight: true    # false: new messages and /compact wait for the active turn instead of aborting it
     # systemFiles:              # identity files injected into the system prompt (read at startup)
     #   - "./prompts/IDENTITY.md"
     #   - "./prompts/SOUL.md"

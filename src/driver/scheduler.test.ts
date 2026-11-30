@@ -47,6 +47,7 @@ const schedulingConfig = {
   initialDelayMs: 100,
   typingExtendMs: 50,
   maxDelayMs: 1_000,
+  interruptInFlight: true,
 };
 
 describe('evaluateScheduling', () => {
