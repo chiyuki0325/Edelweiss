@@ -8,7 +8,8 @@ data class AppConfig(
     val models: Map<String, ModelConfig> = emptyMap(),
     val database: DatabaseConfig = DatabaseConfig(),
     val telegram: TelegramConfig? = null,
-    // key为统一chat ID，如telegram:-100123；同时决定要启动哪些平台。
+    val onebot: OneBotConfig? = null,
+    // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456；同时决定要启动哪些平台。
     val chats: Map<String, ChatConfig> = emptyMap(),
 )
 
@@ -20,6 +21,22 @@ data class ChatConfig(
     init {
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }
     }
+}
+
+data class OneBotConfig(
+    val accessToken: String,
+    val host: String = "127.0.0.1",
+    val port: Int = 13001,
+    val requestTimeoutSec: Long = 30,
+) {
+    init {
+        require(accessToken.isNotBlank()) { "onebot.accessToken不能为空" }
+        require(port in 1..65535) { "onebot.port必须为有效端口" }
+        require(requestTimeoutSec > 0) { "onebot.requestTimeoutSec必须为正数" }
+    }
+
+    override fun toString(): String =
+        "OneBotConfig(accessToken=***, host=$host, port=$port, requestTimeoutSec=$requestTimeoutSec)"
 }
 
 data class TelegramConfig(

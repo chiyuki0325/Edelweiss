@@ -86,7 +86,7 @@ sealed interface ChatContent {
     @SerialName("mention")
     data class Mention(
         val children: List<ChatContent>,
-        val userId: String? = null, // 平台原始用户ID；仅文本提及可为空
+        val userId: String? = null, // 平台原始用户ID；仅文本提及或OneBot全体成员提及可为空
     ) : ChatContent
 
     @Serializable

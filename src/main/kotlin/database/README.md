@@ -21,10 +21,10 @@ ORDER BY received_at_ms, id;
 
 结果可能有多行。要得到编辑后的内容和删除状态，可以重放相关事件；当前尚未实现状态重放或消息状态表。仓库现有接口提供按chat和起始接收时间加载，尚未封装上述精确查询。
 
-## 初始化
+## 初始化与任务
 
 `DatabaseConfiguration`注册数据库和仓库Bean，用`SchemaUtils.create(...)`初始化表。当前开发阶段不维护旧表结构迁移和历史数据回填。
 
-默认数据库路径为`./data/edelweiss.db`，可通过配置修改。
+默认数据库路径为`./data/edelweiss.db`，可通过配置修改。OneBot待转换原始事件也保存在数据库中，转换完成后移除。
 
 事务接口见[repos](repos/README.md)，表结构约定见[tables](tables/README.md)。

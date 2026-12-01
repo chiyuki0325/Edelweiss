@@ -18,4 +18,4 @@
 
 `ChatEventHandler`及日志消费者仍是待设计的大模型生成骨架。消费队列满或处理失败时，事件留在数据库，但尚无消费游标和自动补投机制。队列中的顺序是发布顺序，不代表平台事件永远按发生时间到达。
 
-平台细节见[Telegram](telegram/README.md)；统一事件约定见[models](models/README.md)。
+平台细节见[Telegram](telegram/README.md)、[OneBot](onebot/README.md)；统一事件约定见[models](models/README.md)。

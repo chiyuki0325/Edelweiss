@@ -11,6 +11,8 @@ import kotlin.time.Instant
 @Serializable
 data class ChatEvent(
     // telegram:-100xxx
+    // onebot:xxx
+    // onebot:private:xxx
     val chatId: String,
     val receivedAt: Instant, // Kotlin收到平台帧的时间，早于成员信息等异步补全操作
     val occurredAt: Instant, // 平台提供的事件发生时间；编辑事件使用编辑时间，平台缺失时间时可回退到接收时间
@@ -30,7 +32,7 @@ sealed interface ChatEventPayload {
         val replyQuoteText: String? = null,
         val forwardInfo: ChatForwardInfo? = null,
         val isMyself: Boolean = false, // 发送者是当前适配器使用的身份；Telegram中指Bot而不是旁观的UserBot
-        // Telegram由桥接端主动发送入口标记。
+        // Telegram由桥接端主动发送入口标记；OneBot由自身message_sent事件标记。
         val isSelfSent: Boolean = false,
         val isAssociatedChannelPost: Boolean = false,
     ) : ChatEventPayload

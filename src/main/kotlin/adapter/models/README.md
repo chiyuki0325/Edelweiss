@@ -6,7 +6,7 @@
 
 `ChatEvent`包含chat、接收时间、发生时间和事件载荷。原消息、编辑、单条删除、反应、屏蔽消息和服务通知分别表示为事件；一条消息可以对应多条记录。平台批量撤回在适配入口拆成多个单条删除事件。
 
-chat ID包含平台前缀，例如`telegram:-100123`。消息ID保留平台原始字符串，结合chat ID定位消息。`receivedAt`在平台数据到达时记录，`occurredAt`表达平台事件时间，二者可能不同。
+chat ID包含平台前缀，例如`telegram:-100123`、`onebot:123`和`onebot:private:456`。消息ID保留平台原始字符串，结合chat ID定位消息。`receivedAt`在平台数据到达时记录，`occurredAt`表达平台事件时间，二者可能不同。
 
 ## 正文和附件
 

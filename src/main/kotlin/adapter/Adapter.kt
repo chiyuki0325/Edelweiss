@@ -22,7 +22,7 @@ typealias MessageId = String
 
 /**
  * 一次send_message工具调用表达的完整发送内容，正文、回复目标和附件一起交给平台处理。
- * Telegram将正文作为首个附件的caption，多附件按顺序发送。
+ * Telegram将正文作为首个附件的caption，多附件按顺序发送；OneBot将正文和附件组合成一条消息。
  * 多附件中途失败时可能已有部分发送成功，整体重试会重复发送这些消息。
  *
  * TODO：当前为临时设计，后续可能调整。
@@ -51,12 +51,13 @@ fun interface AttachmentSource {
     fun openStream(): InputStream
 }
 
-/** 媒体/附件类型。 */
+/** 媒体/附件类型；例如语音分别映射为Telegram的voice和OneBot的record。 */
 enum class OutgoingMediaType {
     IMAGE, VIDEO, VOICE, FILE, AUDIO, ANIMATION, VIDEO_NOTE,
 }
 
 // 通过组合接口表达不同IM的扩展能力
+// 如TG支持历史消息查询、反应和输入状态，OneBot支持历史消息查询
 
 interface HistoryAdapter : Adapter {
     suspend fun getHistory(limit: Int = 20, beforeMessageId: String? = null): List<ChatEvent>

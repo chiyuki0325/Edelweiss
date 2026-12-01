@@ -2,7 +2,9 @@ package ink.chyk.edelweiss.database
 
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
+import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -22,7 +24,7 @@ class DatabaseConfiguration {
             driver = "org.sqlite.JDBC",
         )
         transaction(database) {
-            SchemaUtils.create(ChatEventsTable)
+            SchemaUtils.create(ChatEventsTable, OneBotInboxTable)
         }
         return database
     }
@@ -30,4 +32,8 @@ class DatabaseConfiguration {
     @Bean
     fun chatEventRepository(database: Database): ChatEventRepository =
         ChatEventRepository(database)
+
+    @Bean
+    fun oneBotInboxRepository(database: Database, events: ChatEventRepository): OneBotInboxRepository =
+        OneBotInboxRepository(database, events)
 }

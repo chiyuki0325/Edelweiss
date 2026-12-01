@@ -18,6 +18,6 @@ Kotlin主动连接桥接进程的WebSocket，桥接进程需要单独启动。We
 
 ## 当前边界
 
-`Adapter.downloadMedia`通过桥接端按需读取附件字节。Telegram入站路径目前没有原始事件持久化收件箱；事件历史也尚未接上持久化消费确认。
+`Adapter.downloadMedia`通过桥接端按需读取附件字节。Telegram入站路径目前没有OneBot式的原始事件持久化收件箱；事件历史也尚未接上持久化消费确认。
 
 桥接配置和启动方式见[接入说明](../../../../../docs/telegram-adapter.md)。

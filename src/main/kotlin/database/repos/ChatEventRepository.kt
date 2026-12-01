@@ -30,7 +30,8 @@ class ChatEventRepository(
         transaction(database) { insert(event) }
     }
 
-    private fun insert(event: ChatEvent): Long =
+    /** 由持有当前事务的仓库调用，使入站任务与转换结果能够在同一事务中交接。 */
+    internal fun insert(event: ChatEvent): Long =
         ChatEventsTable.insert {
             it[chatId] = event.chatId
             it[messageId] = event.payload.messageIdOrNull()

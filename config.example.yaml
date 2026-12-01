@@ -7,10 +7,20 @@ database:
 #   key: "${TELEGRAM_BRIDGE_KEY}"
 #   requestTimeoutSec: 60
 
+# OneBot11 Universal反向WS，连接地址ws://127.0.0.1:13001/，消息格式选择数组。
+# onebot:
+#   host: "127.0.0.1"
+#   port: 13001
+#   accessToken: "${ONEBOT_ACCESS_TOKEN}"
+#   requestTimeoutSec: 30
+
 # Telegram的chat还需要列入Node桥接端的白名单。
 chats: {}
 # chats:
 #   "telegram:-1001234567890": {}
+#   "onebot:123456789": {}
+#   "onebot:private:987654321":
+#     eventQueueCapacity: 256
 
 models:
   profiles:

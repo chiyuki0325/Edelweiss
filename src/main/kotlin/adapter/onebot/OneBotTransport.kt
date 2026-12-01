@@ -1,0 +1,140 @@
+package ink.chyk.edelweiss.adapter.onebot
+
+import ink.chyk.edelweiss.config.OneBotConfig
+import io.ktor.http.*
+import io.ktor.server.application.*
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.*
+import io.ktor.server.response.*
+import io.ktor.server.routing.*
+import io.ktor.server.websocket.*
+import io.ktor.websocket.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlin.time.Duration.Companion.seconds
+
+internal class OneBotTransport(
+    private val config: OneBotConfig,
+    private val onEvent: suspend (JsonObject, Instant) -> Unit,
+) : AutoCloseable {
+    private val logger = LoggerFactory.getLogger(javaClass)
+    private class Connection(val socket: DefaultWebSocketServerSession, val selfId: String) {
+        val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
+    }
+
+    private val connection = AtomicReference<Connection?>()
+    private val engine = embeddedServer(CIO, host = config.host, port = config.port) {
+        install(WebSockets) {
+            pingPeriod = 20.seconds
+            timeout = 20.seconds
+            maxFrameSize = Long.MAX_VALUE
+        }
+        install(createApplicationPlugin("OneBotAuthorization") {
+            onCall { call ->
+                val actual = call.request.headers[HttpHeaders.Authorization].orEmpty().toByteArray()
+                val expected = "Bearer ${config.accessToken}".toByteArray()
+                when {
+                    !MessageDigest.isEqual(actual, expected) -> call.respond(HttpStatusCode.Unauthorized)
+                    call.request.headers["X-Client-Role"]?.let { !it.equals("Universal", true) } == true ->
+                        call.respond(HttpStatusCode.BadRequest, "Universal connection required")
+                    call.request.headers["X-Self-ID"]?.matches(Regex("""[1-9]\d*""")) != true ->
+                        call.respond(HttpStatusCode.BadRequest, "X-Self-ID required")
+                    isConnected -> call.respond(HttpStatusCode.Conflict)
+                }
+            }
+        })
+        routing {
+            webSocket("/") {
+                val current = Connection(this, call.request.headers["X-Self-ID"]!!)
+                if (!connection.compareAndSet(null, current)) {
+                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Already connected"))
+                    return@webSocket
+                }
+                logger.info("OneBot connected")
+                try {
+                    for (frame in incoming) {
+                        if (frame !is Frame.Text) continue
+                        // 名称和转发内容还要通过API补齐，接收时间在这些网络请求之前记录。
+                        val receivedAt = Clock.System.now()
+                        val envelope = oneBotJson.parseToJsonElement(frame.readText()).jsonObject
+                        if (envelope.text("post_type") != null) {
+                            require(envelope.requiredText("self_id") == current.selfId) { "OneBot self ID mismatch" }
+                            onEvent(envelope, receivedAt)
+                        } else {
+                            val echo = envelope.text("echo") ?: continue
+                            val pending = current.pending.remove(echo) ?: continue
+                            val retcode = envelope.text("retcode")?.toIntOrNull()
+                            if (envelope.text("status") == "ok" && retcode == 0) {
+                                pending.complete(envelope["data"] ?: JsonNull)
+                            } else {
+                                pending.completeExceptionally(OneBotApiException(
+                                    "response", retcode, "OneBot API failed (retcode=$retcode)",
+                                ))
+                            }
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    logger.warn("OneBot connection closed after invalid input or transport failure")
+                } finally {
+                    connection.compareAndSet(current, null)
+                    failPending(current)
+                    logger.info("OneBot disconnected")
+                }
+            }
+        }
+    }
+
+    val isConnected: Boolean get() = connection.get() != null
+    val selfId: String? get() = connection.get()?.selfId
+
+    fun start() {
+        engine.start(wait = false)
+        logger.info("OneBot listening on {}:{}", config.host, config.port)
+    }
+
+    suspend fun call(action: String, params: JsonObject = JsonObject(emptyMap())): JsonElement {
+        val current = connection.get() ?: throw OneBotApiException(action, null, "OneBot is disconnected")
+        val echo = UUID.randomUUID().toString()
+        val response = CompletableDeferred<JsonElement>()
+        current.pending[echo] = response
+        try {
+            check(connection.get() === current) { "OneBot is disconnected" }
+            return withTimeout(config.requestTimeoutSec * 1000) {
+                current.socket.send(buildJsonObject {
+                    put("action", action)
+                    put("params", params)
+                    put("echo", echo)
+                }.toString())
+                response.await()
+            }
+        } catch (error: OneBotApiException) {
+            throw OneBotApiException(action, error.retcode, error.message ?: "OneBot API failed")
+        } catch (_: TimeoutCancellationException) {
+            throw OneBotApiException(action, null, "OneBot request timed out; operation outcome may be unknown")
+        } finally {
+            current.pending.remove(echo)
+            response.cancel()
+        }
+    }
+
+    private fun failPending(current: Connection) {
+        current.pending.values.forEach {
+            it.completeExceptionally(OneBotApiException("connection", null, "OneBot disconnected; operation outcome may be unknown"))
+        }
+        current.pending.clear()
+    }
+
+    override fun close() {
+        connection.getAndSet(null)?.let { failPending(it) }
+        engine.stop(0, 1_000)
+    }
+}

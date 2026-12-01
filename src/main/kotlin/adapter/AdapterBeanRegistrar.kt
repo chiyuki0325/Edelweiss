@@ -1,10 +1,14 @@
 package ink.chyk.edelweiss.adapter
 
+import ink.chyk.edelweiss.adapter.onebot.OneBotAdapter
+import ink.chyk.edelweiss.adapter.onebot.OneBotClient
+import ink.chyk.edelweiss.adapter.onebot.OneBotGroupAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
@@ -41,6 +45,27 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
                         }
                     }
                 }
+                "onebot" -> {
+                    val settings = requireNotNull(config.onebot) { "OneBot chats require onebot configuration" }
+                    registry.registerBean("oneBotClient", OneBotClient::class.java) { spec ->
+                        spec.supplier { context ->
+                            OneBotClient(
+                                settings, chats.toSet(), context.bean(OneBotInboxRepository::class.java),
+                            )
+                        }
+                    }
+                    for (chatId in chats) {
+                        if (chatId.startsWith("onebot:private:")) {
+                            registry.registerBean("adapter:$chatId", OneBotAdapter::class.java) { spec ->
+                                spec.supplier { OneBotAdapter(chatId, it.bean(OneBotClient::class.java)) }
+                            }
+                        } else {
+                            registry.registerBean("adapter:$chatId", OneBotGroupAdapter::class.java) { spec ->
+                                spec.supplier { OneBotGroupAdapter(chatId, it.bean(OneBotClient::class.java)) }
+                            }
+                        }
+                    }
+                }
                 else -> error("Unknown platform: $platform")
             }
         }
@@ -53,10 +78,10 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
     }
 }
 
-/** 统一chat ID包含平台前缀；数值部分沿用平台的Long ID。 */
+/** 统一chat ID包含平台前缀；数值部分沿用平台的Long ID，OneBot私聊另带private标记。 */
 internal fun chatPlatform(chatId: String): String {
     require(
-        Regex("""telegram:-?[1-9]\d*""").matches(chatId) &&
+        Regex("""telegram:-?[1-9]\d*|onebot:(private:)?[1-9]\d*""").matches(chatId) &&
             chatId.substringAfterLast(':').toLongOrNull() != null,
     ) { "Invalid chat ID: $chatId" }
     return chatId.substringBefore(':')
