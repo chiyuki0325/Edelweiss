@@ -43,7 +43,7 @@ dependencies {
 
     // 日志
     implementation("org.slf4j:slf4j-api:2.0.20")
-    runtimeOnly("org.slf4j:slf4j-simple:2.0.20")
+    runtimeOnly("ch.qos.logback:logback-classic:1.6.8")
 
     // YAML 配置
     implementation("com.sksamuel.hoplite:hoplite-core:3.0.5")
