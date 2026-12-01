@@ -1,0 +1,237 @@
+package ink.chyk.edelweiss.adapter.telegram
+
+import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.OutgoingMessage
+import ink.chyk.edelweiss.adapter.OutgoingMediaType
+import ink.chyk.edelweiss.adapter.PlatformClient
+import ink.chyk.edelweiss.adapter.models.ChatEvent
+import ink.chyk.edelweiss.adapter.models.ChatEventPayload
+import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.config.TelegramConfig
+import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
+import java.util.Base64
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+class TelegramClient(
+    private val config: TelegramConfig,
+    private val allowedChats: Set<String>,
+    private val repository: ChatEventRepository,
+) : PlatformClient {
+    private val logger = LoggerFactory.getLogger(javaClass)
+    private val json = Json { ignoreUnknownKeys = true }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutableEvents = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 64)
+    private val mutableTyping = MutableSharedFlow<TelegramTyping>(extraBufferCapacity = 64)
+    override val events = mutableEvents.asSharedFlow()
+    val typing = mutableTyping.asSharedFlow()
+
+    @Volatile
+    private var client: TelegramBridgeClient? = null
+    private var job: Job? = null
+
+    val isConnected: Boolean get() = client?.isConnected == true
+
+    override fun isRunning(): Boolean = job?.isActive == true
+
+    @Synchronized
+    override fun start() {
+        if (job?.isActive == true) return
+        val bridge = TelegramBridgeClient(config)
+        client = bridge
+        job = scope.launch {
+            try {
+                bridge.run { envelope, receivedAt -> receive(bridge, envelope, receivedAt) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                logger.error("Telegram adapter stopped because an incoming event could not be processed")
+            } finally {
+                bridge.close()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun stop() {
+        runBlocking { job?.cancelAndJoin() }
+        job = null
+        client = null
+    }
+
+    suspend fun getMe(): ChatUser = decode(call("getMe"))
+
+    suspend fun sendMessage(chatId: String, message: OutgoingMessage): TelegramMessage {
+        if (message.attachments.isEmpty()) {
+            return sendMessage(chatId, message.text, message.replyToMessageId)
+        }
+        var first: TelegramMessage? = null
+        for ((index, attachment) in message.attachments.withIndex()) {
+            val type = when (attachment.type) {
+                OutgoingMediaType.IMAGE -> "photo"
+                OutgoingMediaType.VIDEO -> "video"
+                OutgoingMediaType.VOICE -> "voice"
+                OutgoingMediaType.FILE -> "document"
+                OutgoingMediaType.AUDIO -> "audio"
+                OutgoingMediaType.ANIMATION -> "animation"
+                OutgoingMediaType.VIDEO_NOTE -> "video_note"
+            }
+            val sent = sendMedia(
+                chatId, type, attachment.source, attachment.fileName,
+                message.text.takeIf { index == 0 && it.isNotEmpty() }, message.replyToMessageId,
+            )
+            if (first == null) first = sent
+        }
+        return requireNotNull(first)
+    }
+
+    suspend fun sendMessage(
+        chatId: String,
+        text: String,
+        replyToMessageId: String? = null,
+        html: Boolean = false,
+    ): TelegramMessage = decode(call("sendMessage", buildJsonObject {
+        put("chatId", rawChatId(chatId))
+        put("text", text)
+        put("html", html)
+        replyToMessageId?.let { put("replyToMessageId", it) }
+    }))
+
+    suspend fun sendMedia(
+        chatId: String,
+        mediaType: String,
+        source: AttachmentSource,
+        fileName: String? = null,
+        caption: String? = null,
+        replyToMessageId: String? = null,
+    ): TelegramMessage {
+        val params = buildJsonObject {
+            put("chatId", rawChatId(chatId))
+            put("mediaType", mediaType)
+            fileName?.let { put("fileName", it) }
+            caption?.let { put("caption", it) }
+            replyToMessageId?.let { put("replyToMessageId", it) }
+        }
+        return decode(
+            (client ?: throw TelegramRpcException("DISCONNECTED", "Telegram adapter is not running"))
+                .sendMedia(params, source)
+        )
+    }
+
+    suspend fun sendReaction(chatId: String, messageId: String, emoji: String) {
+        call("sendReaction", buildJsonObject {
+            put("chatId", rawChatId(chatId))
+            put("messageId", messageId)
+            put("emoji", emoji)
+        })
+    }
+
+    suspend fun sendTyping(chatId: String) {
+        call("sendTyping", buildJsonObject { put("chatId", rawChatId(chatId)) })
+    }
+
+    suspend fun getChatTitle(chatId: String): String =
+        call("getChat", buildJsonObject { put("chatId", rawChatId(chatId)) })
+            .jsonObject.getValue("title").jsonPrimitive.content
+
+    suspend fun getHistory(chatId: String, limit: Int = 50, beforeMessageId: String? = null): List<ChatEvent> {
+        require(limit in 1..100)
+        val messages: List<TelegramMessage> = decode(call("getHistory", buildJsonObject {
+            put("chatId", rawChatId(chatId))
+            put("limit", limit)
+            beforeMessageId?.let { put("beforeMessageId", it) }
+        }))
+        val receivedAt = Clock.System.now()
+        return messages.sortedBy { it.messageId.toLong() }.map { TelegramEventMapper.message(it, receivedAt) }
+    }
+
+    suspend fun getMessages(chatId: String, messageIds: List<String>): List<ChatEvent> {
+        require(messageIds.size <= 100)
+        val messages: List<TelegramMessage> = decode(call("getMessages", buildJsonObject {
+            put("chatId", rawChatId(chatId))
+            putJsonArray("messageIds") { messageIds.forEach { add(it) } }
+        }))
+        val receivedAt = Clock.System.now()
+        return messages.map { TelegramEventMapper.message(it, receivedAt) }
+    }
+
+    suspend fun downloadMedia(fileRef: String): ByteArray {
+        val match = Regex("""telegram:(-?\d+)/(\d+)""").matchEntire(fileRef)
+            ?: throw IllegalArgumentException("Invalid Telegram file reference")
+        val result = call("downloadMedia", buildJsonObject {
+            put("chatId", match.groupValues[1])
+            put("messageId", match.groupValues[2])
+        })
+        return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
+    }
+
+    private fun rawChatId(chatId: String): String {
+        require(Regex("""telegram:-?\d+""").matches(chatId)) { "Expected a telegram: chat ID" }
+        return chatId.removePrefix("telegram:")
+    }
+
+    private suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement =
+        (client ?: throw TelegramRpcException("DISCONNECTED", "Telegram adapter is not running")).call(method, params)
+
+    private inline fun <reified Value> decode(value: JsonElement): Value =
+        json.decodeFromJsonElement(value)
+
+    private suspend fun receive(bridge: TelegramBridgeClient, envelope: JsonObject, receivedAt: Instant) {
+        val name = envelope.getValue("name").jsonPrimitive.content
+        val data = envelope.getValue("data")
+        if (name == "delete") {
+            val deleted = bridge.json.decodeFromJsonElement<Deleted>(data)
+            for (messageId in deleted.messageIds) {
+                publish(ChatEvent(
+                    "telegram:${deleted.chatId}", receivedAt, Instant.fromEpochMilliseconds(deleted.dateMs),
+                    ChatEventPayload.Delete(messageId),
+                ))
+            }
+            return
+        }
+        val event = when (name) {
+            "message", "edit" -> TelegramEventMapper.message(
+                bridge.json.decodeFromJsonElement<TelegramMessage>(data), receivedAt, name == "edit",
+            )
+            "reaction" -> {
+                val reaction = bridge.json.decodeFromJsonElement<Reaction>(data)
+                ChatEvent(
+                    "telegram:${reaction.chatId}", receivedAt, Instant.fromEpochMilliseconds(reaction.dateMs),
+                    ChatEventPayload.Reaction(reaction.messageId, reaction.emoji, reaction.count, reaction.sender),
+                )
+            }
+            "typing" -> {
+                val typing = bridge.json.decodeFromJsonElement<TelegramTyping>(data)
+                mutableTyping.tryEmit(typing.copy(chatId = "telegram:${typing.chatId}"))
+                return
+            }
+            else -> return
+        }
+        publish(event)
+    }
+
+    private suspend fun publish(event: ChatEvent) {
+        if (event.chatId !in allowedChats) return
+        repository.append(event)
+        mutableEvents.emit(event)
+    }
+
+    @Serializable
+    private data class Deleted(val chatId: String, val messageIds: List<String>, val dateMs: Long)
+
+    @Serializable
+    private data class Reaction(
+        val chatId: String,
+        val messageId: String,
+        val dateMs: Long,
+        val emoji: String,
+        val count: Int,
+        val sender: ChatUser? = null,
+    )
+}

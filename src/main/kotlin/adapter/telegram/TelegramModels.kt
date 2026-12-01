@@ -1,0 +1,64 @@
+package ink.chyk.edelweiss.adapter.telegram
+
+import ink.chyk.edelweiss.adapter.models.ChatAttachmentType
+import ink.chyk.edelweiss.adapter.models.ChatContent
+import ink.chyk.edelweiss.adapter.models.ChatServiceAction
+import ink.chyk.edelweiss.adapter.models.ChatUser
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class TelegramEntity(
+    val type: String,
+    val offset: Int,
+    val length: Int,
+    val url: String? = null,
+    val language: String? = null,
+    val userId: String? = null,
+    val customEmojiId: String? = null,
+)
+
+@Serializable
+data class TelegramAttachment(
+    val type: ChatAttachmentType,
+    val fileName: String? = null,
+    val mimeType: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val duration: Double? = null,
+    val stickerSetId: String? = null,
+    val hasSpoiler: Boolean = false,
+)
+
+@Serializable
+data class TelegramForwardInfo(
+    val fromUserId: String? = null,
+    val fromChatId: String? = null,
+    val senderName: String? = null,
+    val dateMs: Long,
+)
+
+@Serializable
+data class TelegramMessage(
+    val chatId: String,
+    val messageId: String,
+    val dateMs: Long,
+    val editDateMs: Long? = null,
+    val text: String,
+    val sender: ChatUser? = null,
+    val entities: List<TelegramEntity> = emptyList(),
+    val attachments: List<TelegramAttachment> = emptyList(),
+    val replyToMessageId: String? = null,
+    val replyQuoteText: String? = null,
+    val forwardInfo: TelegramForwardInfo? = null,
+    val linkPreview: ChatContent.LinkPreview? = null,
+    val service: ChatServiceAction? = null,
+    val isMyself: Boolean = false,
+    val isSelfSent: Boolean = false,
+    val isAssociatedChannelPost: Boolean = false,
+)
+
+@Serializable
+data class TelegramTyping(
+    val chatId: String,
+    val userId: String,
+)

@@ -1,0 +1,17 @@
+# 配置与装配入口
+
+将配置文件加载为应用模型，并在Spring注册阶段确定平台与chat的Bean。
+
+## 加载规则
+
+`AppConfigLoader`优先使用环境变量`EDELWEISS_CONFIG`指定的文件，该文件必须存在；未指定时读取工作目录下可选的`config.yaml`。Hoplite使用严格模式加载，并允许空配置文件。
+
+`ProfileNodeTransformer`将`profiles`、`entries`和`use`展开成具名配置。`use`中的profile按顺序合并，后者覆盖前者，entry自身字段最后覆盖；对象递归合并，其他值整体替换。`JsonObjectDecoder`保留模型`extraBody`需要的原始JSON结构。
+
+## Spring装配
+
+`AppBeanRegistrar`在Bean注册阶段加载配置、注册`AppConfig`，随后调用适配器注册器。`chats`的key是完整chat ID，同时决定启用哪些平台、注册哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。
+
+模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
+
+完整配置示例见[config.example.yaml](../../../../config.example.yaml)，IM装配边界见[adapter](../adapter/README.md)。

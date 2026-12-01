@@ -2,6 +2,9 @@
 build/
 /config.yaml
 /data/
+node_modules/
+/telegram-bridge/.env
+/telegram-bridge/session.txt
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/

@@ -7,7 +7,34 @@ import kotlinx.serialization.json.JsonObject
 data class AppConfig(
     val models: Map<String, ModelConfig> = emptyMap(),
     val database: DatabaseConfig = DatabaseConfig(),
+    val telegram: TelegramConfig? = null,
+    // key为统一chat ID，如telegram:-100123；同时决定要启动哪些平台。
+    val chats: Map<String, ChatConfig> = emptyMap(),
 )
+
+/** 单个chat的消费配置，接入目标由AppConfig.chats的key指定。 */
+data class ChatConfig(
+    // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
+    val eventQueueCapacity: Int = 256,
+) {
+    init {
+        require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }
+    }
+}
+
+data class TelegramConfig(
+    val wsUrl: String,
+    val key: String,
+    val requestTimeoutSec: Long = 60,
+) {
+    init {
+        require(wsUrl.startsWith("ws://") || wsUrl.startsWith("wss://")) { "telegram.wsUrl必须是WS地址" }
+        require(key.isNotBlank()) { "telegram.key不能为空" }
+        require(requestTimeoutSec > 0) { "telegram.requestTimeoutSec必须为正数" }
+    }
+
+    override fun toString(): String = "TelegramConfig(key=***, requestTimeoutSec=$requestTimeoutSec)"
+}
 
 data class ModelConfig(
     val apiBaseUrl: String,

@@ -1,0 +1,23 @@
+# Telegram适配
+
+通过独立的Node桥接进程接入Telegram，并将桥接事件转换为统一聊天模型。
+
+## 连接与职责
+
+Kotlin主动连接桥接进程的WebSocket，桥接进程需要单独启动。WebSocket承载RPC和事件，附件上传走HTTP multipart；Bot与旁观UserBot的接入逻辑位于桥接端。
+
+`TelegramBridgeClient`负责通信，`TelegramClient`负责chat过滤、事件转换后的保存与发布。chat级Adapter复用Client；群Adapter额外提供历史查询，基础Adapter提供反应和输入状态能力。
+
+## 主要流程
+
+消息、编辑、删除和反应转换后先入库，再发布给公共分发器。桥接端的批量删除通知在这里拆成多个单条删除事件，共用原通知的接收时间和发生时间。输入状态走独立事件流。
+
+发送正文和附件使用同一个`OutgoingMessage`。有附件时正文作为第一个附件的caption，多附件按顺序发送并返回第一条消息ID。上传流的读取在`Dispatchers.IO`上执行。
+
+平台历史查询返回转换后的事件列表，与本地事件仓库查询是两条不同路径。
+
+## 当前边界
+
+`Adapter.downloadMedia`通过桥接端按需读取附件字节。Telegram入站路径目前没有原始事件持久化收件箱；事件历史也尚未接上持久化消费确认。
+
+桥接配置和启动方式见[接入说明](../../../../../docs/telegram-adapter.md)。

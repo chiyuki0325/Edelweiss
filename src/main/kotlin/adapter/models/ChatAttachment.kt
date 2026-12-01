@@ -4,6 +4,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
 
+/**
+ * 收到的附件描述，随消息事件持久化。
+ *
+ * 平台未提供的元数据保留为null。下载时使用平台引用，该引用可能过期。
+ */
 @Serializable
 data class ChatAttachment(
     val type: ChatAttachmentType,
@@ -18,7 +23,9 @@ data class ChatAttachment(
     val stickerSetName: String? = null,
     val altText: String? = null,
     val imageId: String? = null,
+    // 平台下载引用；Telegram形如telegram:-100123/456。
     val fileRef: String? = null,
+    val hasSpoiler: Boolean = false,
 )
 
 @Serializable

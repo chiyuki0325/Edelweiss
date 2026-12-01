@@ -1,0 +1,30 @@
+# 持久化
+
+初始化SQLite数据库，并提供统一事件的保存与检索基础。
+
+## 存储边界
+
+`chat_events`是追加式事件历史，原消息、编辑、删除和反应分别保存。事件载荷以JSON保留完整结构，同时独立保存`chat_id`、`message_id`、接收时间、发生时间和可搜索的`text`。
+
+`text`从消息及编辑正文中提取，包含嵌套样式、提及和合并转发中的文本；它服务于文本查询，不能替代完整内容树。目前没有全文索引。
+
+## 按消息检索
+
+同一消息的事件可以直接通过组合索引检索：
+
+```sql
+SELECT *
+FROM chat_events
+WHERE chat_id = ? AND message_id = ?
+ORDER BY received_at_ms, id;
+```
+
+结果可能有多行。要得到编辑后的内容和删除状态，可以重放相关事件；当前尚未实现状态重放或消息状态表。仓库现有接口提供按chat和起始接收时间加载，尚未封装上述精确查询。
+
+## 初始化
+
+`DatabaseConfiguration`注册数据库和仓库Bean，用`SchemaUtils.create(...)`初始化表。当前开发阶段不维护旧表结构迁移和历史数据回填。
+
+默认数据库路径为`./data/edelweiss.db`，可通过配置修改。
+
+事务接口见[repos](repos/README.md)，表结构约定见[tables](tables/README.md)。

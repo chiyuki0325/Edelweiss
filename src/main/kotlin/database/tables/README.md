@@ -1,0 +1,11 @@
+# 表结构
+
+声明Exposed表、主键和索引，供仓库使用。
+
+## 数据约定
+
+- `chat_events`：追加式统一事件历史。`id`为本地记录ID；`message_id`为平台消息ID，同一消息可以对应多条事件，因此`(chat_id, message_id)`索引不唯一。服务通知的消息ID为空。另有`(chat_id, received_at_ms, id)`索引支持chat历史读取。
+
+时间列中的`*_ms`使用Unix时间戳毫秒。`payload`是统一事件载荷JSON。
+
+这里声明数据形状，事务边界由[仓库](../repos/README.md)负责；表初始化位于父包的`DatabaseConfiguration`。

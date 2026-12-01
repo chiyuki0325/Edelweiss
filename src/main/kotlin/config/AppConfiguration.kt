@@ -1,10 +1,22 @@
 package ink.chyk.edelweiss.config
 
-import org.springframework.context.annotation.Bean
+import ink.chyk.edelweiss.adapter.AdapterBeanRegistrar
+import org.springframework.beans.factory.BeanRegistrar
+import org.springframework.beans.factory.BeanRegistry
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+import org.springframework.core.env.Environment
 
 @Configuration(proxyBeanMethods = false)
-class AppConfiguration {
-    @Bean
-    fun appConfig(): AppConfig = AppConfigLoader.load()
+@Import(AppBeanRegistrar::class)
+class AppConfiguration
+
+class AppBeanRegistrar : BeanRegistrar {
+    override fun register(registry: BeanRegistry, env: Environment) {
+        val config = AppConfigLoader.load()
+        registry.registerBean("appConfig", AppConfig::class.java) { spec ->
+            spec.supplier { config }
+        }
+        registry.register(AdapterBeanRegistrar(config))
+    }
 }

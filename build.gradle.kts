@@ -36,6 +36,7 @@ dependencies {
     implementation(platform("io.ktor:ktor-bom:3.6.1"))
     implementation("io.ktor:ktor-server-cio")
     implementation("io.ktor:ktor-client-java")
+    implementation("io.ktor:ktor-client-websockets")
     implementation("io.ktor:ktor-client-content-negotiation")
     implementation("io.ktor:ktor-serialization-kotlinx-json")
 

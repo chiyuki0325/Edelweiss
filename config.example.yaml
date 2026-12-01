@@ -1,6 +1,17 @@
 database:
   path: "./data/edelweiss.db"
 
+# 只有chats引用的平台才会启动；Bot和UserBot凭据仅配置在Node侧。
+# telegram:
+#   wsUrl: "ws://127.0.0.1:13002/"
+#   key: "${TELEGRAM_BRIDGE_KEY}"
+#   requestTimeoutSec: 60
+
+# Telegram的chat还需要列入Node桥接端的白名单。
+chats: {}
+# chats:
+#   "telegram:-1001234567890": {}
+
 models:
   profiles:
     openai:

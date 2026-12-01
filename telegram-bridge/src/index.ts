@@ -1,0 +1,245 @@
+import { readFile } from 'node:fs/promises';
+import { Bot, GrammyError, InputFile } from 'grammy';
+import type { ReactionTypeEmoji } from 'grammy/types';
+import { Api, TelegramClient } from 'telegram';
+import { NewMessage, Raw } from 'telegram/events/index.js';
+import { EditedMessage } from 'telegram/events/EditedMessage.js';
+import { DeletedMessage } from 'telegram/events/DeletedMessage.js';
+import { StringSession } from 'telegram/sessions/index.js';
+import { createBridge, RpcError } from './bridge.js';
+import { chatIdsFromEnv, requiredEnv, userbotConfig } from './config.js';
+import { TelegramIngress } from './ingress.js';
+import { botChat, botUser, fromBot, fromGram, peerId } from './mapping.js';
+
+const chats = chatIdsFromEnv();
+const bot = new Bot(requiredEnv('TELEGRAM_BOT_TOKEN'));
+const config = userbotConfig();
+const userbot = new TelegramClient(
+  new StringSession((await readFile(config.sessionFile, 'utf8')).trim()),
+  config.apiId, config.apiHash, { connectionRetries: 3 },
+);
+
+const stringParam = (params: Record<string, unknown>, name: string): string => {
+  const value = params[name];
+  if (typeof value !== 'string' || !value) throw new RpcError('BAD_REQUEST', `Missing ${name}`);
+  return value;
+};
+const messageId = (value: unknown): number => {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)
+    || !Number.isSafeInteger(Number(value)) || Number(value) <= 0) {
+    throw new RpcError('BAD_REQUEST', 'Invalid message ID');
+  }
+  return Number(value);
+};
+const chatParam = (params: Record<string, unknown>): string => {
+  const chatId = stringParam(params, 'chatId');
+  if (!chats.has(chatId)) throw new RpcError('CHAT_NOT_ALLOWED', 'Chat is not configured');
+  return chatId;
+};
+const requireSharedChat = (chatId: string) => {
+  if (!chatId.startsWith('-'))
+    throw new RpcError('UNSUPPORTED_CHAT', 'UserBot queries are only available for groups and channels');
+};
+
+await bot.init();
+const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, params, uploadedFile) => {
+  try {
+    if (method === 'getMe') return botUser(bot.botInfo);
+    const chatId = chatParam(params);
+    switch (method) {
+      case 'getChat': {
+        const chat = await bot.api.getChat(chatId);
+        return { id: chatId, title: 'title' in chat ? chat.title : chat.first_name };
+      }
+      case 'sendMessage': {
+        const sent = await bot.api.sendMessage(chatId, stringParam(params, 'text'), {
+          reply_parameters: params.replyToMessageId ? { message_id: messageId(params.replyToMessageId) } : undefined,
+          parse_mode: params.html === true ? 'HTML' : undefined,
+        });
+        const mapped = fromBot(sent);
+        await ingress.enqueue(chatId, async () => { ingress.message(mapped, 'send'); });
+        return mapped;
+      }
+      case 'sendMedia': {
+        if (!uploadedFile) throw new RpcError('BAD_REQUEST', 'Media must be uploaded over HTTP');
+        const file = new InputFile(uploadedFile, typeof params.fileName === 'string' ? params.fileName : undefined);
+        const options = {
+          caption: typeof params.caption === 'string' ? params.caption : undefined,
+          reply_parameters: params.replyToMessageId ? { message_id: messageId(params.replyToMessageId) } : undefined,
+        };
+        const type = stringParam(params, 'mediaType');
+        const sent = await (type === 'photo' ? bot.api.sendPhoto(chatId, file, options)
+          : type === 'video' ? bot.api.sendVideo(chatId, file, options)
+            : type === 'audio' ? bot.api.sendAudio(chatId, file, options)
+              : type === 'voice' ? bot.api.sendVoice(chatId, file, options)
+                : type === 'animation' ? bot.api.sendAnimation(chatId, file, options)
+                  : type === 'video_note' ? bot.api.sendVideoNote(chatId, file, options)
+                    : type === 'document' ? bot.api.sendDocument(chatId, file, options)
+                      : Promise.reject(new RpcError('BAD_REQUEST', 'Unsupported media type')));
+        const mapped = fromBot(sent);
+        await ingress.enqueue(chatId, async () => { ingress.message(mapped, 'send'); });
+        return mapped;
+      }
+      case 'sendReaction': {
+        const emoji = params.emoji;
+        if (typeof emoji !== 'string') throw new RpcError('BAD_REQUEST', 'Missing emoji');
+        await bot.api.setMessageReaction(chatId, messageId(params.messageId),
+          emoji ? [{ type: 'emoji', emoji: emoji as ReactionTypeEmoji['emoji'] }] : []);
+        return null;
+      }
+      case 'sendTyping':
+        await bot.api.sendChatAction(chatId, 'typing');
+        return null;
+      case 'getHistory': {
+        requireSharedChat(chatId);
+        const limit = params.limit ?? 50;
+        if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100)
+          throw new RpcError('BAD_REQUEST', 'Limit must be 1..100');
+        const messages = await userbot.getMessages(chatId, {
+          limit: Number(limit),
+          offsetId: params.beforeMessageId ? messageId(params.beforeMessageId) : undefined,
+        });
+        return (await Promise.all(messages.filter(message => message instanceof Api.Message).map(fromGram)))
+          .map(message => ({ ...message, isMyself: message.sender?.id === String(bot.botInfo.id) }));
+      }
+      case 'getMessages': {
+        requireSharedChat(chatId);
+        if (!Array.isArray(params.messageIds) || params.messageIds.length > 100)
+          throw new RpcError('BAD_REQUEST', 'Expected up to 100 message IDs');
+        const messages = await userbot.getMessages(chatId, { ids: params.messageIds.map(messageId) });
+        return (await Promise.all(messages.filter(message => message instanceof Api.Message).map(fromGram)))
+          .map(message => ({ ...message, isMyself: message.sender?.id === String(bot.botInfo.id) }));
+      }
+      case 'downloadMedia': {
+        const id = messageId(params.messageId);
+        const fileId = ingress.fileId(chatId, String(id));
+        let data: Buffer;
+        if (fileId) {
+          const file = await bot.api.getFile(fileId);
+          if (!file.file_path) throw new RpcError('MEDIA_UNAVAILABLE', 'File has no download path');
+          const response = await fetch(`https://api.telegram.org/file/bot${bot.token}/${file.file_path}`, {
+            signal: AbortSignal.timeout(60_000),
+          });
+          if (!response.ok || !response.body) throw new RpcError('MEDIA_UNAVAILABLE', 'Download failed');
+          const chunks: Uint8Array[] = [];
+          for await (const chunk of response.body) {
+            chunks.push(chunk);
+          }
+          data = Buffer.concat(chunks);
+        } else {
+          requireSharedChat(chatId);
+          const [message] = await userbot.getMessages(chatId, { ids: [id] });
+          if (!message?.media) throw new RpcError('MEDIA_UNAVAILABLE', 'Message has no media');
+          const result = await userbot.downloadMedia(message);
+          if (!Buffer.isBuffer(result)) throw new RpcError('MEDIA_UNAVAILABLE', 'Download failed');
+          data = result;
+        }
+        return { base64: data.toString('base64') };
+      }
+      default:
+        throw new RpcError('UNKNOWN_METHOD', 'Unknown bridge method');
+    }
+  } catch (error) {
+    if (error instanceof GrammyError)
+      throw new RpcError(`BOT_${error.error_code}`, error.description);
+    throw error;
+  }
+});
+const ingress = new TelegramIngress(event => bridge.publish(event), chats, String(bot.botInfo.id));
+
+bot.on(['message', 'channel_post'], async context => {
+  const message = context.message ?? context.channelPost;
+  if (!message) return;
+  await ingress.enqueue(String(message.chat.id), async () => { ingress.message(fromBot(message), 'bot'); });
+});
+bot.on(['edited_message', 'edited_channel_post'], async context => {
+  const message = context.editedMessage ?? context.editedChannelPost;
+  if (!message) return;
+  await ingress.enqueue(String(message.chat.id), async () => { ingress.edit(fromBot(message)); });
+});
+bot.on('message_reaction', async context => {
+  const update = context.messageReaction;
+  const chatId = String(update.chat.id);
+  await ingress.enqueue(chatId, async () => {
+    const oldEmojis = new Set(update.old_reaction.flatMap(reaction => reaction.type === 'emoji' ? [reaction.emoji] : []));
+    const newEmojis = new Set(update.new_reaction.flatMap(reaction => reaction.type === 'emoji' ? [reaction.emoji] : []));
+    for (const emoji of new Set([...oldEmojis, ...newEmojis])) {
+      if (oldEmojis.has(emoji) === newEmojis.has(emoji)) continue;
+      bridge.publish({ type: 'event', name: 'reaction', data: {
+        chatId, messageId: String(update.message_id), dateMs: update.date * 1000,
+        emoji, count: newEmojis.has(emoji) ? 1 : -1,
+        sender: update.user ? botUser(update.user) : update.actor_chat ? botChat(update.actor_chat) : undefined,
+      } });
+    }
+  });
+});
+bot.catch(() => { process.stderr.write('Bot update processing failed\n'); });
+
+userbot.addEventHandler(event => {
+  if (!(event.message instanceof Api.Message)) return;
+  const message = event.message;
+  if (message.peerId instanceof Api.PeerUser) return;
+  void ingress.enqueue(peerId(message.peerId), async () => {
+    ingress.message(await fromGram(message), 'userbot');
+  }).catch(() => {});
+}, new NewMessage({}));
+userbot.addEventHandler(event => {
+  if (!(event.message instanceof Api.Message) || !event.message.editDate) return;
+  const message = event.message;
+  if (message.peerId instanceof Api.PeerUser) return;
+  void ingress.enqueue(peerId(message.peerId), async () => {
+    ingress.edit(await fromGram(message));
+  }).catch(() => {});
+}, new EditedMessage({}));
+userbot.addEventHandler(event => {
+  if (!(event.peer instanceof Api.PeerChannel)) {
+    process.stderr.write('Skipped deletion without an unambiguous chat ID\n');
+    return;
+  }
+  const chatId = peerId(event.peer);
+  void ingress.enqueue(chatId, async () => {
+    ingress.delete(chatId, event.deletedIds.map(String));
+  }).catch(() => {});
+}, new DeletedMessage({}));
+userbot.addEventHandler(update => {
+  if (!(update instanceof Api.UpdateChannelUserTyping || update instanceof Api.UpdateChatUserTyping)) return;
+  const chatId = update instanceof Api.UpdateChannelUserTyping ? `-100${update.channelId}` : `-${update.chatId}`;
+  if (!chats.has(chatId) || !(update.fromId instanceof Api.PeerUser)
+    || !(update.action instanceof Api.SendMessageTypingAction
+      || update.action instanceof Api.SendMessageRecordAudioAction
+      || update.action instanceof Api.SendMessageRecordVideoAction)) return;
+  bridge.publish({ type: 'event', name: 'typing', data: { chatId, userId: update.fromId.userId.toString() } });
+}, new Raw({ types: [Api.UpdateChannelUserTyping, Api.UpdateChatUserTyping] }));
+
+let shutdown: Promise<void> | undefined;
+const stop = () => shutdown ??= (async () => {
+  await bridge.close();
+  try {
+    if (bot.isRunning()) await bot.stop();
+  } finally {
+    await userbot.destroy();
+  }
+})();
+let stopping = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
+  if (stopping) return;
+  stopping = true;
+  void stop().catch(() => { process.exitCode = 1; });
+});
+try {
+  await userbot.connect();
+  if (!await userbot.isUserAuthorized()) throw new Error('Run pnpm login first');
+  await userbot.getDialogs({});
+  const port = Number(process.env.TELEGRAM_BRIDGE_PORT ?? 13002);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid bridge port');
+  await new Promise<void>((resolve, reject) => {
+    bridge.server.once('error', reject);
+    bridge.server.listen(port, process.env.TELEGRAM_BRIDGE_HOST ?? '127.0.0.1', resolve);
+  });
+  process.stdout.write(`Telegram bridge listening on port ${port}\n`);
+  await bot.start({
+    allowed_updates: ['message', 'channel_post', 'edited_message', 'edited_channel_post', 'message_reaction'],
+  });
+} finally {
+  await stop();
+}

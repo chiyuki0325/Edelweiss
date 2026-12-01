@@ -3,6 +3,10 @@ package ink.chyk.edelweiss.adapter.models
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/**
+ * 消息正文的有序内容树。样式节点包含子节点，例如粗体链接可表示为Bold(Link(Text))。
+ * 附件元数据单独存放在消息的attachments中，正文保留文本、提及和合并转发等内容。
+ */
 @Serializable
 sealed interface ChatContent {
     @Serializable
@@ -82,7 +86,7 @@ sealed interface ChatContent {
     @SerialName("mention")
     data class Mention(
         val children: List<ChatContent>,
-        val userId: String? = null,
+        val userId: String? = null, // 平台原始用户ID；仅文本提及可为空
     ) : ChatContent
 
     @Serializable
@@ -115,6 +119,7 @@ sealed interface ChatContent {
     ) : ChatContent
 }
 
+/** 合并转发中的一条子消息；与ChatForwardInfo描述的整条消息转发来源分开表示。 */
 @Serializable
 data class ChatForwardedMessage(
     val senderName: String,

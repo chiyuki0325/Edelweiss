@@ -3,6 +3,8 @@ package ink.chyk.edelweiss.database.repos
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
+import ink.chyk.edelweiss.database.searchableText
+import ink.chyk.edelweiss.database.messageIdOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -24,19 +26,19 @@ class ChatEventRepository(
         ignoreUnknownKeys = true
     }
 
-    suspend fun append(event: ChatEvent): Long {
-        val encodedPayload = json.encodeToString<ChatEventPayload>(event.payload)
-        return withContext(Dispatchers.IO) {
-            transaction(database) {
-                ChatEventsTable.insert {
-                    it[chatId] = event.chatId
-                    it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
-                    it[occurredAtMs] = event.occurredAt.toEpochMilliseconds()
-                    it[payload] = encodedPayload
-                }[ChatEventsTable.id]
-            }
-        }
+    suspend fun append(event: ChatEvent): Long = withContext(Dispatchers.IO) {
+        transaction(database) { insert(event) }
     }
+
+    private fun insert(event: ChatEvent): Long =
+        ChatEventsTable.insert {
+            it[chatId] = event.chatId
+            it[messageId] = event.payload.messageIdOrNull()
+            it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
+            it[occurredAtMs] = event.occurredAt.toEpochMilliseconds()
+            it[text] = event.payload.searchableText()
+            it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
+        }[ChatEventsTable.id]
 
     suspend fun load(
         chatId: String,
