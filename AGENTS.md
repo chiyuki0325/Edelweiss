@@ -4,6 +4,10 @@
 
 Edelweiss 本来是用 TS 编写的一个 Agent 框架，本分支（Edelweiss Next）是对其的重构，使用 Kotlin 语言实现。
 
+## 关于注释编写
+
+参见 @docs/comments_guide.md
+
 ## 关于测试编写
 
 维护大量测试文件是非常昂贵的工作，测试文件的维护成本可能远高于它们带来的收益。
