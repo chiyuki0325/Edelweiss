@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
+import ink.chyk.edelweiss.session.ChatSession
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
@@ -69,10 +70,15 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
                 else -> error("Unknown platform: $platform")
             }
         }
-        // 假消费者也按chat注册并注入对应Adapter，后续agent层可沿用相同的依赖装配方式。
-        for (chatId in config.chats.keys) {
-            registry.registerBean("chatEventHandler:$chatId", LoggingChatEventHandler::class.java) { spec ->
-                spec.supplier { LoggingChatEventHandler(it.bean("adapter:$chatId", Adapter::class.java)) }
+        for ((chatId, chatConfig) in config.chats) {
+            registry.registerBean("chatSession:$chatId", ChatSession::class.java) { spec ->
+                spec.supplier { context ->
+                    ChatSession(
+                        context.bean("adapter:$chatId", Adapter::class.java),
+                        context.bean(ChatEventRepository::class.java),
+                        projectionEnabled = chatConfig.projectionEnabled,
+                    )
+                }
             }
         }
     }

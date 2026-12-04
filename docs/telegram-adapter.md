@@ -10,14 +10,14 @@ Telegram MTProto ←→ GramJS ┘                                  ↓
                                                              ↓
                                                         events Flow
                                                              ↓
-                                         ChatEventDispatcher → ChatEventHandler
+                                         ChatEventDispatcher → ChatSession
 ```
 
 Node统一维护Telegram客户端、登录会话、实体解析、双入口去重和平台调用。Kotlin主动连接Node，负责Telegram DTO到`ChatEvent`的转换、持久化和业务消费。
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
-`TelegramClient`管理平台连接和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。Spring根据配置将Client、各chat的Adapter和消费者注册为独立Bean；Adapter的Bean名称为`adapter:<统一chat ID>`，消费者通过构造器注入对应Adapter。`ChatEventDispatcher`将事件交给对应chat的`ChatEventHandler`；当前消费者只打印事件摘要。
+`TelegramClient`管理平台连接和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。Spring根据配置将Client、各chat的Adapter和会话注册为独立Bean；Bean名称分别为`adapter:<统一chat ID>`和`chatSession:<统一chat ID>`。`ChatSession`持有该聊天最新的`IntermediateContext`，启动时从SQLite恢复，运行时由`ChatEventDispatcher`顺序投递事件更新。
 
 ## 运行
 
@@ -78,7 +78,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
 - Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换完成后先持久化，再发布`events`；订阅者应利用`isMyself/isSelfSent`避免自我触发。
 - `events`是实时Flow，不是历史回放接口。历史从事件仓库读取。
-- 分发器按chat顺序调用消费者，不同chat独立处理。消费队列默认容量为256，可通过chat配置的`eventQueueCapacity`调整；队列满时跳过本次消费并记录错误，事件仍在数据库中。消费者异常同样记录错误后继续处理后续事件，当前没有自动重放。
+- 分发器按chat顺序更新会话，不同chat独立处理。队列默认容量为256，可通过chat配置的`eventQueueCapacity`调整。队列满或更新失败时，事件仍保存在数据库，下次启动会重放；运行期间不会自动补投。
 - typing是实时临时信号，经`typing` Flow提供，不写事件表。
 - Bot私聊与UserBot私聊不是同一个对话，即使对方用户ID相同也不能合并。因此UserBot只接入群和频道，历史和按ID查询也只支持群和频道。Bot私聊可以独立收发。
 

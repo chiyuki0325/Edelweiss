@@ -17,6 +17,7 @@ data class AppConfig(
 data class ChatConfig(
     // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
     val eventQueueCapacity: Int = 256,
+    val projectionEnabled: Boolean = true,
 ) {
     init {
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }

@@ -1,0 +1,37 @@
+# 会话上下文
+
+把一个聊天的`ChatEvent`累积成`IntermediateContext`，供render层渲染成最终扔给模型的上下文。
+
+目前只有聊天事件，agent runtime 事件仍然是 TODO。
+
+`ChatSession`为每个chat持有一个上下文实例：启动时从`chat_events`重放历史，运行期间由该chat的队列独占写入，读取`current`时才生成快照。两种实现产出的节点类型相同，下游只按`ContextNode`分派，不需要知道当前是哪种实现。
+
+## 两种模式
+
+`ChatContext`有两个实现，由`ChatSession`按`chats.<chatId>.projectionEnabled`选择，恢复和运行期使用同一种。
+
+`ProjectingChatContext`（默认）把事件折叠成消息状态：一条消息只保留首次出现的节点，编辑更新原节点的正文并记`editedAt`，撤回只记`deletedAt`。
+
+`AppendOnlyChatContext`把每个事件追加为节点，编辑和撤回是跟在原消息后面的`MessageEdited`和`MessageDeleted`。已经产出的节点不会被改动，模型缓存的上下文前缀始终有效。
+
+模式专用的部分：`MessageEdited`和`MessageDeleted`只在append only出现；`Message.editedAt`和`Message.deletedAt`只在投影模式有值。
+
+## 重复消息
+
+相同`messageId`的消息事件（本地产生加聊天平台回传）在两种模式下都会合并：保留首次出现的节点，把`isMyself`、`isSelfSent`、`isAssociatedChannelPost`并入，不追加新节点，也不重复计入`users`。`BlockedMessage`与消息共用一个ID空间，已存在就跳过。
+
+## 派生状态
+
+- `users`：当前聊天的用户快照，记录首次和最近出现时间与消息数，用来在下一条消息到达时检测改名并追加`UserRenamed`节点。它不被外部消费。
+- `chatTitle`：投影模式跟随最后一次`ChatRenamed`；append only只取第一次出现的值，后续改名只作为`Service`节点追加到`nodes`。
+- `replyTarget`和`pinnedMessage`：回复和置顶引用事件到达当时看到的正文，之后目标消息被编辑或撤回也不变。
+
+## 持久化
+
+上下文不落盘。`chat_events`是事件历史，上下文是它的派生结果，`ChatSession.restore()`每次启动全量重放。写入均摊O(1)，`snapshot()`是O(节点数加用户数)。
+
+原始 ts 项目（菜花和雪绒花）会内存泄漏——它会在内存里存储完整的 IntermediateContext，compact 是渲染时截断
+
+我们本次重写需要改变这个设计，不然越漏越大。
+
+compact 暂时是 TODO。

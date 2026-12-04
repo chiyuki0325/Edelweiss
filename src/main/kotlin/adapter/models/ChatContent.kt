@@ -126,3 +126,25 @@ data class ChatForwardedMessage(
     val content: List<ChatContent>,
     val senderId: String? = null,
 )
+
+internal fun List<ChatContent>.plainText(): String = joinToString("") { node ->
+    when (node) {
+        is ChatContent.Text -> node.text
+        is ChatContent.Code -> node.text
+        is ChatContent.Pre -> node.text
+        is ChatContent.Rich -> node.text
+        is ChatContent.Face -> node.text
+        is ChatContent.Bold -> node.children.plainText()
+        is ChatContent.Italic -> node.children.plainText()
+        is ChatContent.Underline -> node.children.plainText()
+        is ChatContent.Strikethrough -> node.children.plainText()
+        is ChatContent.Spoiler -> node.children.plainText()
+        is ChatContent.Blockquote -> node.children.plainText()
+        is ChatContent.Link -> node.children.plainText()
+        is ChatContent.Mention -> node.children.plainText()
+        is ChatContent.CustomEmoji -> node.children.plainText()
+        is ChatContent.Forward -> node.messages.joinToString("\n") { it.content.plainText() }
+        is ChatContent.LinkPreview -> listOfNotNull(node.title, node.description)
+            .filter { it.isNotEmpty() }.joinToString("\n").ifEmpty { node.url }
+    }
+}
