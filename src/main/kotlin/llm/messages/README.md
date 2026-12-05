@@ -6,6 +6,6 @@
 
 思考签名和`redacted_thinking`内容需要保留，后续请求构造会使用这些协议数据。它们与展示给用户的文本分开建模。
 
-HTTP与SSE分帧交给[transport](../transport/README.md)；公共并发限制通过`execute`入口应用。工具执行及agent循环属于上层职责。
+HTTP与SSE分帧交给[transport](../transport/README.md)；`execute`入口按模型实例的并发上限限流。工具执行及agent循环属于上层职责。
 
 当前源码目录名为`messages`，Kotlin包名为`ink.chyk.edelweiss.llm.anthropic`。

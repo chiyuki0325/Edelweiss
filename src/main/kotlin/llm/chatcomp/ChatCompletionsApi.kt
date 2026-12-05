@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.llm.chat
 
-import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.*
@@ -11,24 +10,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.*
 
 class ChatCompletionsApi(
-    private val transport: SseHttpTransport,
-    private val json: Json,
-    private val concurrencyLimiter: LlmConcurrencyLimiter,
-) : LlmApi {
-    override val format: ModelApiFormat = ModelApiFormat.CHAT_COMPLETIONS
-
-    override fun execute(
-        model: ModelConfig,
-        call: LlmCall,
-    ): Flow<LlmEvent> = concurrencyLimiter.execute(model) {
-        streamChatCompletion(model, call)
-    }
-
-    fun streamChatCompletion(
-        model: ModelConfig,
+    model: ModelConfig,
+    transport: SseHttpTransport,
+    json: Json,
+) : LlmApi(model, transport, json) {
+    override fun stream(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {
-        val requestBody = buildRequest(model, call)
+        val requestBody = buildRequest(config, call)
         val text = StringBuilder()
         val reasoning = StringBuilder()
         val reasoningOpaque = StringBuilder()
@@ -37,10 +26,10 @@ class ChatCompletionsApi(
         var usage = LlmUsage()
 
         transport.post(
-            url = endpoint(model, "chat/completions"),
-            timeoutSec = model.timeoutSec,
+            url = endpoint(config, "chat/completions"),
+            timeoutSec = config.timeoutSec,
             headers = {
-                append(HttpHeaders.Authorization, "Bearer ${model.apiKey}")
+                append(HttpHeaders.Authorization, "Bearer ${config.apiKey}")
             },
             body = requestBody,
         ).collect { frame ->

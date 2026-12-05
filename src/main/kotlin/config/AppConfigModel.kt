@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.config
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 // 配置建模
@@ -15,6 +16,8 @@ data class AppConfig(
 
 /** 单个chat的消费配置，接入目标由AppConfig.chats的key指定。 */
 data class ChatConfig(
+    /** 使用的模型配置项名，对应AppConfig.models的key。 */
+    val model: String = "primary",
     // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
     val eventQueueCapacity: Int = 256,
     val projectionEnabled: Boolean = true,
@@ -90,6 +93,7 @@ data class ModelConfig(
                 ")"
 }
 
+@Serializable
 enum class ModelApiFormat {
     CHAT_COMPLETIONS,
     RESPONSES,

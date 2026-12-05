@@ -29,6 +29,8 @@ fun registerDemo(
         dependsOn(tasks.named("classes"))
         classpath = sourceSets["main"].runtimeClasspath
         mainClass = mainClassName
+        // config.yaml 在仓库根目录，demo 按工作目录读取配置。
+        workingDir = rootProject.projectDir
     }
 }
 
@@ -48,4 +50,10 @@ registerDemo(
     name = "deepSeekResponses",
     descriptionText = "通过 DeepSeek Responses API 运行 mock 天气工具 Demo",
     mainClassName = "ink.chyk.edelweiss.demo.DeepSeekResponsesDemoKt",
+)
+
+registerDemo(
+    name = "agentWeather",
+    descriptionText = "用 config.yaml 的默认模型运行 AgentContext + AgentLoop 天气工具 Demo",
+    mainClassName = "ink.chyk.edelweiss.demo.AgentWeatherDemoKt",
 )

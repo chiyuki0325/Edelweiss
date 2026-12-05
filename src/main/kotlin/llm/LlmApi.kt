@@ -2,17 +2,48 @@ package ink.chyk.edelweiss.llm
 
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-interface LlmApi {
-    val format: ModelApiFormat
+/**
+ * 绑定单个模型配置的协议实现。
+ *
+ * 每个 `models` 配置项对应一个实例，实例只持有该模型的配置和共享传输资源，
+ * 不保存对话或请求状态。AgentLoop 在创建时拿到确定的实例，调用时只传 [LlmCall]。
+ *
+ * 并发上限按实例隔离：同一个模型实例被多个 chat 复用时共享一个信号量，
+ * 两个指向相同端点的模型配置则各自限流。
+ */
+abstract class LlmApi(
+    /** 这个实现绑定的模型配置，协议、地址、凭据和并发上限都来自这里。 */
+    val config: ModelConfig,
+    protected val transport: SseHttpTransport,
+    protected val json: Json,
+) {
+    val format: ModelApiFormat get() = config.apiFormat
 
-    fun execute(
-        model: ModelConfig,
-        call: LlmCall,
-    ): Flow<LlmEvent>
+    private val semaphore = config.maxConcurrency?.let(::Semaphore)
+
+    fun execute(call: LlmCall): Flow<LlmEvent> = flow {
+        val permits = semaphore
+        if (permits == null) {
+            emitAll(stream(call))
+        } else {
+            permits.withPermit { emitAll(stream(call)) }
+        }
+    }
+
+    /** 协议自身的请求构造与流解析；模型配置已经由实例持有。 */
+    protected abstract fun stream(call: LlmCall): Flow<LlmEvent>
 }
 
 data class LlmCall(
@@ -36,27 +67,38 @@ sealed interface LlmMessage {
     ) : LlmMessage
 }
 
+@Serializable
 sealed interface LlmInputContent {
+    @Serializable
+    @SerialName("text")
     data class Text(
         val text: String,
     ) : LlmInputContent
 
+    @Serializable
+    @SerialName("image")
     data class Image(
         val url: String,
         val detail: ImageDetail? = null,
     ) : LlmInputContent
 }
 
+@Serializable
 enum class ImageDetail {
     LOW,
     HIGH,
 }
 
+@Serializable
 sealed interface LlmOutputContent {
+    @Serializable
+    @SerialName("text")
     data class Text(
         val text: String,
     ) : LlmOutputContent
 
+    @Serializable
+    @SerialName("reasoning")
     data class Reasoning(
         val sourceFormat: ModelApiFormat,
         val text: String,
@@ -64,6 +106,8 @@ sealed interface LlmOutputContent {
         val opaque: JsonObject? = null,
     ) : LlmOutputContent
 
+    @Serializable
+    @SerialName("tool_call")
     data class ToolCall(
         val callId: String,
         val name: String,

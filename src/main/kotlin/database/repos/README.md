@@ -12,6 +12,10 @@
 
 `OneBotInboxRepository`保存原始JSON、接收时间和重试状态。转换成功后，它在同一事务中保存统一事件并删除原始记录。转换或提交失败时，原始记录仍可用于恢复。
 
+## Agent step journal
+
+`AgentStepRepository`按行读写 `agent_steps`，不缓存、不决定可见性。`insertPending`返回数据库自增 ID，`complete`补齐工具结果，`abort`标记放弃；`load(agentId)`按 step 开始时间和记录 ID 升序返回。`StepJournal`负责“先写盘、再写内存”的顺序。
+
 公开的挂起读写接口在`Dispatchers.IO`上执行JDBC事务。`ChatEventRepository.insert`只供已有事务的调用方使用，事务边界由调用方承担。
 
 附件下载和平台RPC不放在这些提交事务中执行。完整的数据组织见[database](../README.md)。

@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.demo
 
-import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.agent.AgentTool
+import ink.chyk.edelweiss.agent.ToolOutcome
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
@@ -9,6 +10,7 @@ import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmTool
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -23,7 +25,6 @@ private const val MAX_TOOL_ROUNDS = 5
 
 internal suspend fun runWeatherToolDemo(
     api: LlmApi,
-    model: ModelConfig,
 ) {
     val messages = mutableListOf<LlmMessage>(
         LlmMessage.User(
@@ -39,8 +40,7 @@ internal suspend fun runWeatherToolDemo(
         println("=== round ${round + 1} ===")
         var completed: LlmResult? = null
         api.execute(
-            model = model,
-            call = LlmCall(
+            LlmCall(
                 messages = messages,
                 tools = listOf(weatherTool),
             ),
@@ -100,13 +100,32 @@ private val weatherTool = LlmTool(
     },
 )
 
+/**
+ * 把 mock 天气查询包装成 AgentLoop 可用的工具。
+ *
+ * [ToolOutcome.stillWorking] 置为 true，告诉 AgentLoop 在拿到工具结果后继续下一个 step，
+ * 让模型有机会根据天气结果生成最终回答。
+ */
+internal val weatherAgentTool: AgentTool = object : AgentTool {
+    override val definition: LlmTool get() = weatherTool
+
+    override suspend fun execute(arguments: JsonElement): ToolOutcome = ToolOutcome(
+        content = listOf(LlmInputContent.Text(executeMockWeather(arguments))),
+        stillWorking = true,
+    )
+}
+
 private fun executeMockTool(toolCall: LlmOutputContent.ToolCall): String {
     require(toolCall.name == weatherTool.name) {
         "Unknown tool: ${toolCall.name}"
     }
-    val arguments = toolCall.arguments as? JsonObject
+    return executeMockWeather(toolCall.arguments)
+}
+
+private fun executeMockWeather(arguments: JsonElement): String {
+    val json = arguments as? JsonObject
         ?: error("get_weather arguments must be a JSON object")
-    val location = arguments["location"]
+    val location = json["location"]
         ?.jsonPrimitive
         ?.contentOrNull
         ?: error("get_weather requires location")

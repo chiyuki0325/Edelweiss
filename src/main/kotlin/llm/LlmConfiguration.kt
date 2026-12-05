@@ -1,8 +1,5 @@
 package ink.chyk.edelweiss.llm
 
-import ink.chyk.edelweiss.llm.anthropic.AnthropicMessagesApi
-import ink.chyk.edelweiss.llm.chat.ChatCompletionsApi
-import ink.chyk.edelweiss.llm.responses.ResponsesApi
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import io.ktor.client.*
 import io.ktor.client.engine.java.*
@@ -12,6 +9,11 @@ import kotlinx.serialization.json.Json
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
+/**
+ * LLM 的共享基础设施。
+ *
+ * 协议实现由 [LlmBeanRegistrar] 按 `models` 配置项创建，这里只提供所有模型共用的 JSON、HTTP 客户端和 SSE 传输。
+ */
 @Configuration(proxyBeanMethods = false)
 class LlmConfiguration {
     @Bean
@@ -34,28 +36,4 @@ class LlmConfiguration {
     fun sseHttpTransport(
         llmHttpClient: HttpClient,
     ): SseHttpTransport = SseHttpTransport(llmHttpClient)
-
-    @Bean
-    fun llmConcurrencyLimiter(): LlmConcurrencyLimiter = LlmConcurrencyLimiter()
-
-    @Bean
-    fun chatCompletionsApi(
-        transport: SseHttpTransport,
-        llmJson: Json,
-        concurrencyLimiter: LlmConcurrencyLimiter,
-    ): ChatCompletionsApi = ChatCompletionsApi(transport, llmJson, concurrencyLimiter)
-
-    @Bean
-    fun responsesApi(
-        transport: SseHttpTransport,
-        llmJson: Json,
-        concurrencyLimiter: LlmConcurrencyLimiter,
-    ): ResponsesApi = ResponsesApi(transport, llmJson, concurrencyLimiter)
-
-    @Bean
-    fun anthropicMessagesApi(
-        transport: SseHttpTransport,
-        llmJson: Json,
-        concurrencyLimiter: LlmConcurrencyLimiter,
-    ): AnthropicMessagesApi = AnthropicMessagesApi(transport, llmJson, concurrencyLimiter)
 }

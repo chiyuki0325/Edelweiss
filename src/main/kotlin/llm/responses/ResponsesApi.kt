@@ -11,21 +11,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.*
 
 class ResponsesApi(
-    private val transport: SseHttpTransport,
-    private val json: Json,
-    private val concurrencyLimiter: LlmConcurrencyLimiter,
-) : LlmApi {
-    override val format: ModelApiFormat = ModelApiFormat.RESPONSES
-
-    override fun execute(
-        model: ModelConfig,
-        call: LlmCall,
-    ): Flow<LlmEvent> = concurrencyLimiter.execute(model) {
-        streamResponse(model, call)
-    }
-
-    fun streamResponse(
-        model: ModelConfig,
+    model: ModelConfig,
+    transport: SseHttpTransport,
+    json: Json,
+) : LlmApi(model, transport, json) {
+    override fun stream(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {
         val text = StringBuilder()
@@ -36,12 +26,12 @@ class ResponsesApi(
         var finalOutput: JsonArray? = null
 
         transport.post(
-            url = endpoint(model, "responses"),
-            timeoutSec = model.timeoutSec,
+            url = endpoint(config, "responses"),
+            timeoutSec = config.timeoutSec,
             headers = {
-                append(HttpHeaders.Authorization, "Bearer ${model.apiKey}")
+                append(HttpHeaders.Authorization, "Bearer ${config.apiKey}")
             },
-            body = buildRequest(model, call),
+            body = buildRequest(config, call),
         ).collect { frame ->
             if (frame.data == "[DONE]") {
                 return@collect

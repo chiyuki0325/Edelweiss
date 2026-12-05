@@ -10,8 +10,8 @@
 
 ## Spring装配
 
-`AppBeanRegistrar`在Bean注册阶段加载配置、注册`AppConfig`，随后调用适配器注册器。`chats`的key是完整chat ID，同时决定启用哪些平台、注册哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。
+`AppBeanRegistrar`在Bean注册阶段加载配置、注册`AppConfig`，随后调用LLM和适配器注册器。`chats`的key是完整chat ID，同时决定启用哪些平台、注册哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在启动时失败。
 
-模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
+`LlmBeanRegistrar`按`models`配置项注册`llmApi:<模型名>`，`AdapterBeanRegistrar`注册平台和chat级对象。模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
 
 完整配置示例见[config.example.yaml](../../../../config.example.yaml)，IM装配边界见[adapter](../adapter/README.md)。

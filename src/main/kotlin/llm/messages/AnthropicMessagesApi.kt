@@ -10,21 +10,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.*
 
 class AnthropicMessagesApi(
-    private val transport: SseHttpTransport,
-    private val json: Json,
-    private val concurrencyLimiter: LlmConcurrencyLimiter,
-) : LlmApi {
-    override val format: ModelApiFormat = ModelApiFormat.ANTHROPIC_MESSAGES
-
-    override fun execute(
-        model: ModelConfig,
-        call: LlmCall,
-    ): Flow<LlmEvent> = concurrencyLimiter.execute(model) {
-        streamMessage(model, call)
-    }
-
-    fun streamMessage(
-        model: ModelConfig,
+    model: ModelConfig,
+    transport: SseHttpTransport,
+    json: Json,
+) : LlmApi(model, transport, json) {
+    override fun stream(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {
         val blocks = mutableMapOf<Int, BlockAccumulator>()
@@ -32,14 +22,14 @@ class AnthropicMessagesApi(
         var stopReason: String? = null
 
         transport.post(
-            url = endpoint(model, "messages"),
-            timeoutSec = model.timeoutSec,
+            url = endpoint(config, "messages"),
+            timeoutSec = config.timeoutSec,
             headers = {
-                append("x-api-key", model.apiKey)
+                append("x-api-key", config.apiKey)
                 append("anthropic-version", "2023-06-01")
                 append("anthropic-beta", "prompt-caching-2024-07-31")
             },
-            body = buildRequest(model, call),
+            body = buildRequest(config, call),
         ).collect { frame ->
             if (frame.data == "[DONE]") {
                 return@collect
