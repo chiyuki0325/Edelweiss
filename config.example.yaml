@@ -17,9 +17,12 @@ database:
 # Telegram的chat还需要列入Node桥接端的白名单。
 chats: {}
 # chats:
-#   "telegram:-1001234567890": {}
+#   "telegram:-1001234567890":
+#     # models.entries里的key；不写时用primary
+#     model: primary
 #   "onebot:123456789": {}
 #   "onebot:private:987654321":
+#     model: primary
 #     eventQueueCapacity: 256
 #
 #     # true: 编辑/撤回直接改写原消息，bot看不到编辑/撤回前消息，但会破坏缓存
