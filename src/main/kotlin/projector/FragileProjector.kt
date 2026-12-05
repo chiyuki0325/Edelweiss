@@ -1,16 +1,17 @@
-package ink.chyk.edelweiss.context
+package ink.chyk.edelweiss.projector
 
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatServiceAction
 
 /**
- * 开启投影时的上下文：一条消息只保留首次出现的节点，编辑和撤回更新原节点。
+ * 开启投影时的投影器：一条消息只保留首次出现的节点，编辑和撤回更新原节点。
  *
  * 消息按 messageId 去重，重复到达的消息只合并自己发送相关的标志。
  * 回复和置顶引用的是事件发生当时看到的正文，之后目标消息被编辑或撤回时这些快照不变。
+ * 这类投影会改写已经产出的旧节点，破坏模型缓存的稳定前缀，因此称为 Fragile。
  */
-internal class ProjectingChatContext(private val chatId: String) : ChatContext {
+internal class FragileProjector(private val chatId: String) : Projector {
     private val nodes = mutableListOf<ContextNode>()
     private val users = mutableMapOf<String, ContextUser>()
     private var chatTitle: String? = null

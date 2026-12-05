@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.context
+package ink.chyk.edelweiss.projector
 
 import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatContent

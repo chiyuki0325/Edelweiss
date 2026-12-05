@@ -1,12 +1,11 @@
-package ink.chyk.edelweiss.context
+package ink.chyk.edelweiss.projector
 
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatServiceAction
-import kotlin.collections.plusAssign
 
 /**
- * 关闭投影时（append only）模式的上下文
+ * 关闭投影时（append only）模式的投影器。
  * 每个事件追加一个节点，编辑和撤回作为独立节点跟在原消息之后。
  * 已经产出的上下文节点不会再被改动，模型缓存的上下文前缀始终有效。
  *
@@ -18,7 +17,7 @@ import kotlin.collections.plusAssign
  * 相同 message ID 的两条消息事件（本地产生+聊天平台回传）在此模式下依然会被合并，
  * 它们一般出现在最底下，不会破坏稳定的前缀缓存
  */
-internal class AppendOnlyChatContext(private val chatId: String) : ChatContext {
+internal class AppendOnlyProjector(private val chatId: String) : Projector {
     private val nodes = mutableListOf<ContextNode>()
     private val users = mutableMapOf<String, ContextUser>()
     private var chatTitle: String? = null
@@ -35,16 +34,16 @@ internal class AppendOnlyChatContext(private val chatId: String) : ChatContext {
             is ChatEventPayload.BlockedMessage -> {
                 if (payload.messageId !in messagePositions) {
                     messagePositions[payload.messageId] = nodes.size
-                    nodes plusAssign ContextNode.BlockedMessage(event.receivedAt, event.occurredAt, payload.messageId)
+                    nodes += ContextNode.BlockedMessage(event.receivedAt, event.occurredAt, payload.messageId)
                 }
             }
-            is ChatEventPayload.Edit -> nodes plusAssign ContextNode.MessageEdited(
+            is ChatEventPayload.Edit -> nodes += ContextNode.MessageEdited(
                 event.receivedAt, event.occurredAt, payload.messageId, payload.content, payload.attachments, payload.sender,
             )
-            is ChatEventPayload.Delete -> nodes plusAssign ContextNode.MessageDeleted(
+            is ChatEventPayload.Delete -> nodes += ContextNode.MessageDeleted(
                 event.receivedAt, event.occurredAt, payload.messageId,
             )
-            is ChatEventPayload.Reaction -> nodes plusAssign ContextNode.Reaction(event.receivedAt, event.occurredAt, payload)
+            is ChatEventPayload.Reaction -> nodes += ContextNode.Reaction(event.receivedAt, event.occurredAt, payload)
             is ChatEventPayload.Service -> addService(event, payload)
         }
     }
@@ -66,7 +65,7 @@ internal class AppendOnlyChatContext(private val chatId: String) : ChatContext {
             if (previous != null &&
                 (previous.user.displayName != sender.displayName || previous.user.username != sender.username)
             ) {
-                nodes plusAssign ContextNode.UserRenamed(
+                nodes += ContextNode.UserRenamed(
                     event.receivedAt, event.occurredAt, previous.user, sender, message.isMyself,
                 )
             }
@@ -77,12 +76,12 @@ internal class AppendOnlyChatContext(private val chatId: String) : ChatContext {
 
         val replyTarget = message.replyToMessageId?.let(::messageSnapshot)
         messagePositions[message.messageId] = nodes.size
-        nodes plusAssign ContextNode.Message(event.receivedAt, event.occurredAt, message, replyTarget)
+        nodes += ContextNode.Message(event.receivedAt, event.occurredAt, message, replyTarget)
     }
 
     private fun addService(event: ChatEvent, service: ChatEventPayload.Service) {
         val action = service.action
-        nodes plusAssign ContextNode.Service(
+        nodes += ContextNode.Service(
             event.receivedAt,
             event.occurredAt,
             service,

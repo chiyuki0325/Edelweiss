@@ -3,10 +3,10 @@ package ink.chyk.edelweiss.session
 import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
-import ink.chyk.edelweiss.context.AppendOnlyChatContext
-import ink.chyk.edelweiss.context.ChatContext
-import ink.chyk.edelweiss.context.IntermediateContext
-import ink.chyk.edelweiss.context.ProjectingChatContext
+import ink.chyk.edelweiss.projector.AppendOnlyProjector
+import ink.chyk.edelweiss.projector.FragileProjector
+import ink.chyk.edelweiss.projector.IntermediateContext
+import ink.chyk.edelweiss.projector.Projector
 
 /**
  * 持有一个聊天的最新上下文。分发器在启动时恢复历史，运行期间由该聊天的队列独占写入。
@@ -20,20 +20,20 @@ class ChatSession(
     val chatId: String get() = adapter.chatId
 
     @Volatile
-    private var context = newContext()
+    private var projector = newProjector()
 
-    val current: IntermediateContext get() = context.snapshot()
+    val current: IntermediateContext get() = projector.snapshot()
 
     internal suspend fun restore() {
-        val restored = newContext()
+        val restored = newProjector()
         repository.load(chatId).forEach(restored::accept)
-        context = restored
+        projector = restored
     }
 
     internal fun applyEvent(event: ChatEvent) {
-        context.accept(event)
+        projector.accept(event)
     }
 
-    private fun newContext(): ChatContext =
-        if (projectionEnabled) ProjectingChatContext(chatId) else AppendOnlyChatContext(chatId)
+    private fun newProjector(): Projector =
+        if (projectionEnabled) FragileProjector(chatId) else AppendOnlyProjector(chatId)
 }

@@ -1,18 +1,18 @@
-# 会话上下文
+# 投影器
 
-把一个聊天的`ChatEvent`累积成`IntermediateContext`，供render层渲染成最终扔给模型的上下文。
+把一个聊天的`ChatEvent`累积成`IntermediateContext`，供render层渲染成外部世界的时间线。
 
-目前只有聊天事件，agent runtime 事件仍然是 TODO。
+这里只处理平台聊天事件；agent 自己产生的 assistant、工具调用和工具结果不进入投影器。
 
-`ChatSession`为每个chat持有一个上下文实例：启动时从`chat_events`重放历史，运行期间由该chat的队列独占写入，读取`current`时才生成快照。两种实现产出的节点类型相同，下游只按`ContextNode`分派，不需要知道当前是哪种实现。
+`ChatSession`为每个chat持有一个投影器实例：启动时从`chat_events`重放历史，运行期间由该chat的队列独占写入，读取`current`时才生成快照。两种实现产出的节点类型相同，下游只按`ContextNode`分派，不需要知道当前是哪种实现。
 
 ## 两种模式
 
-`ChatContext`有两个实现，由`ChatSession`按`chats.<chatId>.projectionEnabled`选择，恢复和运行期使用同一种。
+`Projector`有两个实现，由`ChatSession`按`chats.<chatId>.projectionEnabled`选择，恢复和运行期使用同一种。
 
-`ProjectingChatContext`（默认）把事件折叠成消息状态：一条消息只保留首次出现的节点，编辑更新原节点的正文并记`editedAt`，撤回只记`deletedAt`。
+`FragileProjector`（默认）把事件折叠成消息状态：一条消息只保留首次出现的节点，编辑更新原节点的正文并记`editedAt`，撤回只记`deletedAt`。它会改写已经产出的旧节点，破坏模型缓存的稳定前缀。
 
-`AppendOnlyChatContext`把每个事件追加为节点，编辑和撤回是跟在原消息后面的`MessageEdited`和`MessageDeleted`。已经产出的节点不会被改动，模型缓存的上下文前缀始终有效。
+`AppendOnlyProjector`把每个事件追加为节点，编辑和撤回是跟在原消息后面的`MessageEdited`和`MessageDeleted`。已经产出的节点不会被改动，模型缓存的上下文前缀始终有效。
 
 模式专用的部分：`MessageEdited`和`MessageDeleted`只在append only出现；`Message.editedAt`和`Message.deletedAt`只在投影模式有值。
 
