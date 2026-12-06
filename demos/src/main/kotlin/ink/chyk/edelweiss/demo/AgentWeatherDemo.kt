@@ -126,6 +126,7 @@ private fun render(message: LlmMessage): String = when (message) {
     is LlmMessage.Assistant -> "assistant: " + message.content.joinToString { content ->
         when (content) {
             is LlmOutputContent.Text -> content.text
+            is LlmOutputContent.Refusal -> "refusal: ${content.refusal}"
             is LlmOutputContent.Reasoning -> "[reasoning ${content.text.length} chars]"
             is LlmOutputContent.ToolCall -> "toolCall ${content.name}(${content.arguments})"
         }

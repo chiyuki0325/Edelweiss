@@ -19,11 +19,13 @@ class ResponsesApi(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {
         val text = StringBuilder()
+        val refusal = StringBuilder()
         val reasoning = StringBuilder()
         val toolCalls = mutableMapOf<Int, ToolCallAccumulator>()
         var usage = LlmUsage()
         var status: String? = null
         var finalOutput: JsonArray? = null
+        var terminalReceived = false
 
         transport.post(
             url = endpoint(config, "responses"),
@@ -68,10 +70,17 @@ class ResponsesApi(
 
                 "response.reasoning_summary_text.delta",
                 "response.reasoning_text.delta",
+                "response.reasoning.delta",
                 -> {
                     val delta = event.string("delta").orEmpty()
                     reasoning.append(delta)
                     emit(LlmEvent.ReasoningDelta(delta))
+                }
+
+                "response.refusal.delta" -> {
+                    val delta = event.string("delta").orEmpty()
+                    refusal.append(delta)
+                    emit(LlmEvent.TextDelta(delta))
                 }
 
                 "response.function_call_arguments.delta" -> {
@@ -109,7 +118,10 @@ class ResponsesApi(
                 "response.failed",
                 -> {
                     val response = event["response"]?.asObjectOrNull()
-                        ?: return@collect
+                        ?: throw ResponsesStreamException(
+                            "Responses API terminal event is missing response",
+                        )
+                    terminalReceived = true
                     status = response.string("status")
                     finalOutput = response["output"] as? JsonArray
                     response["usage"]?.asObjectOrNull()?.let {
@@ -131,11 +143,21 @@ class ResponsesApi(
                 }
 
                 "error" -> {
+                    val message = event["error"]
+                        ?.asObjectOrNull()
+                        ?.string("message")
+                        ?: event.string("message")
                     throw ResponsesStreamException(
-                        event.string("message") ?: "Responses API stream failed",
+                        message ?: "Responses API stream failed",
                     )
                 }
             }
+        }
+
+        if (!terminalReceived) {
+            throw ResponsesStreamException(
+                "Responses API stream ended without a terminal response event",
+            )
         }
 
         val content = finalOutput
@@ -151,6 +173,9 @@ class ResponsesApi(
                 }
                 if (text.isNotEmpty()) {
                     add(LlmOutputContent.Text(text.toString()))
+                }
+                if (refusal.isNotEmpty()) {
+                    add(LlmOutputContent.Refusal(refusal.toString()))
                 }
                 toolCalls.toSortedMap().values.forEach {
                     add(
@@ -194,43 +219,51 @@ class ResponsesApi(
                             },
                         )
 
-                        is LlmMessage.Assistant ->
-                            message.content.forEach { content ->
-                                when (content) {
-                                    is LlmOutputContent.Text -> add(
-                                        buildJsonObject {
-                                            put("role", "assistant")
-                                            put(
-                                                "content",
-                                                buildJsonArray {
-                                                    add(
-                                                        buildJsonObject {
-                                                            put("type", "output_text")
-                                                            put("text", content.text)
-                                                        },
-                                                    )
-                                                },
+                        is LlmMessage.Assistant -> {
+                            var contentIndex = 0
+                            while (contentIndex < message.content.size) {
+                                val content = message.content[contentIndex]
+                                when {
+                                    content is LlmOutputContent.Text ||
+                                        content is LlmOutputContent.Refusal -> {
+                                        val messageParts = mutableListOf<LlmOutputContent>()
+                                        while (
+                                            contentIndex < message.content.size &&
+                                            sameAssistantMessage(
+                                                first = content,
+                                                next = message.content[contentIndex],
                                             )
-                                        },
-                                    )
+                                        ) {
+                                            messageParts += message.content[contentIndex]
+                                            contentIndex++
+                                        }
+                                        add(assistantMessageToResponsesJson(messageParts))
+                                    }
 
-                                    is LlmOutputContent.Reasoning -> add(
-                                        reasoningToResponsesJson(
-                                            content,
-                                            crossReasoningIndex++,
-                                        ),
-                                    )
+                                    content is LlmOutputContent.Reasoning -> {
+                                        add(
+                                            reasoningToResponsesJson(
+                                                content,
+                                                crossReasoningIndex++,
+                                            ),
+                                        )
+                                        contentIndex++
+                                    }
 
-                                    is LlmOutputContent.ToolCall -> add(
-                                        buildJsonObject {
-                                            put("type", "function_call")
-                                            put("call_id", content.callId)
-                                            put("name", content.name)
-                                            put("arguments", content.arguments.toString())
-                                        },
-                                    )
+                                    content is LlmOutputContent.ToolCall -> {
+                                        add(
+                                            buildJsonObject {
+                                                put("type", "function_call")
+                                                put("call_id", content.callId)
+                                                put("name", content.name)
+                                                put("arguments", content.arguments.toString())
+                                            },
+                                        )
+                                        contentIndex++
+                                    }
                                 }
                             }
+                        }
 
                         is LlmMessage.ToolResult -> add(
                             buildJsonObject {
@@ -265,6 +298,70 @@ class ResponsesApi(
             else -> Unit
         }
         put("stream", true)
+    }
+
+    private fun sameAssistantMessage(
+        first: LlmOutputContent,
+        next: LlmOutputContent,
+    ): Boolean {
+        if (!first.isAssistantMessagePart() || !next.isAssistantMessagePart()) {
+            return false
+        }
+        val firstId = first.messageItemId()
+        val nextId = next.messageItemId()
+        return if (firstId != null || nextId != null) {
+            firstId == nextId
+        } else {
+            first.messagePhase() == next.messagePhase()
+        }
+    }
+
+    private fun assistantMessageToResponsesJson(
+        parts: List<LlmOutputContent>,
+    ): JsonObject {
+        val first = parts.first()
+        return buildJsonObject {
+            put("role", "assistant")
+            first.messageItemId()?.let { put("id", it) }
+            first.messagePhase()?.let { put("phase", it) }
+            put(
+                "content",
+                buildJsonArray {
+                    parts.forEach {
+                        add(
+                            when (it) {
+                                is LlmOutputContent.Text -> buildJsonObject {
+                                    put("type", "output_text")
+                                    put("text", it.text)
+                                }
+
+                                is LlmOutputContent.Refusal -> buildJsonObject {
+                                    put("type", "refusal")
+                                    put("refusal", it.refusal)
+                                }
+
+                                else -> error("Not an assistant message part")
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun LlmOutputContent.isAssistantMessagePart(): Boolean =
+        this is LlmOutputContent.Text || this is LlmOutputContent.Refusal
+
+    private fun LlmOutputContent.messageItemId(): String? = when (this) {
+        is LlmOutputContent.Text -> messageId
+        is LlmOutputContent.Refusal -> messageId
+        else -> null
+    }
+
+    private fun LlmOutputContent.messagePhase(): String? = when (this) {
+        is LlmOutputContent.Text -> phase
+        is LlmOutputContent.Refusal -> phase
+        else -> null
     }
 
     private fun inputContentToResponsesJson(
@@ -341,10 +438,22 @@ class ResponsesApi(
                         ?: return@mapNotNull null
                     when (block.string("type")) {
                         "output_text" -> block.string("text")
-                            ?.let(LlmOutputContent::Text)
+                            ?.let {
+                                LlmOutputContent.Text(
+                                    text = it,
+                                    phase = item.string("phase"),
+                                    messageId = item.string("id"),
+                                )
+                            }
 
                         "refusal" -> block.string("refusal")
-                            ?.let(LlmOutputContent::Text)
+                            ?.let {
+                                LlmOutputContent.Refusal(
+                                    refusal = it,
+                                    phase = item.string("phase"),
+                                    messageId = item.string("id"),
+                                )
+                            }
 
                         else -> null
                     }

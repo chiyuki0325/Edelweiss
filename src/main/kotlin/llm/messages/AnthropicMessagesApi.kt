@@ -378,6 +378,11 @@ class AnthropicMessagesApi(
                                     put("text", content.text)
                                 }
 
+                                is LlmOutputContent.Refusal -> buildJsonObject {
+                                    put("type", "text")
+                                    put("text", content.refusal)
+                                }
+
                                 is LlmOutputContent.Reasoning ->
                                     if (
                                         content.sourceFormat == ModelApiFormat.ANTHROPIC_MESSAGES &&

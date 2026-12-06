@@ -95,6 +95,19 @@ sealed interface LlmOutputContent {
     @SerialName("text")
     data class Text(
         val text: String,
+        /** assistant message 的 commentary/final_answer 阶段，回放时原样带回。 */
+        val phase: String? = null,
+        /** 来源 message item 的 id，用于把同一消息的多个内容块聚合回去。 */
+        val messageId: String? = null,
+    ) : LlmOutputContent
+
+    /** 模型拒绝生成时的内容；回放时使用 refusal 内容块，而不是 output_text。 */
+    @Serializable
+    @SerialName("refusal")
+    data class Refusal(
+        val refusal: String,
+        val phase: String? = null,
+        val messageId: String? = null,
     ) : LlmOutputContent
 
     @Serializable

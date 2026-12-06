@@ -238,8 +238,14 @@ class ChatCompletionsApi(
         is LlmMessage.Assistant -> buildJsonObject {
             put("role", "assistant")
             val text = message.content
-                .filterIsInstance<LlmOutputContent.Text>()
-                .joinToString("") { it.text }
+                .mapNotNull {
+                    when (it) {
+                        is LlmOutputContent.Text -> it.text
+                        is LlmOutputContent.Refusal -> it.refusal
+                        else -> null
+                    }
+                }
+                .joinToString("")
             put("content", text)
 
             val reasoning = message.content

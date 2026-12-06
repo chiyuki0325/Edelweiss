@@ -53,4 +53,12 @@ dependencies {
     implementation("org.jetbrains.exposed:exposed-core:1.6.1")
     implementation("org.jetbrains.exposed:exposed-jdbc:1.6.1")
     runtimeOnly("org.xerial:sqlite-jdbc:3.54.1.0")
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
+    testImplementation(kotlin("test"))
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
