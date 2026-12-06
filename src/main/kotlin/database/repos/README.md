@@ -16,6 +16,10 @@
 
 `AgentStepRepository`按行读写 `agent_steps`，不缓存、不决定可见性。`insertPending`返回数据库自增 ID，`complete`补齐工具结果，`abort`标记放弃；`load(agentId)`按 step 开始时间和记录 ID 升序返回。`StepJournal`负责“先写盘、再写内存”的顺序。
 
+## 媒体缓存
+
+`MediaCacheRepository`按内容id读写`media_cache`。`put`在行已存在时只刷新最近访问时间；`get`读取字节并刷新时间；`deleteAccessedBefore`按时间删除长期未访问的行。hash计算和TTL判断由`MediaCache`负责，仓库只接收已经算好的id和时间。
+
 公开的挂起读写接口在`Dispatchers.IO`上执行JDBC事务。`ChatEventRepository.insert`只供已有事务的调用方使用，事务边界由调用方承担。
 
 附件下载和平台RPC不放在这些提交事务中执行。完整的数据组织见[database](../README.md)。

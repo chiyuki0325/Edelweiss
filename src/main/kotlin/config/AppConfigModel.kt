@@ -2,12 +2,15 @@ package ink.chyk.edelweiss.config
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 
 // 配置建模
 
 data class AppConfig(
     val models: Map<String, ModelConfig> = emptyMap(),
     val database: DatabaseConfig = DatabaseConfig(),
+    val mediaCache: MediaCacheConfig = MediaCacheConfig(),
     val telegram: TelegramConfig? = null,
     val onebot: OneBotConfig? = null,
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456；同时决定要启动哪些平台。
@@ -110,3 +113,19 @@ enum class ToolChoice {
 data class DatabaseConfig(
     val path: String = "./data/edelweiss.db",
 )
+
+/**
+ * 全局媒体缓存配置。
+ *
+ * 缓存以媒体内容 hash 为键，跨 chat 共享，所以放在全局而不是单个 chat 下面。
+ * [ttlDays] 按最近访问时间计算；超过这个天数没有再次被读取的条目会被清理。
+ */
+data class MediaCacheConfig(
+    val ttlDays: Int = 30,
+) {
+    init {
+        require(ttlDays > 0) { "mediaCache.ttlDays必须为正数" }
+    }
+
+    val ttl: Duration get() = ttlDays.days
+}

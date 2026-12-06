@@ -7,6 +7,7 @@
 - `chat_events`：追加式统一事件历史。`id`为本地记录ID；`message_id`为平台消息ID，同一消息可以对应多条事件，因此`(chat_id, message_id)`索引不唯一。服务通知的消息ID为空。另有`(chat_id, received_at_ms, id)`索引支持chat历史读取。
 - `onebot_inbox`：尚未完成转换的原始事件。保存接收时间、下次重试时间、失败次数和最近异常类名，成功交接后删除。
 - `agent_steps`：agent step journal。`id`是自增记录ID；`status`为`PENDING`、`COMPLETED`或`ABORTED`；`entries`保存assistant和toolResult的JSON。`(agent_id, step_started_at_ms, id)`索引支持按时间加载。
+- `media_cache`：全局媒体缓存。`id`是`img_`加内容SHA-256；`bytes`保存原始媒体；`last_accessed_at_ms`索引支持按时间清理。
 
 时间列中的`*_ms`使用Unix时间戳毫秒。`payload`是统一事件载荷JSON，`raw`是OneBot原始事件JSON。
 

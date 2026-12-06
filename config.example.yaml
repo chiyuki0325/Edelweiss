@@ -1,6 +1,11 @@
 database:
   path: "./data/edelweiss.db"
 
+# 全局媒体缓存。图片和动图原文件按内容SHA-256存进数据库，跨chat共享。
+# 最近访问超过ttlDays天的条目会被清理；不写时默认30天。
+mediaCache:
+  ttlDays: 30
+
 # 只有chats引用的平台才会启动；Bot和UserBot凭据仅配置在Node侧。
 # telegram:
 #   wsUrl: "ws://127.0.0.1:13002/"
