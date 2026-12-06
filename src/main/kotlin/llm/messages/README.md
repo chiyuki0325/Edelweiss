@@ -8,4 +8,4 @@
 
 HTTP与SSE分帧交给[transport](../transport/README.md)；`execute`入口按模型实例的并发上限限流。工具执行及agent循环属于上层职责。
 
-当前源码目录名为`messages`，Kotlin包名为`ink.chyk.edelweiss.llm.anthropic`。
+当前源码目录名为`messages`，Kotlin包名为`ink.chyk.edelweiss.llm.messages`。

@@ -2,8 +2,8 @@ package ink.chyk.edelweiss.llm
 
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
-import ink.chyk.edelweiss.llm.anthropic.AnthropicMessagesApi
 import ink.chyk.edelweiss.llm.chat.ChatCompletionsApi
+import ink.chyk.edelweiss.llm.messages.AnthropicMessagesApi
 import ink.chyk.edelweiss.llm.responses.ResponsesApi
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import kotlinx.serialization.json.Json

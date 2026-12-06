@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.llm.anthropic
+package ink.chyk.edelweiss.llm.messages
 
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
@@ -20,6 +20,8 @@ class AnthropicMessagesApi(
         val blocks = mutableMapOf<Int, BlockAccumulator>()
         var usage = LlmUsage()
         var stopReason: String? = null
+        var messageStarted = false
+        var messageStopped = false
 
         transport.post(
             url = endpoint(config, "messages"),
@@ -38,6 +40,7 @@ class AnthropicMessagesApi(
                 ?: return@collect
             when (event.string("type") ?: frame.event) {
                 "message_start" -> {
+                    messageStarted = true
                     val initialUsage = event["message"]
                         ?.asObjectOrNull()
                         ?.get("usage")
@@ -61,6 +64,7 @@ class AnthropicMessagesApi(
                                 ?: "",
                         ),
                         signature = StringBuilder(block.string("signature").orEmpty()),
+                        initialInput = block["input"],
                         opaque = block.takeIf {
                             it.string("type") == "redacted_thinking"
                         },
@@ -104,6 +108,7 @@ class AnthropicMessagesApi(
                         "input_json_delta" -> {
                             val value = delta.string("partial_json").orEmpty()
                             block.arguments.append(value)
+                            block.hasArgumentDeltas = true
                             emit(
                                 LlmEvent.ToolCallDelta(
                                     index = index,
@@ -114,14 +119,22 @@ class AnthropicMessagesApi(
                     }
                 }
 
+                "content_block_stop" -> {
+                    val index = event.int("index") ?: return@collect
+                    blocks[index]?.stopped = true
+                }
+
                 "message_delta" -> {
-                    stopReason = event["delta"]
+                    event["delta"]
                         ?.asObjectOrNull()
                         ?.string("stop_reason")
+                        ?.let { stopReason = it }
                     event["usage"]?.asObjectOrNull()?.let {
                         usage = usage.merge(it)
                     }
                 }
+
+                "message_stop" -> messageStopped = true
 
                 "error" -> {
                     val error = event["error"]?.asObjectOrNull()
@@ -131,6 +144,31 @@ class AnthropicMessagesApi(
                     )
                 }
             }
+        }
+
+        if (!messageStarted) {
+            throw AnthropicStreamException(
+                type = null,
+                message = "Anthropic Messages API stream ended before message_start",
+            )
+        }
+        if (!messageStopped) {
+            throw AnthropicStreamException(
+                type = null,
+                message = "Anthropic Messages API stream ended before message_stop",
+            )
+        }
+        if (blocks.values.any { !it.stopped }) {
+            throw AnthropicStreamException(
+                type = null,
+                message = "Anthropic Messages API stream ended before content_block_stop",
+            )
+        }
+        if (stopReason == null) {
+            throw AnthropicStreamException(
+                type = null,
+                message = "Anthropic Messages API stream ended without stop_reason",
+            )
         }
 
         val content = blocks.toSortedMap().values.mapNotNull { block ->
@@ -153,7 +191,7 @@ class AnthropicMessagesApi(
                 "tool_use" -> LlmOutputContent.ToolCall(
                     callId = block.callId.orEmpty(),
                     name = block.name.orEmpty(),
-                    arguments = json.parseArguments(block.arguments.toString()),
+                    arguments = toolInput(block),
                 )
 
                 else -> null
@@ -244,44 +282,76 @@ class AnthropicMessagesApi(
         }
 
         val mutableMessages = messages.map(JsonElement::jsonObject).toMutableList()
-        val startIndex = if (mutableMessages.size >= 2) {
-            mutableMessages.lastIndex - 1
-        } else {
-            mutableMessages.lastIndex
-        }
+        val target = findCacheBreakpoint(mutableMessages) ?: return messages
+        val (messageIndex, blockIndex) = target
+        val message = mutableMessages[messageIndex]
+        val content = message["content"] as? JsonArray ?: return messages
+        val block = content[blockIndex].jsonObject
 
-        for (messageIndex in startIndex downTo 0) {
-            val message = mutableMessages[messageIndex]
+        val cachedBlock = buildJsonObject {
+            block.forEach { (key, value) -> put(key, value) }
+            put("cache_control", ephemeralCacheControl())
+        }
+        mutableMessages[messageIndex] = buildJsonObject {
+            message.forEach { (key, value) -> put(key, value) }
+            put(
+                "content",
+                JsonArray(
+                    content.mapIndexed { index, element ->
+                        if (index == blockIndex) cachedBlock else element
+                    },
+                ),
+            )
+        }
+        return JsonArray(mutableMessages)
+    }
+
+    private fun findCacheBreakpoint(
+        messages: List<JsonObject>,
+    ): Pair<Int, Int>? {
+        for (messageIndex in messages.indices.reversed()) {
+            val message = messages[messageIndex]
             val content = message["content"] as? JsonArray ?: continue
-            for (blockIndex in content.lastIndex downTo 0) {
+            val candidates = if (messageIndex == messages.lastIndex) {
+                content.indices.reversed().filter { blockIndex ->
+                    content[blockIndex].jsonObject.string("type") == "tool_result"
+                }
+            } else {
+                content.indices.reversed()
+            }
+            for (blockIndex in candidates) {
                 val block = content[blockIndex].jsonObject
-                if (block.string("type") in NON_CACHEABLE_BLOCK_TYPES) {
+                if (!block.isCacheableContentBlock()) {
                     continue
                 }
-
-                val cachedBlock = buildJsonObject {
-                    block.forEach { (key, value) -> put(key, value) }
-                    put("cache_control", ephemeralCacheControl())
-                }
-                mutableMessages[messageIndex] = buildJsonObject {
-                    message.forEach { (key, value) -> put(key, value) }
-                    put(
-                        "content",
-                        JsonArray(
-                            content.mapIndexed { index, element ->
-                                if (index == blockIndex) cachedBlock else element
-                            },
-                        ),
-                    )
-                }
-                return JsonArray(mutableMessages)
+                return messageIndex to blockIndex
             }
         }
-        return messages
+        return null
     }
+
+    private fun JsonObject.isCacheableContentBlock(): Boolean =
+        when (val type = string("type")) {
+            in NON_CACHEABLE_BLOCK_TYPES -> false
+            "text" -> !string("text").isNullOrEmpty()
+            null -> false
+            else -> type.isNotEmpty()
+        }
 
     private fun ephemeralCacheControl(): JsonObject = buildJsonObject {
         put("type", "ephemeral")
+    }
+
+    private fun toolInput(block: BlockAccumulator): JsonObject {
+        val input = if (block.hasArgumentDeltas) {
+            json.parseArguments(block.arguments.toString())
+        } else {
+            block.initialInput ?: JsonObject(emptyMap())
+        }
+        return input as? JsonObject ?: throw AnthropicStreamException(
+            type = null,
+            message = "Anthropic Messages API returned a non-object tool_use input",
+        )
     }
 
     private fun messagesToJson(
@@ -489,7 +559,10 @@ class AnthropicMessagesApi(
         val text: StringBuilder = StringBuilder(),
         val signature: StringBuilder = StringBuilder(),
         val arguments: StringBuilder = StringBuilder(),
+        val initialInput: JsonElement? = null,
+        var hasArgumentDeltas: Boolean = false,
         val opaque: JsonObject? = null,
+        var stopped: Boolean = false,
     )
 
     private companion object {
