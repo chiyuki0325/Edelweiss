@@ -8,7 +8,7 @@
 
 `LlmOutputContent.Reasoning`保留来源格式、签名和不透明字段，供协议实现构造后续请求。它不只是可显示的推理文字。
 
-每个`models`配置项对应一个`LlmApi`实例，实例持有该模型的配置和共享传输资源，不保存对话状态。`LlmApi`本身是协议实现的抽象基类，`ChatCompletionsApi`、`ResponsesApi`和`AnthropicMessagesApi`分别实现一种`apiFormat`。`LlmBeanRegistrar`按`llmApi:<模型名>`注册这些实例，`AgentLoop`在创建时按chat配置的模型名取用。`LlmConfiguration`只注册共享HTTP客户端和SSE传输；调度循环和工具执行在[agent](../agent/README.md)包。
+每个`models`配置项对应一个`LlmApi`实例，实例持有该模型的配置和共享传输资源，不保存对话状态。`LlmApi`本身是协议实现的抽象基类，`ChatCompletionsApi`、`ResponsesApi`和`AnthropicMessagesApi`分别实现一种`apiFormat`。`LlmConfiguration`注册共享HTTP客户端、SSE传输以及单例`LlmRegistry`，按`models`配置构建实例并校验chat引用的模型名；Agent层通过`LlmRegistry.resolve(name)`按模型名取用。调度循环和工具执行在[agent](../agent/README.md)包。
 
 ## 公共策略
 

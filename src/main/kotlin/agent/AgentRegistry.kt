@@ -1,25 +1,129 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.llm.LlmRegistry
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Clock
 
 /**
- * Spring 中统一持有所有 AgentLoop 的注册表。
+ * Edelweiss-Next 中统一持有所有存活 [Agent] 的注册表。
  *
- * loop 对象长期存在：同一个聊天始终使用同一个聊天 loop，同一张图片也始终落回父 loop 下
- * 同一个图片识别 loop，任务之间只切换 [AgentLoop.state]。
+ * 各种 agent 都通过这里按 id 获取：同一个 id 仍存活时返回原对象，不存在时按调用方
+ * 提供的 [AgentSpec] 创建。注册表不保存配方，也不负责自动重建；被移除后由调用方用同一个 id
+ * 重新拼配方创建，journal 在首次 snapshot 时会自动从数据库恢复历史 step。
  *
- * 注册表只负责保存和查找，不参与创建或调度判断。创建 loop 需要 AgentContext、LlmApi 和工具，
- * 由能拿到这些依赖的一方创建后注册进来；调度器构造时已经拿到自己的 loop，不需要按 chat 来查。
+ * 标记为 [AgentSpec.evictable] 的 agent 为临时可淘汰 agent，受 [maxEvictable] 限制
+ * 即不会确保在内存中稳定存活
+ * 新建可淘汰 agent 超过上限时，按 [Agent.lastActiveAt] 从最久未活跃的空闲 agent 开始淘汰并关闭。
+ * 常驻 agent 和运行中的 agent 不会被自动淘汰。
  */
-class AgentRegistry {
-    private val loops = ConcurrentHashMap<String, AgentLoop>()
-
-    val all: Collection<AgentLoop> get() = loops.values
-
-    fun register(loop: AgentLoop): AgentLoop {
-        loops[loop.id] = loop
-        return loop
+class AgentRegistry(
+    private val llmRegistry: LlmRegistry,
+    private val stepRepository: AgentStepRepository,
+    private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
+    private val clock: Clock = Clock.System,
+) : AutoCloseable {
+    init {
+        require(maxEvictable >= 0) { "maxEvictable must not be negative" }
     }
 
-    fun find(id: String): AgentLoop? = loops[id]
+    private val agents = ConcurrentHashMap<String, Agent>()
+    @Volatile private var closed = false
+
+    val all: Collection<Agent> get() = agents.values
+
+    fun find(id: String): Agent? = agents[id]
+
+    /**
+     * 获取或按配方创建指定 [id] 的 [Agent]。
+     *
+     * 配方以 lambda 延迟提供，命中已存活实例时不会执行。
+     */
+    fun getOrCreate(id: String, spec: () -> AgentSpec): Agent {
+        require(id.isNotBlank()) { "agentId must not be blank" }
+        check(!closed) { "AgentRegistry is closed" }
+        var created = false
+        val agent = agents.computeIfAbsent(id) {
+            created = true
+            createAgent(id, spec())
+        }
+        if (closed && agents.remove(id, agent)) {
+            agent.close()
+            error("AgentRegistry is closed")
+        }
+        if (created && agent.evictable) {
+            evictOverflow(protectedId = id)
+        }
+        return agent
+    }
+
+    /** 移除并关闭指定 [id] 的 [Agent]；不存在时返回 false。 */
+    fun remove(id: String): Boolean {
+        val removed = agents.remove(id) ?: return false
+        removed.close()
+        return true
+    }
+
+    /** 按 LRU 规则主动清理超出 [maxEvictable] 的空闲可淘汰代理，返回实际淘汰数。 */
+    fun evictIdle(): Int = evictOverflow(protectedId = null)
+
+    /** 关闭所有仍存活的 [Agent]，释放其内部协程作用域。 */
+    override fun close() {
+        closed = true
+        for (id in agents.keys.toList()) {
+            agents.remove(id)?.close()
+        }
+    }
+
+    // 按照 LRU 规则，淘汰空闲的可淘汰 agent，返回实际淘汰数。被保护的 id 不会被淘汰。
+    private fun evictOverflow(protectedId: String?): Int {
+        val evictableEntries = agents.entries.filter { it.value.evictable }
+        var excess = evictableEntries.size - maxEvictable
+        if (excess <= 0) return 0
+
+        val candidates = evictableEntries
+            .filter { (id, agent) -> id != protectedId && agent.state.value == AgentState.IDLE }
+            .sortedBy { it.value.lastActiveAt }
+
+        var evicted = 0
+        for ((id, agent) in candidates) {
+            if (excess <= 0) break
+            if (agent.closeIfIdle() && agents.remove(id, agent)) {
+                evicted++
+                excess--
+            }
+        }
+        return evicted
+    }
+
+    private fun createAgent(id: String, spec: AgentSpec): Agent {
+        // 组装几大件：llm api, journal, context, loop
+        val llm = llmRegistry.resolve(spec.model)
+        val journal = StepJournal(agentId = id, repository = stepRepository)
+        val context = AgentContext(
+            agentId = id,
+            externalTimelines = spec.externalTimelines,
+            journal = journal,
+            systemPrompt = spec.systemPrompt,
+            clock = clock,
+        )
+        val loop = AgentLoop(
+            id = id,
+            context = context,
+            llm = llm,
+            tools = spec.tools,
+            maxSteps = spec.maxSteps,
+            clock = clock,
+        )
+        return Agent(
+            id = id,
+            context = context,
+            loop = loop,
+            evictable = spec.evictable,
+        )
+    }
+
+    companion object {
+        const val DEFAULT_MAX_EVICTABLE = 64
+    }
 }

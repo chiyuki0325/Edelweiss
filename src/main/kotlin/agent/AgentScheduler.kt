@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
  *
  * 第一批消息到达时用 initialDelayMs 作为首次等待；等待期间再来消息或 typing，改用
  * typingExtendMs 往后延；整批消息最晚在 maxDelayMs 后启动。
+ *
+ * TODO：暂未详细设计。目前仅为了过编译，后续跟AgentTool一起做详细设计。
  */
 data class SchedulingConfig(
     val initialDelayMs: Long = 5_000,
@@ -62,7 +64,7 @@ sealed interface SchedulingDecision {
  * 比较“已处理到的位置”和上下文最新位置，避免把编辑、反应等不触发回复的事件也算进来。
  */
 data class SchedulingSnapshot(
-    val agentRunning: Boolean,
+    val agentState: AgentState,
     val hasPendingInput: Boolean,
     val hasPendingMention: Boolean,
     val debounceWaiting: Boolean,
@@ -78,7 +80,8 @@ private const val TYPING_VALIDITY_MS = 6_000L
  * 只做判断，不碰代理和计时器。到达这里时外部状态已经收拢成一个快照。
  *
  * 判断顺序沿用旧调度器：
- * - 正在运行：有新输入且允许中断、未到批次上限时中断；否则等这次运行自己结束。
+ * - 正在运行（[AgentState.REASONING] / [AgentState.ACTING]）：只在 REASONING 且有新输入、
+ *   允许中断、未到批次上限时中断；ACTING 不允许打断，其余情况等本次运行自己结束。
  * - 没有待处理输入：空闲。
  * - mention：绕过防抖直接启动。
  * - 到达批次 deadline：启动。
@@ -95,8 +98,13 @@ fun evaluateScheduling(
     val deadlineMs = snapshot.batchDeadlineMs ?: (nowMs + config.maxDelayMs)
     val deadlineExpired = nowMs >= deadlineMs
 
-    if (snapshot.agentRunning) {
-        if (config.interruptInFlight && snapshot.hasPendingInput && !deadlineExpired) {
+    if (snapshot.agentState > AgentState.IDLE) {
+        if (
+            config.interruptInFlight &&
+            snapshot.agentState == AgentState.REASONING &&
+            snapshot.hasPendingInput &&
+            !deadlineExpired
+        ) {
             return SchedulingDecision.Interrupt
         }
         return SchedulingDecision.Idle
@@ -138,23 +146,24 @@ private class ScheduleState {
 }
 
 /**
- * 决定一个聊天代理什么时候从 Idle 进入 Running。
+ * 决定一个聊天代理什么时候从 Idle 进入运行。
  *
  * 行为对齐旧 Edelweiss 的 debounce 调度：新消息到达后等一小段时间，期间继续输入就把等待往后延，
- * 但整批消息不超过 maxDelay；mention 直接启动；运行中来了新输入可以中断当前这次运行。
- * 不同之处在于这里没有 Driver，调度器直接调用 [AgentLoop.start]，loop 状态从 Idle 变成 Running，
- * 循环自己决定跑几个 step，结束后回到 Idle。
+ * 但整批消息不超过 maxDelay；mention 直接启动；推理阶段来了新输入可以中断当前这次运行，
+ * 已进入动作阶段（ACTING）后不再打断。
+ * 不同之处在于这里没有 Driver，调度器直接调用 [Agent.start]，代理从 IDLE 进入 REASONING，
+ * 循环自己决定跑几个 step，结束后回到 IDLE。
  *
- * 每个 AgentLoop 配一个调度器，构造时直接拿到它，不经过注册表按 chat 查找。
- * 调度器不启动协程、不持有运行中的 Job，只维护防抖状态、读 [AgentLoop.state]，
- * 调用 [AgentLoop.start] 或 [AgentLoop.interrupt]。loop 结束后状态回到 Idle，
+ * 每个 [Agent] 配一个调度器，构造时直接拿到句柄，不经过注册表按 chat 查找。
+ * 调度器不启动协程、不持有运行中的 Job，只维护防抖状态、读 [Agent.state]，
+ * 调用 [Agent.start] 或 [Agent.interrupt]。代理结束后状态回到 Idle，
  * 调度器观察这个变化再判断一次。
  *
  * 当前骨架还没有接入 ChatEventDispatcher，也还没有“已处理到哪”的持久化游标；
  * typing、offline、focus 和 compaction 等旧信号尚未接入。
  */
 class AgentScheduler(
-    private val loop: AgentLoop,
+    private val agent: Agent,
     private val config: SchedulingConfig = SchedulingConfig(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
@@ -163,7 +172,7 @@ class AgentScheduler(
 
     init {
         scope.launch {
-            loop.state.collect { state ->
+            agent.state.collect { state ->
                 if (state == AgentState.IDLE) onAgentSettled()
             }
         }
@@ -219,7 +228,7 @@ class AgentScheduler(
     @Synchronized
     private fun evaluate(cause: SchedulingCause) {
         val snapshot = SchedulingSnapshot(
-            agentRunning = loop.state.value == AgentState.RUNNING,
+            agentState = agent.state.value,
             hasPendingInput = schedule.hasPendingInput,
             hasPendingMention = schedule.hasPendingMention,
             debounceWaiting = schedule.debounceWaiting,
@@ -230,7 +239,7 @@ class AgentScheduler(
         apply(evaluateScheduling(snapshot, cause, now(), config))
     }
 
-    /** 把判断结果落到计时器和 AgentLoop 的语义操作上；调度器不直接改 AgentLoop.state。 */
+    /** 把判断结果落到计时器和 [Agent] 的语义操作上；调度器不直接改代理状态。 */
     private fun apply(decision: SchedulingDecision) {
         when (decision) {
             SchedulingDecision.Idle -> {
@@ -251,18 +260,19 @@ class AgentScheduler(
             }
 
             SchedulingDecision.Interrupt -> {
-                cancelTimer(schedule)
-                schedule.debounceWaiting = false
-                schedule.interruptedByInput = true
-                schedule.extendNextWait = true
-                loop.interrupt()
+                if (agent.interrupt()) {
+                    cancelTimer(schedule)
+                    schedule.debounceWaiting = false
+                    schedule.interruptedByInput = true
+                    schedule.extendNextWait = true
+                }
             }
 
             SchedulingDecision.Start -> {
                 cancelTimer(schedule)
                 schedule.debounceWaiting = false
                 schedule.extendNextWait = false
-                if (loop.start()) {
+                if (agent.start()) {
                     schedule.wasRunning = true
                     schedule.hasPendingInput = false
                     schedule.hasPendingMention = false

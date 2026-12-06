@@ -19,6 +19,9 @@ import org.springframework.core.env.Environment
  * 同平台的chat共享一个Client及其连接、联系人缓存。
  * Adapter的Bean名称保留完整chat ID，例如adapter:telegram:-100123，可用于@Qualifier定向注入。
  * 配置由AppBeanRegistrar在注册阶段加载，supplier中的依赖则在Spring实例化Bean时取得。
+ *
+ * TODO: TelegramClient/OneBotClient 依赖 SmartLifecycle 仍作为独立 Bean；
+ * 后续整理 ChatSession 时，考虑把按 chatId 查找的 Adapter/ChatSession 收成 Registry 形状。
  */
 class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
     override fun register(registry: BeanRegistry, env: Environment) {

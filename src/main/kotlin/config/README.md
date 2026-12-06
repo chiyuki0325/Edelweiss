@@ -10,9 +10,11 @@
 
 ## Spring装配
 
-`AppBeanRegistrar`在Bean注册阶段加载配置、注册`AppConfig`，随后调用LLM和适配器注册器。`chats`的key是完整chat ID，同时决定启用哪些平台、注册哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在启动时失败。
+`AppBeanRegistrar`在Bean注册阶段加载配置、注册`AppConfig`，随后调用适配器注册器。`chats`的key是完整chat ID，同时决定启用哪些平台、注册哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在启动时失败。
 
-`LlmBeanRegistrar`按`models`配置项注册`llmApi:<模型名>`，`AdapterBeanRegistrar`注册平台和chat级对象。模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
+`LlmConfiguration`按`models`配置项构建单例`LlmRegistry`，`AdapterBeanRegistrar`注册平台和chat级对象。模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
+
+主聊天模型只处理文本。chat配置里的`imageToText.model`和`animationToText.model`分别引用识图和动图描述用的模型；配置对象存在即启用，不配置时附件只保留元数据。识图在入站阶段同步完成，消息进入投影前已经带上描述。
 
 `mediaCache.ttlDays`是全局媒体缓存策略，不按chat区分。缓存按媒体内容hash存放原文件，最近访问超过该天数的条目会被清理。
 

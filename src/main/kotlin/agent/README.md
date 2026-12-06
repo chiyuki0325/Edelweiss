@@ -7,18 +7,25 @@
 旧 Edelweiss 用 turn 表示一次「收到消息、回复完成」的回合。Next 不再引入这个单位，AgentLoop 更像一个开关：
 
 - `IDLE` 时什么都不跑，等待调度器把它摁开；
-- `RUNNING` 时自己跑模型调用和工具执行的循环，自己 commit step；
+- 启动后每个 step 先进入 `REASONING` 调模型，收到首个工具调用开始后切到 `ACTING` 并持续到工具执行结束；如果还有后续 step 则切回 `REASONING`；
 - 跑完、模型不再要求继续，或者达到 `maxSteps` 后，自己回到 `IDLE`。
 
-一个 `RUNNING` 期间可以连续跑多个 step。每个 step 结束后都可能读到新的外部消息，不需要等一个业务回合结束。
+一次运行期间可以连续跑多个 step。每个 step 结束后都可能读到新的外部消息，不需要等一个业务回合结束。
 
-## AgentLoop
+## Agent、AgentLoop 与 AgentRegistry
 
-`AgentLoop` 是一个长期存在的代理执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源和 journal）和创建时装配的 `AgentTool`。
+`Agent` 是对外的唯一句柄，内部包装 `AgentContext` 和 `AgentLoop`。调度器、适配器和工具只持有 `Agent`，通过单例 `AgentRegistry` 获取和管理：
 
-状态只有 `IDLE` / `RUNNING`。调度器只在 `IDLE` 时决定是否摁开；`RUNNING` 期间由 loop 自己推进，外部事件不需要打断或重新开局，直接等下一个 step 的 snapshot 即可。
+- `find(id)` 查找已存活的代理；
+- `getOrCreate(id) { spec }` 在存活时返回原对象，不存在时按配方 `AgentSpec` 组装 `AgentContext`、`StepJournal` 和 `AgentLoop`；注册表不保存配方，也不负责自动重建；
+- 标记 `AgentSpec.evictable = true` 的代理受 `AgentRegistry.maxEvictable` 上限约束，超出时按 `Agent.lastActiveAt` 淘汰最久未活跃的空闲代理；常驻代理和运行中的代理不会被自动淘汰；
+- `remove(id)` 移除并关闭指定代理，`close()` 在容器关闭时统一关闭所有存活代理。
 
-`AgentLoop` 自己持有协程作用域和当前 Job，对外只暴露 `state`、`start()`、`interrupt()`。`AgentRegistry` 只保存和查找长期存在的 loop，不参与创建和调度判断。
+`AgentLoop` 是一个长期存在的代理执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源、系统提示词 provider 和 journal）和创建时装配的 `AgentTool`。
+
+状态按声明顺序可比较：`IDLE < REASONING < ACTING`。调度器只在 `IDLE` 时决定是否摁开；运行中只在 `REASONING` 时允许打断，进入 `ACTING` 后 `interrupt()` 直接失败返回 `false`。
+
+`AgentLoop` 自己持有协程作用域和当前 Job，对外通过 `Agent` 暴露 `state`、`start()`、`interrupt()`、`runAndAwait()` 和 `close()`。`runAndAwait()` 启动一次运行并等待结束，目前暂时取最后一轮的 assistant message 作为返回值，以后有需求再设计专门的返回工具。
 
 ### step 是什么
 
@@ -51,7 +58,7 @@ interface TimedEntry {
 - 同一平台消息的重复投递、当前 loop 自己发送产生的回声，由产出 `RenderedContextNode` 的渲染/投影层按消息 ID 和自身标记处理，不进 AgentContext；
 - 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，同 Instant 时来源下标小的排在前面。
 
-聊天侧的具体时间线由 Renderer 产出的 RenderedContext 提供；Renderer 尚未实现，目前只确定了 `List<TimedEntry>` 这个交接形状。
+聊天侧的具体时间线由 [Renderer](../rendering/README.md) 产出的 RenderedContext 提供。
 
 ## 内部世界：step journal
 
@@ -87,13 +94,13 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 去重不放在拉链里：同一消息 ID 的重复投递和 self-sent 回声属于具体 `RenderedContextNode` 的知识，在渲染层交出时间线之前处理。
 
-`AgentContext` 还负责合成系统提示词。目前先写死，后续从 chat 配置、当前时间、工具能力和外部世界标题合成。
+`AgentContext` 的系统提示词通过创建时传入的 provider 在每次 `snapshot()` 时动态生成，默认退回到内置提示词。
 
 ## 已定与 TODO
 
 已定：
 
-- 没有 turn；只有 `IDLE` / `RUNNING` 和模型调用 step；
+- 没有 turn；状态为 `IDLE < REASONING < ACTING` 和模型调用 step，仅 `REASONING` 允许打断；
 - 一个 step 内的 assistant + toolResult 原子提交；
 - PENDING 落盘，恢复逻辑暂缓；
 - 外部世界可多来源，只按 `TimedEntry` 拉链，来源不定义接口；

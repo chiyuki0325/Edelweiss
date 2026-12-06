@@ -1,7 +1,6 @@
 package ink.chyk.edelweiss.config
 
 import ink.chyk.edelweiss.adapter.AdapterBeanRegistrar
-import ink.chyk.edelweiss.llm.LlmBeanRegistrar
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.context.annotation.Configuration
@@ -18,7 +17,6 @@ class AppBeanRegistrar : BeanRegistrar {
         registry.registerBean("appConfig", AppConfig::class.java) { spec ->
             spec.supplier { config }
         }
-        registry.register(LlmBeanRegistrar(config))
         registry.register(AdapterBeanRegistrar(config))
     }
 }

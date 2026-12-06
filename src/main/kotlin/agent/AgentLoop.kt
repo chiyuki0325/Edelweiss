@@ -4,17 +4,22 @@ import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
 import ink.chyk.edelweiss.llm.LlmInputContent
+import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,26 +27,27 @@ import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 
 /**
- * 一个长期存在的代理执行循环。
+ * 通用 agent 执行循环。
  *
- * 聊天、图片识别都使用同一个类，没有 AgentKind，也没有子类。差别只在它绑定的
- * [AgentContext]（外部世界来源和 journal）以及创建时装配的 [tools]。
+ * 聊天、图片识别都使用该类，差别只在它绑定的 [AgentContext]（外部世界来源和 journal）以及创建时装配的 [tools]。
  *
- * 执行由自己管理：协程作用域和当前 Job 是私有字段。对外只暴露 [state]、[start] 和 [interrupt]。
- * 状态只有 IDLE / RUNNING，没有「turn」：调度器把 loop 拨到 RUNNING 后，它自己连续跑 step，
- * 直到模型不再要求继续，或达到 [maxSteps]；期间外部消息随时可以进入下一次 snapshot。
+ * agent 执行循环由自己管理，对外暴露 [state]、[start]、[interrupt]
+ * 和 [runAndAwait]。状态按 [AgentState.IDLE] < [AgentState.REASONING] < [AgentState.ACTING] 递增，
+ * 没有显式「turn」边界：启动后每个 step 先进入 [AgentState.REASONING] 调模型，收到首个工具调用开始时切到
+ * [AgentState.ACTING] 并持续到工具执行结束；继续下一个 step 时回到 [AgentState.REASONING]，
+ * 直到模型不再要求继续，或达到 [maxSteps] 后回到 [AgentState.IDLE]；期间外部消息随时可以进入下一次 snapshot。
  *
  * step 是模型调用边界。每个 step 结束时，assistant 消息和工具调用/工具结果会作为一个原子单位
  * 写进 [AgentContext]；工具执行期间到达的外部消息时间戳更晚，会排在这个 step 之后。
  */
 class AgentLoop(
     val id: String,
-    val parentId: String? = null,
     private val context: AgentContext,
     private val llm: LlmApi,
     private val tools: List<AgentTool>,
     private val maxSteps: Int = 16,
-) {
+    private val clock: Clock = Clock.System,
+) : AutoCloseable {
     init {
         require(context.agentId == id) {
             "Context belongs to ${context.agentId}, expected $id"
@@ -49,8 +55,15 @@ class AgentLoop(
         require(maxSteps > 0) { "maxSteps must be positive" }
     }
 
+    private data class ActiveRun(
+        val job: Job,
+        val completion: CompletableDeferred<LlmMessage.Assistant?>,
+    )
+
     private val logger = LoggerFactory.getLogger(javaClass)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleLock = Any()
+    @Volatile private var closed = false
     private var run: Job? = null
 
     private val _state = MutableStateFlow<AgentState>(AgentState.IDLE)
@@ -58,51 +71,141 @@ class AgentLoop(
     /** 外部能看到的唯一执行状态。调度器订阅它，在回到 IDLE 时重新判断。 */
     val state: StateFlow<AgentState> = _state.asStateFlow()
 
+    /** 最近一次创建、启动或结束运行的时刻。供自动回收。 */
+    @Volatile
+    var lastActiveAt: Instant = clock.now()
+        private set
+
     /**
-     * 请求开始执行。只有处于空闲时才会成功，返回 false 表示已经在跑。
+     * 请求开始执行。只有处于空闲且未关闭时才会成功，返回 false 表示已经在跑或已关闭。
      *
-     * IDLE -> RUNNING 的切换和协程启动都在这里完成；协程收尾时自己把状态改回 IDLE。
+     * IDLE -> REASONING 的切换和协程启动都在这里完成；协程收尾时自己把状态改回 IDLE。
      */
-    fun start(): Boolean {
-        if (!_state.compareAndSet(AgentState.IDLE, AgentState.RUNNING)) return false
-        run = scope.launch {
+    fun start(): Boolean = startInternal() != null
+
+    /**
+     * 启动一次运行并等待本次运行结束。
+     *
+     * 我们暂时取最后一轮的 assistant message 作为返回值，以后有需求再设计专门的返回工具。
+     * 运行出错或被打断时返回 null，具体错误记录在日志里。
+     */
+    suspend fun runAndAwait(): LlmMessage.Assistant? {
+        check(!closed) { "Agent $id is closed" }
+        val active = startInternal() ?: run {
+            check(!closed) { "Agent $id is closed" }
+            error("Agent $id is already running")
+        }
+        return try {
+            active.completion.await()
+        } catch (error: CancellationException) {
+            active.job.cancel(error)
+            throw error
+        }
+    }
+
+    /**
+     * 请求打断当前执行。
+     *
+     * 只在 [AgentState.REASONING] 时允许打断并返回 true；处于 [AgentState.ACTING]（已开始调用或执行工具）
+     * 或 [AgentState.IDLE] 时直接失败并返回 false。状态回到 IDLE 仍由执行协程自己完成。
+     */
+    fun interrupt(): Boolean = synchronized(lifecycleLock) {
+        if (_state.value != AgentState.REASONING) return false
+        val current = run ?: return false
+        current.cancel()
+        true
+    }
+
+    override fun close() {
+        synchronized(lifecycleLock) {
+            if (closed) return
+            closed = true
+            scope.cancel()
+        }
+    }
+
+    /** 仅在空闲时关闭循环，避免淘汰判定与并发启动之间出现竞态。 */
+    internal fun closeIfIdle(): Boolean = synchronized(lifecycleLock) {
+        if (closed || _state.value != AgentState.IDLE) return false
+        closed = true
+        scope.cancel()
+        true
+    }
+
+    // 写所有synchronized(同一个对象)的代码块都会被强制顺序执行，防止并发启动/关闭/打断导致状态混乱。
+
+    private fun startInternal(): ActiveRun? = synchronized(lifecycleLock) {
+        if (closed) return null
+        if (!_state.compareAndSet(AgentState.IDLE, AgentState.REASONING)) return null
+        lastActiveAt = clock.now()
+        val completion = CompletableDeferred<LlmMessage.Assistant?>()
+        val lastResult = AtomicReference<LlmMessage.Assistant?>(null) // 暂存本次 runLoop 的返回值
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                runLoop()
+                lastResult.set(runLoop())
             } catch (error: CancellationException) {
+                // 取消异常要继续往上抛给协程框架
                 throw error
             } catch (error: Exception) {
+                // 炸了。
                 logger.error("Agent loop failed: agentId={}", id, error)
-            } finally {
-                run = null
-                _state.value = AgentState.IDLE
             }
         }
-        return true
+        // 如果 job 刚入队还没进 try 就撞上 interrupt() 或关机 close()，finally 不会执行，
+        // 会导致状态卡死在 REASONING、runAndAwait() 永久挂起
+        // 这里用 invokeOnCompletion 作为兜底，让 ctrl+c 退出程序的时候能正常结束，不卡死
+        job.invokeOnCompletion {
+            synchronized(lifecycleLock) {
+                if (run === job) run = null
+                lastActiveAt = clock.now()
+                _state.value = AgentState.IDLE
+            }
+            completion.complete(lastResult.get())
+        }
+        run = job
+        job.start()
+        ActiveRun(job, completion)
     }
 
-    /** 请求结束当前执行；RUNNING -> IDLE 仍由执行协程自己完成。 */
-    fun interrupt() {
-        run?.cancel()
+    private fun enterReasoning() {
+        synchronized(lifecycleLock) {
+            if (run?.isActive == true && _state.value != AgentState.IDLE) {
+                _state.value = AgentState.REASONING
+            }
+        }
     }
 
-    private suspend fun runLoop() {
+    private fun enterActing() {
+        synchronized(lifecycleLock) {
+            if (run?.isActive == true && _state.value == AgentState.REASONING) {
+                _state.value = AgentState.ACTING
+            }
+        }
+    }
+
+    private suspend fun runLoop(): LlmMessage.Assistant {
         val toolsByName = tools.associateBy { it.definition.name }
         var stepCount = 0
+        var lastAssistant: List<LlmOutputContent> = emptyList()
         while (stepCount < maxSteps) {
             currentCoroutineContext().ensureActive()
+            enterReasoning()
 
             val snapshot = context.snapshot()
             val result = requestCompletion(snapshot)
             val assistant = result.content
+            lastAssistant = assistant
             val toolCalls = assistant.filterIsInstance<LlmOutputContent.ToolCall>()
 
-            // 模型没有要求调用工具：落一个完整的空结果 step，然后结束本次 RUNNING。
+            // 模型没有要求调用工具：落一个完整的空结果 step，然后结束本次运行。
             if (toolCalls.isEmpty()) {
                 val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
                 context.completeStep(step, emptyList())
-                return
+                return LlmMessage.Assistant(lastAssistant)
             }
 
+            // 兜底：即使底层实现未先发出 ToolCallDelta，执行工具前也必须处于 ACTING。
+            enterActing()
             // 工具执行前先把 assistant/toolCall 落成 PENDING，保证工具副作用有对应的意图记录。
             val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
             val toolResults = try {
@@ -114,7 +217,7 @@ class AgentLoop(
             context.completeStep(step, toolResults)
             stepCount++
 
-            if (toolResults.none { it.stillWorking }) return
+            if (toolResults.none { it.stillWorking }) return LlmMessage.Assistant(lastAssistant)
         }
 
         // TODO: 达到 maxSteps 且还有 stillWorking 的工具时，应由调度器在本轮结束后再次拉起，
@@ -124,6 +227,7 @@ class AgentLoop(
             id,
             maxSteps,
         )
+        return LlmMessage.Assistant(lastAssistant)
     }
 
     /**
@@ -136,10 +240,21 @@ class AgentLoop(
             system = snapshot.system,
             tools = tools.map { it.definition },
         )
-        return llm.execute(call)
-            .filterIsInstance<LlmEvent.Completed>()
-            .first()
-            .result
+        var completed: LlmResult? = null
+        llm.execute(call).collect { event ->
+            when (event) {
+                is LlmEvent.ToolCallDelta -> enterActing()
+                is LlmEvent.Completed -> {
+                    if (event.result.content.any { it is LlmOutputContent.ToolCall }) {
+                        enterActing()
+                    }
+                    completed = event.result
+                }
+
+                else -> Unit
+            }
+        }
+        return requireNotNull(completed) { "LLM stream finished without Completed event" }
     }
 
     /**
@@ -196,10 +311,18 @@ class AgentLoop(
     }
 }
 
+/**
+ * 代理的执行状态。
+ *
+ * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING`），可直接比较大小；请保持顺序不变。
+ */
 enum class AgentState {
     /** 没有正在执行，可以被调度器拉起。 */
     IDLE,
 
-    /** 正在执行 step 循环；调度器看到这个状态不会重复启动。 */
-    RUNNING,
+    /** 正在调用模型推理，尚未收到工具调用开始，允许被打断。 */
+    REASONING,
+
+    /** 已收到工具调用开始或正在执行工具，不允许被打断。 */
+    ACTING,
 }

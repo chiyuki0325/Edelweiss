@@ -36,6 +36,7 @@ class AgentContext(
      */
     private val externalTimelines: List<suspend () -> List<TimedEntry>>,
     private val journal: StepJournal,
+    private val systemPrompt: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
     private val clock: Clock = Clock.System,
 ) {
     init {
@@ -72,7 +73,7 @@ class AgentContext(
         timelines += journal.completedSteps()
         return Snapshot(
             startedAt = startedAt,
-            system = composeSystemPrompt(),
+            system = systemPrompt(),
             messages = render(mergeTimelines(timelines)),
         )
     }
@@ -167,13 +168,7 @@ class AgentContext(
         return messages
     }
 
-    /**
-     * TODO: 目前先写死。之后要从 chat 配置、当前时间、工具能力和外部世界标题合成，
-     * 并且可能需要和 compaction 的 summary 保持一致。
-     */
-    private fun composeSystemPrompt(): String = DEFAULT_SYSTEM_PROMPT
-
-    private companion object {
+    internal companion object {
         const val DEFAULT_SYSTEM_PROMPT =
             "You are Edelweiss, an assistant participating in a chat. " +
                     "Use the available tools when they are necessary."

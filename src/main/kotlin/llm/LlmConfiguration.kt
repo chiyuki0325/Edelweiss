@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.llm
 
+import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import io.ktor.client.*
 import io.ktor.client.engine.java.*
@@ -10,9 +11,10 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
 /**
- * LLM 的共享基础设施。
+ * LLM 的共享基础设施与 [LlmRegistry] 装配。
  *
- * 协议实现由 [LlmBeanRegistrar] 按 `models` 配置项创建，这里只提供所有模型共用的 JSON、HTTP 客户端和 SSE 传输。
+ * 这里提供共用的 JSON、HTTP 客户端、SSE 传输，并按 `models` 配置项构建单例 [LlmRegistry]，
+ * 启动时校验每个 chat 引用的模型名是否存在。
  */
 @Configuration(proxyBeanMethods = false)
 class LlmConfiguration {
@@ -36,4 +38,31 @@ class LlmConfiguration {
     fun sseHttpTransport(
         llmHttpClient: HttpClient,
     ): SseHttpTransport = SseHttpTransport(llmHttpClient)
+
+    @Bean
+    fun llmRegistry(
+        config: AppConfig,
+        transport: SseHttpTransport,
+        json: Json,
+    ): LlmRegistry {
+        for ((chatId, chat) in config.chats) {
+            require(chat.model in config.models) {
+                "chat '$chatId' references unknown model '${chat.model}'"
+            }
+            chat.imageToText?.let { imageToText ->
+                require(imageToText.model in config.models) {
+                    "chat '$chatId' imageToText references unknown model '${imageToText.model}'"
+                }
+            }
+            chat.animationToText?.let { animationToText ->
+                require(animationToText.model in config.models) {
+                    "chat '$chatId' animationToText references unknown model '${animationToText.model}'"
+                }
+            }
+        }
+        val apis = config.models.mapValues { (_, model) ->
+            createLlmApi(model = model, transport = transport, json = json)
+        }
+        return LlmRegistry(apis)
+    }
 }

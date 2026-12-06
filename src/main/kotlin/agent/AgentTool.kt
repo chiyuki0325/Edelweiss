@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonElement
 /**
  * 创建 AgentLoop 时装配给它的工具。
  *
+ * TODO: 暂未详细设计。
+ *
  * 工具不是 AgentLoop 的固定能力，而是创建时的参数：聊天代理组装 send_message 等工具，
  * 多轮读图的代理一个工具都不装，只跑模型循环。[definition] 发给模型，[execute] 执行模型返回的调用。
  *
