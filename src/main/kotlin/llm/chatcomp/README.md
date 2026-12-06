@@ -6,4 +6,4 @@
 
 HTTP请求与SSE分帧交给[transport](../transport/README.md)，通过`execute`进入的调用按模型实例的并发上限限流。模型生成的工具调用只作为结果返回，实际执行由上层负责。
 
-当前源码目录名为`chatcomp`，Kotlin包名为`ink.chyk.edelweiss.llm.chat`。
+当前源码目录名为`chatcomp`，Kotlin包名为`ink.chyk.edelweiss.llm.chatcomp`。

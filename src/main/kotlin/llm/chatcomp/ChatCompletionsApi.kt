@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.llm.chat
+package ink.chyk.edelweiss.llm.chatcomp
 
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.ToolChoice

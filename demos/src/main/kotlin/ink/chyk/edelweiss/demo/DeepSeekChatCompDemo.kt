@@ -3,7 +3,7 @@ package ink.chyk.edelweiss.demo
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.llm.LlmConfiguration
-import ink.chyk.edelweiss.llm.chat.ChatCompletionsApi
+import ink.chyk.edelweiss.llm.chatcomp.ChatCompletionsApi
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
