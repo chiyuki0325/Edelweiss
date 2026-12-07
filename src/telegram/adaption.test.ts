@@ -96,15 +96,64 @@ describe('parseContent', () => {
   });
 
   describe('mentions', () => {
+    const bot = { userId: '123', username: 'ExampleBot' };
+
     it('parses mention entity', () => {
       expect(parseContent('@alice', [entity('mention', 0, 6)])).toEqual([
         { type: 'mention', children: [{ type: 'text', text: '@alice' }] },
       ]);
     });
 
-    it('parses text_mention with userId', () => {
+    it('resolves a mention entity matching the bot username case-insensitively', () => {
+      expect(parseContent('@examplebot ping', [entity('mention', 0, 11)], bot)).toEqual([
+        { type: 'mention', userId: '123', children: [{ type: 'text', text: '@examplebot' }] },
+        { type: 'text', text: ' ping' },
+      ]);
+      expect(parseContent('@ExampleBot', [entity('mention', 0, 11)], { userId: '123', username: '@ExampleBot' })).toEqual([
+        { type: 'mention', userId: '123', children: [{ type: 'text', text: '@ExampleBot' }] },
+      ]);
+    });
+
+    it('resolves bot mentions nested with formatting entities', () => {
+      expect(parseContent('@ExampleBot', [
+        entity('bold', 0, 11),
+        entity('mention', 0, 11),
+      ], bot)).toEqual([
+        {
+          type: 'bold',
+          children: [{ type: 'mention', userId: '123', children: [{ type: 'text', text: '@ExampleBot' }] }],
+        },
+      ]);
+      expect(parseContent('@ExampleBot', [
+        entity('mention', 0, 11),
+        entity('bold', 0, 11),
+      ], bot)).toEqual([
+        {
+          type: 'mention',
+          userId: '123',
+          children: [{ type: 'bold', children: [{ type: 'text', text: '@ExampleBot' }] }],
+        },
+      ]);
+    });
+
+    it('does not resolve mentions for other usernames, prefix lookalikes, or missing bot username', () => {
+      expect(parseContent('@alice', [entity('mention', 0, 6)], bot)).toEqual([
+        { type: 'mention', children: [{ type: 'text', text: '@alice' }] },
+      ]);
+      expect(parseContent('@ExampleBot2', [entity('mention', 0, 12)], bot)).toEqual([
+        { type: 'mention', children: [{ type: 'text', text: '@ExampleBot2' }] },
+      ]);
+      expect(parseContent('@ExampleBot', [entity('mention', 0, 11)], { userId: '123' })).toEqual([
+        { type: 'mention', children: [{ type: 'text', text: '@ExampleBot' }] },
+      ]);
+    });
+
+    it('parses text_mention with userId without overwriting a different user', () => {
       expect(parseContent('Alice', [entity('text_mention', 0, 5, { userId: '123' })])).toEqual([
         { type: 'mention', userId: '123', children: [{ type: 'text', text: 'Alice' }] },
+      ]);
+      expect(parseContent('@ExampleBot', [entity('text_mention', 0, 11, { userId: '999' })], bot)).toEqual([
+        { type: 'mention', userId: '999', children: [{ type: 'text', text: '@ExampleBot' }] },
       ]);
     });
   });
@@ -281,7 +330,7 @@ describe('adaptMessage', () => {
   it('marks messages from the Telegram bot account as myself', () => {
     const event = adaptMessage(baseTelegramMessage({
       sender: { id: 'bot-id', firstName: 'Bot', isBot: true, isPremium: false },
-    }), 'bot-id');
+    }), { userId: 'bot-id' });
 
     expect(event.isMyself).toBe(true);
   });
@@ -289,9 +338,21 @@ describe('adaptMessage', () => {
   it('does not mark other Telegram senders as myself', () => {
     const event = adaptMessage(baseTelegramMessage({
       sender: { id: 'user-id', firstName: 'Alice', isBot: false, isPremium: false },
-    }), 'bot-id');
+    }), { userId: 'bot-id' });
 
     expect(event.isMyself).toBeUndefined();
+  });
+
+  it('resolves @username mentions targeting the bot', () => {
+    const event = adaptMessage(baseTelegramMessage({
+      text: '@ExampleBot are you there',
+      entities: [entity('mention', 0, 11)],
+    }), { userId: 'bot-id', username: 'ExampleBot' });
+
+    expect(event.content).toEqual([
+      { type: 'mention', userId: 'bot-id', children: [{ type: 'text', text: '@ExampleBot' }] },
+      { type: 'text', text: ' are you there' },
+    ]);
   });
 
   it('preserves the associated-channel marker for the prompt pipeline', () => {
@@ -485,6 +546,19 @@ describe('adaptEdit', () => {
       url: 'https://example.com',
       title: 'Example',
     });
+  });
+
+  it('resolves @username mentions targeting the bot in edits', () => {
+    const event = adaptEdit({
+      ...baseEdit,
+      text: '@ExampleBot ping',
+      entities: [entity('mention', 0, 11)],
+    }, { userId: 'bot-id', username: 'ExampleBot' });
+
+    expect(event.content).toEqual([
+      { type: 'mention', userId: 'bot-id', children: [{ type: 'text', text: '@ExampleBot' }] },
+      { type: 'text', text: ' ping' },
+    ]);
   });
 });
 

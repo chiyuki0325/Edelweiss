@@ -14,6 +14,22 @@ import type { Attachment, ForwardInfo, LinkPreview, MessageEntity, TelegramMessa
 
 export const SPOILER_IMAGE_ALT_TEXT = 'Spoiler image hidden. Use read_image with this attachment file-id to view it when needed.';
 
+export interface TelegramBotIdentity {
+  userId: string;
+  username?: string;
+}
+
+interface NormalizedMentionTarget {
+  userId: string;
+  username: string;
+}
+
+const normalizeMentionTarget = (bot?: TelegramBotIdentity): NormalizedMentionTarget | undefined => {
+  if (!bot?.userId) return undefined;
+  const username = bot.username?.trim().replace(/^@/, '').toLowerCase();
+  return username ? { userId: bot.userId, username } : undefined;
+};
+
 export type {
   CanonicalAttachment,
   CanonicalDeleteEvent,
@@ -78,6 +94,7 @@ const entityToNode = (
   entity: MessageEntity,
   rawText: string,
   children: ContentNode[],
+  mentionTarget?: NormalizedMentionTarget,
 ): ContentNode => {
   switch (entity.type) {
   // Leaf nodes — raw text, no nested formatting
@@ -107,7 +124,11 @@ const entityToNode = (
 
   // Mentions
   case 'mention':
-    return { type: 'mention', children };
+    return mentionTarget != null
+      && rawText.startsWith('@')
+      && rawText.slice(1).toLowerCase() === mentionTarget.username
+      ? { type: 'mention', userId: mentionTarget.userId, children }
+      : { type: 'mention', children };
   case 'text_mention':
     return { type: 'mention', userId: entity.userId!, children };
 
@@ -127,6 +148,7 @@ const buildContentTree = (
   entities: MessageEntity[],
   start: number,
   end: number,
+  mentionTarget?: NormalizedMentionTarget,
 ): ContentNode[] => {
   const nodes: ContentNode[] = [];
   let pos = start;
@@ -160,10 +182,10 @@ const buildContentTree = (
 
     const rawText = text.slice(entityStart, entityEnd);
     const childNodes = children.length > 0
-      ? buildContentTree(text, children, entityStart, entityEnd)
+      ? buildContentTree(text, children, entityStart, entityEnd, mentionTarget)
       : [{ type: 'text' as const, text: rawText }];
 
-    nodes.push(entityToNode(entity, rawText, childNodes));
+    nodes.push(entityToNode(entity, rawText, childNodes, mentionTarget));
     pos = entityEnd;
     i = j;
   }
@@ -176,13 +198,17 @@ const buildContentTree = (
   return nodes;
 };
 
-export const parseContent = (text: string, entities?: MessageEntity[]): ContentNode[] => {
+export const parseContent = (
+  text: string,
+  entities?: MessageEntity[],
+  bot?: TelegramBotIdentity,
+): ContentNode[] => {
   if (!entities || entities.length === 0) {
     return text ? [{ type: 'text', text }] : [];
   }
   // Sort by offset ascending, length descending (outer entities first for nesting)
   const sorted = [...entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
-  return buildContentTree(text, sorted, 0, text.length);
+  return buildContentTree(text, sorted, 0, text.length, normalizeMentionTarget(bot));
 };
 
 export const contentToPlainText = (nodes: ContentNode[]): string =>
@@ -211,7 +237,7 @@ const appendLinkPreview = (content: ContentNode[], preview?: LinkPreview): Conte
 
 export const captureUtcOffset = (): number => -new Date().getTimezoneOffset();
 
-export const adaptMessage = (msg: TelegramMessage, botUserId?: string): CanonicalMessageEvent => {
+export const adaptMessage = (msg: TelegramMessage, bot?: TelegramBotIdentity): CanonicalMessageEvent => {
   const receivedAtMs = msg.receivedAtMs ?? Date.now();
   const utcOffsetMin = msg.utcOffsetMin ?? captureUtcOffset();
   const event: CanonicalMessageEvent = {
@@ -221,11 +247,11 @@ export const adaptMessage = (msg: TelegramMessage, botUserId?: string): Canonica
     receivedAtMs,
     timestampSec: msg.date,
     utcOffsetMin,
-    content: appendLinkPreview(parseContent(msg.text, msg.entities), msg.linkPreview),
+    content: appendLinkPreview(parseContent(msg.text, msg.entities, bot), msg.linkPreview),
     attachments: adaptAttachments(msg.attachments),
   };
   if (msg.sender) event.sender = adaptUser(msg.sender);
-  if (botUserId != null && msg.sender?.id === botUserId) event.isMyself = true;
+  if (bot?.userId && msg.sender?.id === bot.userId) event.isMyself = true;
   if (msg.isAssociatedChannelPost) event.isAssociatedChannelPost = true;
   if (msg.replyToMessageId != null) event.replyToMessageId = String(msg.replyToMessageId);
   if (msg.replyQuoteText != null) event.replyQuoteText = msg.replyQuoteText;
@@ -234,7 +260,7 @@ export const adaptMessage = (msg: TelegramMessage, botUserId?: string): Canonica
   return event;
 };
 
-export const adaptEdit = (edit: TelegramMessageEdit): CanonicalEditEvent => {
+export const adaptEdit = (edit: TelegramMessageEdit, bot?: TelegramBotIdentity): CanonicalEditEvent => {
   const receivedAtMs = edit.receivedAtMs ?? Date.now();
   const utcOffsetMin = edit.utcOffsetMin ?? captureUtcOffset();
   const event: CanonicalEditEvent = {
@@ -244,7 +270,7 @@ export const adaptEdit = (edit: TelegramMessageEdit): CanonicalEditEvent => {
     receivedAtMs,
     timestampSec: edit.editDate,
     utcOffsetMin,
-    content: appendLinkPreview(parseContent(edit.text, edit.entities), edit.linkPreview),
+    content: appendLinkPreview(parseContent(edit.text, edit.entities, bot), edit.linkPreview),
     attachments: adaptAttachments(edit.attachments),
   };
   if (edit.sender) event.sender = adaptUser(edit.sender);

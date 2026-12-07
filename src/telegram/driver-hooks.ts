@@ -107,7 +107,7 @@ export const createTelegramDriverHooks = (deps: TelegramDriverHooksDeps): Telegr
       replyToMessageId,
       source: 'bot' as const,
     };
-    const event = adaptMessage(syntheticMsg, deps.botUserId);
+    const event = adaptMessage(syntheticMsg, { userId: deps.botUserId, username: botInfo?.username });
     event.isSelfSent = true;
 
     const ic = deps.getIntermediateContext(chatId);
