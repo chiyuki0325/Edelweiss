@@ -430,10 +430,10 @@ export const createTelegramManager = (
   };
 
   const start = async () => {
-    await Promise.all([
-      bot.start(),
-      userbot?.start(),
-    ]);
+    // Authenticate the bot before userbot handlers start so botInfo().username
+    // is available to resolve @username mentions on the very first message.
+    await bot.start();
+    await userbot?.start();
   };
 
   const stop = async () => {

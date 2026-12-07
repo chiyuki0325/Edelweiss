@@ -1,6 +1,7 @@
 import type { Logger } from '@guiiai/logg';
 
 import { adaptDelete, adaptEdit, adaptMessage, adaptReaction, adaptServiceEvent, contentToPlainText, isServiceMessage } from './adaption';
+import type { TelegramBotIdentity } from './adaption';
 import type { TelegramEventSink } from './event-sink';
 import type { TelegramManager } from './manager';
 import type { CanonicalBlockedMessageEvent, CanonicalMessageEvent } from '../adaption-types';
@@ -113,6 +114,11 @@ export const createTelegramLiveHandlers = (deps: TelegramLiveHandlersDeps): Tele
     if (!existing) deps.reactionStore.upsertSnapshot(chatId, messageId, [], updatedAtMs);
   };
 
+  const resolveBotIdentity = (): TelegramBotIdentity => ({
+    userId: deps.botUserId,
+    username: deps.manager.bot.botInfo()?.username,
+  });
+
   const start = async () => {
     deps.manager.onMessage(msg => {
       if (msg.source === 'userbot' && msg.sender?.id === deps.botUserId) {
@@ -147,7 +153,7 @@ export const createTelegramLiveHandlers = (deps: TelegramLiveHandlersDeps): Tele
         length: msg.text.length,
       }).log('Message received');
 
-      const event = adaptMessage(msg, deps.botUserId);
+      const event = adaptMessage(msg, resolveBotIdentity());
       if (deps.chatPolicy.isBlocked(event.chatId, event.sender?.id)) {
         const blockedEvent = deps.chatPolicy.toBlockedMessageEvent(event);
         deps.logger.withFields({ chatId: event.chatId, messageId: event.messageId }).debug('Redacted message from blocked user');
@@ -178,7 +184,7 @@ export const createTelegramLiveHandlers = (deps: TelegramLiveHandlersDeps): Tele
         return;
       }
 
-      const event = adaptEdit(edit);
+      const event = adaptEdit(edit, resolveBotIdentity());
       const prev = deps.messageStore.loadLatestMessageContent(event.chatId, event.messageId);
       if (prev?.type === 'blocked_message') {
         deps.logger.withFields({ chatId: event.chatId, messageId: event.messageId }).debug('Dropped edit for blocked message');
