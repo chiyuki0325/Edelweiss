@@ -16,6 +16,8 @@ object AppConfigLoader {
             .addPathSource(source.path, optional = source.optional)
             .addNodeTransformer(ProfileNodeTransformer)
             .addDecoder(JsonObjectDecoder)
+            .addDecoder(UnderscoreIntDecoder)
+            .addDecoder(UnderscoreLongDecoder)
             .allowEmptyConfigFiles()
             .strict()
             .build()
