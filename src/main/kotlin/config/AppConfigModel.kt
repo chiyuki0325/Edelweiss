@@ -24,6 +24,10 @@ data class ChatConfig(
     // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
     val eventQueueCapacity: Int = 256,
     val projectionEnabled: Boolean = true,
+    /** 为 true 时，agent 推理阶段（REASONING）收到新消息会打断重来；进入工具动作阶段（ACTING）后不再打断。 */
+    val interruptInFlight: Boolean = true,
+    /** 入站消息防抖配置，控制新消息到达与对方正在输入时的等待窗口。 */
+    val debounce: DebounceConfig = DebounceConfig(),
     /**
      * 图片转文字使用的模型；不配置时不识图，附件只保留元数据。
      *
@@ -90,6 +94,25 @@ data class AnimationToTextConfig(
 
     companion object {
         const val DEFAULT_FRAME_PIXEL_BUDGET = 512 * 512
+    }
+}
+
+/**
+ * 单个 chat 的消息防抖配置，字段对齐旧版 Edelweiss。
+ *
+ * 首条消息到达时等待 [initialDelayMs]；等待期间继续来消息或收到 typing 信号时按 [typingExtendMs] 顺延；
+ * 整批消息最晚不超过 [maxDelayMs] 就会拉起 agent。[typingExemptUsers] 中的用户触发的 typing 不延长等待。
+ */
+data class DebounceConfig(
+    val initialDelayMs: Long = 5_000,
+    val typingExtendMs: Long = 5_000,
+    val maxDelayMs: Long = 30_000,
+    val typingExemptUsers: List<String> = emptyList(),
+) {
+    init {
+        require(initialDelayMs >= 0) { "chat.debounce.initialDelayMs不能为负数" }
+        require(typingExtendMs >= 0) { "chat.debounce.typingExtendMs不能为负数" }
+        require(maxDelayMs >= 0) { "chat.debounce.maxDelayMs不能为负数" }
     }
 }
 

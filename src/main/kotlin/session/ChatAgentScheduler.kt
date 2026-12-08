@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.session
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentState
+import ink.chyk.edelweiss.config.DebounceConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,41 +11,46 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * agent 调度参数，行为对齐旧 Edelweiss 的 debounce 配置。
- *
- * 第一批消息到达时用 initialDelayMs 作为首次等待；等待期间再来消息或 typing，改用
- * typingExtendMs 往后延；整批消息最晚在 maxDelayMs 后启动。
- *
- * TODO：暂未详细设计。目前仅为了过编译，后续跟AgentTool一起做详细设计。
+ * 触发一次调度判断的事件，分为两层：
+ * - 第一层（子类型）表达动作语义（拉起/重评估、摁死、放开）；
+ * - 第二层（reason）保留具体业务来源，便于日志与可观测性追踪。
  */
-data class SchedulingConfig(
-    val initialDelayMs: Long = 5_000,
-    val typingExtendMs: Long = 5_000,
-    val maxDelayMs: Long = 30_000,
-    val interruptInFlight: Boolean = true,
-) {
-    init {
-        require(initialDelayMs >= 0) { "initialDelayMs不能为负数" }
-        require(typingExtendMs >= 0) { "typingExtendMs不能为负数" }
-        require(maxDelayMs >= 0) { "maxDelayMs不能为负数" }
-    }
+sealed interface SchedulingCause {
+    /** 拉起 / 重评估：按防抖或即时策略决定是否启动。 */
+    data class Trigger(val reason: TriggerReason) : SchedulingCause
+
+    /** 摁死：叠加一个阻断原因，撤掉待命计时器并禁止拉起。 */
+    data class Hold(val reason: HoldReason) : SchedulingCause
+
+    /** 放开：移除一个阻断原因；全部解除后恢复正常评估。 */
+    data class Release(val reason: HoldReason) : SchedulingCause
 }
 
-/** 调度重新判断的触发来源；不同来源对等待和启动的处理不完全一样。 */
-enum class SchedulingCause {
+/** 触发拉起或重评估的具体来源。 */
+enum class TriggerReason {
     /** 上下文因为新消息更新。 */
     CONTEXT_UPDATED,
+
+    /** 对方正在输入，按 typingExtendMs 顺延等待。 */
     TYPING,
+
     /** 防抖计时器到期，只负责把调度器叫醒。 */
     TIMER,
+
     /** agent 一次运行结束，状态回到 Idle。 */
     AGENT_SETTLED,
-    /** 工具、子 agent 等内部事件显式要求启动。 */
+
+    /** 工具、子 agent 等内部事件显式要求启动，绕过防抖。 */
     WAKE,
-    /** 上下文压缩周期结束，恢复调度判断。 */
-    COMPACTION_SETTLED,
+}
+
+/** 阻断调度器拉起 agent 的原因；可同时叠加多种，全部释放后才恢复调度。 */
+enum class HoldReason {
+    /** 上下文压缩及失败重试期间。 */
+    COMPACTING,
 }
 
 sealed interface SchedulingDecision {
@@ -62,7 +68,8 @@ sealed interface SchedulingDecision {
 }
 
 /**
- * 一次调度判断看到的全部事实。
+ * 这是调度器每次评估的输入。
+ * 设计目的是 避免调度器直接依赖 agent。
  *
  * hasPendingInput 目前由调用方在上下文更新时置位，启动一次运行后清掉；接入事件游标后应改为
  * 比较“已处理到的位置”和上下文最新位置，避免把编辑、反应等不触发回复的事件也算进来。
@@ -75,16 +82,20 @@ data class SchedulingSnapshot(
     val batchDeadlineMs: Long?,
     val extendNextWait: Boolean,
     val lastTypingAtMs: Long,
-    val compacting: Boolean = false,
+    val holds: Set<HoldReason> = emptySet(),
 )
 
-/** typing 在这段时间内仍算“正在输入”，可以继续延长等待。 */
+/**
+ * typing 在这段时间内仍算“正在输入”，可以继续延长等待。
+ * 6000ms 的来源是 tg 一次 typing 事件间隔大约 5s，留 1s 跨 DC 同步延迟。
+ */
 private const val TYPING_VALIDITY_MS = 6_000L
 
 /**
- * 只做判断，不碰 agent 和计时器。到达这里时外部状态已经收拢成一个快照。
+ * 进行调度判断。
+ * 到达这里时外部状态已经收拢成一个快照（[SchedulingSnapshot]），不再依赖 agent 内部状态。
  *
- * 判断顺序沿用旧调度器：
+ * 判断顺序：
  * - 正在运行（[AgentState.REASONING] / [AgentState.ACTING]）：只在 REASONING 且有新输入、
  *   允许中断、未到批次上限时中断；ACTING 不允许打断，其余情况等本次运行自己结束。
  * - 没有待处理输入：空闲。
@@ -98,16 +109,17 @@ fun evaluateScheduling(
     snapshot: SchedulingSnapshot,
     cause: SchedulingCause,
     nowMs: Long,
-    config: SchedulingConfig,
+    debounce: DebounceConfig = DebounceConfig(),
+    interruptInFlight: Boolean = true,
 ): SchedulingDecision {
-    val deadlineMs = snapshot.batchDeadlineMs ?: (nowMs + config.maxDelayMs)
+    val deadlineMs = snapshot.batchDeadlineMs ?: (nowMs + debounce.maxDelayMs)
     val deadlineExpired = nowMs >= deadlineMs
 
-    if (snapshot.compacting) return SchedulingDecision.Idle
+    if (snapshot.holds.isNotEmpty()) return SchedulingDecision.Idle
 
     if (snapshot.agentState > AgentState.IDLE) {
         if (
-            config.interruptInFlight &&
+            interruptInFlight &&
             snapshot.agentState == AgentState.REASONING &&
             snapshot.hasPendingInput &&
             !deadlineExpired
@@ -117,19 +129,20 @@ fun evaluateScheduling(
         return SchedulingDecision.Idle
     }
 
-    if (cause == SchedulingCause.WAKE) return SchedulingDecision.Start
+    val triggerReason = (cause as? SchedulingCause.Trigger)?.reason
+    if (triggerReason == TriggerReason.WAKE) return SchedulingDecision.Start
     if (!snapshot.hasPendingInput) return SchedulingDecision.Idle
     if (snapshot.hasPendingMention) return SchedulingDecision.Start
     if (deadlineExpired) return SchedulingDecision.Start
 
     val typingIsRecent = nowMs - snapshot.lastTypingAtMs < TYPING_VALIDITY_MS
-    if (cause == SchedulingCause.TIMER && !typingIsRecent) return SchedulingDecision.Start
+    if (triggerReason == TriggerReason.TIMER && !typingIsRecent) return SchedulingDecision.Start
 
     val preferredDelayMs =
-        if (snapshot.debounceWaiting || snapshot.extendNextWait || cause == SchedulingCause.TYPING) {
-            config.typingExtendMs
+        if (snapshot.debounceWaiting || snapshot.extendNextWait || triggerReason == TriggerReason.TYPING) {
+            debounce.typingExtendMs
         } else {
-            config.initialDelayMs
+            debounce.initialDelayMs
         }
 
     return SchedulingDecision.Wait(
@@ -150,7 +163,7 @@ private class ScheduleState {
     var timer: Job? = null
     var wasRunning = false
     var interruptedByInput = false
-    var compacting = false
+    val holds: MutableSet<HoldReason> = linkedSetOf()
 }
 
 /**
@@ -172,7 +185,8 @@ private class ScheduleState {
  */
 class ChatAgentScheduler(
     private val agent: Agent,
-    private val config: SchedulingConfig = SchedulingConfig(),
+    private val debounce: DebounceConfig = DebounceConfig(),
+    private val interruptInFlight: Boolean = true,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -195,38 +209,39 @@ class ChatAgentScheduler(
     fun onContextUpdated(mentionsMe: Boolean = false) {
         schedule.hasPendingInput = true
         if (mentionsMe) schedule.hasPendingMention = true
-        evaluate(SchedulingCause.CONTEXT_UPDATED)
+        evaluate(SchedulingCause.Trigger(TriggerReason.CONTEXT_UPDATED))
     }
 
     @Synchronized
-    fun onTyping() {
+    fun onTyping(userId: String? = null) {
+        if (userId != null && userId in debounce.typingExemptUsers) return
         schedule.lastTypingAtMs = now()
-        evaluate(SchedulingCause.TYPING)
+        evaluate(SchedulingCause.Trigger(TriggerReason.TYPING))
     }
 
     /** 让内部事件绕过防抖启动一次运行。 */
     @Synchronized
     fun wake() {
         schedule.hasPendingInput = true
-        evaluate(SchedulingCause.WAKE)
+        evaluate(SchedulingCause.Trigger(TriggerReason.WAKE))
     }
 
     /**
-     * 标记当前是否处于上下文压缩周期。
+     * 叠加一个阻断原因，摁住调度器禁止拉起新的 agent 运行并撤掉当前防抖计时器。
      *
-     * 为 true 时阻断调度器拉起新的 agent 运行，让出 LLM 提供商配额并避免上下文继续增长；
-     * 期间到达的新消息仍保留待处理标记，置回 false 后立刻重新评估调度。
+     * 期间到达的新消息仍保留待处理标记，待所有阻断原因全部 [release] 后再恢复调度。
      */
     @Synchronized
-    fun setCompacting(compacting: Boolean) {
-        if (schedule.compacting == compacting) return
-        schedule.compacting = compacting
-        if (compacting) {
-            cancelTimer(schedule)
-            schedule.debounceWaiting = false
-        } else {
-            evaluate(SchedulingCause.COMPACTION_SETTLED)
-        }
+    fun hold(reason: HoldReason) {
+        if (!schedule.holds.add(reason)) return
+        evaluate(SchedulingCause.Hold(reason))
+    }
+
+    /** 解除一个阻断原因；所有阻断清空后立刻重新评估调度。 */
+    @Synchronized
+    fun release(reason: HoldReason) {
+        if (!schedule.holds.remove(reason)) return
+        evaluate(SchedulingCause.Release(reason))
     }
 
     /** Spring 关闭时取消计时器和状态观察。agent 自己的协程作用域不在这里结束。 */
@@ -248,7 +263,7 @@ class ChatAgentScheduler(
             schedule.batchDeadlineMs = null
         }
         schedule.interruptedByInput = false
-        evaluate(SchedulingCause.AGENT_SETTLED)
+        evaluate(SchedulingCause.Trigger(TriggerReason.AGENT_SETTLED))
     }
 
     @Synchronized
@@ -261,9 +276,9 @@ class ChatAgentScheduler(
             batchDeadlineMs = schedule.batchDeadlineMs,
             extendNextWait = schedule.extendNextWait,
             lastTypingAtMs = schedule.lastTypingAtMs,
-            compacting = schedule.compacting,
+            holds = schedule.holds.toSet(),
         )
-        apply(evaluateScheduling(snapshot, cause, now(), config))
+        apply(evaluateScheduling(snapshot, cause, now(), debounce, interruptInFlight))
     }
 
     /** 把判断结果落到计时器和 [Agent] 的语义操作上；调度器不直接改 agent 状态。 */
@@ -281,8 +296,8 @@ class ChatAgentScheduler(
                 schedule.debounceWaiting = true
                 schedule.extendNextWait = false
                 schedule.timer = scope.launch {
-                    delay(decision.delayMs)
-                    evaluate(SchedulingCause.TIMER)
+                    delay(decision.delayMs.milliseconds)
+                    evaluate(SchedulingCause.Trigger(TriggerReason.TIMER))
                 }
             }
 

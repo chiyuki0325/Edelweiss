@@ -63,7 +63,6 @@ class ChatSession(
     val renderer: Renderer = Renderer(),
     val tools: List<AgentTool> = emptyList(),
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
-    private val schedulingConfig: SchedulingConfig = SchedulingConfig(),
 ) : AutoCloseable {
     private data class CompactionCommand(
         val checkpoint: CompactionCheckpoint,
@@ -157,7 +156,8 @@ class ChatSession(
         }
         val scheduler = ChatAgentScheduler(
             agent = agent,
-            config = schedulingConfig,
+            debounce = chatConfig.debounce,
+            interruptInFlight = chatConfig.interruptInFlight,
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
@@ -202,9 +202,9 @@ class ChatSession(
     fun enqueue(event: StoredChatEvent): Boolean =
         state?.eventQueue?.trySend(event)?.isSuccess == true
 
-    /** 将平台侧的正在输入信号转发给调度器，延长防抖等待窗口。 */
-    fun onTyping() {
-        state?.scheduler?.onTyping()
+    /** 将平台侧的正在输入信号转发给调度器，延长防抖等待窗口；豁免列表中的用户由调度器忽略。 */
+    fun onTyping(userId: String? = null) {
+        state?.scheduler?.onTyping(userId)
     }
 
     /**
@@ -425,7 +425,7 @@ class ChatSession(
             systemPrompt = systemPrompt,
             tools = tools,
         )
-        running.scheduler.setCompacting(true)
+        running.scheduler.hold(HoldReason.COMPACTING)
         try {
             contextCompactor.compactIfNeeded(
                 params = params,
@@ -443,7 +443,7 @@ class ChatSession(
             logger.error("Post-run compaction check failed: chatId={} agentId={}", chatId, agentId, error)
         } finally {
             running.compacting.set(false)
-            running.scheduler.setCompacting(false)
+            running.scheduler.release(HoldReason.COMPACTING)
         }
     }
 

@@ -32,6 +32,17 @@ chats:
       # false：在上下文中追加编辑/撤回事件，缓存友好，bot看得到原消息，适合预算敏感情况
       projectionEnabled: true
 
+      # true: 推理阶段（尚未开始调工具）收到新消息会打断重来；false: 等待当前运行结束后再处理新消息
+      interruptInFlight: true
+
+      # 入站消息防抖（单位毫秒）
+      debounce:
+        initialDelayMs: 5_000
+        typingExtendMs: 5_000
+        maxDelayMs: 30_000
+        # 列表内用户的 typing 不延长等待窗口
+        # typingExemptUsers: []
+
       # 配置后，图片在入站阶段先转成文字再进入聊天上下文；设为null则只保留附件元数据。
       imageToText:
         model: vision

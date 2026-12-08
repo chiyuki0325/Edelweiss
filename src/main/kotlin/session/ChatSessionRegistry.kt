@@ -110,7 +110,7 @@ class ChatSessionRegistry(
                         activeScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             try {
                                 client.typing.collect { typing ->
-                                    activeSessions[typing.chatId]?.onTyping()
+                                    activeSessions[typing.chatId]?.onTyping(typing.userId)
                                 }
                             } catch (error: CancellationException) {
                                 throw error
