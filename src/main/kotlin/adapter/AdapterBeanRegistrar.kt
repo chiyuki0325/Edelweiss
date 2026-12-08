@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.config.AppConfig
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import ink.chyk.edelweiss.session.ChatSession
@@ -83,8 +84,9 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
             registry.registerBean("chatSession:$chatId", ChatSession::class.java) { spec ->
                 spec.supplier { context ->
                     ChatSession(
-                        context.bean("adapter:$chatId", Adapter::class.java),
-                        context.bean(ChatEventRepository::class.java),
+                        adapter = context.bean("adapter:$chatId", Adapter::class.java),
+                        repository = context.bean(ChatEventRepository::class.java),
+                        compactions = context.bean(AgentCompactionRepository::class.java),
                         projectionEnabled = chatConfig.projectionEnabled,
                     )
                 }

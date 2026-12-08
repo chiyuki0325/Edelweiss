@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.llm.LlmRegistry
 import java.util.concurrent.ConcurrentHashMap
@@ -20,6 +21,7 @@ import kotlin.time.Clock
 class AgentRegistry(
     private val llmRegistry: LlmRegistry,
     private val stepRepository: AgentStepRepository,
+    private val compactionRepository: AgentCompactionRepository? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
     private val clock: Clock = Clock.System,
 ) : AutoCloseable {
@@ -109,6 +111,7 @@ class AgentRegistry(
             externalTimelines = spec.externalTimelines,
             journal = journal,
             systemPrompt = spec.systemPrompt,
+            compactionRepository = if (spec.persistJournal) compactionRepository else null,
             clock = clock,
         )
         val loop = AgentLoop(

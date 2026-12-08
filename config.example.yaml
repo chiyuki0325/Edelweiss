@@ -44,6 +44,13 @@ chats:
         maxFrames: 5
         framePixelBudget: 262144
 
+      # 上下文自动压缩：达到 maxContextTokens 时异步把旧消息压成摘要，尾部保留 workingWindowTokens。
+      # model 不写时复用主模型
+      compaction:
+        maxContextTokens: 128000
+        workingWindowTokens: 8000
+        # model: primary
+
   entries: {}
   # entries:
   #   "telegram:-1001234567890":

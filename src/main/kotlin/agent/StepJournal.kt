@@ -39,6 +39,9 @@ interface StepJournal {
 
     /** 放弃一个尚未完成的 step。 */
     suspend fun abort(step: AgentStep, committedAt: Instant)
+
+    /** 压缩完成后推进内存游标，丢弃已折叠进 summary 的旧 step（id <= [cutoffStepId]）。 */
+    suspend fun advanceCursor(cutoffStepId: Long)
 }
 
 internal val STEP_ORDER: Comparator<AgentStep> =

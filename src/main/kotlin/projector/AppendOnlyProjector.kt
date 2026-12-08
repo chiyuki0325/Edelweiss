@@ -17,10 +17,14 @@ import ink.chyk.edelweiss.adapter.models.ChatServiceAction
  * 相同 message ID 的两条消息事件（本地产生+聊天平台回传）在此模式下依然会被合并，
  * 它们一般出现在最底下，不会破坏稳定的前缀缓存
  */
-internal class AppendOnlyProjector(private val chatId: String) : Projector {
+internal class AppendOnlyProjector(
+    private val chatId: String,
+    initialTitle: String? = null,
+    initialUsers: Map<String, ContextUser> = emptyMap(),
+) : Projector {
     private val nodes = mutableListOf<ContextNode>()
-    private val users = mutableMapOf<String, ContextUser>()
-    private var chatTitle: String? = null
+    private val users = initialUsers.toMutableMap()
+    private var chatTitle: String? = initialTitle
     private val messagePositions = HashMap<String, Int>()
 
     @Synchronized

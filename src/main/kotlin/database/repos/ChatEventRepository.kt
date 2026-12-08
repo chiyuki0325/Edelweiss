@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
@@ -21,6 +22,12 @@ import kotlin.time.Instant
 class ChatEventRepository(
     private val database: Database,
 ) {
+    /** 携带数据库自增 ID 的已持久化事件，供投影回放与压缩游标推进使用。 */
+    data class StoredChatEvent(
+        val id: Long,
+        val event: ChatEvent,
+    )
+
     private val json = Json {
         encodeDefaults = true
         ignoreUnknownKeys = true
@@ -62,6 +69,35 @@ class ChatEventRepository(
                 receivedAt = Instant.fromEpochMilliseconds(row[ChatEventsTable.receivedAtMs]),
                 occurredAt = Instant.fromEpochMilliseconds(row[ChatEventsTable.occurredAtMs]),
                 payload = json.decodeFromString<ChatEventPayload>(row[ChatEventsTable.payload]),
+            )
+        }
+    }
+
+    /** 按自增 ID 游标加载之后的事件，避免冷启动或压缩后全量回放历史。 */
+    suspend fun loadAfter(
+        chatId: String,
+        afterEventId: Long = 0L,
+    ): List<StoredChatEvent> = withContext(Dispatchers.IO) {
+        val rows = transaction(database) {
+            val query = ChatEventsTable.selectAll()
+                .where { ChatEventsTable.chatId eq chatId }
+            if (afterEventId > 0L) {
+                query.andWhere { ChatEventsTable.id greater afterEventId }
+            }
+            query.orderBy(
+                ChatEventsTable.receivedAtMs to SortOrder.ASC,
+                ChatEventsTable.id to SortOrder.ASC,
+            ).toList()
+        }
+        rows.map { row ->
+            StoredChatEvent(
+                id = row[ChatEventsTable.id],
+                event = ChatEvent(
+                    chatId = row[ChatEventsTable.chatId],
+                    receivedAt = Instant.fromEpochMilliseconds(row[ChatEventsTable.receivedAtMs]),
+                    occurredAt = Instant.fromEpochMilliseconds(row[ChatEventsTable.occurredAtMs]),
+                    payload = json.decodeFromString<ChatEventPayload>(row[ChatEventsTable.payload]),
+                ),
             )
         }
     }

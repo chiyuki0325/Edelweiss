@@ -1,7 +1,10 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.llm.LlmRegistry
+import ink.chyk.edelweiss.prompt.PromptRenderer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
@@ -17,5 +20,25 @@ class AgentConfiguration {
     fun agentRegistry(
         llmRegistry: LlmRegistry,
         stepRepository: AgentStepRepository,
-    ): AgentRegistry = AgentRegistry(llmRegistry, stepRepository)
+        compactionRepository: AgentCompactionRepository,
+    ): AgentRegistry = AgentRegistry(
+        llmRegistry = llmRegistry,
+        stepRepository = stepRepository,
+        compactionRepository = compactionRepository,
+    )
+
+    @Bean
+    fun contextCompactor(
+        agentRegistry: AgentRegistry,
+        chatEventRepository: ChatEventRepository,
+        stepRepository: AgentStepRepository,
+        compactionRepository: AgentCompactionRepository,
+        promptRenderer: PromptRenderer,
+    ): ContextCompactor = ContextCompactor(
+        agentRegistry = agentRegistry,
+        chatEventRepository = chatEventRepository,
+        stepRepository = stepRepository,
+        compactionRepository = compactionRepository,
+        promptRenderer = promptRenderer,
+    )
 }

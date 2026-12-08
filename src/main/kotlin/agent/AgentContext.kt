@@ -1,10 +1,13 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmUsage
 import java.util.PriorityQueue
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -37,6 +40,7 @@ class AgentContext(
     private val externalTimelines: List<suspend () -> List<TimedEntry>>,
     private val journal: StepJournal,
     private val systemPrompt: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
+    private val compactionRepository: AgentCompactionRepository? = null,
     private val clock: Clock = Clock.System,
 ) {
     init {
@@ -44,6 +48,10 @@ class AgentContext(
             "Journal belongs to ${journal.agentId}, expected $agentId"
         }
     }
+
+    private val checkpointMutex = Mutex()
+    private var checkpointLoaded = false
+    private var checkpoint: CompactionCheckpoint? = null
 
     /**
      * 一次 step 开始时的上下文快照。
@@ -62,8 +70,12 @@ class AgentContext(
      * 取时间戳和读取时间线必须按这个顺序：先确定 step 开始时间，再读最新时间线。
      * 这样快照里只可能包含开始时间之前的外部消息；模型调用和工具执行期间到达的消息
      * 时间戳更晚，会排在这个 step 之后。
+     *
+     * 若存在已落盘的 [CompactionCheckpoint]，冷启动时先按其游标推进 journal 再恢复，
+     * 并把压缩摘要固定放在时间线最开头。
      */
     suspend fun snapshot(): Snapshot {
+        val activeCheckpoint = ensureCheckpointLoaded()
         journal.restore()
         val startedAt = clock.now()
         val timelines = ArrayList<List<TimedEntry>>(externalTimelines.size + 1)
@@ -71,11 +83,42 @@ class AgentContext(
             timelines += timeline().filter { it.at <= startedAt }
         }
         timelines += journal.completedSteps()
+        val merged = buildList {
+            val summary = activeCheckpoint?.summary?.takeIf { it.isNotBlank() }
+            if (summary != null) {
+                add(SummaryTimelineEntry(activeCheckpoint.cutoffAt, summary))
+            }
+            addAll(mergeTimelines(timelines))
+        }
         return Snapshot(
             startedAt = startedAt,
             system = systemPrompt(),
-            messages = render(mergeTimelines(timelines)),
+            messages = render(merged),
         )
+    }
+
+    /** 压缩检查点写盘后切到新游标与新摘要；正在执行的 step 不受影响，下一次 snapshot 自动生效。 */
+    suspend fun applyCompaction(checkpoint: CompactionCheckpoint) {
+        require(checkpoint.agentId == agentId) {
+            "Compaction belongs to ${checkpoint.agentId}, expected $agentId"
+        }
+        checkpointMutex.withLock {
+            this.checkpoint = checkpoint
+            checkpointLoaded = true
+        }
+        journal.advanceCursor(checkpoint.cutoffStepId)
+    }
+
+    private suspend fun ensureCheckpointLoaded(): CompactionCheckpoint? = checkpointMutex.withLock {
+        if (!checkpointLoaded) {
+            val loaded = compactionRepository?.load(agentId)
+            checkpoint = loaded
+            checkpointLoaded = true
+            if (loaded != null) {
+                journal.advanceCursor(loaded.cutoffStepId)
+            }
+        }
+        checkpoint
     }
 
     /** 模型返回后、工具执行前，把 assistant 内容作为 PENDING step 落盘。 */
@@ -172,5 +215,16 @@ class AgentContext(
         const val DEFAULT_SYSTEM_PROMPT =
             "You are Edelweiss, an assistant participating in a chat. " +
                     "Use the available tools when they are necessary."
+    }
+
+    private class SummaryTimelineEntry(
+        override val at: Instant,
+        private val summary: String,
+    ) : TimedEntry {
+        override fun toMessages(): List<LlmMessage> = listOf(
+            LlmMessage.User(
+                listOf(LlmInputContent.Text("<conversation-summary>\n$summary\n</conversation-summary>")),
+            ),
+        )
     }
 }

@@ -41,6 +41,8 @@ enum class SchedulingCause {
     AGENT_SETTLED,
     /** 工具、子代理等内部事件显式要求启动。 */
     WAKE,
+    /** 上下文压缩周期结束，恢复调度判断。 */
+    COMPACTION_SETTLED,
 }
 
 sealed interface SchedulingDecision {
@@ -71,6 +73,7 @@ data class SchedulingSnapshot(
     val batchDeadlineMs: Long?,
     val extendNextWait: Boolean,
     val lastTypingAtMs: Long,
+    val compacting: Boolean = false,
 )
 
 /** typing 在这段时间内仍算“正在输入”，可以继续延长等待。 */
@@ -97,6 +100,8 @@ fun evaluateScheduling(
 ): SchedulingDecision {
     val deadlineMs = snapshot.batchDeadlineMs ?: (nowMs + config.maxDelayMs)
     val deadlineExpired = nowMs >= deadlineMs
+
+    if (snapshot.compacting) return SchedulingDecision.Idle
 
     if (snapshot.agentState > AgentState.IDLE) {
         if (
@@ -143,6 +148,7 @@ private class ScheduleState {
     var timer: Job? = null
     var wasRunning = false
     var interruptedByInput = false
+    var compacting = false
 }
 
 /**
@@ -203,6 +209,24 @@ class AgentScheduler(
         evaluate(SchedulingCause.WAKE)
     }
 
+    /**
+     * 标记当前是否处于上下文压缩周期。
+     *
+     * 为 true 时阻断调度器拉起新的代理运行，让出 LLM 提供商配额并避免上下文继续增长；
+     * 期间到达的新消息仍保留待处理标记，置回 false 后立刻重新评估调度。
+     */
+    @Synchronized
+    fun setCompacting(compacting: Boolean) {
+        if (schedule.compacting == compacting) return
+        schedule.compacting = compacting
+        if (compacting) {
+            cancelTimer(schedule)
+            schedule.debounceWaiting = false
+        } else {
+            evaluate(SchedulingCause.COMPACTION_SETTLED)
+        }
+    }
+
     /** Spring 关闭时取消计时器和状态观察。代理自己的协程作用域不在这里结束。 */
     fun close() {
         scope.cancel()
@@ -235,6 +259,7 @@ class AgentScheduler(
             batchDeadlineMs = schedule.batchDeadlineMs,
             extendNextWait = schedule.extendNextWait,
             lastTypingAtMs = schedule.lastTypingAtMs,
+            compacting = schedule.compacting,
         )
         apply(evaluateScheduling(snapshot, cause, now(), config))
     }

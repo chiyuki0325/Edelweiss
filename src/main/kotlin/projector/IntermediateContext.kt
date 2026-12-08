@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatContent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
+import kotlinx.serialization.Serializable
 import kotlin.time.Instant
 
 /**
@@ -17,6 +18,7 @@ data class IntermediateContext(
     val chatTitle: String? = null,
 )
 
+@Serializable
 data class ContextUser(
     val user: ChatUser,
     val firstSeenAt: Instant,

@@ -37,6 +37,12 @@ data class ChatConfig(
      * 先抽出若干帧，再把帧和说明文字一起交给这个模型，产出可以放进聊天上下文的描述。
      */
     val animationToText: AnimationToTextConfig? = null,
+    /**
+     * 上下文自动压缩配置；当输入 token 超过阈值时异步压缩旧消息并推进游标。
+     *
+     * 不配置时使用默认阈值并复用主模型。
+     */
+    val compaction: CompactionConfig = CompactionConfig(),
 ) {
     init {
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }
@@ -84,6 +90,27 @@ data class AnimationToTextConfig(
 
     companion object {
         const val DEFAULT_FRAME_PIXEL_BUDGET = 512 * 512
+    }
+}
+
+/**
+ * 单个 chat 的上下文压缩配置。
+ *
+ * [maxContextTokens] 为触发自动压缩的输入 token 阈值；[workingWindowTokens] 为压缩时保留在尾部的
+ * 近期原始上下文预算；[model] 为 null 时复用当前 chat 的主模型。
+ */
+data class CompactionConfig(
+    val maxContextTokens: Long = 200_000,
+    val workingWindowTokens: Long = 8_000,
+    val model: String? = null,
+) {
+    init {
+        require(maxContextTokens > 0) { "chat.compaction.maxContextTokens必须为正数" }
+        require(workingWindowTokens >= 0) { "chat.compaction.workingWindowTokens不能为负数" }
+        require(workingWindowTokens < maxContextTokens) {
+            "chat.compaction.workingWindowTokens必须小于maxContextTokens"
+        }
+        require(model == null || model.isNotBlank()) { "chat.compaction.model不能为空白" }
     }
 }
 

@@ -77,6 +77,9 @@ class Agent(
      */
     suspend fun runAndAwait(): LlmMessage.Assistant? = loop.runAndAwait()
 
+    /** 将新落盘的压缩检查点应用到上下文与内存 journal，下一次 snapshot 生效。 */
+    suspend fun applyCompaction(checkpoint: CompactionCheckpoint) = context.applyCompaction(checkpoint)
+
     override fun close() = loop.close()
 
     internal fun closeIfIdle(): Boolean = loop.closeIfIdle()

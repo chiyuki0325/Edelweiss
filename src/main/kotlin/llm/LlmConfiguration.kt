@@ -59,6 +59,11 @@ class LlmConfiguration {
                     "chat '$chatId' animationToText references unknown model '${animationToText.model}'"
                 }
             }
+            chat.compaction.model?.let { compactionModel ->
+                require(compactionModel in config.models) {
+                    "chat '$chatId' compaction references unknown model '$compactionModel'"
+                }
+            }
         }
         val apis = config.models.mapValues { (_, model) ->
             createLlmApi(model = model, transport = transport, json = json)

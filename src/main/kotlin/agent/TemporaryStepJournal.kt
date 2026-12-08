@@ -69,4 +69,8 @@ class TemporaryStepJournal(
     override suspend fun abort(step: AgentStep, committedAt: Instant) {
         mutex.withLock { pending.removeAll { it.id == step.id } }
     }
+
+    override suspend fun advanceCursor(cutoffStepId: Long) {
+        mutex.withLock { completed.removeAll { it.id <= cutoffStepId } }
+    }
 }

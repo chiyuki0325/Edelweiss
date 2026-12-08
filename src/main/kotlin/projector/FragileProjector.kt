@@ -11,10 +11,14 @@ import ink.chyk.edelweiss.adapter.models.ChatServiceAction
  * 回复和置顶引用的是事件发生当时看到的正文，之后目标消息被编辑或撤回时这些快照不变。
  * 这类投影会改写已经产出的旧节点，破坏模型缓存的稳定前缀，因此称为 Fragile。
  */
-internal class FragileProjector(private val chatId: String) : Projector {
+internal class FragileProjector(
+    private val chatId: String,
+    initialTitle: String? = null,
+    initialUsers: Map<String, ContextUser> = emptyMap(),
+) : Projector {
     private val nodes = mutableListOf<ContextNode>()
-    private val users = mutableMapOf<String, ContextUser>()
-    private var chatTitle: String? = null
+    private val users = initialUsers.toMutableMap()
+    private var chatTitle: String? = initialTitle
     private val messagePositions = HashMap<String, Int>()
 
     @Synchronized
