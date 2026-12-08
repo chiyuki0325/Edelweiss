@@ -1,5 +1,7 @@
-package ink.chyk.edelweiss.agent
+package ink.chyk.edelweiss.session
 
+import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,7 +12,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
- * 代理调度参数，行为对齐旧 Edelweiss 的 debounce 配置。
+ * agent 调度参数，行为对齐旧 Edelweiss 的 debounce 配置。
  *
  * 第一批消息到达时用 initialDelayMs 作为首次等待；等待期间再来消息或 typing，改用
  * typingExtendMs 往后延；整批消息最晚在 maxDelayMs 后启动。
@@ -37,9 +39,9 @@ enum class SchedulingCause {
     TYPING,
     /** 防抖计时器到期，只负责把调度器叫醒。 */
     TIMER,
-    /** 代理一次运行结束，状态回到 Idle。 */
+    /** agent 一次运行结束，状态回到 Idle。 */
     AGENT_SETTLED,
-    /** 工具、子代理等内部事件显式要求启动。 */
+    /** 工具、子 agent 等内部事件显式要求启动。 */
     WAKE,
     /** 上下文压缩周期结束，恢复调度判断。 */
     COMPACTION_SETTLED,
@@ -80,7 +82,7 @@ data class SchedulingSnapshot(
 private const val TYPING_VALIDITY_MS = 6_000L
 
 /**
- * 只做判断，不碰代理和计时器。到达这里时外部状态已经收拢成一个快照。
+ * 只做判断，不碰 agent 和计时器。到达这里时外部状态已经收拢成一个快照。
  *
  * 判断顺序沿用旧调度器：
  * - 正在运行（[AgentState.REASONING] / [AgentState.ACTING]）：只在 REASONING 且有新输入、
@@ -136,7 +138,7 @@ fun evaluateScheduling(
     )
 }
 
-/** 一个代理对应的调度状态；它是调度器自己的状态，不占用 AgentLoop 的状态位。 */
+/** 一个 agent 对应的调度状态；它是调度器自己的状态，不占用 AgentLoop 的状态位。 */
 private class ScheduleState {
     var hasPendingInput = false
     var hasPendingMention = false
@@ -152,23 +154,23 @@ private class ScheduleState {
 }
 
 /**
- * 决定一个聊天代理什么时候从 Idle 进入运行。
+ * 决定一个聊天 agent 什么时候从 Idle 进入运行。
  *
  * 行为对齐旧 Edelweiss 的 debounce 调度：新消息到达后等一小段时间，期间继续输入就把等待往后延，
  * 但整批消息不超过 maxDelay；mention 直接启动；推理阶段来了新输入可以中断当前这次运行，
  * 已进入动作阶段（ACTING）后不再打断。
- * 不同之处在于这里没有 Driver，调度器直接调用 [Agent.start]，代理从 IDLE 进入 REASONING，
+ * 不同之处在于这里没有 Driver，调度器直接调用 [Agent.start]，agent 从 IDLE 进入 REASONING，
  * 循环自己决定跑几个 step，结束后回到 IDLE。
  *
  * 每个 [Agent] 配一个调度器，构造时直接拿到句柄，不经过注册表按 chat 查找。
  * 调度器不启动协程、不持有运行中的 Job，只维护防抖状态、读 [Agent.state]，
- * 调用 [Agent.start] 或 [Agent.interrupt]。代理结束后状态回到 Idle，
+ * 调用 [Agent.start] 或 [Agent.interrupt]。agent 结束后状态回到 Idle，
  * 调度器观察这个变化再判断一次。
  *
- * 调度器通过 [ink.chyk.edelweiss.session.ChatSession] 接入入站事件、typing 与上下文压缩信号；
+ * 调度器由 [ChatSession] 创建并驱动，接入入站事件、typing 与上下文压缩信号；
  * “已处理到哪”的持久化游标、offline 与 focus 等旧信号尚未接入。
  */
-class AgentScheduler(
+class ChatAgentScheduler(
     private val agent: Agent,
     private val config: SchedulingConfig = SchedulingConfig(),
     private val now: () -> Long = System::currentTimeMillis,
@@ -212,7 +214,7 @@ class AgentScheduler(
     /**
      * 标记当前是否处于上下文压缩周期。
      *
-     * 为 true 时阻断调度器拉起新的代理运行，让出 LLM 提供商配额并避免上下文继续增长；
+     * 为 true 时阻断调度器拉起新的 agent 运行，让出 LLM 提供商配额并避免上下文继续增长；
      * 期间到达的新消息仍保留待处理标记，置回 false 后立刻重新评估调度。
      */
     @Synchronized
@@ -227,7 +229,7 @@ class AgentScheduler(
         }
     }
 
-    /** Spring 关闭时取消计时器和状态观察。代理自己的协程作用域不在这里结束。 */
+    /** Spring 关闭时取消计时器和状态观察。agent 自己的协程作用域不在这里结束。 */
     fun close() {
         scope.cancel()
     }
@@ -264,7 +266,7 @@ class AgentScheduler(
         apply(evaluateScheduling(snapshot, cause, now(), config))
     }
 
-    /** 把判断结果落到计时器和 [Agent] 的语义操作上；调度器不直接改代理状态。 */
+    /** 把判断结果落到计时器和 [Agent] 的语义操作上；调度器不直接改 agent 状态。 */
     private fun apply(decision: SchedulingDecision) {
         when (decision) {
             SchedulingDecision.Idle -> {

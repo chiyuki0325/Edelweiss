@@ -81,14 +81,14 @@ class OneBotInboxRepository(
      *
      * 移除收件箱记录与保存转换结果共用事务，写入失败时仍能从原始数据恢复。
      */
-    suspend fun commit(id: Long, event: ChatEvent) {
+    suspend fun commit(id: Long, event: ChatEvent): Long =
         withContext(Dispatchers.IO) {
             transaction(database) {
-                events.insert(event)
+                val eventId = events.insert(event)
                 OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id }
+                eventId
             }
         }
-    }
 
     suspend fun discard(id: Long) = withContext(Dispatchers.IO) {
         transaction(database) { OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id } }

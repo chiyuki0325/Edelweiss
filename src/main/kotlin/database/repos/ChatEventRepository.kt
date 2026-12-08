@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.database.repos
 
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
+import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.searchableText
 import ink.chyk.edelweiss.database.messageIdOrNull
@@ -9,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
@@ -22,12 +24,6 @@ import kotlin.time.Instant
 class ChatEventRepository(
     private val database: Database,
 ) {
-    /** 携带数据库自增 ID 的已持久化事件，供投影回放与压缩游标推进使用。 */
-    data class StoredChatEvent(
-        val id: Long,
-        val event: ChatEvent,
-    )
-
     private val json = Json {
         encodeDefaults = true
         ignoreUnknownKeys = true
@@ -99,6 +95,25 @@ class ChatEventRepository(
                     payload = json.decodeFromString<ChatEventPayload>(row[ChatEventsTable.payload]),
                 ),
             )
+        }
+    }
+
+    /** 按 `(chat_id, message_id)` 索引查询指定消息是否为当前账号自身发出，用于压缩后仍能识别回复自己的老消息。 */
+    suspend fun isMessageFromMyself(
+        chatId: String,
+        messageId: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val payloads = transaction(database) {
+            ChatEventsTable.selectAll()
+                .where {
+                    (ChatEventsTable.chatId eq chatId) and
+                        (ChatEventsTable.messageId eq messageId)
+                }
+                .map { it[ChatEventsTable.payload] }
+        }
+        payloads.any { raw ->
+            val decoded = json.decodeFromString<ChatEventPayload>(raw)
+            decoded is ChatEventPayload.Message && decoded.isMyself
         }
     }
 }

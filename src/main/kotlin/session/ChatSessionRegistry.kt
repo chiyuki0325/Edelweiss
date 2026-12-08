@@ -23,15 +23,15 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.SmartLifecycle
 
 /**
- * 统一管理所有配置的 [ChatSession] 生命周期，并将平台事件和 typing 信号路由到对应会话。
+ * 持有并管理所有已配置 [ChatSession] 的单例注册表，同时负责启停会话并将平台事件与 typing 信号路由到对应会话。
  *
- * 平台事件流没有 replay，因此本管理器的 phase(0) 早于各 [PlatformClient] (100)，
+ * 平台事件流没有 replay，因此本注册表的 phase(0) 早于各 [PlatformClient] (100)，
  * 确保连接建立前已完成所有会话的历史恢复并订阅实时流；关闭时顺序相反，
  * 平台 Client 停止产出事件后再排空各会话队列并关闭调度器。
  *
  * Client 通过 [ObjectProvider] 在启动阶段取得，避免 Spring 因直接 Bean 依赖优先启动 Client。
  */
-class ChatSessionManager(
+class ChatSessionRegistry(
     private val chats: Map<String, ChatConfig>,
     private val clients: ObjectProvider<PlatformClient>,
     private val adapterRegistry: AdapterRegistry,
@@ -70,10 +70,14 @@ class ChatSessionManager(
                 contextCompactor = contextCompactor,
             )
         }
-        runBlocking {
-            activeSessions.values.forEach { it.restore() }
+        try {
+            runBlocking {
+                activeSessions.values.forEach { it.start() }
+            }
+        } catch (error: Throwable) {
+            activeSessions.values.forEach { it.close() }
+            throw error
         }
-        activeSessions.values.forEach { it.start() }
 
         val activeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         sessions = activeSessions
@@ -85,12 +89,12 @@ class ChatSessionManager(
                 add(
                     activeScope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
-                            client.events.collect { event ->
-                                val session = activeSessions[event.chatId] ?: return@collect
-                                if (!session.enqueue(event)) {
+                            client.events.collect { stored ->
+                                val session = activeSessions[stored.event.chatId] ?: return@collect
+                                if (!session.enqueue(stored)) {
                                     logger.error(
-                                        "Chat event queue full: chatId={} receivedAt={}; event remains in the event store",
-                                        event.chatId, event.receivedAt,
+                                        "Chat event queue full: chatId={} eventId={} receivedAt={}; event remains in the event store",
+                                        stored.event.chatId, stored.id, stored.event.receivedAt,
                                     )
                                 }
                             }

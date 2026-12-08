@@ -31,7 +31,7 @@ class OneBotClient(
     private val mediaEnricher: InboundMediaEnricher? = null,
 ) : PlatformClient {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val mutableEvents = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 64)
+    private val mutableEvents = MutableSharedFlow<StoredChatEvent>(extraBufferCapacity = 64)
     override val events = mutableEvents.asSharedFlow()
     private var ingress: OneBotIngress? = null
     private var job: Job? = null

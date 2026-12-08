@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.config.CompactionConfig
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
@@ -35,16 +36,14 @@ data class CompactionParams(
     val renderer: Renderer,
     val systemPrompt: suspend () -> String,
     val tools: List<AgentTool>,
-    /** 可选关联的聊天调度器；压缩及重试期间会临时阻断它，避免主聊天继续抢占提供商限流额度。 */
-    val scheduler: AgentScheduler? = null,
 )
 
 /**
- * 聊天代理的异步上下文压缩协调器。
+ * 聊天 agent 的异步上下文压缩协调器。
  *
  * 压缩不修改正在运行中的上下文数组：只对 `<= newCutoff` 的已冻结历史切片运行一次临时 [Agent]，
  * 产出摘要后原地覆写该 agent 在 `agent_compactions` 中的唯一检查点行，再交由调用方推进内存游标。
- * 压缩与失败重试期间临时摁住对应的 [AgentScheduler]，避免主聊天继续和压缩争抢同一提供商的并发/速率配额。
+ * 压缩与失败重试期间由调用方负责临时阻断主聊天调度器，避免主聊天继续争抢同一提供商的并发/速率配额。
  *
  * TODO: 支持手动触发压缩（例如 `/compact` 命令），手动压缩应绕过 token 阈值直接执行。
  */
@@ -93,8 +92,7 @@ class ContextCompactor(
     /**
      * 执行一次自动压缩。
      *
-     * 进入压缩周期后临时阻断 [CompactionParams.scheduler]，按固定间隔最多重试 [maxAttempts] 次；
-     * 无论成功、无需压缩还是达到重试上限放弃，都会在 finally 中释放调度器，不永久卡死聊天。
+     * 按固定间隔最多重试 [maxAttempts] 次；全部失败或无需压缩时返回 null。
      */
     suspend fun compactIfNeeded(
         params: CompactionParams,
@@ -116,7 +114,6 @@ class ContextCompactor(
         }
 
         if (!inProgress.add(params.agentId)) return null
-        params.scheduler?.setCompacting(true)
         return try {
             var lastError: Exception? = null
             for (attempt in 1..maxAttempts) {
@@ -148,13 +145,12 @@ class ContextCompactor(
                 }
             }
             logger.error(
-                "Auto compaction gave up after {} attempts; releasing scheduler: agentId={}",
+                "Auto compaction gave up after {} attempts: agentId={}",
                 maxAttempts, params.agentId, lastError,
             )
             null
         } finally {
             inProgress.remove(params.agentId)
-            params.scheduler?.setCompacting(false)
         }
     }
 
@@ -263,7 +259,7 @@ class ContextCompactor(
     }
 
     private data class CompactionSlice(
-        val compactedEvents: List<ChatEventRepository.StoredChatEvent>,
+        val compactedEvents: List<StoredChatEvent>,
         val compactedSteps: List<AgentStep>,
         val cutoffAt: Instant,
         val cutoffEventId: Long,
@@ -275,7 +271,7 @@ class ContextCompactor(
         val estimatedTokens: Long
 
         data class EventItem(
-            val stored: ChatEventRepository.StoredChatEvent,
+            val stored: StoredChatEvent,
             override val estimatedTokens: Long,
         ) : SliceItem {
             override val at: Instant get() = stored.event.receivedAt
@@ -296,7 +292,7 @@ class ContextCompactor(
     private fun selectCompactionSlice(
         params: CompactionParams,
         previous: CompactionCheckpoint?,
-        storedEvents: List<ChatEventRepository.StoredChatEvent>,
+        storedEvents: List<StoredChatEvent>,
         completedSteps: List<AgentStep>,
     ): CompactionSlice? {
         if (storedEvents.isEmpty() && completedSteps.isEmpty()) return null

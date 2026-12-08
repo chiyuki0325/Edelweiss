@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Configuration
 @Configuration(proxyBeanMethods = false)
 class SessionConfiguration {
     @Bean
-    fun chatSessionManager(
+    fun chatSessionRegistry(
         config: AppConfig,
         clients: ObjectProvider<PlatformClient>,
         adapterRegistry: AdapterRegistry,
@@ -22,7 +22,7 @@ class SessionConfiguration {
         compactionRepository: AgentCompactionRepository,
         agentRegistry: AgentRegistry,
         contextCompactor: ContextCompactor,
-    ): ChatSessionManager = ChatSessionManager(
+    ): ChatSessionRegistry = ChatSessionRegistry(
         chats = config.chats,
         clients = clients,
         adapterRegistry = adapterRegistry,

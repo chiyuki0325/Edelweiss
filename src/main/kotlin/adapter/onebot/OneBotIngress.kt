@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.adapter.onebot
 
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
+import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -20,7 +21,7 @@ internal class OneBotIngress(
     private val chatIds: Set<String>,
     private val inbox: OneBotInboxRepository,
     private val transform: suspend (JsonObject, Instant) -> ChatEvent?,
-    private val publish: suspend (ChatEvent) -> Unit,
+    private val publish: suspend (StoredChatEvent) -> Unit,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val signals = chatIds.associateWith { Channel<Unit>(Channel.CONFLATED) }
@@ -75,13 +76,13 @@ internal class OneBotIngress(
                     inbox.discard(item.id)
                     continue
                 }
-                inbox.commit(item.id, event)
+                val eventId = inbox.commit(item.id, event)
                 // 发送API只返回消息ID，主动补入的消息与NapCat自报消息会在这里相遇。
                 if (event.payload is ChatEventPayload.Message) {
                     seen += event.payload.messageId
                     if (seen.size > 10_000) seen.remove(seen.first())
                 }
-                event
+                StoredChatEvent(eventId, event)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

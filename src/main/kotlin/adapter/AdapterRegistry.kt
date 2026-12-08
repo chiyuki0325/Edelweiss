@@ -12,7 +12,7 @@ import org.springframework.beans.factory.ObjectProvider
  * 按 chatId 查找聊天 [Adapter] 的单例注册表。
  *
  * 平台客户端通过 [ObjectProvider] 惰性解析，避免 Spring 因直接 Bean 依赖把
- * `PlatformClient(phase=100)` 提前到 `ChatSessionManager(phase=0)` 之前启动。
+ * `PlatformClient(phase=100)` 提前到 `ChatSessionRegistry(phase=0)` 之前启动。
  */
 class AdapterRegistry private constructor(
     private val provider: () -> Map<String, Adapter>,

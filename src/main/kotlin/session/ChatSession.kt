@@ -2,20 +2,18 @@ package ink.chyk.edelweiss.session
 
 import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.models.ChatContent
-import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.adapter.models.plainText
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.AgentScheduler
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.CompactionCheckpoint
 import ink.chyk.edelweiss.agent.CompactionParams
 import ink.chyk.edelweiss.agent.ContextCompactor
-import ink.chyk.edelweiss.agent.SchedulingConfig
 import ink.chyk.edelweiss.agent.StepCompletion
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
@@ -27,7 +25,7 @@ import ink.chyk.edelweiss.projector.FragileProjector
 import ink.chyk.edelweiss.projector.IntermediateContext
 import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.renderer.Renderer
-import kotlin.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -39,17 +37,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 
 /**
- * 单个聊天的完整运行时会话，连接外部世界投影与内部代理循环。
+ * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
  *
- * 每个聊天独占一条串行消费协程，顺序处理入站 [ChatEvent] 与压缩后的投影重建，
- * 避免事件写入和投影重建并发竞争。外部世界快照经 [Renderer] 接进常驻聊天 [Agent] 的
- * `externalTimelines`；他人入站消息和 typing 信号驱动 [AgentScheduler]，代理每次运行结束后
- * 触发 [ContextCompactor.compactIfNeeded] 并同步推进投影与 journal 双侧游标。
+ * 构造函数零副作用，所有运行期资源（[Agent]、[ChatAgentScheduler]、协程与队列）都在 [start] 完成历史恢复后
+ * 统一装配，并在 [stop] 时对称回收。运行期间由单条串行消费协程顺序处理入站 [StoredChatEvent] 与压缩重建，
+ * 依靠数据库自增事件 ID 游标避免重复投喂投影器。
  *
  * TODO: 主聊天系统提示词模板与真实工具（如 `send_message` / `stay_silent` / `read_image`）尚未正式设计，
  * 当前先沿用默认系统提示词和空工具列表。
@@ -64,22 +63,30 @@ class ChatSession(
     val renderer: Renderer = Renderer(),
     val tools: List<AgentTool> = emptyList(),
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
-    schedulingConfig: SchedulingConfig = SchedulingConfig(),
-    private val clock: Clock = Clock.System,
+    private val schedulingConfig: SchedulingConfig = SchedulingConfig(),
 ) : AutoCloseable {
     private data class CompactionCommand(
         val checkpoint: CompactionCheckpoint,
         val done: CompletableDeferred<Unit>,
     )
 
-    private val logger = LoggerFactory.getLogger(javaClass)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val eventQueue = Channel<ChatEvent>(chatConfig.eventQueueCapacity)
-    private val compactionCommands = Channel<CompactionCommand>(Channel.UNLIMITED)
-    private val lifecycleLock = Any()
+    // 把同生共死的运行期资源打成一个包，由 start/stop 原子切换，避免平铺多个可空字段造成状态撕裂。
+    private class RunningState(
+        val agent: Agent,
+        val scheduler: ChatAgentScheduler,
+        val scope: CoroutineScope,
+        val eventQueue: Channel<StoredChatEvent>,
+        val compactionCommands: Channel<CompactionCommand>,
+        val consumerJob: Job,
+        val compacting: AtomicBoolean = AtomicBoolean(false),
+    )
 
-    // 只在压缩 rebuild 查询 SQLite 的极短窗口内暂存已入库的重叠事件计数，避免紧随其后的队列消费重复喂进投影器。
-    private val overlapSkipCounts = HashMap<ChatEvent, Int>()
+    private val logger = LoggerFactory.getLogger(javaClass)
+    private val lifecycleMutex = Mutex()
+    private val selfUserRefreshInFlight = AtomicBoolean(false)
+
+    // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大数据库事件 ID。
+    private var lastAppliedEventId: Long = 0L
 
     @Volatile
     private var projector: Projector = newProjector()
@@ -88,66 +95,116 @@ class ChatSession(
     private var cachedSelfUser: ChatUser? = null
 
     @Volatile
-    private var started = false
-
-    @Volatile
-    private var closed = false
-
-    private var consumerJob: Job? = null
+    private var state: RunningState? = null
 
     val chatId: String get() = adapter.chatId
     val agentId: String get() = "chat:$chatId"
     val projectionEnabled: Boolean get() = chatConfig.projectionEnabled
     val current: IntermediateContext get() = projector.snapshot()
+    val agent: Agent? get() = state?.agent
+    val scheduler: ChatAgentScheduler? get() = state?.scheduler
 
-    val agent: Agent = agentRegistry.getOrCreate(agentId) {
-        AgentSpec(
-            model = chatConfig.model,
-            systemPrompt = systemPrompt,
-            externalTimelines = listOf { renderer.render(current).nodes },
-            tools = tools,
-            evictable = false,
-            persistJournal = true,
+    // --- 生命周期 ---
+
+    /**
+     * 从最近一次压缩游标恢复内存投影，并启动本聊天的 agent、调度器、串行事件循环和事后压缩监听。
+     *
+     * 历史恢复失败时直接抛错，不注册 [Agent] 也不启动任何后台协程；重复调用无副作用。
+     */
+    suspend fun start() {
+        lifecycleMutex.withLock {
+            if (state != null) return
+            val checkpoint = compactions.load(agentId)
+            rebuildProjector(checkpoint)
+            state = createRunningState()
+        }
+    }
+
+    /** 停止接收新事件，等待队列在超时内排空后关闭协程、调度器并移除注册表中的 agent。 */
+    suspend fun stop(drainTimeoutMs: Long = DEFAULT_DRAIN_TIMEOUT_MS) {
+        val running = lifecycleMutex.withLock {
+            val currentState = state ?: return
+            state = null
+            currentState.eventQueue.close()
+            currentState
+        }
+        try {
+            if (withTimeoutOrNull(drainTimeoutMs) { running.consumerJob.join() } == null) {
+                logger.warn("Chat session consumer did not drain within shutdown timeout: chatId={}", chatId)
+            }
+        } finally {
+            tearDown(running)
+        }
+    }
+
+    override fun close() {
+        val running = state ?: return
+        state = null
+        running.eventQueue.close()
+        tearDown(running)
+    }
+
+    private fun createRunningState(): RunningState {
+        val agent = agentRegistry.getOrCreate(agentId) {
+            AgentSpec(
+                model = chatConfig.model,
+                systemPrompt = systemPrompt,
+                externalTimelines = listOf { renderer.render(current).nodes },
+                tools = tools,
+                evictable = false,
+                persistJournal = true,
+            )
+        }
+        val scheduler = ChatAgentScheduler(
+            agent = agent,
+            config = schedulingConfig,
         )
-    }
-
-    val scheduler: AgentScheduler = AgentScheduler(
-        agent = agent,
-        config = schedulingConfig,
-    )
-
-    /** 启动阶段从最近一次压缩游标恢复内存投影；应在 [start] 开始消费实时事件前调用。 */
-    suspend fun restore() {
-        val checkpoint = compactions.load(agentId)
-        rebuildProjector(checkpoint, trackOverlap = false)
-    }
-
-    /** 启动本聊天的串行事件消费协程和事后压缩监听；重复调用无副作用。 */
-    fun start() {
-        synchronized(lifecycleLock) {
-            if (started || closed) return
-            started = true
-            consumerJob = scope.launch { runActorLoop() }
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                agent.runCompletions.collect { completion ->
-                    launch {
-                        maybeCompact(completion)
-                    }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
+        val compactionCommands = Channel<CompactionCommand>(Channel.UNLIMITED)
+        lateinit var running: RunningState
+        val consumerJob = scope.launch(start = CoroutineStart.LAZY) {
+            runActorLoop(running)
+        }
+        running = RunningState(
+            agent = agent,
+            scheduler = scheduler,
+            scope = scope,
+            eventQueue = eventQueue,
+            compactionCommands = compactionCommands,
+            consumerJob = consumerJob,
+        )
+        consumerJob.start()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            agent.runCompletions.collect { completion ->
+                launch {
+                    maybeCompact(running, completion)
                 }
             }
         }
+        return running
     }
+
+    private fun tearDown(running: RunningState) {
+        cancelPendingCompactions(running)
+        running.scope.cancel()
+        running.scheduler.close()
+        agentRegistry.remove(agentId)
+    }
+
+    // --- 外部入口 ---
 
     /**
      * 非阻塞投递一条已入库的入站事件到本聊天的有界队列。
      *
-     * 返回 false 表示队列已满或会话已关闭；事件仍保留在数据库事件仓库中。
+     * 返回 false 表示会话未启动、已关闭或队列已满；事件仍保留在数据库事件仓库中。
      */
-    fun enqueue(event: ChatEvent): Boolean = eventQueue.trySend(event).isSuccess
+    fun enqueue(event: StoredChatEvent): Boolean =
+        state?.eventQueue?.trySend(event)?.isSuccess == true
 
     /** 将平台侧的正在输入信号转发给调度器，延长防抖等待窗口。 */
     fun onTyping() {
-        scheduler.onTyping()
+        state?.scheduler?.onTyping()
     }
 
     /**
@@ -156,73 +213,62 @@ class ChatSession(
      * 运行期间通过串行队列与入站事件顺序执行，避免并发写入投影器。
      */
     suspend fun applyCompaction(checkpoint: CompactionCheckpoint) {
-        if (!started || closed) {
-            rebuildProjector(checkpoint, trackOverlap = false)
+        val running = state
+        if (running == null) {
+            rebuildProjector(checkpoint)
             return
         }
         val done = CompletableDeferred<Unit>()
-        compactionCommands.send(CompactionCommand(checkpoint, done))
+        if (running.compactionCommands.trySend(CompactionCommand(checkpoint, done)).isFailure) {
+            return
+        }
         done.await()
     }
 
-    /** 停止接收新事件，等待队列在超时内排空后关闭协程与调度器。 */
-    suspend fun stop(drainTimeoutMs: Long = DEFAULT_DRAIN_TIMEOUT_MS) {
-        val activeConsumer = synchronized(lifecycleLock) {
-            if (closed) return
-            closed = true
-            eventQueue.close()
-            consumerJob
-        }
+    // --- 串行消费循环 ---
+
+    private suspend fun runActorLoop(running: RunningState) {
         try {
-            if (activeConsumer != null) {
-                if (withTimeoutOrNull(drainTimeoutMs) { activeConsumer.join() } == null) {
-                    logger.warn("Chat session consumer did not drain within shutdown timeout: chatId={}", chatId)
+            while (true) {
+                val keepRunning = select {
+                    running.compactionCommands.onReceiveCatching { result ->
+                        val command = result.getOrNull() ?: return@onReceiveCatching false
+                        handleCompactionCommand(running, command)
+                        true
+                    }
+                    running.eventQueue.onReceiveCatching { result ->
+                        val stored = result.getOrNull() ?: return@onReceiveCatching false
+                        handleEventSafely(running, stored)
+                        true
+                    }
                 }
+                if (!keepRunning) break
             }
         } finally {
-            compactionCommands.close()
-            scope.cancel()
-            scheduler.close()
+            cancelPendingCompactions(running)
         }
     }
 
-    override fun close() {
-        synchronized(lifecycleLock) {
-            if (closed) return
-            closed = true
-            eventQueue.close()
-            compactionCommands.close()
-        }
-        scope.cancel()
-        scheduler.close()
-    }
-
-    private suspend fun runActorLoop() {
+    private fun cancelPendingCompactions(running: RunningState) {
+        running.compactionCommands.close()
+        val cause = CancellationException("ChatSession stopped: $chatId")
         while (true) {
-            val keepRunning = select {
-                compactionCommands.onReceiveCatching { result ->
-                    val command = result.getOrNull() ?: return@onReceiveCatching false
-                    handleCompactionCommand(command)
-                    true
-                }
-                eventQueue.onReceiveCatching { result ->
-                    val event = result.getOrNull() ?: return@onReceiveCatching false
-                    handleEventSafely(event)
-                    true
-                }
-            }
-            if (!keepRunning) break
+            val pending = running.compactionCommands.tryReceive().getOrNull() ?: break
+            pending.done.cancel(cause)
         }
     }
 
-    private suspend fun handleCompactionCommand(command: CompactionCommand) {
+    private suspend fun handleCompactionCommand(
+        running: RunningState,
+        command: CompactionCommand,
+    ) {
         try {
-            // 先把已在队列里排队的事件消费完，尽量缩小与数据库重放窗口的重叠范围。
+            // 先消费掉已在队列里排队的事件，避免它们留到重建后再触发不必要的重叠判断。
             while (true) {
-                val queued = eventQueue.tryReceive().getOrNull() ?: break
-                handleEventSafely(queued)
+                val queued = running.eventQueue.tryReceive().getOrNull() ?: break
+                handleEventSafely(running, queued)
             }
-            rebuildProjector(command.checkpoint, trackOverlap = true)
+            rebuildProjector(command.checkpoint)
             command.done.complete(Unit)
         } catch (error: CancellationException) {
             command.done.cancel(error)
@@ -232,45 +278,32 @@ class ChatSession(
         }
     }
 
-    private suspend fun rebuildProjector(
-        checkpoint: CompactionCheckpoint?,
-        trackOverlap: Boolean,
+    private suspend fun handleEventSafely(
+        running: RunningState,
+        stored: StoredChatEvent,
     ) {
-        val beforeLoad = clock.now()
-        val restored = newProjector(
-            initialTitle = checkpoint?.chatTitle,
-            initialUsers = checkpoint?.users.orEmpty(),
-        )
-        val afterEventId = checkpoint?.cutoffEventId ?: 0L
-        val loaded = repository.loadAfter(chatId, afterEventId)
-        overlapSkipCounts.clear()
-        for (stored in loaded) {
-            restored.accept(stored.event)
-            if (trackOverlap && stored.event.receivedAt >= beforeLoad) {
-                overlapSkipCounts.merge(stored.event, 1, Int::plus)
-            }
-        }
-        projector = restored
-    }
-
-    private suspend fun handleEventSafely(event: ChatEvent) {
         try {
-            handleEvent(event)
+            handleEvent(running, stored)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             logger.error(
-                "Chat session update failed: chatId={} receivedAt={}; event remains in the event store",
-                chatId, event.receivedAt, error,
+                "Chat session update failed: chatId={} eventId={} receivedAt={}; event remains in the event store",
+                chatId, stored.id, stored.event.receivedAt, error,
             )
         }
     }
 
-    private suspend fun handleEvent(event: ChatEvent) {
-        if (!consumeOverlapSkip(event)) {
-            projector.accept(event)
+    private suspend fun handleEvent(
+        running: RunningState,
+        stored: StoredChatEvent,
+    ) {
+        applyToProjection(stored)
+        // 平台已产生实时事件时在后台异步预热自身身份缓存，绝不在串行事件循环里同步等待网络 RPC。
+        if (cachedSelfUser == null) {
+            triggerSelfUserRefresh(running)
         }
-        val payload = event.payload
+        val payload = stored.event.payload
         if (payload is ChatEventPayload.Message) {
             if (logger.isInfoEnabled) {
                 val text = payload.content.plainText()
@@ -282,80 +315,32 @@ class ChatSession(
                 )
             }
             if (!payload.isSelfSent && !payload.isMyself) {
-                val mentionsMe = isMentioningMe(payload, current)
-                scheduler.onContextUpdated(mentionsMe = mentionsMe)
+                val mentionsMe = isMentioningMe(running, payload, current)
+                running.scheduler.onContextUpdated(mentionsMe = mentionsMe)
             }
         }
     }
 
-    private fun consumeOverlapSkip(event: ChatEvent): Boolean {
-        val remaining = overlapSkipCounts[event] ?: return false
-        if (remaining <= 1) {
-            overlapSkipCounts.remove(event)
-        } else {
-            overlapSkipCounts[event] = remaining - 1
-        }
-        return true
+    // --- 外部世界投影 ---
+
+    private fun applyToProjection(stored: StoredChatEvent) {
+        if (stored.id <= lastAppliedEventId) return
+        projector.accept(stored.event)
+        lastAppliedEventId = stored.id
     }
 
-    private suspend fun maybeCompact(completion: StepCompletion) {
-        val params = CompactionParams(
-            agentId = agentId,
-            chatId = chatId,
-            chatModel = chatConfig.model,
-            compactionConfig = chatConfig.compaction,
-            projectionEnabled = projectionEnabled,
-            renderer = renderer,
-            systemPrompt = systemPrompt,
-            tools = tools,
-            scheduler = scheduler,
+    private suspend fun rebuildProjector(checkpoint: CompactionCheckpoint?) {
+        val restored = newProjector(
+            initialTitle = checkpoint?.chatTitle,
+            initialUsers = checkpoint?.users.orEmpty(),
         )
-        try {
-            contextCompactor.compactIfNeeded(
-                params = params,
-                reportedInputTokens = completion.usage.inputTokens,
-                currentSystem = completion.system,
-                currentMessages = completion.messages,
-                onCommitted = { checkpoint ->
-                    applyCompaction(checkpoint)
-                    agent.applyCompaction(checkpoint)
-                },
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            logger.error("Post-run compaction check failed: chatId={} agentId={}", chatId, agentId, error)
+        val afterEventId = checkpoint?.cutoffEventId ?: 0L
+        val loaded = repository.loadAfter(chatId, afterEventId)
+        for (stored in loaded) {
+            restored.accept(stored.event)
         }
-    }
-
-    private suspend fun isMentioningMe(
-        message: ChatEventPayload.Message,
-        snapshot: IntermediateContext,
-    ): Boolean {
-        val replyToId = message.replyToMessageId
-        if (replyToId != null) {
-            val repliedToMe = snapshot.nodes.any { node ->
-                node is ContextNode.Message &&
-                    node.message.messageId == replyToId &&
-                    node.message.isMyself
-            }
-            if (repliedToMe) return true
-        }
-        if (!message.content.hasMention()) return false
-        val self = resolveSelfUser() ?: return false
-        return message.content.mentionsUser(self)
-    }
-
-    private suspend fun resolveSelfUser(): ChatUser? {
-        cachedSelfUser?.let { return it }
-        return try {
-            adapter.getMe().also { cachedSelfUser = it }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            logger.debug("Failed to resolve self user for mention check: chatId={}", chatId, error)
-            null
-        }
+        lastAppliedEventId = loaded.maxOfOrNull { it.id } ?: afterEventId
+        projector = restored
     }
 
     private fun newProjector(
@@ -365,6 +350,101 @@ class ChatSession(
         FragileProjector(chatId, initialTitle, initialUsers)
     } else {
         AppendOnlyProjector(chatId, initialTitle, initialUsers)
+    }
+
+    // --- 触发判定（Mention / 回复自己） ---
+
+    private suspend fun isMentioningMe(
+        running: RunningState,
+        message: ChatEventPayload.Message,
+        snapshot: IntermediateContext,
+    ): Boolean {
+        val replyToId = message.replyToMessageId
+        if (replyToId != null) {
+            val inMemory = snapshot.nodes.firstOrNull { node ->
+                node is ContextNode.Message && node.message.messageId == replyToId
+            } as? ContextNode.Message
+            if (inMemory != null) {
+                if (inMemory.message.isMyself) return true
+            } else if (repository.isMessageFromMyself(chatId, replyToId)) {
+                return true
+            }
+        }
+        if (!message.content.hasMention()) return false
+        val self = cachedSelfUser
+        if (self == null) {
+            triggerSelfUserRefresh(running)
+            return false
+        }
+        return message.content.mentionsUser(self)
+    }
+
+    private fun triggerSelfUserRefresh(running: RunningState) {
+        if (cachedSelfUser != null || state !== running) return
+        if (!selfUserRefreshInFlight.compareAndSet(false, true)) return
+        running.scope.launch {
+            try {
+                cachedSelfUser = adapter.getMe()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logger.debug("Failed to resolve self user in background: chatId={}", chatId, error)
+            } finally {
+                selfUserRefreshInFlight.set(false)
+            }
+        }
+    }
+
+    // --- 事后上下文压缩 ---
+
+    /** 每次 agent 运行结束后检查本次输入 token 是否超过上限；满足条件时临时阻断调度器并执行压缩，落盘后同步推进投影与 agent 游标。 */
+    private suspend fun maybeCompact(
+        running: RunningState,
+        completion: StepCompletion,
+    ) {
+        if (
+            !contextCompactor.shouldAutoCompact(
+                agentId = agentId,
+                reportedInputTokens = completion.usage.inputTokens,
+                system = completion.system,
+                messages = completion.messages,
+                config = chatConfig.compaction,
+            )
+        ) {
+            return
+        }
+        if (!running.compacting.compareAndSet(false, true)) return
+
+        val params = CompactionParams(
+            agentId = agentId,
+            chatId = chatId,
+            chatModel = chatConfig.model,
+            compactionConfig = chatConfig.compaction,
+            projectionEnabled = projectionEnabled,
+            renderer = renderer,
+            systemPrompt = systemPrompt,
+            tools = tools,
+        )
+        running.scheduler.setCompacting(true)
+        try {
+            contextCompactor.compactIfNeeded(
+                params = params,
+                reportedInputTokens = completion.usage.inputTokens,
+                currentSystem = completion.system,
+                currentMessages = completion.messages,
+                onCommitted = { checkpoint ->
+                    applyCompaction(checkpoint)
+                    running.agent.applyCompaction(checkpoint)
+                },
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.error("Post-run compaction check failed: chatId={} agentId={}", chatId, agentId, error)
+        } finally {
+            running.compacting.set(false)
+            running.scheduler.setCompacting(false)
+        }
     }
 
     companion object {

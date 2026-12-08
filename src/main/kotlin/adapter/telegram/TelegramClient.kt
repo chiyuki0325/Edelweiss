@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.config.TelegramConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import kotlinx.coroutines.*
@@ -29,7 +30,7 @@ class TelegramClient(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mutableEvents = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 64)
+    private val mutableEvents = MutableSharedFlow<StoredChatEvent>(extraBufferCapacity = 64)
     private val mutableTyping = MutableSharedFlow<TelegramTyping>(extraBufferCapacity = 64)
     override val events = mutableEvents.asSharedFlow()
     val typing = mutableTyping.asSharedFlow()
@@ -223,8 +224,8 @@ class TelegramClient(
         val enriched = mediaEnricher?.enrich(event) { attachment ->
             downloadMedia(requireNotNull(attachment.fileRef) { "Missing Telegram file reference" })
         } ?: event
-        repository.append(enriched)
-        mutableEvents.emit(enriched)
+        val eventId = repository.append(enriched)
+        mutableEvents.emit(StoredChatEvent(eventId, enriched))
     }
 
     @Serializable
