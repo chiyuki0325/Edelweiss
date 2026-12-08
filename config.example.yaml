@@ -20,31 +20,39 @@ mediaCache:
 #   requestTimeoutSec: 30
 
 # Telegram的chat还需要列入Node桥接端的白名单。
-chats: {}
-# chats:
-#   "telegram:-1001234567890":
-#     # models.entries里的key；不写时用primary
-#     model: primary
-#
-#     # 配置后，图片在入站阶段先转成文字再进入聊天上下文；不配置则只保留附件元数据。
-#     imageToText:
-#       model: vision
-#       # 单图像素预算，不写默认 786432（1024*768）；设为 null 表示不缩放
-#       pixelBudget: 786432
-#
-#     # 动图/视频贴纸先抽帧再转成文字；maxFrames不写时默认5，单帧像素预算默认 262144（512*512）。
-#     animationToText:
-#       model: vision
-#       maxFrames: 5
-#       framePixelBudget: 262144
-#   "onebot:123456789": {}
-#   "onebot:private:987654321":
-#     model: primary
-#     eventQueueCapacity: 256
-#
-#     # true: 编辑/撤回直接改写原消息，bot看不到编辑/撤回前消息，但会破坏缓存
-#     # false：在上下文中追加编辑/撤回事件，缓存友好，bot看得到原消息，适合预算敏感情况
-#     projectionEnabled: false
+# chats 同样支持 profiles / entries / use 复用公共配置；不需要复用时也可以直接写成平铺 map。
+chats:
+  profiles:
+    default:
+      # models.entries里的key；不写时用primary
+      model: primary
+      eventQueueCapacity: 256
+
+      # true: 编辑/撤回直接改写原消息，bot看不到编辑/撤回前消息，但会破坏缓存
+      # false：在上下文中追加编辑/撤回事件，缓存友好，bot看得到原消息，适合预算敏感情况
+      projectionEnabled: true
+
+      # 配置后，图片在入站阶段先转成文字再进入聊天上下文；设为null则只保留附件元数据。
+      imageToText:
+        model: vision
+        # 单图像素预算，不写默认 786432（1024*768）；设为 null 表示不缩放
+        pixelBudget: 786432
+
+      # 动图/视频贴纸先抽帧再转成文字；maxFrames不写时默认5，单帧像素预算默认 262144（512*512）。设为null则只保留附件元数据。
+      animationToText:
+        model: vision
+        maxFrames: 5
+        framePixelBudget: 262144
+
+  entries: {}
+  # entries:
+  #   "telegram:-1001234567890":
+  #     use: [default]
+  #   "onebot:123456789":
+  #     use: [default]
+  #   "onebot:private:987654321":
+  #     use: [default]
+  #     projectionEnabled: false
 
 models:
   profiles:
