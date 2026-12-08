@@ -165,8 +165,8 @@ private class ScheduleState {
  * 调用 [Agent.start] 或 [Agent.interrupt]。代理结束后状态回到 Idle，
  * 调度器观察这个变化再判断一次。
  *
- * 当前骨架还没有接入 ChatEventDispatcher，也还没有“已处理到哪”的持久化游标；
- * typing、offline、focus 和 compaction 等旧信号尚未接入。
+ * 调度器通过 [ink.chyk.edelweiss.session.ChatSession] 接入入站事件、typing 与上下文压缩信号；
+ * “已处理到哪”的持久化游标、offline 与 focus 等旧信号尚未接入。
  */
 class AgentScheduler(
     private val agent: Agent,

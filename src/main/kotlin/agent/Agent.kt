@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.llm.LlmMessage
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -62,6 +63,8 @@ class Agent(
     }
 
     val state: StateFlow<AgentState> get() = loop.state
+
+    val runCompletions: SharedFlow<StepCompletion> get() = loop.runCompletions
 
     val lastActiveAt: Instant get() = loop.lastActiveAt
 

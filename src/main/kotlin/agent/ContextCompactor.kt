@@ -13,7 +13,7 @@ import ink.chyk.edelweiss.projector.ContextUser
 import ink.chyk.edelweiss.projector.FragileProjector
 import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.prompt.PromptRenderer
-import ink.chyk.edelweiss.rendering.Renderer
+import ink.chyk.edelweiss.renderer.Renderer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock

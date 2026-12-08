@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.adapter
 
 import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatEvent
+import ink.chyk.edelweiss.adapter.models.ChatUser
 import java.io.InputStream
 
 /**
@@ -10,6 +11,7 @@ import java.io.InputStream
  */
 interface Adapter {
     val chatId: String
+    suspend fun getMe(): ChatUser
     suspend fun getTitle(): String
     suspend fun sendMessage(message: OutgoingMessage): MessageId
     suspend fun downloadMedia(attachment: ChatAttachment): ByteArray

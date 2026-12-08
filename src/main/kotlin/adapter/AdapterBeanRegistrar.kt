@@ -1,28 +1,18 @@
 package ink.chyk.edelweiss.adapter
 
-import ink.chyk.edelweiss.adapter.onebot.OneBotAdapter
 import ink.chyk.edelweiss.adapter.onebot.OneBotClient
-import ink.chyk.edelweiss.adapter.onebot.OneBotGroupAdapter
-import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
-import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.config.AppConfig
-import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
-import ink.chyk.edelweiss.session.ChatSession
 import org.springframework.beans.factory.BeanRegistrar
 import org.springframework.beans.factory.BeanRegistry
 import org.springframework.core.env.Environment
 
 /**
- * 将配置中的每个chat的Adapter注册为独立的Bean，供消费者通过Spring注入。
- * 同平台的chat共享一个Client及其连接、联系人缓存。
- * Adapter的Bean名称保留完整chat ID，例如adapter:telegram:-100123，可用于@Qualifier定向注入。
- * 配置由AppBeanRegistrar在注册阶段加载，supplier中的依赖则在Spring实例化Bean时取得。
+ * 按配置中启用的平台注册对应的 [PlatformClient] Bean，由 Spring SmartLifecycle 统一启停。
  *
- * TODO: TelegramClient/OneBotClient 依赖 SmartLifecycle 仍作为独立 Bean；
- * 后续整理 ChatSession 时，考虑把按 chatId 查找的 Adapter/ChatSession 收成 Registry 形状。
+ * 同平台的多个 chat 共享一个 Client 及其连接、联系人缓存；各 chat 的 [Adapter] 由 [AdapterRegistry] 管理。
  */
 class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
     override fun register(registry: BeanRegistry, env: Environment) {
@@ -40,19 +30,8 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
                             )
                         }
                     }
-                    // 以具体类型注册，Spring在实例化前也能识别HistoryAdapter等可选能力。
-                    for (chatId in chats) {
-                        if (chatId.startsWith("telegram:-")) {
-                            registry.registerBean("adapter:$chatId", TelegramGroupAdapter::class.java) { spec ->
-                                spec.supplier { TelegramGroupAdapter(chatId, it.bean(TelegramClient::class.java)) }
-                            }
-                        } else {
-                            registry.registerBean("adapter:$chatId", TelegramAdapter::class.java) { spec ->
-                                spec.supplier { TelegramAdapter(chatId, it.bean(TelegramClient::class.java)) }
-                            }
-                        }
-                    }
                 }
+
                 "onebot" -> {
                     val settings = requireNotNull(config.onebot) { "OneBot chats require onebot configuration" }
                     registry.registerBean("oneBotClient", OneBotClient::class.java) { spec ->
@@ -65,31 +44,9 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
                             )
                         }
                     }
-                    for (chatId in chats) {
-                        if (chatId.startsWith("onebot:private:")) {
-                            registry.registerBean("adapter:$chatId", OneBotAdapter::class.java) { spec ->
-                                spec.supplier { OneBotAdapter(chatId, it.bean(OneBotClient::class.java)) }
-                            }
-                        } else {
-                            registry.registerBean("adapter:$chatId", OneBotGroupAdapter::class.java) { spec ->
-                                spec.supplier { OneBotGroupAdapter(chatId, it.bean(OneBotClient::class.java)) }
-                            }
-                        }
-                    }
                 }
+
                 else -> error("Unknown platform: $platform")
-            }
-        }
-        for ((chatId, chatConfig) in config.chats) {
-            registry.registerBean("chatSession:$chatId", ChatSession::class.java) { spec ->
-                spec.supplier { context ->
-                    ChatSession(
-                        adapter = context.bean("adapter:$chatId", Adapter::class.java),
-                        repository = context.bean(ChatEventRepository::class.java),
-                        compactions = context.bean(AgentCompactionRepository::class.java),
-                        projectionEnabled = chatConfig.projectionEnabled,
-                    )
-                }
             }
         }
     }

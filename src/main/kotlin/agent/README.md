@@ -58,7 +58,7 @@ interface TimedEntry {
 - 同一平台消息的重复投递、当前 loop 自己发送产生的回声，由产出 `RenderedContextNode` 的渲染/投影层按消息 ID 和自身标记处理，不进 AgentContext；
 - 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，同 Instant 时来源下标小的排在前面。
 
-聊天侧的具体时间线由 [Renderer](../rendering/README.md) 产出的 RenderedContext 提供。
+聊天侧的具体时间线由 [Renderer](../renderer/README.md) 产出的 RenderedContext 提供。
 
 ## 内部世界：step journal
 

@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
+import ink.chyk.edelweiss.llm.LlmUsage
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -20,8 +21,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
@@ -70,6 +74,11 @@ class AgentLoop(
 
     /** 外部能看到的唯一执行状态。调度器订阅它，在回到 IDLE 时重新判断。 */
     val state: StateFlow<AgentState> = _state.asStateFlow()
+
+    private val _runCompletions = MutableSharedFlow<StepCompletion>(extraBufferCapacity = 16)
+
+    /** 每次运行回到 IDLE 时发出该次运行最后一个已完成 step 的摘要，供外层触发事后处理（如上下文压缩）。 */
+    val runCompletions: SharedFlow<StepCompletion> = _runCompletions.asSharedFlow()
 
     /** 最近一次创建、启动或结束运行的时刻。供自动回收。 */
     @Volatile
@@ -140,9 +149,10 @@ class AgentLoop(
         lastActiveAt = clock.now()
         val completion = CompletableDeferred<LlmMessage.Assistant?>()
         val lastResult = AtomicReference<LlmMessage.Assistant?>(null) // 暂存本次 runLoop 的返回值
+        val lastCompletedStep = AtomicReference<StepCompletion?>(null)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                lastResult.set(runLoop())
+                lastResult.set(runLoop { lastCompletedStep.set(it) })
             } catch (error: CancellationException) {
                 // 取消异常要继续往上抛给协程框架
                 throw error
@@ -160,6 +170,7 @@ class AgentLoop(
                 lastActiveAt = clock.now()
                 _state.value = AgentState.IDLE
             }
+            lastCompletedStep.get()?.let { _runCompletions.tryEmit(it) }
             completion.complete(lastResult.get())
         }
         run = job
@@ -183,7 +194,9 @@ class AgentLoop(
         }
     }
 
-    private suspend fun runLoop(): LlmMessage.Assistant {
+    private suspend fun runLoop(
+        onStepCompleted: (StepCompletion) -> Unit,
+    ): LlmMessage.Assistant {
         val toolsByName = tools.associateBy { it.definition.name }
         var stepCount = 0
         var lastAssistant: List<LlmOutputContent> = emptyList()
@@ -201,6 +214,7 @@ class AgentLoop(
             if (toolCalls.isEmpty()) {
                 val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
                 context.completeStep(step, emptyList())
+                onStepCompleted(StepCompletion(llm.config.model, snapshot.system, snapshot.messages, result.usage))
                 return LlmMessage.Assistant(lastAssistant)
             }
 
@@ -215,6 +229,7 @@ class AgentLoop(
                 throw error
             }
             context.completeStep(step, toolResults)
+            onStepCompleted(StepCompletion(llm.config.model, snapshot.system, snapshot.messages, result.usage))
             stepCount++
 
             if (toolResults.none { it.stillWorking }) return LlmMessage.Assistant(lastAssistant)
@@ -310,6 +325,14 @@ class AgentLoop(
         return results
     }
 }
+
+/** 单个已完成 step 的输入快照与用量，供外层做上下文压缩判定等事后处理。 */
+data class StepCompletion(
+    val modelName: String,
+    val system: String,
+    val messages: List<LlmMessage>,
+    val usage: LlmUsage,
+)
 
 /**
  * 代理的执行状态。

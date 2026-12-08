@@ -1,0 +1,34 @@
+package ink.chyk.edelweiss.session
+
+import ink.chyk.edelweiss.adapter.AdapterRegistry
+import ink.chyk.edelweiss.adapter.PlatformClient
+import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.ContextCompactor
+import ink.chyk.edelweiss.config.AppConfig
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
+import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+
+@Configuration(proxyBeanMethods = false)
+class SessionConfiguration {
+    @Bean
+    fun chatSessionManager(
+        config: AppConfig,
+        clients: ObjectProvider<PlatformClient>,
+        adapterRegistry: AdapterRegistry,
+        eventRepository: ChatEventRepository,
+        compactionRepository: AgentCompactionRepository,
+        agentRegistry: AgentRegistry,
+        contextCompactor: ContextCompactor,
+    ): ChatSessionManager = ChatSessionManager(
+        chats = config.chats,
+        clients = clients,
+        adapterRegistry = adapterRegistry,
+        eventRepository = eventRepository,
+        compactionRepository = compactionRepository,
+        agentRegistry = agentRegistry,
+        contextCompactor = contextCompactor,
+    )
+}

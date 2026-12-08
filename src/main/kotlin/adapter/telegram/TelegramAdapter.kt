@@ -3,11 +3,14 @@ package ink.chyk.edelweiss.adapter.telegram
 import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatEvent
+import ink.chyk.edelweiss.adapter.models.ChatUser
 
 open class TelegramAdapter(
     override val chatId: String,
     protected val client: TelegramClient,
 ) : ReactionAdapter, TypingAdapter {
+    override suspend fun getMe(): ChatUser = client.getMe()
+
     override suspend fun getTitle(): String = client.getChatTitle(chatId)
 
     override suspend fun sendMessage(message: OutgoingMessage): MessageId =

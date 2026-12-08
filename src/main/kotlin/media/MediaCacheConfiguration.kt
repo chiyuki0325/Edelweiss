@@ -31,7 +31,7 @@ class MediaCacheConfiguration {
 /**
  * 应用启动时按 TTL 清理过期媒体缓存。
  *
- * （phase 早于 ChatEventDispatcher(0) 与平台客户端，确保接收入站消息前先清理历史过期字节。）
+ * （phase 早于 ChatSessionManager(0) 与平台客户端，确保接收入站消息前先清理历史过期字节。）
  *
  * TODO: 未来可以改成后台定时清理，如果有连续跑几个月的需求
  */
