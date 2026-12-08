@@ -30,6 +30,9 @@ data class AgentSpec(
      * 常驻聊天 agent 保持 false。
      * */
     val evictable: Boolean = false,
+
+    /** 为 true 时使用持久化 [PersistentStepJournal]；为 false 时使用纯内存 [TemporaryStepJournal]，不落盘。 */
+    val persistJournal: Boolean = true,
 ) {
     init {
         require(model.isNotBlank()) { "model must not be blank" }

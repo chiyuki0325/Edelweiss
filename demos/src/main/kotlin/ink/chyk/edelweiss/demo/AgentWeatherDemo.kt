@@ -3,7 +3,7 @@ package ink.chyk.edelweiss.demo
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentState
-import ink.chyk.edelweiss.agent.StepJournal
+import ink.chyk.edelweiss.agent.PersistentStepJournal
 import ink.chyk.edelweiss.agent.TimedEntry
 import ink.chyk.edelweiss.config.AppConfigLoader
 import ink.chyk.edelweiss.config.DatabaseConfig
@@ -68,7 +68,7 @@ private suspend fun runAgentWeatherDemo(
     modelName: String,
 ) {
     val agentId = "demo:agent-weather:${UUID.randomUUID()}"
-    val journal = StepJournal(agentId, repository)
+    val journal = PersistentStepJournal(agentId, repository)
 
     val promptAt = Clock.System.now()
     val timeline: suspend () -> List<TimedEntry> = {

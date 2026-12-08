@@ -99,7 +99,11 @@ class AgentRegistry(
     private fun createAgent(id: String, spec: AgentSpec): Agent {
         // 组装几大件：llm api, journal, context, loop
         val llm = llmRegistry.resolve(spec.model)
-        val journal = StepJournal(agentId = id, repository = stepRepository)
+        val journal: StepJournal = if (spec.persistJournal) {
+            PersistentStepJournal(agentId = id, repository = stepRepository)
+        } else {
+            TemporaryStepJournal(agentId = id)
+        }
         val context = AgentContext(
             agentId = id,
             externalTimelines = spec.externalTimelines,

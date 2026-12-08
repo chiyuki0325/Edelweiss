@@ -82,7 +82,9 @@ sealed interface StepEntry {
     data class ToolResult(
         val callId: String,
         val content: List<LlmInputContent>,
-        /** 对应旧 Edelweiss 工具返回里的 still_working。 */
+        // 对应旧 Edelweiss 的 requiresFollowUp 设计
+        // 在部分工具里，如果为 true，则继续 agent loop
+        // 在另一部分工具里，无视，写死为 true，即直接 -> IDLE
         val stillWorking: Boolean,
     ) : StepEntry
 }

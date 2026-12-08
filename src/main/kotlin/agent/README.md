@@ -62,13 +62,18 @@ interface TimedEntry {
 
 ## 内部世界：step journal
 
-`StepJournal` 是每个 loop 的内部世界，持久化已完成和进行中的 step。状态：
+`StepJournal` 是每个 loop 的内部世界接口，提供两种实现（由 `AgentSpec.persistJournal` 选择）：
+
+- `PersistentStepJournal`：持久化到 `agent_steps` 表，供聊天等长期代理使用；
+- `TemporaryStepJournal`：纯内存实现，不落盘也不恢复，供媒体识别等临时代理使用。
+
+step 状态：
 
 - `PENDING`：模型已返回 assistant/toolCall，工具还没执行完；不参与上下文组装；
 - `COMPLETED`：工具结果已补齐，参与上下文组装；
 - `ABORTED`：被放弃，不参与上下文组装。
 
-持久化顺序是**先写盘、再写内存**：内存里出现的 step 一定已经在盘上。运行期读取只读内存，冷启动时从盘重建内存，所以「下次读内存和读盘都是新的」。`StepId` 直接使用数据库自增 ID。
+持久化实现的写入顺序是**先写盘、再写内存**：内存里出现的 step 一定已经在盘上。运行期读取只读内存，冷启动时从盘重建内存，所以「下次读内存和读盘都是新的」。`StepId` 在持久化实现中使用数据库自增 ID，在纯内存实现中使用进程内递增计数。
 
 PENDING 行在工具执行前就存在，因此工具副作用有对应的意图记录。恢复时按工具类型回填失败结果或重跑的逻辑尚未实现；目前 PENDING 只保留在 journal 里，不参与上下文组装。
 
