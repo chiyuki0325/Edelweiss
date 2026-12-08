@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.adapter.onebot
 
 import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.InboundMediaEnricher
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.PlatformClient
@@ -27,6 +28,7 @@ class OneBotClient(
     private val config: OneBotConfig,
     private val allowedChats: Set<String>,
     private val inbox: OneBotInboxRepository,
+    private val mediaEnricher: InboundMediaEnricher? = null,
 ) : PlatformClient {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val mutableEvents = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 64)
@@ -44,7 +46,14 @@ class OneBotClient(
         if (job?.isActive == true) return
         val incoming = OneBotIngress(
             allowedChats, inbox,
-            transform = { raw, receivedAt -> OneBotEventMapper.map(hydrateMessage(raw), receivedAt) },
+            transform = { raw, receivedAt ->
+                val mapped = OneBotEventMapper.map(hydrateMessage(raw), receivedAt)
+                mapped?.let { event ->
+                    mediaEnricher?.enrich(event) { attachment ->
+                        downloadMedia(event.chatId, attachment)
+                    } ?: event
+                }
+            },
             publish = { mutableEvents.emit(it) },
         )
         val transport = OneBotTransport(config) { raw, receivedAt ->

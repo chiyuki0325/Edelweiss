@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.adapter.telegram
 
 import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.InboundMediaEnricher
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.PlatformClient
@@ -23,6 +24,7 @@ class TelegramClient(
     private val config: TelegramConfig,
     private val allowedChats: Set<String>,
     private val repository: ChatEventRepository,
+    private val mediaEnricher: InboundMediaEnricher? = null,
 ) : PlatformClient {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val json = Json { ignoreUnknownKeys = true }
@@ -218,8 +220,11 @@ class TelegramClient(
 
     private suspend fun publish(event: ChatEvent) {
         if (event.chatId !in allowedChats) return
-        repository.append(event)
-        mutableEvents.emit(event)
+        val enriched = mediaEnricher?.enrich(event) { attachment ->
+            downloadMedia(requireNotNull(attachment.fileRef) { "Missing Telegram file reference" })
+        } ?: event
+        repository.append(enriched)
+        mutableEvents.emit(enriched)
     }
 
     @Serializable

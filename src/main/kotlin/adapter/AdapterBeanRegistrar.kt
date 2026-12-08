@@ -32,7 +32,10 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
                     registry.registerBean("telegramClient", TelegramClient::class.java) { spec ->
                         spec.supplier { context ->
                             TelegramClient(
-                                settings, chats.toSet(), context.bean(ChatEventRepository::class.java),
+                                settings,
+                                chats.toSet(),
+                                context.bean(ChatEventRepository::class.java),
+                                context.bean(InboundMediaEnricher::class.java),
                             )
                         }
                     }
@@ -54,7 +57,10 @@ class AdapterBeanRegistrar(private val config: AppConfig) : BeanRegistrar {
                     registry.registerBean("oneBotClient", OneBotClient::class.java) { spec ->
                         spec.supplier { context ->
                             OneBotClient(
-                                settings, chats.toSet(), context.bean(OneBotInboxRepository::class.java),
+                                settings,
+                                chats.toSet(),
+                                context.bean(OneBotInboxRepository::class.java),
+                                context.bean(InboundMediaEnricher::class.java),
                             )
                         }
                     }
