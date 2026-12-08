@@ -6,7 +6,7 @@
 
 `MediaId` 是 `img_` 加媒体内容 SHA-256 的十六进制。它不包含平台、chat 或消息信息，同一份字节在 `media_cache` 表里只存一行。入站流程把下载到的字节写入缓存，再把 id 写进 `ChatAttachment.imageId` 随事件一起持久化；之后任何拿到这个 id 的地方都能取回原文件。
 
-`MediaCache` 是 Spring 单例，不保存对话状态。`put` 计算 hash 并写库，`get` 按 id 读取并刷新 `last_accessed_at_ms`，`cleanup` 按这个时间删除长期未使用的条目。TTL 来自全局 `mediaCache.ttlDays` 配置，跨 chat 一致。
+`MediaCache` 是 Spring 单例，不保存对话状态。`put` 计算 hash 并写库，`get` 按 id 读取并刷新 `last_accessed_at_ms`，`cleanup` 按这个时间删除长期未使用的条目；应用启动时由 `SmartLifecycle` 自动执行一次清理。TTL 来自全局 `mediaCache.ttlDays` 配置，跨 chat 一致。
 
 ## 边界
 

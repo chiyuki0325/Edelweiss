@@ -57,3 +57,15 @@ registerDemo(
     descriptionText = "用 config.yaml 的默认模型运行 AgentContext + AgentLoop 天气工具 Demo",
     mainClassName = "ink.chyk.edelweiss.demo.AgentWeatherDemoKt",
 )
+
+registerDemo(
+    name = "imageToText",
+    descriptionText = "传入本地图片，通过 Skiko + Pebble + 临时 Agent 输出图片文字描述",
+    mainClassName = "ink.chyk.edelweiss.demo.ImageToTextDemoKt",
+)
+
+registerDemo(
+    name = "animationToText",
+    descriptionText = "传入本地动图/视频/TGS，通过抽帧 + Pebble + 临时 Agent 输出动图文字描述",
+    mainClassName = "ink.chyk.edelweiss.demo.AnimationToTextDemoKt",
+)

@@ -28,7 +28,7 @@ class DatabaseConfiguration {
             driver = "org.sqlite.JDBC",
         )
         transaction(database) {
-            SchemaUtils.create(ChatEventsTable, OneBotInboxTable, AgentStepsTable)
+            SchemaUtils.create(ChatEventsTable, OneBotInboxTable, AgentStepsTable, MediaCacheTable)
         }
         return database
     }
@@ -44,4 +44,8 @@ class DatabaseConfiguration {
     @Bean
     fun oneBotInboxRepository(database: Database, events: ChatEventRepository): OneBotInboxRepository =
         OneBotInboxRepository(database, events)
+
+    @Bean
+    fun mediaCacheRepository(database: Database): MediaCacheRepository =
+        MediaCacheRepository(database)
 }

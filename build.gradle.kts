@@ -54,6 +54,26 @@ dependencies {
     implementation("org.jetbrains.exposed:exposed-jdbc:1.6.1")
     runtimeOnly("org.xerial:sqlite-jdbc:3.54.1.0")
 
+    // 提示词模板渲染
+    implementation("io.pebbletemplates:pebble:4.2.0")
+
+    // 图像处理与 Lottie 渲染（Skia / Skottie）
+    val skikoVersion = "0.9.37.4"
+    val osName = System.getProperty("os.name")
+    val targetOs = when {
+        osName == "Mac OS X" -> "macos"
+        osName.startsWith("Win") -> "windows"
+        osName.startsWith("Linux") -> "linux"
+        else -> error("Unsupported OS for Skiko: $osName")
+    }
+    val targetArch = when (val osArch = System.getProperty("os.arch")) {
+        "x86_64", "amd64" -> "x64"
+        "aarch64" -> "arm64"
+        else -> error("Unsupported arch for Skiko: $osArch")
+    }
+    implementation("org.jetbrains.skiko:skiko-awt:$skikoVersion")
+    runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$targetOs-$targetArch:$skikoVersion")
+
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
     testImplementation(kotlin("test"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")

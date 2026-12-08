@@ -25,6 +25,18 @@ chats: {}
 #   "telegram:-1001234567890":
 #     # models.entries里的key；不写时用primary
 #     model: primary
+#
+#     # 配置后，图片在入站阶段先转成文字再进入聊天上下文；不配置则只保留附件元数据。
+#     imageToText:
+#       model: vision
+#       # 单图像素预算，不写默认 786432（1024*768）；设为 null 表示不缩放
+#       pixelBudget: 786432
+#
+#     # 动图/视频贴纸先抽帧再转成文字；maxFrames不写时默认5，单帧像素预算默认 262144（512*512）。
+#     animationToText:
+#       model: vision
+#       maxFrames: 5
+#       framePixelBudget: 262144
 #   "onebot:123456789": {}
 #   "onebot:private:987654321":
 #     model: primary

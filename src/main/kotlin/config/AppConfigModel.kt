@@ -24,9 +24,66 @@ data class ChatConfig(
     // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
     val eventQueueCapacity: Int = 256,
     val projectionEnabled: Boolean = true,
+    /**
+     * 图片转文字使用的模型；不配置时不识图，附件只保留元数据。
+     *
+     * 主聊天模型只处理文本，图片要在进入聊天上下文之前先转成描述。
+     * 识图在入站阶段同步完成，消息进入投影时已经带上描述，和人类先看图再看聊天记录的顺序一致。
+     */
+    val imageToText: ImageToTextConfig? = null,
+    /**
+     * 动图、视频贴纸转文字使用的模型；不配置时不描述动图。
+     *
+     * 先抽出若干帧，再把帧和说明文字一起交给这个模型，产出可以放进聊天上下文的描述。
+     */
+    val animationToText: AnimationToTextConfig? = null,
 ) {
     init {
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }
+    }
+}
+
+/**
+ * 单个chat的识图模型配置。
+ *
+ * 配置对象存在即启用，没有额外的开关；[model] 引用 AppConfig.models 里的条目。
+ * [pixelBudget] 控制送往视觉模型前的单图最大像素预算（默认 1024*768）；设为 null 时不缩放，只铺白底转 PNG。
+ */
+data class ImageToTextConfig(
+    val model: String,
+    val pixelBudget: Int? = DEFAULT_IMAGE_PIXEL_BUDGET,
+) {
+    init {
+        require(model.isNotBlank()) { "chat.imageToText.model不能为空" }
+        require(pixelBudget == null || pixelBudget > 0) { "chat.imageToText.pixelBudget必须为正数" }
+    }
+
+    companion object {
+        const val DEFAULT_IMAGE_PIXEL_BUDGET = 1024 * 768
+    }
+}
+
+/**
+ * 单个chat的动图/视频描述配置。
+ *
+ * [maxFrames] 是抽取帧数上限；[framePixelBudget] 控制每一帧送往视觉模型前的最大像素预算
+ * （默认 512*512，设为 null 时不缩放）。
+ */
+data class AnimationToTextConfig(
+    val model: String,
+    val maxFrames: Int = 5,
+    val framePixelBudget: Int? = DEFAULT_FRAME_PIXEL_BUDGET,
+) {
+    init {
+        require(model.isNotBlank()) { "chat.animationToText.model不能为空" }
+        require(maxFrames > 0) { "chat.animationToText.maxFrames必须为正数" }
+        require(framePixelBudget == null || framePixelBudget > 0) {
+            "chat.animationToText.framePixelBudget必须为正数"
+        }
+    }
+
+    companion object {
+        const val DEFAULT_FRAME_PIXEL_BUDGET = 512 * 512
     }
 }
 
