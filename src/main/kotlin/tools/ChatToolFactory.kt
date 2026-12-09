@@ -36,13 +36,15 @@ class ChatToolFactory(
     }
 
     private fun buildSendMessageHooks(session: ChatSession): List<SendMessageHook> = buildList {
-        val cfg = session.chatConfig.tools.sendMessage
-        cfg.maxBytes?.let { add(MessageLengthGuard(it)) }
-        if (cfg.rejectQueshi) add(QueshiGuard())
-        if (cfg.rejectConcession) add(ConcessionGuard())
-        if (cfg.rejectRigidContrast) add(RigidContrastGuard())
-        if (cfg.rejectDefensiveWriting && systemOneClient != null) {
+        val sendCfg = session.chatConfig.tools.sendMessage
+        val humanCfg = session.chatConfig.humanLikeness
+        sendCfg.maxBytes?.let { add(MessageLengthGuard(it)) }
+        if (humanCfg.rejectQueshi) add(QueshiGuard())
+        if (humanCfg.rejectConcession) add(ConcessionGuard())
+        if (humanCfg.rejectRigidContrast) add(RigidContrastGuard())
+        if (humanCfg.rejectDefensiveWriting && systemOneClient != null) {
             add(DefensiveWritingGuard(systemOneClient))
         }
+        add(session.humanLikenessTracker)
     }
 }

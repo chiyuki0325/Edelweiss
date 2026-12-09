@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.config.ChatConfig
+import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import kotlinx.coroutines.CancellationException
@@ -36,6 +37,7 @@ class ChatSessionRegistry(
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
+    private val models: Map<String, ModelConfig> = emptyMap(),
 ) {
     private val adapters: Map<String, Adapter> = adapters.toMap()
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -65,6 +67,7 @@ class ChatSessionRegistry(
                 agentRegistry = agentRegistry,
                 contextCompactor = contextCompactor,
                 createTools = createTools,
+                toolChoice = models[chatConfig.model]?.toolChoice,
             )
         }
         try {

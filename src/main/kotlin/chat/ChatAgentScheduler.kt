@@ -77,7 +77,7 @@ sealed interface SchedulingDecision {
 data class SchedulingSnapshot(
     val agentState: AgentState,
     val hasPendingInput: Boolean,
-    val hasPendingMention: Boolean,
+    val hasPendingImmediate: Boolean,
     val debounceWaiting: Boolean,
     val batchDeadlineMs: Long?,
     val extendNextWait: Boolean,
@@ -100,7 +100,7 @@ private const val TYPING_VALIDITY_MS = 6_000L
  * - 正在运行（[AgentState.REASONING] / [AgentState.ACTING]）：只在 REASONING、未处于 focus 模式、
  *   有新输入、允许中断且未到批次上限时中断；ACTING 或 focus 期间不打断，其余情况等本次运行自己结束。
  * - 没有待处理输入：空闲。
- * - mention：绕过防抖直接启动。
+ * - 即时触发（@mention / 回复自己 / 关联频道帖）：绕过防抖直接启动。
  * - 到达批次 deadline：启动。
  * - Timer 到期且最近没有 typing：启动。
  * - 其余情况继续等待，普通等待用 initialDelayMs，已经在等或由 typing 触发时用 typingExtendMs，
@@ -134,7 +134,7 @@ fun evaluateScheduling(
     val triggerReason = (cause as? SchedulingCause.Trigger)?.reason
     if (triggerReason == TriggerReason.WAKE) return SchedulingDecision.Start
     if (!snapshot.hasPendingInput) return SchedulingDecision.Idle
-    if (snapshot.hasPendingMention) return SchedulingDecision.Start
+    if (snapshot.hasPendingImmediate) return SchedulingDecision.Start
     if (deadlineExpired) return SchedulingDecision.Start
 
     val typingIsRecent = nowMs - snapshot.lastTypingAtMs < TYPING_VALIDITY_MS
@@ -156,7 +156,7 @@ fun evaluateScheduling(
 /** 一个 agent 对应的调度状态；它是调度器自己的状态，不占用 AgentLoop 的状态位。 */
 private class ScheduleState {
     var hasPendingInput = false
-    var hasPendingMention = false
+    var hasPendingImmediate = false
     var debounceWaiting = false
     var batchDeadlineMs: Long? = null
     var extendNextWait = false
@@ -191,6 +191,9 @@ class ChatAgentScheduler(
     private val debounce: DebounceConfig = DebounceConfig(),
     private val interruptInFlight: Boolean = true,
     private val now: () -> Long = System::currentTimeMillis,
+    private val onRunStarted: () -> Unit = {},
+    private val onRunInterrupted: () -> Unit = {},
+    private val onRunSettled: (interrupted: Boolean) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val schedule = ScheduleState()
@@ -204,14 +207,14 @@ class ChatAgentScheduler(
     }
 
     /**
-     * 上下文出现新输入。mentionsMe 为 true 时这一批不再防抖，直接启动。
+     * 上下文出现新输入。[immediate] 为 true（如被 @、被回复或群关联频道发帖）时跳过防抖直接启动。
      *
      * 目前调用方需要自己判断这次更新是否值得回复；接入事件游标后由调度器根据序号判断。
      */
     @Synchronized
-    fun onContextUpdated(mentionsMe: Boolean = false) {
+    fun onContextUpdated(immediate: Boolean = false) {
         schedule.hasPendingInput = true
-        if (mentionsMe) schedule.hasPendingMention = true
+        if (immediate) schedule.hasPendingImmediate = true
         evaluate(SchedulingCause.Trigger(TriggerReason.CONTEXT_UPDATED))
     }
 
@@ -277,12 +280,14 @@ class ChatAgentScheduler(
         schedule.inFocus = false
         if (!schedule.wasRunning) return
         schedule.wasRunning = false
-        if (schedule.interruptedByInput) {
+        val interrupted = schedule.interruptedByInput
+        if (interrupted) {
             schedule.extendNextWait = true
         } else {
             schedule.batchDeadlineMs = null
         }
         schedule.interruptedByInput = false
+        onRunSettled(interrupted)
         evaluate(SchedulingCause.Trigger(TriggerReason.AGENT_SETTLED))
     }
 
@@ -291,7 +296,7 @@ class ChatAgentScheduler(
         val snapshot = SchedulingSnapshot(
             agentState = agent.state.value,
             hasPendingInput = schedule.hasPendingInput,
-            hasPendingMention = schedule.hasPendingMention,
+            hasPendingImmediate = schedule.hasPendingImmediate,
             debounceWaiting = schedule.debounceWaiting,
             batchDeadlineMs = schedule.batchDeadlineMs,
             extendNextWait = schedule.extendNextWait,
@@ -328,6 +333,7 @@ class ChatAgentScheduler(
                     schedule.debounceWaiting = false
                     schedule.interruptedByInput = true
                     schedule.extendNextWait = true
+                    onRunInterrupted()
                 }
             }
 
@@ -339,7 +345,8 @@ class ChatAgentScheduler(
                     schedule.wasRunning = true
                     schedule.inFocus = false
                     schedule.hasPendingInput = false
-                    schedule.hasPendingMention = false
+                    schedule.hasPendingImmediate = false
+                    onRunStarted()
                 }
             }
         }

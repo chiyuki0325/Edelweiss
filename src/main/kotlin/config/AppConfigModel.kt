@@ -112,6 +112,10 @@ data class ChatConfig(
      */
     val tools: ChatToolsConfig = ChatToolsConfig(),
     /**
+     * 拟人化写作控制配置：收拢 `send_message` 发送前硬拦截守卫与发送后滑动窗口软反馈。
+     */
+    val humanLikeness: HumanLikenessConfig = HumanLikenessConfig(),
+    /**
      * 上下文自动压缩配置；当输入 token 超过阈值时异步压缩旧消息并推进游标。
      *
      * 不配置时使用默认阈值并复用主模型。
@@ -148,13 +152,30 @@ data class StaySilentToolConfig(
 )
 
 /**
- * `send_message` 工具的草稿审查配置。
+ * `send_message` 工具配置。
  *
- * [maxBytes] 为非 focus 模式下普通文本的 UTF-8 字节上限（含代码块或引用块时豁免），设为 null 时不限长；
- * 各语言习惯守卫在 focus 模式下自动跳过，且单次运行内每种最多拦截一次。
+ * [maxBytes] 为非 focus 模式下普通文本的 UTF-8 字节上限（含代码块或引用块时豁免），设为 null 时不限长。
  */
 data class SendMessageToolConfig(
     val maxBytes: Int? = DEFAULT_MAX_BYTES,
+) {
+    init {
+        require(maxBytes == null || maxBytes > 0) { "chat.tools.sendMessage.maxBytes必须为正数" }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_BYTES = 512
+    }
+}
+
+/**
+ * 聊天的拟人化写作控制配置。
+ *
+ * 发送后滑动窗口启发式与 `<human-likeness>` 尾部提示词反馈出自
+ * https://github.com/Menci/Cahciua （旧 Edelweiss 的上游）；
+ * 发送前硬拦截守卫在 focus 模式下自动跳过，且单次运行内每种最多拦截一次。
+ */
+data class HumanLikenessConfig(
     /** 拦截含「确实」的草稿（主要针对 DeepSeek V4 系列高频口癖）。 */
     val rejectQueshi: Boolean = true,
     /** 拦截独立成句的「我认 / 认栽」消极让步（主要针对 Opus 4.6 / DeepSeek 0731 口头禅）。 */
@@ -163,13 +184,26 @@ data class SendMessageToolConfig(
     val rejectRigidContrast: Boolean = true,
     /** 命中关键字时调用全局 `systemOne` 审查防御性写作（主要针对 GPT 系列「东坡语法」，需配置顶层 `systemOne`）。 */
     val rejectDefensiveWriting: Boolean = true,
+    /** 检测句尾句号（`。` 或单个 `.`，排除省略号）。 */
+    val trailingPeriod: Boolean = true,
+    /** 检测短句（≤32 字符）内密集使用分句标点（`，,、；;：:` ≥ 2 个）。 */
+    val denseClausePunctuation: Boolean = true,
+    /** 检测单条消息里出现多处 Markdown `**加粗**` / `__加粗__`。 */
+    val multipleMarkdownBold: Boolean = true,
+    /** 检测单条消息里使用 Markdown 无序或有序列表。 */
+    val markdownList: Boolean = true,
+    /** 检测单条消息里使用 Markdown 标题（`#`）。 */
+    val markdownHeader: Boolean = true,
+    /** 检测单条消息里包含换行符。 */
+    val newline: Boolean = true,
+    /** 人设词 -> 近 5 条消息累计出现达到该次数后提醒减少使用，避免生硬「卖人设」。 */
+    val reducePersonaWords: Map<String, Int> = emptyMap(),
 ) {
     init {
-        require(maxBytes == null || maxBytes > 0) { "chat.tools.sendMessage.maxBytes必须为正数" }
-    }
-
-    companion object {
-        const val DEFAULT_MAX_BYTES = 512
+        reducePersonaWords.forEach { (word, threshold) ->
+            require(word.isNotBlank()) { "chat.humanLikeness.reducePersonaWords词条不能为空" }
+            require(threshold > 0) { "chat.humanLikeness.reducePersonaWords['$word']阈值必须为正数" }
+        }
     }
 }
 

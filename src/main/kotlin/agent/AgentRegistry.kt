@@ -113,6 +113,7 @@ class AgentRegistry(
             externalTimelines = spec.externalTimelines,
             journal = journal,
             systemPrompt = spec.systemPrompt,
+            trailingPrompt = spec.trailingPrompt,
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
             clock = clock,
         )

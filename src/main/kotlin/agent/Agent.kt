@@ -20,6 +20,13 @@ data class AgentSpec(
      * */
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
 
+    /**
+     * 每次 step 取快照时动态拼在上下文末尾的尾部提示词（不落盘、不进入 journal）。
+     *
+     * 返回 null 或空白时不追加；非空时以独立 `LlmMessage.User` 附在末尾，保持前方消息前缀缓存稳定。
+     */
+    val trailingPrompt: suspend () -> String? = { null },
+
     /** 外部世界提供的时间线来源；每条时间线需自行按时间非降序排列。 */
     val externalTimelines: List<suspend () -> List<TimedEntry>> = emptyList(),
 
@@ -71,6 +78,12 @@ class Agent(
     val runCompletions: SharedFlow<StepCompletion> get() = loop.runCompletions
 
     val lastActiveAt: Instant get() = loop.lastActiveAt
+
+    /** 最近一条已完成 step 的 ID（无已完成记录或尚未加载时为 null）。 */
+    val lastCompletedStepId: Long? get() = context.lastCompletedStepId
+
+    /** 最近一条已完成 step 是否仍有 `stillWorking = true` 的工具调用等待后续跟进。 */
+    val hasUnfinishedToolLoop: Boolean get() = context.hasUnfinishedToolLoop
 
     fun start(): Boolean = loop.start()
 

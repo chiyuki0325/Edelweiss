@@ -40,6 +40,7 @@ class AgentContext(
     private val externalTimelines: List<suspend () -> List<TimedEntry>>,
     private val journal: StepJournal,
     private val systemPrompt: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
+    private val trailingPrompt: suspend () -> String? = { null },
     private val compactionRepository: AgentCompactionRepository? = null,
     private val clock: Clock = Clock.System,
 ) {
@@ -52,6 +53,18 @@ class AgentContext(
     private val checkpointMutex = Mutex()
     private var checkpointLoaded = false
     private var checkpoint: CompactionCheckpoint? = null
+
+    @Volatile
+    private var lastCompletedStep: AgentStep? = null
+
+    /** 最近一条已完成 step 的 ID（尚未加载或无已完成记录时为 null）。 */
+    val lastCompletedStepId: Long? get() = lastCompletedStep?.id
+
+    /** 最近一条已完成 step 是否仍有 `stillWorking = true` 的工具调用等待后续跟进。 */
+    val hasUnfinishedToolLoop: Boolean
+        get() = lastCompletedStep?.entries
+            ?.filterIsInstance<StepEntry.ToolResult>()
+            ?.any { it.stillWorking } == true
 
     /**
      * 一次 step 开始时的上下文快照。
@@ -82,7 +95,9 @@ class AgentContext(
         for (timeline in externalTimelines) {
             timelines += timeline().filter { it.at <= startedAt }
         }
-        timelines += journal.completedSteps()
+        val completedSteps = journal.completedSteps()
+        lastCompletedStep = completedSteps.lastOrNull()
+        timelines += completedSteps
         val merged = buildList {
             val summary = activeCheckpoint?.summary?.takeIf { it.isNotBlank() }
             if (summary != null) {
@@ -90,10 +105,18 @@ class AgentContext(
             }
             addAll(mergeTimelines(timelines))
         }
+        val rendered = render(merged)
+        val trailing = trailingPrompt()?.takeIf { it.isNotBlank() }
+        val messages = if (trailing != null) {
+            // 独立追加在末尾，避免改写前一条 User 消息的序列化结构（单文本 vs 数组）从而破坏前缀 KV 缓存
+            rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)))
+        } else {
+            rendered
+        }
         return Snapshot(
             startedAt = startedAt,
             system = systemPrompt(),
-            messages = render(merged),
+            messages = messages,
         )
     }
 
@@ -138,7 +161,9 @@ class AgentContext(
     suspend fun completeStep(
         step: AgentStep,
         toolResults: List<StepEntry.ToolResult>,
-    ): AgentStep = journal.complete(step, toolResults, clock.now())
+    ): AgentStep = journal.complete(step, toolResults, clock.now()).also { completed ->
+        lastCompletedStep = completed
+    }
 
     /** 中断或放弃当前 step；已有记录会标成 ABORTED。 */
     suspend fun abortStep(step: AgentStep) {

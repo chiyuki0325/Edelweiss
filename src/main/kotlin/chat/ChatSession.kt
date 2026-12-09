@@ -17,6 +17,7 @@ import ink.chyk.edelweiss.agent.CompactionParams
 import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.agent.StepCompletion
 import ink.chyk.edelweiss.config.ChatConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
@@ -26,8 +27,11 @@ import ink.chyk.edelweiss.projector.FragileProjector
 import ink.chyk.edelweiss.projector.IntermediateContext
 import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.renderer.Renderer
+import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
+import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +69,9 @@ class ChatSession(
     val renderer: Renderer = Renderer(),
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
+    private val toolChoice: ToolChoice? = null,
+    private val clock: Clock = Clock.System,
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) : AutoCloseable {
     private data class CompactionCommand(
         val checkpoint: CompactionCheckpoint,
@@ -83,10 +90,31 @@ class ChatSession(
         val compacting: AtomicBoolean = AtomicBoolean(false),
     )
 
+    private data class TriggerSignals(
+        val isMentioned: Boolean = false,
+        val isReplied: Boolean = false,
+        val isAssociatedChannelPost: Boolean = false,
+    ) {
+        val shouldSkipDebounce: Boolean get() = isMentioned || isReplied || isAssociatedChannelPost
+
+        operator fun plus(other: TriggerSignals): TriggerSignals = TriggerSignals(
+            isMentioned = isMentioned || other.isMentioned,
+            isReplied = isReplied || other.isReplied,
+            isAssociatedChannelPost = isAssociatedChannelPost || other.isAssociatedChannelPost,
+        )
+    }
+
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val selfUserRefreshInFlight = AtomicBoolean(false)
     private val runSettledListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val triggerLock = Any()
+    private var pendingTriggers = TriggerSignals()
+    private var activeRunTriggers = TriggerSignals()
+    private var interruptedAfterStepId: Long? = null
+
+    /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
+    val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness)
 
     // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大数据库事件 ID。
     private var lastAppliedEventId: Long = 0L
@@ -150,11 +178,15 @@ class ChatSession(
 
     private fun createRunningState(): RunningState {
         runSettledListeners.clear()
+        humanLikenessTracker.clear()
+        resetTriggerState()
         val activeTools = createTools(this)
-        val agent = agentRegistry.getOrCreate(agentId) {
+        lateinit var agent: Agent
+        agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
                 model = chatConfig.model,
                 systemPrompt = systemPrompt,
+                trailingPrompt = { buildTrailingPrompt(agent) },
                 externalTimelines = listOf { renderer.render(current).nodes },
                 tools = activeTools,
                 toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
@@ -166,6 +198,29 @@ class ChatSession(
             agent = agent,
             debounce = chatConfig.debounce,
             interruptInFlight = chatConfig.interruptInFlight,
+            onRunStarted = {
+                synchronized(triggerLock) {
+                    activeRunTriggers = pendingTriggers
+                    pendingTriggers = TriggerSignals()
+                }
+            },
+            onRunInterrupted = {
+                synchronized(triggerLock) {
+                    pendingTriggers = activeRunTriggers + pendingTriggers
+                    activeRunTriggers = TriggerSignals()
+                    if (agent.hasUnfinishedToolLoop) {
+                        interruptedAfterStepId = agent.lastCompletedStepId
+                    }
+                }
+            },
+            onRunSettled = { interrupted ->
+                synchronized(triggerLock) {
+                    if (!interrupted) {
+                        activeRunTriggers = TriggerSignals()
+                        interruptedAfterStepId = null
+                    }
+                }
+            },
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
@@ -211,10 +266,39 @@ class ChatSession(
 
     private fun tearDown(running: RunningState) {
         runSettledListeners.clear()
+        humanLikenessTracker.clear()
+        resetTriggerState()
         cancelPendingCompactions(running)
         running.scope.cancel()
         running.scheduler.close()
         agentRegistry.remove(agentId)
+    }
+
+    private fun resetTriggerState() {
+        synchronized(triggerLock) {
+            pendingTriggers = TriggerSignals()
+            activeRunTriggers = TriggerSignals()
+            interruptedAfterStepId = null
+        }
+    }
+
+    private fun buildTrailingPrompt(agent: Agent): String {
+        val (triggers, isInterrupted) = synchronized(triggerLock) {
+            val combined = activeRunTriggers + pendingTriggers
+            val interrupted = interruptedAfterStepId != null &&
+                agent.lastCompletedStepId == interruptedAfterStepId
+            combined to interrupted
+        }
+        return renderPrimaryTrailingPrompt(
+            now = clock.now(),
+            zone = zone,
+            toolChoice = toolChoice,
+            isInterrupted = isInterrupted,
+            isMentioned = triggers.isMentioned,
+            isReplied = triggers.isReplied,
+            isAssociatedChannelPost = triggers.isAssociatedChannelPost,
+            humanLikenessXml = humanLikenessTracker.renderXml(),
+        )
     }
 
     // --- 外部入口 ---
@@ -345,8 +429,13 @@ class ChatSession(
                 )
             }
             if (!payload.isSelfSent && !payload.isMyself) {
-                val mentionsMe = isMentioningMe(running, payload, current)
-                running.scheduler.onContextUpdated(mentionsMe = mentionsMe)
+                val triggers = classifyTriggers(running, payload, current)
+                if (triggers.shouldSkipDebounce) {
+                    synchronized(triggerLock) {
+                        pendingTriggers += triggers
+                    }
+                }
+                running.scheduler.onContextUpdated(immediate = triggers.shouldSkipDebounce)
             }
         }
     }
@@ -382,24 +471,41 @@ class ChatSession(
         AppendOnlyProjector(chatId, initialTitle, initialUsers)
     }
 
-    // --- 触发判定（Mention / 回复自己） ---
+    // --- 触发判定（Mention / 回复自己 / 关联频道帖） ---
 
-    private suspend fun isMentioningMe(
+    private suspend fun classifyTriggers(
         running: RunningState,
         message: ChatEventPayload.Message,
         snapshot: IntermediateContext,
+    ): TriggerSignals {
+        val isReplied = isReplyingToMe(message.replyToMessageId, snapshot)
+        val isMentioned = isMentioningMe(running, message)
+        return TriggerSignals(
+            isMentioned = isMentioned,
+            isReplied = isReplied,
+            isAssociatedChannelPost = message.isAssociatedChannelPost,
+        )
+    }
+
+    private suspend fun isReplyingToMe(
+        replyToId: String?,
+        snapshot: IntermediateContext,
     ): Boolean {
-        val replyToId = message.replyToMessageId
-        if (replyToId != null) {
-            val inMemory = snapshot.nodes.firstOrNull { node ->
-                node is ContextNode.Message && node.message.messageId == replyToId
-            } as? ContextNode.Message
-            if (inMemory != null) {
-                if (inMemory.message.isMyself) return true
-            } else if (repository.isMessageFromMyself(chatId, replyToId)) {
-                return true
-            }
+        if (replyToId == null) return false
+        val inMemory = snapshot.nodes.firstOrNull { node ->
+            node is ContextNode.Message && node.message.messageId == replyToId
+        } as? ContextNode.Message
+        return if (inMemory != null) {
+            inMemory.message.isMyself
+        } else {
+            repository.isMessageFromMyself(chatId, replyToId)
         }
+    }
+
+    private fun isMentioningMe(
+        running: RunningState,
+        message: ChatEventPayload.Message,
+    ): Boolean {
         if (!message.content.hasMention()) return false
         val self = cachedSelfUser
         if (self == null) {

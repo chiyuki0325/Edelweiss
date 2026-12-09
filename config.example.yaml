@@ -78,14 +78,35 @@ chats:
         sendMessage:
           # 非 focus 模式、不含代码块/引用块时的单条消息字节上限；设为 null 关闭限制
           maxBytes: 512
-          # 拦截包含「确实」的草稿并提示改写（针对 DeepSeek V4 系列高频口癖，每次运行最多 1 次）
-          rejectQueshi: true
-          # 拦截「我认/认栽」消极摊牌让步（针对 Opus 4.6 / DeepSeek 0731 口头禅，每次运行最多 1 次）
-          rejectConcession: true
-          # 拦截「不是…而是…」「是…不是…」「不是…是…」固定对比模板（各 LLM 通病，每次运行最多 1 次）
-          rejectRigidContrast: true
-          # 命中关键字时调用全局 systemOne 审稿防御性写作（针对 GPT 系列「东坡语法」，需同时配置顶层 systemOne）
-          rejectDefensiveWriting: true
+
+      # 拟人化写作控制（滑动窗口软反馈出自 https://github.com/Menci/Cahciua，即旧 Edelweiss 上游）
+      humanLikeness:
+        # --- 发送前硬拦截 ---
+        # 拦截包含「确实」的草稿并提示改写（针对 DeepSeek V4 系列高频口癖）
+        rejectQueshi: true
+        # 拦截「我认/认栽」消极摊牌让步（针对 Opus 4.6 / DeepSeek 0731 口头禅）
+        rejectConcession: true
+        # 拦截「不是…而是…」「是…不是…」「不是…是…」固定对比模板（各 LLM 通病）
+        rejectRigidContrast: true
+        # 命中关键字时调用 SystemOne 决策模型审稿防御性写作（针对 GPT 系列「不代表不等于」，需同时配置顶层 systemOne）
+        rejectDefensiveWriting: true
+        # --- 发送后软反馈 ---
+        # 检测句尾句号（。或单个 .，排除省略号）
+        trailingPeriod: true
+        # 检测短句（≤32 字符）内密集分句标点
+        denseClausePunctuation: true
+        # 检测单条消息内出现多处 **加粗** / __加粗__
+        multipleMarkdownBold: true
+        # 检测 Markdown 列表
+        markdownList: true
+        # 检测 Markdown 标题
+        markdownHeader: true
+        # 检测换行符
+        newline: true
+        # 人设词超频提醒：最近 5 条内出现指定次数后，提示减少使用（避免生硬「卖人设」，需要根据实际情况细调）
+        # reducePersonaWords:
+        #   棉花: 2
+        #   爪子: 2
 
       # 上下文自动压缩：达到 maxContextTokens 时异步把旧消息压成摘要，尾部保留 workingWindowTokens。
       # model 不写时复用主模型

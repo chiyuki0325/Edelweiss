@@ -129,6 +129,7 @@ class EdelweissApp(
                 agentRegistry = agentRegistry,
                 contextCompactor = contextCompactor,
                 createTools = chatToolFactory::createTools,
+                models = config.models,
             )
         } catch (error: Throwable) {
             runCatching { llmHttpClient.close() }
