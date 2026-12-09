@@ -5,6 +5,8 @@ import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.llm.LlmRegistry
 import ink.chyk.edelweiss.prompt.PromptRenderer
+import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
@@ -21,10 +23,12 @@ class AgentConfiguration {
         llmRegistry: LlmRegistry,
         stepRepository: AgentStepRepository,
         compactionRepository: AgentCompactionRepository,
+        workspaceRuntime: ObjectProvider<WorkspaceRuntime>,
     ): AgentRegistry = AgentRegistry(
         llmRegistry = llmRegistry,
         stepRepository = stepRepository,
         compactionRepository = compactionRepository,
+        outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime.ifAvailable),
     )
 
     @Bean

@@ -1,61 +1,20 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.llm.LlmInputContent
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
+import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-/**
- * 超长工具输出的落盘抽象。
- *
- * 返回模型可读的路径；返回 null 表示当前环境不支持落盘（例如未配置工作区）。
- * 后续接入隔离工作区时，只需提供写入工作区目录的实现，无需改动 AgentLoop。
- */
-fun interface ToolOutputSpillStore {
-    suspend fun save(toolName: String, content: String): String?
-}
-
-/** 默认把完整工具输出落到宿主机临时目录；文件名取工具名 + 8 位随机短 ID。 */
-class FileToolOutputSpillStore(
-    private val outputDir: Path = DEFAULT_OUTPUT_DIR,
-) : ToolOutputSpillStore {
-    override suspend fun save(toolName: String, content: String): String = withContext(Dispatchers.IO) {
-        Files.createDirectories(outputDir)
-        val safeName = toolName.replace(SAFE_NAME_REGEX, "_").take(48).ifEmpty { "tool" }
-        val fileName = "$safeName-${UUID.randomUUID().toString().take(8)}.txt"
-        val filePath = outputDir.resolve(fileName)
-        Files.writeString(filePath, content, Charsets.UTF_8)
-        runCatching {
-            Files.setPosixFilePermissions(filePath, OWNER_READ_WRITE_ONLY)
-        }
-        filePath.toString()
-    }
-
-    companion object {
-        val DEFAULT_OUTPUT_DIR: Path = Path.of(
-            System.getProperty("java.io.tmpdir"),
-            "edelweiss-tool-output",
-        )
-
-        private val SAFE_NAME_REGEX = Regex("[^A-Za-z0-9_-]")
-        private val OWNER_READ_WRITE_ONLY = PosixFilePermissions.fromString("rw-------")
-    }
-}
 
 /**
  * 统一限制工具的文本输出字节数，避免单次超长结果撑爆模型上下文。
  *
  * 聊天场景高频触发 web_fetch 等无法靠命令行重定向重跑的工具，因此超限时由框架把完整原文
- * 通过 [spillStore] 落盘保存，并向模型返回「前 50% + 中间省略指标 + 后 50%」的纯文本视图。
+ * 通过 [runtime] 落盘到工作区的 `spillDir`，并向模型返回「前 50% + 中间省略指标 + 后 50%」的纯文本视图。
  *
  * TODO(bash): 将来写 bash 工具时，输出格式也用纯文本头（如 `exit_code: 0\n...`）而非把整段输出
  * 塞进 JSON 字符串转义，避免模型偶发对已落盘大文件执行 `cat` 时把内容二次转义成单行 JSON。
  */
 class ToolOutputLimiter(
-    private val spillStore: ToolOutputSpillStore? = FileToolOutputSpillStore(),
+    private val runtime: WorkspaceRuntime? = null,
 ) {
     suspend fun limitOutcome(
         toolName: String,
@@ -95,9 +54,9 @@ class ToolOutputLimiter(
 
         var savedPath: String? = null
         var saveError: String? = null
-        if (spillStore != null) {
+        if (runtime != null) {
             try {
-                savedPath = spillStore.save(toolName, content)
+                savedPath = saveToWorkspace(runtime, toolName, content)
             } catch (error: Exception) {
                 saveError = error.message ?: error::class.simpleName
             }
@@ -130,8 +89,22 @@ class ToolOutputLimiter(
         }
     }
 
+    private suspend fun saveToWorkspace(
+        workspace: WorkspaceRuntime,
+        toolName: String,
+        content: String,
+    ): String {
+        val safeName = toolName.replace(SAFE_NAME_REGEX, "_").take(48).ifEmpty { "tool" }
+        val fileName = "$safeName-${UUID.randomUUID().toString().take(8)}.txt"
+        val baseDir = workspace.config.spillDir.trimEnd('/')
+        val path = if (baseDir.isEmpty()) "/$fileName" else "$baseDir/$fileName"
+        workspace.writeFile(path, content.toByteArray(Charsets.UTF_8))
+        return path
+    }
+
     companion object {
         const val DEFAULT_MAX_BYTES = 10_240
+        private val SAFE_NAME_REGEX = Regex("[^A-Za-z0-9_-]")
     }
 }
 

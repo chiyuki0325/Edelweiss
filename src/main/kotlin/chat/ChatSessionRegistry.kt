@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.adapter.AdapterRegistry
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
@@ -39,7 +40,7 @@ class ChatSessionRegistry(
     private val compactionRepository: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
-    private val toolProvider: ChatToolProvider = ChatToolProvider { emptyList() },
+    private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
 ) : SmartLifecycle {
     private val logger = LoggerFactory.getLogger(javaClass)
 
@@ -62,15 +63,14 @@ class ChatSessionRegistry(
     override fun start() {
         if (running || chats.isEmpty()) return
         val activeSessions = chats.mapValues { (chatId, chatConfig) ->
-            val adapter = adapterRegistry.resolve(chatId)
             ChatSession(
-                adapter = adapter,
+                adapter = adapterRegistry.resolve(chatId),
                 chatConfig = chatConfig,
                 repository = eventRepository,
                 compactions = compactionRepository,
                 agentRegistry = agentRegistry,
                 contextCompactor = contextCompactor,
-                tools = toolProvider.createTools(ChatToolContext(adapter, chatConfig)),
+                createTools = createTools,
             )
         }
         try {

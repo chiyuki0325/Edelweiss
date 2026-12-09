@@ -10,6 +10,7 @@ import kotlin.time.Duration.Companion.days
 data class AppConfig(
     val models: Map<String, ModelConfig> = emptyMap(),
     val systemOne: SystemOneConfig? = null,
+    val runtime: RuntimeConfig = RuntimeConfig(),
     val database: DatabaseConfig = DatabaseConfig(),
     val mediaCache: MediaCacheConfig = MediaCacheConfig(),
     val telegram: TelegramConfig? = null,
@@ -303,6 +304,36 @@ data class SystemOneConfig(
         const val DEFAULT_MODEL = "jev-latest"
         const val DEFAULT_THRESHOLD = 0.55
         const val DEFAULT_TIMEOUT_MS = 5_000L
+    }
+}
+
+/**
+ * 全局工作区运行时配置，通过命令前缀数组驱动 shell 执行与工作区文件读写。
+ *
+ * 默认指向本机 `/bin/bash` 与 `/usr/bin/cat`，也可替换为 `docker exec` / `ssh` 等隔离环境命令。
+ */
+data class RuntimeConfig(
+    val shell: List<String> = DEFAULT_SHELL,
+    val readFile: List<String> = DEFAULT_READ_FILE,
+    val writeFile: List<String> = DEFAULT_WRITE_FILE,
+    val spillDir: String = DEFAULT_SPILL_DIR,
+) {
+    init {
+        require(shell.isNotEmpty() && shell.all { it.isNotBlank() }) { "runtime.shell不能为空" }
+        require(readFile.isNotEmpty() && readFile.all { it.isNotBlank() }) { "runtime.readFile不能为空" }
+        require(writeFile.isNotEmpty() && writeFile.all { it.isNotBlank() }) { "runtime.writeFile不能为空" }
+        require(spillDir.isNotBlank()) { "runtime.spillDir不能为空" }
+    }
+
+    companion object {
+        val DEFAULT_SHELL = listOf("/bin/bash", "-c")
+        val DEFAULT_READ_FILE = listOf("/usr/bin/cat")
+        val DEFAULT_WRITE_FILE = listOf(
+            "/bin/bash",
+            "-c",
+            """mkdir -p -- "$(dirname -- "$0")" && /usr/bin/cat > "$0"""",
+        )
+        const val DEFAULT_SPILL_DIR = "/tmp/edelweiss-tool-output"
     }
 }
 

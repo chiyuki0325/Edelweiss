@@ -23,6 +23,7 @@ class AgentRegistry(
     private val stepRepository: AgentStepRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
+    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val clock: Clock = Clock.System,
 ) : AutoCloseable {
     init {
@@ -122,6 +123,7 @@ class AgentRegistry(
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
             clock = clock,
+            outputLimiter = outputLimiter,
         )
         return Agent(
             id = id,

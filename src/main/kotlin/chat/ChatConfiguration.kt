@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.tools.ChatToolFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -22,7 +23,7 @@ class ChatConfiguration {
         compactionRepository: AgentCompactionRepository,
         agentRegistry: AgentRegistry,
         contextCompactor: ContextCompactor,
-        toolProvider: ObjectProvider<ChatToolProvider>,
+        toolFactory: ObjectProvider<ChatToolFactory>,
     ): ChatSessionRegistry = ChatSessionRegistry(
         chats = config.chats,
         clients = clients,
@@ -31,6 +32,6 @@ class ChatConfiguration {
         compactionRepository = compactionRepository,
         agentRegistry = agentRegistry,
         contextCompactor = contextCompactor,
-        toolProvider = toolProvider.ifAvailable ?: ChatToolProvider { emptyList() },
+        createTools = toolFactory.ifAvailable?.let { factory -> factory::createTools } ?: { emptyList() },
     )
 }

@@ -61,7 +61,7 @@ class ChatSession(
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
     val renderer: Renderer = Renderer(),
-    val tools: List<AgentTool> = emptyList(),
+    private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
 ) : AutoCloseable {
     private data class CompactionCommand(
@@ -73,6 +73,7 @@ class ChatSession(
     private class RunningState(
         val agent: Agent,
         val scheduler: ChatAgentScheduler,
+        val tools: List<AgentTool>,
         val scope: CoroutineScope,
         val eventQueue: Channel<StoredChatEvent>,
         val compactionCommands: Channel<CompactionCommand>,
@@ -102,6 +103,7 @@ class ChatSession(
     val current: IntermediateContext get() = projector.snapshot()
     val agent: Agent? get() = state?.agent
     val scheduler: ChatAgentScheduler? get() = state?.scheduler
+    val tools: List<AgentTool> get() = state?.tools.orEmpty()
 
     // --- 生命周期 ---
 
@@ -144,12 +146,13 @@ class ChatSession(
     }
 
     private fun createRunningState(): RunningState {
+        val activeTools = createTools(this)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
                 model = chatConfig.model,
                 systemPrompt = systemPrompt,
                 externalTimelines = listOf { renderer.render(current).nodes },
-                tools = tools,
+                tools = activeTools,
                 toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                 evictable = false,
                 persistJournal = true,
@@ -170,6 +173,7 @@ class ChatSession(
         running = RunningState(
             agent = agent,
             scheduler = scheduler,
+            tools = activeTools,
             scope = scope,
             eventQueue = eventQueue,
             compactionCommands = compactionCommands,
@@ -424,7 +428,7 @@ class ChatSession(
             projectionEnabled = projectionEnabled,
             renderer = renderer,
             systemPrompt = systemPrompt,
-            tools = tools,
+            tools = running.tools,
         )
         running.scheduler.hold(HoldReason.COMPACTING)
         try {
