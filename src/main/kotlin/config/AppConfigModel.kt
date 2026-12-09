@@ -136,6 +136,7 @@ data class ChatToolsConfig(
     val maxOutputBytes: Int = DEFAULT_MAX_OUTPUT_BYTES,
     val staySilent: StaySilentToolConfig = StaySilentToolConfig(),
     val sendMessage: SendMessageToolConfig = SendMessageToolConfig(),
+    val reactMessage: ReactMessageToolConfig = ReactMessageToolConfig(),
 ) {
     init {
         require(maxOutputBytes > 0) { "chat.tools.maxOutputBytes必须为正数" }
@@ -143,6 +144,22 @@ data class ChatToolsConfig(
 
     companion object {
         const val DEFAULT_MAX_OUTPUT_BYTES = 10_240
+    }
+}
+
+/**
+ * `react_message` 工具配置。
+ *
+ * [disabledReactions] 是本地策略，在平台允许的 reaction 列表上再排除指定 emoji；
+ * 默认不排除任何 emoji，需要时在配置里显式写出。
+ */
+data class ReactMessageToolConfig(
+    val disabledReactions: List<String> = emptyList(),
+) {
+    init {
+        require(disabledReactions.none { it.isBlank() }) {
+            "chat.tools.reactMessage.disabledReactions不能包含空白项"
+        }
     }
 }
 

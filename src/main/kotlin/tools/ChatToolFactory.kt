@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.tools
 
+import ink.chyk.edelweiss.adapter.ReactionAdapter
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.chat.ChatSession
 import ink.chyk.edelweiss.llm.SystemOneClient
@@ -23,6 +24,10 @@ class ChatToolFactory(
         val sendHooks = buildSendMessageHooks(session)
         sendHooks.forEach { hook -> session.onRunSettled(hook::onRunSettled) }
         add(sendMessageTool(session, workspaceRuntime, sendHooks))
+
+        if (session.adapter is ReactionAdapter) {
+            add(reactMessageTool(session, toolsConfig.reactMessage.disabledReactions))
+        }
 
         add(enterFocusTool(session))
 

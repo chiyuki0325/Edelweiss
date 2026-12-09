@@ -67,6 +67,9 @@ interface HistoryAdapter : Adapter {
 
 interface ReactionAdapter : Adapter {
     suspend fun sendReaction(messageId: String, emoji: String)
+
+    /** 当前 chat 允许的普通 emoji reaction；由平台侧查询，不含自定义或付费 reaction。 */
+    suspend fun availableReactionEmojis(): List<String>
 }
 
 interface TypingAdapter : Adapter {

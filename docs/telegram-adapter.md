@@ -102,6 +102,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 - 接收能明确定位频道／超级群的UserBot删除。没有明确chat ID的删除记录诊断并跳过，不猜测聊天。
 - Bot服务消息转换为现有加入、退出、改名、改头像、置顶等`ChatServiceAction`。尚未映射UserBot独有的服务消息。
 - 普通emoji的实名反应更新按用户旧／新集合生成增减事件。`Reaction.count`在此Adapter中表示增量：添加`+1`、撤销`-1`，不是总量。
+- `getAvailableReactions`通过UserBot查询全局及群／频道当前允许的普通emoji reaction，供`react_message`在发送前校验；自定义和付费reaction不暴露。
 - 反应更新需要Bot具备管理员权限。尚未实现匿名反应计数快照、反应防抖、自定义emoji反应、反应参与者查询。
 - 普通typing、录音、录像状态从UserBot推送。尚未迁移旧版主动typing polling。
 
@@ -137,6 +138,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 | `getChat` | 查询聊天名称 |
 | `sendMessage` | 文本发送；可选回复目标和显式HTML |
 | `sendReaction` | 设置普通emoji反应；空字符串表示移除 |
+| `getAvailableReactions` | 查询群／频道当前允许的普通emoji reaction |
 | `sendTyping` | Bot发送typing状态 |
 | `getHistory` | 最多100条；可用`beforeMessageId`分页 |
 | `getMessages` | 按最多100个消息ID查询 |
@@ -167,7 +169,7 @@ RPC和HTTP发送没有自动重试。发送超时、取消或断线，都可能�
 
 ## 后续再做
 
-需要旧版完整功能时，沿当前边界补充匿名反应快照、typing polling、媒体组、Instant View、可用反应查询、贴纸包名称查询。图片描述、动画抽帧、Driver调度不应放进Node桥接。
+需要旧版完整功能时，沿当前边界补充匿名反应快照、typing polling、媒体组、Instant View、贴纸包名称查询。图片描述、动画抽帧、Driver调度不应放进Node桥接。
 
 当前按要求使用`telegram`（GramJS）；安装时该npm包已标记弃用。未自动迁移到其他实现，后续替换应单独评估。
 

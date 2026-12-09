@@ -25,6 +25,9 @@ open class TelegramAdapter(
     override suspend fun sendReaction(messageId: String, emoji: String) =
         client.sendReaction(chatId, messageId, emoji)
 
+    override suspend fun availableReactionEmojis(): List<String> =
+        client.getAvailableReactions(chatId)
+
     override suspend fun sendTyping() = client.sendTyping(chatId)
 }
 

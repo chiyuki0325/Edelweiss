@@ -41,6 +41,62 @@ const requireSharedChat = (chatId: string) => {
     throw new RpcError('UNSUPPORTED_CHAT', 'UserBot queries are only available for groups and channels');
 };
 
+// UserBot 的可用反应列表很少变化，用 Telegram 提供的 hash 让 GetAvailableReactions 在未变化时返回
+// AvailableReactionsNotModified，避免每次查询都重新传输整份列表。
+let availableReactionsHash = 0;
+let globalReactionEmojis: string[] = [];
+
+const isPlainReaction = (reaction: Api.TypeAvailableReaction): reaction is Api.AvailableReaction =>
+  reaction instanceof Api.AvailableReaction && !reaction.inactive && !reaction.premium;
+
+const refreshGlobalReactionEmojis = async (): Promise<string[]> => {
+  const result = await userbot.invoke(new Api.messages.GetAvailableReactions({ hash: availableReactionsHash }));
+  if (result instanceof Api.messages.AvailableReactionsNotModified) return globalReactionEmojis;
+  if (result instanceof Api.messages.AvailableReactions) {
+    availableReactionsHash = result.hash;
+    globalReactionEmojis = [...new Set(result.reactions.filter(isPlainReaction).map(reaction => reaction.reaction))];
+  }
+  return globalReactionEmojis;
+};
+
+const reactionEmoji = (reaction: Api.TypeReaction): string | undefined =>
+  reaction instanceof Api.ReactionEmoji ? reaction.emoticon : undefined;
+
+const resolveChatReactionEmojis = (
+  availableReactions: Api.TypeChatReactions | undefined,
+  globalEmojis: string[],
+): string[] => {
+  if (!availableReactions || availableReactions instanceof Api.ChatReactionsAll) return globalEmojis;
+  if (availableReactions instanceof Api.ChatReactionsNone) return [];
+  if (availableReactions instanceof Api.ChatReactionsSome) {
+    const allowed = new Set(availableReactions.reactions.flatMap(reaction => {
+      const emoji = reactionEmoji(reaction);
+      return emoji ? [emoji] : [];
+    }));
+    return globalEmojis.filter(emoji => allowed.has(emoji));
+  }
+  return globalEmojis;
+};
+
+// 只支持群和频道的可用反应查询；Edelweiss 不使用 Telegram 私聊，UserBot 也无法解析 Bot 的私聊实体。
+const getAvailableReactionEmojis = async (chatId: string): Promise<string[]> => {
+  requireSharedChat(chatId);
+  const globalEmojis = await refreshGlobalReactionEmojis();
+  const peer = await userbot.getInputEntity(chatId);
+
+  if (peer instanceof Api.InputPeerChannel) {
+    const full = await userbot.invoke(new Api.channels.GetFullChannel({ channel: peer }));
+    if (full.fullChat instanceof Api.ChannelFull)
+      return resolveChatReactionEmojis(full.fullChat.availableReactions, globalEmojis);
+  } else if (peer instanceof Api.InputPeerChat) {
+    const full = await userbot.invoke(new Api.messages.GetFullChat({ chatId: peer.chatId }));
+    if (full.fullChat instanceof Api.ChatFull)
+      return resolveChatReactionEmojis(full.fullChat.availableReactions, globalEmojis);
+  }
+
+  return globalEmojis;
+};
+
 const stickerSetTitleCache = new Map<string, string>();
 const resolveStickerSetTitle = async (setName: string): Promise<string | undefined> => {
   const cached = stickerSetTitleCache.get(setName);
@@ -100,6 +156,8 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
         const chat = await bot.api.getChat(chatId);
         return { id: chatId, title: 'title' in chat ? chat.title : chat.first_name };
       }
+      case 'getAvailableReactions':
+        return { emojis: await getAvailableReactionEmojis(chatId) };
       case 'sendMessage': {
         const sent = await bot.api.sendMessage(chatId, stringParam(params, 'text'), {
           reply_parameters: params.replyToMessageId ? { message_id: messageId(params.replyToMessageId) } : undefined,

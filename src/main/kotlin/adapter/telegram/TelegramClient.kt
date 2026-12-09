@@ -20,8 +20,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Instant
+
+/** 可用 reaction 列表的缓存时间；平台侧设置很少变化，5 分钟足够避免重复查询又能自行恢复。 */
+private const val AVAILABLE_REACTION_TTL_MS = 5 * 60 * 1000L
 
 class TelegramClient(
     private val config: TelegramConfig,
@@ -40,6 +44,11 @@ class TelegramClient(
     @Volatile
     private var client: TelegramBridgeClient? = null
     private var job: Job? = null
+
+    // chat 管理员很少调整可用 reaction，短 TTL 缓存既避免每次 react_message 都走 UserBot 查询，
+    // 又能在设置变更后自行恢复。私聊不在 Edelweiss 的支持范围内，查询本身只对群/频道有效。
+    private data class AvailableReactionCache(val emojis: List<String>, val expiresAtMs: Long)
+    private val availableReactionCache = ConcurrentHashMap<String, AvailableReactionCache>()
 
     val isConnected: Boolean get() = client?.isConnected == true
 
@@ -68,6 +77,7 @@ class TelegramClient(
         runBlocking { job?.cancelAndJoin() }
         job = null
         client = null
+        availableReactionCache.clear()
     }
 
     suspend fun getMe(): ChatUser = decode(call("getMe"))
@@ -147,6 +157,16 @@ class TelegramClient(
             put("messageId", messageId)
             put("emoji", emoji)
         })
+    }
+
+    suspend fun getAvailableReactions(chatId: String): List<String> {
+        val now = Clock.System.now().toEpochMilliseconds()
+        availableReactionCache[chatId]?.takeIf { it.expiresAtMs > now }?.let { return it.emojis }
+
+        val result = call("getAvailableReactions", buildJsonObject { put("chatId", rawChatId(chatId)) })
+        val emojis = result.jsonObject.getValue("emojis").jsonArray.map { it.jsonPrimitive.content }
+        availableReactionCache[chatId] = AvailableReactionCache(emojis, now + AVAILABLE_REACTION_TTL_MS)
+        return emojis
     }
 
     suspend fun sendTyping(chatId: String) {
