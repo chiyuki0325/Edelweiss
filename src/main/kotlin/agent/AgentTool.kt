@@ -3,31 +3,158 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmTool
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
- * 创建 AgentLoop 时装配给它的工具。
+ * 装配给 AgentLoop 的工具契约。
  *
- * TODO: 暂未详细设计。
- *
- * 工具不是 AgentLoop 的固定能力，而是创建时的参数：聊天代理组装 send_message 等工具，
- * 多轮读图的代理一个工具都不装，只跑模型循环。[definition] 发给模型，[execute] 执行模型返回的调用。
- *
- * TODO(PENDING 恢复): 恢复 PENDING step 时需要知道工具能否安全重跑。等恢复逻辑落地后，
- * 这里再加恢复策略字段；在此之前 PENDING 只保留在 journal 里，不参与上下文组装。
+ * 工具不是 AgentLoop 的固定能力，而是创建时的参数：聊天代理装配发消息等工具，
+ * 视觉识图等纯模型循环可以一个工具都不装。[name]、[description]、[parameters] 由 AgentLoop
+ * 在发起模型请求时转换为协议层的 [LlmTool]；[validate] 在调度前校验入参，[execute] 执行调用。
  */
 interface AgentTool {
-    val definition: LlmTool
+    val name: String
 
-    suspend fun execute(arguments: JsonElement): ToolOutcome
+    val description: String?
+        get() = null
+
+    val parameters: JsonObject
+
+    /** 单 step 内的并发泳道与写入屏障策略，默认落到最安全的 [ToolExecutionLane.SERIAL]。 */
+    val executionPolicy: ToolExecutionPolicy
+        get() = ToolExecutionPolicy.SERIAL
+
+    /** 崩溃后恢复 PENDING step 时的处理策略，默认不自动重跑。 */
+    val recoveryPolicy: ToolRecoveryPolicy
+        get() = ToolRecoveryPolicy.FAIL_ON_RECOVERY
+
+    /**
+     * 在真正调度执行前校验模型传入的参数。
+     *
+     * 返回空列表表示通过；非空列表表示错误明细，AgentLoop 会直接把错误作为工具结果返还模型，
+     * 不再进入 [execute]。
+     */
+    fun validate(arguments: JsonElement): List<String> = emptyList()
+
+    suspend fun execute(
+        arguments: JsonElement,
+        context: ToolExecutionContext,
+    ): ToolOutcome
+}
+
+internal fun AgentTool.toLlmTool(): LlmTool = LlmTool(
+    name = name,
+    parameters = parameters,
+    description = description,
+)
+
+/**
+ * 单次工具调用的运行时上下文。
+ *
+ * [outputMaxBytes] 透传当前 Agent 的统一输出字节上限，供需要提前做语义化裁剪或分页的工具
+ * 与框架兜底层共用同一把尺子；跨 step 的聊天会话级状态（例如 focus 模式）由外层调度器自行维护。
+ */
+data class ToolExecutionContext(
+    val agentId: String,
+    val callId: String,
+    val outputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
+)
+
+/**
+ * 同一个模型 step 内工具的并发泳道。
+ *
+ * 一个 step 里的多个工具调用会先跑完 [PRELUDE]，再并行启动其余四条泳道；
+ * 最终写回 journal 的工具结果仍按模型输出的原始顺序排列。
+ */
+enum class ToolExecutionLane {
+    /** 同 step 最先串行执行，全部结束后才放行其余泳道（如 enter_focus）。 */
+    PRELUDE,
+
+    /** 泳道内可并发执行的只读工具（如 web_search、web_fetch、read_image、stay_silent、sleep）。 */
+    READONLY,
+
+    /** 泳道内串行执行的写入类工具（如 bash、download_file），为其他泳道提供写入完成屏障。 */
+    WRITER,
+
+    /** 泳道内串行执行的发消息类工具（如 send_message、react_message），保持聊天消息顺序。 */
+    MESSAGE,
+
+    /** 默认安全泳道，泳道内串行执行。 */
+    SERIAL,
+}
+
+/**
+ * 单个工具在 step 内的调度策略。
+ *
+ * [waitForWriters] 为 true 时，该次调用会等待同 step 内所有 [ToolExecutionLane.WRITER] 全部结束后再开始，
+ * 例如带工作区附件的发消息、或读取工作区本地图片的工具。
+ */
+data class ToolExecutionPolicy(
+    val lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
+    val waitForWriters: (JsonElement) -> Boolean = { false },
+) {
+    companion object {
+        val PRELUDE = ToolExecutionPolicy(ToolExecutionLane.PRELUDE)
+        val READONLY = ToolExecutionPolicy(ToolExecutionLane.READONLY)
+        val WRITER = ToolExecutionPolicy(ToolExecutionLane.WRITER)
+        val MESSAGE = ToolExecutionPolicy(ToolExecutionLane.MESSAGE)
+        val SERIAL = ToolExecutionPolicy(ToolExecutionLane.SERIAL)
+    }
+}
+
+/**
+ * 进程中断后恢复 PENDING step 时，单个工具的恢复策略。
+ *
+ * 恢复流程本身尚未接入 journal；这里先固定策略字段，避免后续具体工具补齐后再大面积改接口。
+ */
+enum class ToolRecoveryPolicy {
+    /** 存在外部副作用或无法判重，恢复时不重跑，直接回填中断失败结果交给模型决定。 */
+    FAIL_ON_RECOVERY,
+
+    /** 无外部副作用或幂等，恢复时允许安全重跑。 */
+    RETRYABLE,
 }
 
 /**
  * 一次工具执行的返回值。
  *
- * [stillWorking] 对应旧 Edelweiss 工具返回里的 still_working：为 true 表示模型还需要继续
- * 调用模型/工具，AgentLoop 不应在当前 step 后停下。
+ * [stillWorking] 为 true 表示模型还需要继续调用模型或工具，AgentLoop 不应在当前 step 后停下。
  */
 data class ToolOutcome(
     val content: List<LlmInputContent>,
     val stillWorking: Boolean = false,
-)
+    val isError: Boolean = false,
+) {
+    companion object {
+        fun text(
+            text: String,
+            stillWorking: Boolean = true,
+            isError: Boolean = false,
+        ): ToolOutcome = ToolOutcome(
+            content = listOf(LlmInputContent.Text(text)),
+            stillWorking = stillWorking,
+            isError = isError,
+        )
+
+        fun json(
+            element: JsonElement,
+            stillWorking: Boolean = true,
+            isError: Boolean = false,
+        ): ToolOutcome = text(
+            text = element.toString(),
+            stillWorking = stillWorking,
+            isError = isError,
+        )
+
+        fun error(
+            message: String,
+            stillWorking: Boolean = true,
+        ): ToolOutcome = json(
+            element = buildJsonObject { put("error", message) },
+            stillWorking = stillWorking,
+            isError = true,
+        )
+    }
+}

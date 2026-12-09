@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmUsage
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -50,13 +52,16 @@ class AgentLoop(
     private val llm: LlmApi,
     private val tools: List<AgentTool>,
     private val maxSteps: Int = 16,
+    private val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
     private val clock: Clock = Clock.System,
+    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
 ) : AutoCloseable {
     init {
         require(context.agentId == id) {
             "Context belongs to ${context.agentId}, expected $id"
         }
         require(maxSteps > 0) { "maxSteps must be positive" }
+        require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
     }
 
     private data class ActiveRun(
@@ -197,7 +202,7 @@ class AgentLoop(
     private suspend fun runLoop(
         onStepCompleted: (StepCompletion) -> Unit,
     ): LlmMessage.Assistant {
-        val toolsByName = tools.associateBy { it.definition.name }
+        val toolsByName = tools.associateBy { it.name }
         var stepCount = 0
         var lastAssistant: List<LlmOutputContent> = emptyList()
         while (stepCount < maxSteps) {
@@ -253,7 +258,7 @@ class AgentLoop(
         val call = LlmCall(
             messages = snapshot.messages,
             system = snapshot.system,
-            tools = tools.map { it.definition },
+            tools = tools.map { it.toLlmTool() },
         )
         var completed: LlmResult? = null
         llm.execute(call).collect { event ->
@@ -272,57 +277,189 @@ class AgentLoop(
         return requireNotNull(completed) { "LLM stream finished without Completed event" }
     }
 
+    private data class PreparedToolCall(
+        val index: Int,
+        val call: LlmOutputContent.ToolCall,
+        val tool: AgentTool,
+    )
+
     /**
-     * 按模型返回的顺序串行执行工具。
+     * 先批量校验本 step 的所有工具调用，再按 [ToolExecutionLane] 并发调度执行。
      *
-     * 工具本身是 suspend 函数，之后可以按 lane 并行化；当前先保证结果顺序和工具调用顺序一致，
-     * 这样 journal 里的 assistant/toolResult 始终配对且稳定。
+     * [ToolExecutionLane.PRELUDE] 先串行跑完，随后并行启动 WRITER、READONLY、MESSAGE 与 SERIAL 泳道；
+     * 声明了 `waitForWriters` 的调用会等待 WRITER 泳道完成后再开始。最终结果仍按模型输出的原始顺序写回，
+     * 保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
     private suspend fun executeTools(
         calls: List<LlmOutputContent.ToolCall>,
         toolsByName: Map<String, AgentTool>,
     ): List<StepEntry.ToolResult> {
-        val results = ArrayList<StepEntry.ToolResult>(calls.size)
-        for (call in calls) {
+        val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
+        val prelude = ArrayList<PreparedToolCall>()
+        val writers = ArrayList<PreparedToolCall>()
+        val readonly = ArrayList<PreparedToolCall>()
+        val messages = ArrayList<PreparedToolCall>()
+        val serial = ArrayList<PreparedToolCall>()
+
+        for ((index, call) in calls.withIndex()) {
             currentCoroutineContext().ensureActive()
             val tool = toolsByName[call.name]
             if (tool == null) {
-                results += StepEntry.ToolResult(
-                    callId = call.callId,
-                    content = listOf(LlmInputContent.Text("Unknown tool: ${call.name}")),
-                    stillWorking = true,
-                )
+                results.set(index, errorToolResult(call.callId, "Unknown tool: ${call.name}"))
                 continue
             }
 
-            val outcome = try {
-                tool.execute(call.arguments)
+            val validationErrors = try {
+                tool.validate(call.arguments)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 logger.warn(
-                    "Tool execution failed: agentId={} tool={} callId={}",
+                    "Tool validation failed: agentId={} tool={} callId={}",
                     id,
                     call.name,
                     call.callId,
                     error,
                 )
-                ToolOutcome(
-                    content = listOf(
-                        LlmInputContent.Text(
-                            "Tool ${call.name} failed: ${error.message ?: error::class.simpleName}",
-                        ),
+                results.set(
+                    index,
+                    errorToolResult(
+                        call.callId,
+                        "Tool ${call.name} validation failed: ${error.message ?: error::class.simpleName}",
                     ),
-                    stillWorking = true,
                 )
+                continue
             }
-            results += StepEntry.ToolResult(
-                callId = call.callId,
-                content = outcome.content,
-                stillWorking = outcome.stillWorking,
+
+            if (validationErrors.isNotEmpty()) {
+                logger.warn(
+                    "Tool arguments rejected: agentId={} tool={} callId={} errors={}",
+                    id,
+                    call.name,
+                    call.callId,
+                    validationErrors,
+                )
+                results.set(
+                    index,
+                    errorToolResult(
+                        call.callId,
+                        "Arguments do not match schema: ${validationErrors.joinToString("; ")}",
+                    ),
+                )
+                continue
+            }
+
+            val prepared = PreparedToolCall(index = index, call = call, tool = tool)
+            when (tool.executionPolicy.lane) {
+                ToolExecutionLane.PRELUDE -> prelude += prepared
+                ToolExecutionLane.WRITER -> writers += prepared
+                ToolExecutionLane.READONLY -> readonly += prepared
+                ToolExecutionLane.MESSAGE -> messages += prepared
+                ToolExecutionLane.SERIAL -> serial += prepared
+            }
+        }
+
+        // PRELUDE 必须在其余任何泳道之前全部完成（如 enter_focus 先置位，后续发消息才能立即看到）
+        for (item in prelude) {
+            executePrepared(item, results)
+        }
+
+        coroutineScope {
+            // WRITER 内部的业务异常会被转成 ToolResult，正常情况下这个屏障总会释放
+            val writersJob = launch {
+                for (item in writers) {
+                    executePrepared(item, results)
+                }
+            }
+
+            for (item in readonly) {
+                launch {
+                    if (shouldWaitForWriters(item)) writersJob.join()
+                    executePrepared(item, results)
+                }
+            }
+
+            launch {
+                for (item in messages) {
+                    if (shouldWaitForWriters(item)) writersJob.join()
+                    executePrepared(item, results)
+                }
+            }
+
+            launch {
+                for (item in serial) {
+                    if (shouldWaitForWriters(item)) writersJob.join()
+                    executePrepared(item, results)
+                }
+            }
+        }
+
+        return List(calls.size) { index -> checkNotNull(results.get(index)) }
+    }
+
+    private fun shouldWaitForWriters(item: PreparedToolCall): Boolean = try {
+        item.tool.executionPolicy.waitForWriters(item.call.arguments)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        logger.warn(
+            "waitForWriters predicate failed, falling back to waiting: agentId={} tool={} callId={}",
+            id,
+            item.call.name,
+            item.call.callId,
+            error,
+        )
+        true
+    }
+
+    private suspend fun executePrepared(
+        item: PreparedToolCall,
+        results: AtomicReferenceArray<StepEntry.ToolResult>,
+    ) {
+        currentCoroutineContext().ensureActive()
+        val call = item.call
+        val execContext = ToolExecutionContext(
+            agentId = id,
+            callId = call.callId,
+            outputMaxBytes = toolOutputMaxBytes,
+        )
+        val rawOutcome = try {
+            item.tool.execute(call.arguments, execContext)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn(
+                "Tool execution failed: agentId={} tool={} callId={}",
+                id,
+                call.name,
+                call.callId,
+                error,
+            )
+            ToolOutcome.error(
+                message = "Tool ${call.name} failed: ${error.message ?: error::class.simpleName}",
+                stillWorking = true,
             )
         }
-        return results
+
+        val finalOutcome = outputLimiter.limitOutcome(call.name, rawOutcome, toolOutputMaxBytes)
+
+        results.set(
+            item.index,
+            StepEntry.ToolResult(
+                callId = call.callId,
+                content = finalOutcome.content,
+                stillWorking = finalOutcome.stillWorking,
+            ),
+        )
+    }
+
+    private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
+        val outcome = ToolOutcome.error(message, stillWorking = true)
+        return StepEntry.ToolResult(
+            callId = callId,
+            content = outcome.content,
+            stillWorking = outcome.stillWorking,
+        )
     }
 }
 

@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.session
+package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.models.ChatContent
@@ -150,6 +150,7 @@ class ChatSession(
                 systemPrompt = systemPrompt,
                 externalTimelines = listOf { renderer.render(current).nodes },
                 tools = tools,
+                toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                 evictable = false,
                 persistJournal = true,
             )

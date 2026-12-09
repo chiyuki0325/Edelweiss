@@ -47,6 +47,10 @@ data class ChatConfig(
      */
     val customEmojiToText: CustomEmojiToTextConfig? = null,
     /**
+     * 该聊天的工具装配与输出限制配置。
+     */
+    val tools: ChatToolsConfig = ChatToolsConfig(),
+    /**
      * 上下文自动压缩配置；当输入 token 超过阈值时异步压缩旧消息并推进游标。
      *
      * 不配置时使用默认阈值并复用主模型。
@@ -57,6 +61,29 @@ data class ChatConfig(
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }
     }
 }
+
+/**
+ * 单个 chat 的工具装配与输出限制配置。
+ *
+ * [maxOutputBytes] 控制单次工具返回文本的统一字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。
+ */
+data class ChatToolsConfig(
+    val maxOutputBytes: Int = DEFAULT_MAX_OUTPUT_BYTES,
+    val staySilent: StaySilentToolConfig = StaySilentToolConfig(),
+) {
+    init {
+        require(maxOutputBytes > 0) { "chat.tools.maxOutputBytes必须为正数" }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_OUTPUT_BYTES = 10_240
+    }
+}
+
+/** `stay_silent` 工具配置；[recordReason] 为 true 时附带可选的 `reason` 字段。 */
+data class StaySilentToolConfig(
+    val recordReason: Boolean = true,
+)
 
 /**
  * 单个chat的识图模型配置。

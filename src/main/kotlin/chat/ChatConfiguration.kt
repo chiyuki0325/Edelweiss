@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.session
+package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.AdapterRegistry
 import ink.chyk.edelweiss.adapter.PlatformClient
@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
 @Configuration(proxyBeanMethods = false)
-class SessionConfiguration {
+class ChatConfiguration {
     @Bean
     fun chatSessionRegistry(
         config: AppConfig,
@@ -22,6 +22,7 @@ class SessionConfiguration {
         compactionRepository: AgentCompactionRepository,
         agentRegistry: AgentRegistry,
         contextCompactor: ContextCompactor,
+        toolProvider: ObjectProvider<ChatToolProvider>,
     ): ChatSessionRegistry = ChatSessionRegistry(
         chats = config.chats,
         clients = clients,
@@ -30,5 +31,6 @@ class SessionConfiguration {
         compactionRepository = compactionRepository,
         agentRegistry = agentRegistry,
         contextCompactor = contextCompactor,
+        toolProvider = toolProvider.ifAvailable ?: ChatToolProvider { emptyList() },
     )
 }

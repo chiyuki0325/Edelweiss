@@ -8,7 +8,6 @@ import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
-import ink.chyk.edelweiss.llm.LlmTool
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
 import ink.chyk.edelweiss.projector.ContextUser
 import ink.chyk.edelweiss.projector.FragileProjector
@@ -210,7 +209,7 @@ class ContextCompactor(
             { "You are a conversation context compressor." }
         }
         val compactionTools = if (reuseMainModel) {
-            params.tools.map { NoOpCompactionTool(it.definition) }
+            params.tools.map(::NoOpCompactionTool)
         } else {
             emptyList()
         }
@@ -365,9 +364,16 @@ class ContextCompactor(
     }
 
     private class NoOpCompactionTool(
-        override val definition: LlmTool,
+        delegate: AgentTool,
     ) : AgentTool {
-        override suspend fun execute(arguments: JsonElement): ToolOutcome = ToolOutcome(
+        override val name: String = delegate.name
+        override val description: String? = delegate.description
+        override val parameters = delegate.parameters
+
+        override suspend fun execute(
+            arguments: JsonElement,
+            context: ToolExecutionContext,
+        ): ToolOutcome = ToolOutcome(
             content = listOf(
                 LlmInputContent.Text("Tool calls are disabled during compaction; output plain-text summary only."),
             ),

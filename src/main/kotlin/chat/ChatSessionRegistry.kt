@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.session
+package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.AdapterRegistry
 import ink.chyk.edelweiss.adapter.PlatformClient
@@ -39,6 +39,7 @@ class ChatSessionRegistry(
     private val compactionRepository: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
+    private val toolProvider: ChatToolProvider = ChatToolProvider { emptyList() },
 ) : SmartLifecycle {
     private val logger = LoggerFactory.getLogger(javaClass)
 
@@ -61,13 +62,15 @@ class ChatSessionRegistry(
     override fun start() {
         if (running || chats.isEmpty()) return
         val activeSessions = chats.mapValues { (chatId, chatConfig) ->
+            val adapter = adapterRegistry.resolve(chatId)
             ChatSession(
-                adapter = adapterRegistry.resolve(chatId),
+                adapter = adapter,
                 chatConfig = chatConfig,
                 repository = eventRepository,
                 compactions = compactionRepository,
                 agentRegistry = agentRegistry,
                 contextCompactor = contextCompactor,
+                tools = toolProvider.createTools(ChatToolContext(adapter, chatConfig)),
             )
         }
         try {

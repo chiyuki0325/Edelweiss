@@ -1,7 +1,10 @@
 package ink.chyk.edelweiss.demo
 
 import ink.chyk.edelweiss.agent.AgentTool
+import ink.chyk.edelweiss.agent.ToolExecutionContext
+import ink.chyk.edelweiss.agent.ToolExecutionPolicy
 import ink.chyk.edelweiss.agent.ToolOutcome
+import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
@@ -107,12 +110,16 @@ private val weatherTool = LlmTool(
  * 让模型有机会根据天气结果生成最终回答。
  */
 internal val weatherAgentTool: AgentTool = object : AgentTool {
-    override val definition: LlmTool get() = weatherTool
+    override val name: String get() = weatherTool.name
+    override val description: String? get() = weatherTool.description
+    override val parameters: JsonObject get() = weatherTool.parameters
+    override val executionPolicy: ToolExecutionPolicy get() = ToolExecutionPolicy.READONLY
+    override val recoveryPolicy: ToolRecoveryPolicy get() = ToolRecoveryPolicy.RETRYABLE
 
-    override suspend fun execute(arguments: JsonElement): ToolOutcome = ToolOutcome(
-        content = listOf(LlmInputContent.Text(executeMockWeather(arguments))),
-        stillWorking = true,
-    )
+    override suspend fun execute(
+        arguments: JsonElement,
+        context: ToolExecutionContext,
+    ): ToolOutcome = ToolOutcome.text(executeMockWeather(arguments), stillWorking = true)
 }
 
 private fun executeMockTool(toolCall: LlmOutputContent.ToolCall): String {

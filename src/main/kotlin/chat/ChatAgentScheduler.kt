@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.session
+package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentState
@@ -83,6 +83,7 @@ data class SchedulingSnapshot(
     val extendNextWait: Boolean,
     val lastTypingAtMs: Long,
     val holds: Set<HoldReason> = emptySet(),
+    val inFocus: Boolean = false,
 )
 
 /**
@@ -96,8 +97,8 @@ private const val TYPING_VALIDITY_MS = 6_000L
  * 到达这里时外部状态已经收拢成一个快照（[SchedulingSnapshot]），不再依赖 agent 内部状态。
  *
  * 判断顺序：
- * - 正在运行（[AgentState.REASONING] / [AgentState.ACTING]）：只在 REASONING 且有新输入、
- *   允许中断、未到批次上限时中断；ACTING 不允许打断，其余情况等本次运行自己结束。
+ * - 正在运行（[AgentState.REASONING] / [AgentState.ACTING]）：只在 REASONING、未处于 focus 模式、
+ *   有新输入、允许中断且未到批次上限时中断；ACTING 或 focus 期间不打断，其余情况等本次运行自己结束。
  * - 没有待处理输入：空闲。
  * - mention：绕过防抖直接启动。
  * - 到达批次 deadline：启动。
@@ -120,6 +121,7 @@ fun evaluateScheduling(
     if (snapshot.agentState > AgentState.IDLE) {
         if (
             interruptInFlight &&
+            !snapshot.inFocus &&
             snapshot.agentState == AgentState.REASONING &&
             snapshot.hasPendingInput &&
             !deadlineExpired
@@ -163,6 +165,7 @@ private class ScheduleState {
     var timer: Job? = null
     var wasRunning = false
     var interruptedByInput = false
+    var inFocus = false
     val holds: MutableSet<HoldReason> = linkedSetOf()
 }
 
@@ -180,8 +183,8 @@ private class ScheduleState {
  * 调用 [Agent.start] 或 [Agent.interrupt]。agent 结束后状态回到 Idle，
  * 调度器观察这个变化再判断一次。
  *
- * 调度器由 [ChatSession] 创建并驱动，接入入站事件、typing 与上下文压缩信号；
- * “已处理到哪”的持久化游标、offline 与 focus 等旧信号尚未接入。
+ * 调度器由 [ChatSession] 创建并驱动，接入入站事件、typing、focus 与上下文压缩信号；
+ * “已处理到哪”的持久化游标与 offline 等旧信号尚未接入。
  */
 class ChatAgentScheduler(
     private val agent: Agent,
@@ -217,6 +220,22 @@ class ChatAgentScheduler(
         if (userId != null && userId in debounce.typingExemptUsers) return
         schedule.lastTypingAtMs = now()
         evaluate(SchedulingCause.Trigger(TriggerReason.TYPING))
+    }
+
+    /** 当前这次运行是否处于 focus 模式；回到 IDLE 时自动失效并清零。 */
+    val inFocus: Boolean
+        @Synchronized get() = schedule.inFocus && agent.state.value > AgentState.IDLE
+
+    /**
+     * 让当前正在进行的运行进入 focus 模式，期间推理阶段收到新消息不会触发打断。
+     *
+     * 仅在 agent 处于运行态时生效，返回 false 表示当前已空闲。
+     */
+    @Synchronized
+    fun enterFocus(): Boolean {
+        if (agent.state.value == AgentState.IDLE) return false
+        schedule.inFocus = true
+        return true
     }
 
     /** 让内部事件绕过防抖启动一次运行。 */
@@ -255,6 +274,7 @@ class ChatAgentScheduler(
      */
     @Synchronized
     private fun onAgentSettled() {
+        schedule.inFocus = false
         if (!schedule.wasRunning) return
         schedule.wasRunning = false
         if (schedule.interruptedByInput) {
@@ -277,6 +297,7 @@ class ChatAgentScheduler(
             extendNextWait = schedule.extendNextWait,
             lastTypingAtMs = schedule.lastTypingAtMs,
             holds = schedule.holds.toSet(),
+            inFocus = schedule.inFocus,
         )
         apply(evaluateScheduling(snapshot, cause, now(), debounce, interruptInFlight))
     }
@@ -316,6 +337,7 @@ class ChatAgentScheduler(
                 schedule.extendNextWait = false
                 if (agent.start()) {
                     schedule.wasRunning = true
+                    schedule.inFocus = false
                     schedule.hasPendingInput = false
                     schedule.hasPendingMention = false
                 }

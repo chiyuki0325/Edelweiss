@@ -120,6 +120,7 @@ class AgentRegistry(
             llm = llm,
             tools = spec.tools,
             maxSteps = spec.maxSteps,
+            toolOutputMaxBytes = spec.toolOutputMaxBytes,
             clock = clock,
         )
         return Agent(

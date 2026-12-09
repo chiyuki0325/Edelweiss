@@ -61,6 +61,14 @@ chats:
         maxFrames: 5
         framePixelBudget: 262144
 
+      # 工具装配与输出限制配置
+      tools:
+        # 单次工具调用返回文本的字节上限（默认 10_240）；超限时框架保留头尾各 50% 并将完整结果写入文件
+        maxOutputBytes: 10_240
+        staySilent:
+          # true 时为 stay_silent 附带可选 reason 字段，方便观察加密思维链模型的沉默原因
+          recordReason: true
+
       # 上下文自动压缩：达到 maxContextTokens 时异步把旧消息压成摘要，尾部保留 workingWindowTokens。
       # model 不写时复用主模型
       compaction:
