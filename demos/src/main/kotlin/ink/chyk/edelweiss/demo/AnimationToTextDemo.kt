@@ -5,11 +5,11 @@ import ink.chyk.edelweiss.config.AppConfigLoader
 import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.DatabaseConfiguration
 import ink.chyk.edelweiss.llm.LlmConfiguration
-import ink.chyk.edelweiss.media.AnimationDescriber
 import ink.chyk.edelweiss.media.FrameExtractor
 import ink.chyk.edelweiss.media.ImagePreprocessor
-import ink.chyk.edelweiss.media.MediaCacheConfiguration
+import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaConfiguration
+import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.prompt.PromptConfiguration
 import java.nio.file.Files
 import java.nio.file.Path
@@ -42,6 +42,7 @@ fun main(args: Array<String>) = runBlocking {
     require(Files.isRegularFile(filePath)) { "找不到文件：$filePath" }
     val bytes = Files.readAllBytes(filePath)
     val mimeType = Files.probeContentType(filePath)
+    val sha256 = MediaCache.sha256(bytes)
 
     val modelName = System.getenv("EDELWEISS_DEMO_MODEL")?.takeIf { it.isNotBlank() }
         ?: animationConfig?.model
@@ -60,29 +61,31 @@ fun main(args: Array<String>) = runBlocking {
         context.register(
             LlmConfiguration::class.java,
             DatabaseConfiguration::class.java,
-            MediaCacheConfiguration::class.java,
             AgentConfiguration::class.java,
             PromptConfiguration::class.java,
             MediaConfiguration::class.java,
         )
         context.refresh()
 
-        val describer = context.getBean(AnimationDescriber::class.java)
+        val describer = context.getBean(MediaDescriber::class.java)
         println("animation: $filePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
         println("model: $modelName (${config.models.getValue(modelName).model}), maxFrames: $maxFrames")
 
-        val result = describer.describe(
-            bytes = bytes,
+        val result = describer.describeAnimation(
             model = modelName,
             mimeType = mimeType,
             maxFrames = maxFrames,
             framePixelBudget = framePixelBudget,
+            cacheKey = "animation_$sha256",
+            bytes = bytes,
         )
         if (result == null) {
             println("未生成描述（详见日志）")
         } else {
-            println("mediaId: ${result.mediaId.value}")
-            println("frames: ${result.frameCount}, durationSec: ${result.durationSec}")
+            println("sha256: $sha256, fromCache: ${result.fromCache}")
+            if (result.frameCount != null) {
+                println("frames: ${result.frameCount}, durationSec: ${result.durationSec}")
+            }
             println("--- description ---")
             println(result.text)
         }

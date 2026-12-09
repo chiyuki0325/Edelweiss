@@ -21,6 +21,7 @@ data class ChatAttachment(
     val animationHash: String? = null,
     val stickerSetId: String? = null,
     val stickerSetName: String? = null,
+    val fallbackEmoji: String? = null,
     val altText: String? = null,
     val imageId: String? = null,
     // 平台下载引用；Telegram形如telegram:-100123/456，OneBot通常是消息段中的file或url。

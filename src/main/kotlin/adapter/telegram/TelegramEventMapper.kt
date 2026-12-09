@@ -16,6 +16,7 @@ object TelegramEventMapper {
                 height = attachment.height,
                 duration = attachment.duration?.seconds,
                 stickerSetId = attachment.stickerSetId,
+                fallbackEmoji = attachment.fallbackEmoji,
                 hasSpoiler = attachment.hasSpoiler,
                 fileRef = "telegram:${message.chatId}/${message.messageId}",
             )

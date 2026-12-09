@@ -34,6 +34,7 @@ export const fromBot = (message: Message): TelegramMessage => {
       height: 'height' in media ? media.height : 'length' in media ? media.length : undefined,
       duration: 'duration' in media ? media.duration : undefined,
       stickerSetId: 'set_name' in media ? media.set_name : undefined,
+      fallbackEmoji: 'emoji' in media ? media.emoji : undefined,
       hasSpoiler: message.has_media_spoiler,
     });
     break;
@@ -136,6 +137,7 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
       mimeType: document.mimeType, fileName: filename?.fileName,
       width: video?.w, height: video?.h, duration: video?.duration ?? audio?.duration,
       stickerSetId: sticker?.stickerset instanceof Api.InputStickerSetShortName ? sticker.stickerset.shortName : undefined,
+      fallbackEmoji: sticker?.alt || undefined,
       hasSpoiler: media.spoiler,
     });
   }

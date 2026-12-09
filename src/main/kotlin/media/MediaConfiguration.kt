@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.media
 
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -11,26 +12,15 @@ class MediaConfiguration {
     fun frameExtractor(): FrameExtractor = FrameExtractor()
 
     @Bean
-    fun imageDescriber(
+    fun mediaDescriber(
         agentRegistry: AgentRegistry,
-        mediaCache: MediaCache,
         promptRenderer: PromptRenderer,
-    ): ImageDescriber = ImageDescriber(
-        agentRegistry = agentRegistry,
-        mediaCache = mediaCache,
-        promptRenderer = promptRenderer,
-    )
-
-    @Bean
-    fun animationDescriber(
-        agentRegistry: AgentRegistry,
-        mediaCache: MediaCache,
-        promptRenderer: PromptRenderer,
+        descriptions: MediaDescriptionRepository,
         frameExtractor: FrameExtractor,
-    ): AnimationDescriber = AnimationDescriber(
+    ): MediaDescriber = MediaDescriber(
         agentRegistry = agentRegistry,
-        mediaCache = mediaCache,
         promptRenderer = promptRenderer,
+        descriptions = descriptions,
         frameExtractor = frameExtractor,
     )
 }

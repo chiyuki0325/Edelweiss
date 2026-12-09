@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.adapter.telegram
 
 import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.InboundCustomEmoji
 import ink.chyk.edelweiss.adapter.InboundMediaEnricher
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
@@ -174,6 +175,18 @@ class TelegramClient(
         return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
     }
 
+    suspend fun getCustomEmojiStickers(customEmojiIds: List<String>): List<TelegramCustomEmojiSticker> {
+        require(customEmojiIds.size in 1..200) { "Expected 1..200 customEmojiIds" }
+        return decode(call("getCustomEmojiStickers", buildJsonObject {
+            putJsonArray("customEmojiIds") { customEmojiIds.forEach { add(it) } }
+        }))
+    }
+
+    suspend fun downloadFile(fileId: String): ByteArray {
+        val result = call("downloadFile", buildJsonObject { put("fileId", fileId) })
+        return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
+    }
+
     private fun rawChatId(chatId: String): String {
         require(Regex("""telegram:-?\d+""").matches(chatId)) { "Expected a telegram: chat ID" }
         return chatId.removePrefix("telegram:")
@@ -221,11 +234,39 @@ class TelegramClient(
 
     private suspend fun publish(event: ChatEvent) {
         if (event.chatId !in allowedChats) return
-        val enriched = mediaEnricher?.enrich(event) { attachment ->
-            downloadMedia(requireNotNull(attachment.fileRef) { "Missing Telegram file reference" })
-        } ?: event
+        val enriched = mediaEnricher?.enrich(
+            event = event,
+            download = { attachment ->
+                downloadMedia(requireNotNull(attachment.fileRef) { "Missing Telegram file reference" })
+            },
+            resolveCustomEmojis = { emojiFallbacks ->
+                resolveCustomEmojiSources(emojiFallbacks)
+            },
+        ) ?: event
         val eventId = repository.append(enriched)
         mutableEvents.emit(StoredChatEvent(eventId, enriched))
+    }
+
+    private suspend fun resolveCustomEmojiSources(
+        emojiFallbacks: Map<String, String>,
+    ): Map<String, InboundCustomEmoji> {
+        if (emojiFallbacks.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, InboundCustomEmoji>(emojiFallbacks.size)
+        for (chunk in emojiFallbacks.keys.chunked(200)) {
+            val stickers = getCustomEmojiStickers(chunk)
+            for (sticker in stickers) {
+                val id = sticker.customEmojiId.takeIf { it.isNotBlank() } ?: continue
+                result[id] = InboundCustomEmoji(
+                    customEmojiId = id,
+                    fallbackEmoji = emojiFallbacks[id].orEmpty().ifBlank { sticker.emoji.orEmpty() },
+                    isAnimated = sticker.isAnimated,
+                    isVideo = sticker.isVideo,
+                    stickerSetName = sticker.setTitle ?: sticker.setName,
+                    download = { downloadFile(sticker.fileId) },
+                )
+            }
+        }
+        return result
     }
 
     @Serializable

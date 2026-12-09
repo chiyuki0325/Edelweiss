@@ -6,10 +6,10 @@ import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.DatabaseConfiguration
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmConfiguration
-import ink.chyk.edelweiss.media.ImageDescriber
 import ink.chyk.edelweiss.media.ImagePreprocessor
-import ink.chyk.edelweiss.media.MediaCacheConfiguration
+import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaConfiguration
+import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.prompt.PromptConfiguration
 import java.nio.file.Files
 import java.nio.file.Path
@@ -37,6 +37,7 @@ fun main(args: Array<String>) = runBlocking {
     require(Files.isRegularFile(imagePath)) { "找不到图片文件：$imagePath" }
     val bytes = Files.readAllBytes(imagePath)
     val mimeType = Files.probeContentType(imagePath)
+    val sha256 = MediaCache.sha256(bytes)
 
     val config = AppConfigLoader.load()
     val imageConfig = config.chats.values.firstNotNullOfOrNull { it.imageToText }
@@ -57,29 +58,30 @@ fun main(args: Array<String>) = runBlocking {
         context.register(
             LlmConfiguration::class.java,
             DatabaseConfiguration::class.java,
-            MediaCacheConfiguration::class.java,
             AgentConfiguration::class.java,
             PromptConfiguration::class.java,
             MediaConfiguration::class.java,
         )
         context.refresh()
 
-        val describer = context.getBean(ImageDescriber::class.java)
+        val describer = context.getBean(MediaDescriber::class.java)
         println("image: $imagePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
         println("model: $modelName (${config.models.getValue(modelName).model}), detail: $detail")
 
-        val result = describer.describe(
-            bytes = bytes,
+        val result = describer.describeImage(
             model = modelName,
-            mimeType = mimeType,
             detail = detail,
             pixelBudget = pixelBudget,
+            cacheKey = "img_$sha256",
+            bytes = bytes,
         )
         if (result == null) {
             println("未生成描述（详见日志）")
         } else {
-            println("mediaId: ${result.mediaId.value}")
-            println("preparedSize: ${result.width}x${result.height}")
+            println("sha256: $sha256, fromCache: ${result.fromCache}")
+            if (result.width != null && result.height != null) {
+                println("preparedSize: ${result.width}x${result.height}")
+            }
             println("--- description ---")
             println(result.text)
         }

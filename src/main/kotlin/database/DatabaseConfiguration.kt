@@ -5,11 +5,13 @@ import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.MediaCacheRepository
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.MediaCacheTable
+import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
@@ -35,6 +37,7 @@ class DatabaseConfiguration {
                 OneBotInboxTable,
                 AgentStepsTable,
                 MediaCacheTable,
+                MediaDescriptionsTable,
                 AgentCompactionsTable,
             )
         }
@@ -56,6 +59,10 @@ class DatabaseConfiguration {
     @Bean
     fun mediaCacheRepository(database: Database): MediaCacheRepository =
         MediaCacheRepository(database)
+
+    @Bean
+    fun mediaDescriptionRepository(database: Database): MediaDescriptionRepository =
+        MediaDescriptionRepository(database)
 
     @Bean
     fun agentCompactionRepository(database: Database): AgentCompactionRepository =

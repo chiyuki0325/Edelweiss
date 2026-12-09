@@ -36,9 +36,15 @@ class FrameExtractor(
     private val maxFileBytes: Int = DEFAULT_MAX_FILE_BYTES,
     private val processTimeoutSec: Long = 60,
 ) {
-    init {
+    @Volatile
+    private var videoCommandsChecked = false
+
+    @Synchronized
+    private fun ensureVideoCommandsAvailable() {
+        if (videoCommandsChecked) return
         ensureCommandAvailable(ffmpegBin)
         ensureCommandAvailable(ffprobeBin)
+        videoCommandsChecked = true
     }
 
     private fun ensureCommandAvailable(bin: String) {
@@ -134,6 +140,7 @@ class FrameExtractor(
         maxFrames: Int,
         pixelBudget: Int?,
     ): ExtractedFrames {
+        ensureVideoCommandsAvailable()
         val tempDir = Files.createTempDirectory("edelweiss-frames-")
         try {
             val ext = extensionForMime(mimeType)

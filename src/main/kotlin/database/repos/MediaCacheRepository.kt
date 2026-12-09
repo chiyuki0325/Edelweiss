@@ -13,31 +13,30 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 
 /**
- * 全局媒体缓存的 DB 访问层。
+ * 全局媒体原文件缓存的 DB 访问层。
  *
- * 只做单表读写，不计算内容 hash，也不决定 TTL。调用方已经拿到内容 id，
- * 时间列由调用方传入，便于测试和统一时钟。
+ * 调用方传入已经算好的 SHA-256 和时间戳，仓库只负责单表读写与按时间清理。
  */
 class MediaCacheRepository(
     private val database: Database,
 ) {
-    /** 缓存里的一行，不含 id 和访问时间。 */
+    /** 缓存里的一行原文件数据。 */
     data class StoredMedia(
         val mimeType: String?,
         val bytes: ByteArray,
     )
 
-    /** 写入一行；同 id 已存在时只刷新最近访问时间。 */
-    suspend fun put(id: String, mimeType: String?, bytes: ByteArray, accessedAtMs: Long) {
+    /** 写入一行；相同 `sha256` 已存在时只刷新最近访问时间。 */
+    suspend fun put(sha256: String, mimeType: String?, bytes: ByteArray, accessedAtMs: Long) {
         withContext(Dispatchers.IO) {
             transaction(database) {
                 MediaCacheTable.insertIgnore {
-                    it[MediaCacheTable.id] = id
+                    it[MediaCacheTable.sha256] = sha256
                     it[MediaCacheTable.mimeType] = mimeType
                     it[MediaCacheTable.bytes] = bytes
                     it[MediaCacheTable.lastAccessedAtMs] = accessedAtMs
                 }
-                MediaCacheTable.update({ MediaCacheTable.id eq id }) {
+                MediaCacheTable.update({ MediaCacheTable.sha256 eq sha256 }) {
                     it[lastAccessedAtMs] = accessedAtMs
                 }
             }
@@ -45,16 +44,16 @@ class MediaCacheRepository(
     }
 
     /** 读取一行并刷新最近访问时间；不存在时返回 null。 */
-    suspend fun get(id: String, accessedAtMs: Long): StoredMedia? = withContext(Dispatchers.IO) {
+    suspend fun get(sha256: String, accessedAtMs: Long): StoredMedia? = withContext(Dispatchers.IO) {
         transaction(database) {
             val row = MediaCacheTable.selectAll()
-                .where { MediaCacheTable.id eq id }
+                .where { MediaCacheTable.sha256 eq sha256 }
                 .singleOrNull() ?: return@transaction null
             val stored = StoredMedia(
                 mimeType = row[MediaCacheTable.mimeType],
                 bytes = row[MediaCacheTable.bytes],
             )
-            MediaCacheTable.update({ MediaCacheTable.id eq id }) {
+            MediaCacheTable.update({ MediaCacheTable.sha256 eq sha256 }) {
                 it[lastAccessedAtMs] = accessedAtMs
             }
             stored

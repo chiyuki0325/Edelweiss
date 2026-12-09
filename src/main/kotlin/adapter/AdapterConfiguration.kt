@@ -1,9 +1,9 @@
 package ink.chyk.edelweiss.adapter
 
 import ink.chyk.edelweiss.config.AppConfig
-import ink.chyk.edelweiss.media.AnimationDescriber
-import ink.chyk.edelweiss.media.ImageDescriber
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.media.MediaCache
+import ink.chyk.edelweiss.media.MediaDescriber
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -14,13 +14,13 @@ class AdapterConfiguration {
     fun inboundMediaEnricher(
         config: AppConfig,
         mediaCache: MediaCache,
-        imageDescriber: ImageDescriber,
-        animationDescriber: AnimationDescriber,
+        mediaDescriptions: MediaDescriptionRepository,
+        mediaDescriber: MediaDescriber,
     ): InboundMediaEnricher = InboundMediaEnricher(
         chats = config.chats,
         mediaCache = mediaCache,
-        imageDescriber = imageDescriber,
-        animationDescriber = animationDescriber,
+        mediaDescriptions = mediaDescriptions,
+        mediaDescriber = mediaDescriber,
     )
 
     @Bean

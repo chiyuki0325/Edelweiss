@@ -42,6 +42,11 @@ data class ChatConfig(
      */
     val animationToText: AnimationToTextConfig? = null,
     /**
+     * 自定义表情（如 Telegram Custom Emoji，支持静态图与 `.tgs`/`.webm` 动态表情）转文字使用的模型；
+     * 不配置时只渲染消息自带的 fallback 普通 emoji。
+     */
+    val customEmojiToText: CustomEmojiToTextConfig? = null,
+    /**
      * 上下文自动压缩配置；当输入 token 超过阈值时异步压缩旧消息并推进游标。
      *
      * 不配置时使用默认阈值并复用主模型。
@@ -94,6 +99,27 @@ data class AnimationToTextConfig(
 
     companion object {
         const val DEFAULT_FRAME_PIXEL_BUDGET = 512 * 512
+    }
+}
+
+/**
+ * 单个 chat 的自定义表情转文字配置。
+ *
+ * 静态与动态自定义表情（普通图、`.tgs` Lottie、`.webm` 视频）共用该配置；
+ * [maxFrames] 控制动态表情抽取帧数上限；[framePixelBudget] 控制送往视觉模型前的像素预算
+ * （默认 512*512，设为 null 时不缩放）。
+ */
+data class CustomEmojiToTextConfig(
+    val model: String,
+    val maxFrames: Int = 5,
+    val framePixelBudget: Int? = AnimationToTextConfig.DEFAULT_FRAME_PIXEL_BUDGET,
+) {
+    init {
+        require(model.isNotBlank()) { "chat.customEmojiToText.model不能为空" }
+        require(maxFrames > 0) { "chat.customEmojiToText.maxFrames必须为正数" }
+        require(framePixelBudget == null || framePixelBudget > 0) {
+            "chat.customEmojiToText.framePixelBudget必须为正数"
+        }
     }
 }
 

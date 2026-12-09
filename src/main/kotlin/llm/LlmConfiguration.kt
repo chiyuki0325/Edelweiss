@@ -59,6 +59,11 @@ class LlmConfiguration {
                     "chat '$chatId' animationToText references unknown model '${animationToText.model}'"
                 }
             }
+            chat.customEmojiToText?.let { customEmojiToText ->
+                require(customEmojiToText.model in config.models) {
+                    "chat '$chatId' customEmojiToText references unknown model '${customEmojiToText.model}'"
+                }
+            }
             chat.compaction.model?.let { compactionModel ->
                 require(compactionModel in config.models) {
                     "chat '$chatId' compaction references unknown model '$compactionModel'"

@@ -8,7 +8,9 @@
 
 `agent_steps`是 agent step journal。每个 step 一行，保存 `agent_id`、step 开始时间、提交时间、状态、assistant/toolResult 的 JSON、token 用量和模型名。`PENDING` 行在工具执行前写入，工具结果补齐后更新为 `COMPLETED`；不参与上下文组装的状态由 `StepJournal` 过滤。
 
-`media_cache`是全局媒体缓存。主键是内容寻址 id（`img_` + SHA-256），保存原始字节、MIME 类型和最近访问时间。最近访问时间既在读取命中时刷新，也用于按 TTL 清理。
+`media_cache`是全局媒体原文件缓存。主键`sha256`是媒体内容的 64 位小写十六进制 SHA-256，保存原始字节、MIME 类型和最近访问时间。最近访问时间既在读取命中时刷新，也用于按 TTL 清理。
+
+`media_descriptions`是媒体转文字描述的永久表，不随`media_cache` TTL 过期。主键`id`按媒体类型加前缀（`img_<sha256>`、`sticker_<sha256>`、`animation_<sha256>`、`emoji_<customEmojiId>`），保存文字描述、可选的贴纸包名与更新时间。
 
 `text`从消息及编辑正文中提取，包含嵌套样式、提及和合并转发中的文本；它服务于文本查询，不能替代完整内容树。目前没有全文索引。
 

@@ -26,6 +26,7 @@ data class TelegramAttachment(
     val height: Int? = null,
     val duration: Double? = null,
     val stickerSetId: String? = null,
+    val fallbackEmoji: String? = null,
     val hasSpoiler: Boolean = false,
 )
 
@@ -61,4 +62,15 @@ data class TelegramMessage(
 data class TelegramTyping(
     val chatId: String,
     val userId: String,
+)
+
+@Serializable
+data class TelegramCustomEmojiSticker(
+    val customEmojiId: String,
+    val fileId: String,
+    val isAnimated: Boolean = false,
+    val isVideo: Boolean = false,
+    val emoji: String? = null,
+    val setName: String? = null,
+    val setTitle: String? = null,
 )

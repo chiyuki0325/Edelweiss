@@ -6,37 +6,22 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 
 /**
- * 媒体缓存的内容寻址 id，形如 `img_` 加 SHA-256 十六进制。
+ * 全局媒体原文件缓存。
+ * OneBot 等平台的媒体 id / 媒体链接很容易过期，无法长期存取；所以在入站时把媒体字节存到本地数据库里。
  *
- * 同一个 [MediaId] 永远对应同一份字节，不包含平台、chat 或消息信息。
- */
-@JvmInline
-value class MediaId(val value: String)
-
-/** 从缓存取回的媒体字节。 */
-class MediaBlob(
-    val id: MediaId,
-    val mimeType: String?,
-    val bytes: ByteArray,
-)
-
-/**
- * 全局媒体缓存。
- *
- * 以媒体内容的 SHA-256 为键，同一份字节在库里只存一行。入站流程下载到媒体、
- * `ask_for_image`、`read_image` 都使用同一个 Spring 单例，拿 [MediaId] 取回原文件。
+ * 以媒体字节的 SHA-256 为键，同一份原文件在 `media_cache` 里只存一行。
+ * 入站流程、`ask_about_image` 与 `read_image` 共用同一个 Spring 单例按 [MediaId] 取回原文件。
  *
  * [get] 命中时刷新最近访问时间；[cleanup] 按这个时间删除长期未使用的条目。
- * 缓存不区分 chat，内容本身全局唯一。
  */
 class MediaCache(
     private val repository: MediaCacheRepository,
     private val ttl: Duration,
     private val clock: Clock = Clock.System,
 ) {
-    /** 写入字节并返回内容 id；相同内容重复写入不会产生新行。 */
+    /** 写入字节并返回内容 id；相同内容重复写入只刷新访问时间。 */
     suspend fun put(bytes: ByteArray, mimeType: String? = null): MediaId {
-        val id = MediaId("img_${sha256(bytes)}")
+        val id = MediaId(sha256(bytes))
         repository.put(id.value, mimeType, bytes, clock.now().toEpochMilliseconds())
         return id
     }
@@ -56,7 +41,24 @@ class MediaCache(
         return repository.deleteAccessedBefore(cutoffMs)
     }
 
-    private fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    companion object {
+        fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    }
 }
+
+/**
+ * 媒体缓存的内容寻址 id，为媒体字节的 64 位小写十六进制 SHA-256。
+ *
+ * 同一个 [MediaId] 永远对应同一份字节，全局跨 chat 唯一。
+ */
+@JvmInline
+value class MediaId(val value: String)
+
+/** 从缓存取回的原始媒体字节。 */
+class MediaBlob(
+    val id: MediaId,
+    val mimeType: String?,
+    val bytes: ByteArray,
+)

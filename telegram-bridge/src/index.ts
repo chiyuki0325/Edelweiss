@@ -41,10 +41,59 @@ const requireSharedChat = (chatId: string) => {
     throw new RpcError('UNSUPPORTED_CHAT', 'UserBot queries are only available for groups and channels');
 };
 
+const stickerSetTitleCache = new Map<string, string>();
+const resolveStickerSetTitle = async (setName: string): Promise<string | undefined> => {
+  const cached = stickerSetTitleCache.get(setName);
+  if (cached !== undefined) return cached;
+  try {
+    const stickerSet = await bot.api.getStickerSet(setName);
+    if (stickerSet.title) {
+      stickerSetTitleCache.set(setName, stickerSet.title);
+      return stickerSet.title;
+    }
+  } catch {
+    // 贴纸包被删除或无法访问时退回原始 set_name。
+  }
+  return undefined;
+};
+const downloadBotFile = async (fileId: string): Promise<Buffer> => {
+  const file = await bot.api.getFile(fileId);
+  if (!file.file_path) throw new RpcError('MEDIA_UNAVAILABLE', 'File has no download path');
+  const response = await fetch(`https://api.telegram.org/file/bot${bot.token}/${file.file_path}`, {
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok || !response.body) throw new RpcError('MEDIA_UNAVAILABLE', 'Download failed');
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of response.body) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+};
+
 await bot.init();
 const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, params, uploadedFile) => {
   try {
     if (method === 'getMe') return botUser(bot.botInfo);
+    if (method === 'getCustomEmojiStickers') {
+      const ids = params.customEmojiIds;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 200 || ids.some(id => typeof id !== 'string' || !id)) {
+        throw new RpcError('BAD_REQUEST', 'Expected 1..200 customEmojiIds');
+      }
+      const stickers = await bot.api.getCustomEmojiStickers(ids);
+      return await Promise.all(stickers.map(async sticker => ({
+        customEmojiId: sticker.custom_emoji_id ?? '',
+        fileId: sticker.file_id,
+        isAnimated: sticker.is_animated,
+        isVideo: sticker.is_video,
+        emoji: sticker.emoji,
+        setName: sticker.set_name,
+        setTitle: sticker.set_name ? await resolveStickerSetTitle(sticker.set_name) : undefined,
+      })));
+    }
+    if (method === 'downloadFile') {
+      const data = await downloadBotFile(stringParam(params, 'fileId'));
+      return { base64: data.toString('base64') };
+    }
     const chatId = chatParam(params);
     switch (method) {
       case 'getChat': {
@@ -115,17 +164,7 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
         const fileId = ingress.fileId(chatId, String(id));
         let data: Buffer;
         if (fileId) {
-          const file = await bot.api.getFile(fileId);
-          if (!file.file_path) throw new RpcError('MEDIA_UNAVAILABLE', 'File has no download path');
-          const response = await fetch(`https://api.telegram.org/file/bot${bot.token}/${file.file_path}`, {
-            signal: AbortSignal.timeout(60_000),
-          });
-          if (!response.ok || !response.body) throw new RpcError('MEDIA_UNAVAILABLE', 'Download failed');
-          const chunks: Uint8Array[] = [];
-          for await (const chunk of response.body) {
-            chunks.push(chunk);
-          }
-          data = Buffer.concat(chunks);
+          data = await downloadBotFile(fileId);
         } else {
           requireSharedChat(chatId);
           const [message] = await userbot.getMessages(chatId, { ids: [id] });

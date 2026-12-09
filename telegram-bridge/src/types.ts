@@ -24,6 +24,7 @@ export interface TelegramAttachment {
   height?: number;
   duration?: number;
   stickerSetId?: string;
+  fallbackEmoji?: string;
   hasSpoiler?: boolean;
 }
 

@@ -1,16 +1,42 @@
-# 全局媒体缓存
+# 媒体缓存与文字描述
 
-按媒体内容存取原文件，供入站识图、`ask_for_image` 和 `read_image` 共用。
+本包负责媒体的原文件缓存与视觉转文字。
 
-## 键与存储
+## 为什么在入站阶段转文字
 
-`MediaId` 是 `img_` 加媒体内容 SHA-256 的十六进制。它不包含平台、chat 或消息信息，同一份字节在 `media_cache` 表里只存一行。入站流程把下载到的字节写入缓存，再把 id 写进 `ChatAttachment.imageId` 随事件一起持久化；之后任何拿到这个 id 的地方都能取回原文件。
+直接把聊天记录里的图片塞进主对话上下文会导致请求体巨大，而且很多模型有最大图片数限制。因此 Edelweiss 采用「主模型只收文本描述 + 需要细看时走 `ask_about_image` 分叉 agent（以及 `read_image` 取原图）」的设计：图片、贴纸、动图和自定义表情在入站阶段先转成文字进入聊天上下文，原文件单独缓存起来供后续按需回查。
 
-`MediaCache` 是 Spring 单例，不保存对话状态。`put` 计算 hash 并写库，`get` 按 id 读取并刷新 `last_accessed_at_ms`，`cleanup` 按这个时间删除长期未使用的条目；应用启动时由 `SmartLifecycle` 自动执行一次清理。TTL 来自全局 `mediaCache.ttlDays` 配置，跨 chat 一致。
+## 为什么把原文件和描述拆成两张表
+
+原文件缓存（`MediaCache` -> `media_cache`）与文字描述持久化（`MediaDescriber` -> `media_descriptions`）彻底解耦，互不依赖，由 `InboundMediaEnricher` 在入站阶段分别协调：
+
+- `media_cache` 存原始媒体字节，按全局 `mediaCache.ttlDays` 定期清理，控制磁盘占用；
+- `media_descriptions` 永久保存转文字结果，不随原文件 TTL 过期，避免同一张图、贴纸或表情过期后重复调用视觉模型。
+
+## 原文件缓存（`MediaCache`）
+
+平台下载引用可能过期（尤其 OneBot），`MediaCache` 是 `ask_about_image` 与 `read_image` 重新取回原文件的稳定来源。
+
+- `MediaId` 直接存储媒体字节的 64 位小写十六进制 SHA-256，跨 chat 共享，同一份字节在 `media_cache` 里只存一行。入站下载后把 `sha256` 写进 `ChatAttachment.imageId` 随事件持久化。
+- 缓存里只存原始字节，送往视觉模型前再按像素预算按需缩放，保留原图清晰度供后续精读。
+- `MediaCache` 是无状态 Spring 单例：`put` 计算 SHA-256 并写库，`get` 读取并刷新 `last_accessed_at_ms`，`cleanup` 按这个时间清理长期未访问条目；应用启动时由 `SmartLifecycle` 自动执行一次清理。
+- Custom Emoji 体积小且没有原图追问需求，不写入 `media_cache`。
+
+## 视觉转文字与描述持久化（`MediaDescriber`）
+
+`MediaDescriber` 统一承接普通静图、普通动图/视频、静态/动态贴纸与静态/动态 Custom Emoji，复用普通临时 `Agent` 调用视觉模型，并共用同一套 `media_descriptions` 持久化缓存与内存并发去重（`inflight`）：
+
+- `describeImage`：经 `ImagePreprocessor` 缩放并铺白底转 PNG 后识图，服务普通静图、静态贴纸与静态 Custom Emoji。
+- `describeAnimation`：经 `FrameExtractor` 等距抽帧后描述，服务普通动图/视频、动态贴纸与动态 Custom Emoji（`.tgs` / `.webm` / GIF）。`.tgs` 走 Skottie 离屏渲染，不需要 `ffmpeg`，因此 `FrameExtractor` 把 `ffmpeg`/`ffprobe` 可用性校验推迟到首次抽取视频/GIF 帧时执行。
+
+`media_descriptions` 的主键按媒体类型加前缀：
+
+- `img_<sha256>`：普通静图。仅 `ImageDetail.LOW` 读写缓存；`ImageDetail.HIGH` 精读跳过缓存。
+- `sticker_<sha256>`：静态贴纸。
+- `animation_<sha256>`：动图、视频与动态贴纸。
+- `emoji_<customEmojiId>`：Telegram Custom Emoji。按消息里自带的 `customEmojiId` 建键，入站时无需下载文件即可先批量查表，命中后直接省掉 `getCustomEmojiStickers` 和 `downloadFile`；未命中再拉取并生成描述。
 
 ## 边界
 
-- 缓存的是原始字节，不是缩略图；需要低分辨率时由视觉模型按需缩放。
-- 缓存本身只是通用的字节存取，哪些附件写入由入站流程决定。
-- 缓存 miss 不代表消息不可用：入站已有内存字节时仍能完成本次描述，只是之后无法再按 id 取回。
-- 平台引用仍可能过期，尤其 OneBot；缓存是重新取回媒体的稳定来源。
+- 哪些附件写入 `MediaCache`、采用哪个 `cacheKey` 和场景，由 `InboundMediaEnricher` 协调决定。
+- 缓存写入失败不阻断本次入站描述：入站已经拿到内存字节时仍可完成转文字，只是之后无法再按 `imageId` 取回原文件。

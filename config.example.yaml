@@ -55,6 +55,12 @@ chats:
         maxFrames: 5
         framePixelBudget: 262144
 
+      # Telegram 自定义表情（静态图 / .tgs / .webm）转文字，按 customEmojiId 全局持久化缓存；设为null则回退普通emoji。
+      customEmojiToText:
+        model: vision
+        maxFrames: 5
+        framePixelBudget: 262144
+
       # 上下文自动压缩：达到 maxContextTokens 时异步把旧消息压成摘要，尾部保留 workingWindowTokens。
       # model 不写时复用主模型
       compaction:
