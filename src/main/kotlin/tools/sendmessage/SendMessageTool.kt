@@ -1,0 +1,195 @@
+package ink.chyk.edelweiss.tools.sendmessage
+
+import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.OutgoingAttachment
+import ink.chyk.edelweiss.adapter.OutgoingMediaType
+import ink.chyk.edelweiss.adapter.OutgoingMessage
+import ink.chyk.edelweiss.adapter.ReactionAdapter
+import ink.chyk.edelweiss.agent.AgentTool
+import ink.chyk.edelweiss.agent.ToolExecutionLane
+import ink.chyk.edelweiss.agent.ToolOutcome
+import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
+import ink.chyk.edelweiss.agent.objectSchema
+import ink.chyk.edelweiss.agent.typedTool
+import ink.chyk.edelweiss.chat.ChatSession
+import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
+
+const val SEND_MESSAGE_TOOL_NAME = "send_message"
+
+private val logger = LoggerFactory.getLogger("ink.chyk.edelweiss.tools.sendmessage.SendMessageTool")
+
+private val ATTACHMENT_TYPES = listOf("document", "photo", "video", "audio", "voice", "animation", "video_note")
+
+@Serializable
+private data class SendMessageAttachmentArg(
+    val type: String,
+    val path: String,
+    @SerialName("file_name")
+    val fileName: String? = null,
+)
+
+@Serializable
+private data class SendMessageArgs(
+    val text: String = "",
+    @SerialName("reply_to")
+    val replyTo: String? = null,
+    @SerialName("still_working")
+    val stillWorking: Boolean? = null,
+    val attachments: List<SendMessageAttachmentArg> = emptyList(),
+)
+
+/**
+ * 向当前聊天发送消息（支持回复与工作区媒体附件）。
+ *
+ * 发送前依次运行 [hooks]（如长度限制、口癖与防御性写作审查）；Markdown 解析、盘古化以及
+ * 平台格式转换（Telegram HTML / OneBot 降级纯文本）统一交给对应平台的 `Adapter.sendMessage` 完成。
+ */
+fun sendMessageTool(
+    session: ChatSession,
+    workspaceRuntime: WorkspaceRuntime,
+    hooks: List<SendMessageHook> = emptyList(),
+): AgentTool = typedTool<SendMessageArgs>(
+    name = SEND_MESSAGE_TOOL_NAME,
+    description = "Send a message in the current conversation, optionally with media attachments.",
+    parameters = objectSchema {
+        string(
+            name = "text",
+            description = "The message to send. When sending attachments, this becomes the caption.",
+            required = true,
+        )
+        string(
+            name = "reply_to",
+            description = "A message id to reply to.",
+        )
+        boolean(
+            name = "still_working",
+            description =
+                "Set to true if you are still working and need to perform additional actions after this message " +
+                    "(e.g., send another message, use another tool). Defaults to false.",
+        )
+        array(
+            name = "attachments",
+            description = "Media attachments to send from the workspace.",
+        ) {
+            objectItems {
+                string(
+                    name = "type",
+                    description = "The type of media to send.",
+                    enum = ATTACHMENT_TYPES,
+                    required = true,
+                )
+                string(
+                    name = "path",
+                    description = "File path in the workspace.",
+                    required = true,
+                )
+                string(
+                    name = "file_name",
+                    description = "Override filename (for document type only).",
+                )
+            }
+        }
+    },
+    lane = ToolExecutionLane.MESSAGE,
+    recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
+    waitForWriters = { it.attachments.isNotEmpty() },
+    validate = { args ->
+        buildList {
+            if (args.text.isBlank() && args.attachments.isEmpty()) {
+                add("text must not be blank when attachments is empty")
+            }
+            args.attachments.forEachIndexed { index, attachment ->
+                if (parseMediaType(attachment.type) == null) {
+                    add("attachments[$index].type must be one of ${ATTACHMENT_TYPES.joinToString(", ")}")
+                }
+                if (attachment.path.isBlank()) {
+                    add("attachments[$index].path must not be blank")
+                }
+            }
+        }
+    },
+) { args, toolContext ->
+    val replyTo = args.replyTo?.takeIf { it.isNotBlank() }
+    val hookContext = SendMessageContext(
+        text = args.text,
+        replyToMessageId = replyTo,
+        hasAttachments = args.attachments.isNotEmpty(),
+        inFocus = session.scheduler?.inFocus == true,
+        canReact = session.adapter is ReactionAdapter,
+        session = session,
+        toolContext = toolContext,
+    )
+
+    for (hook in hooks) {
+        when (val decision = hook.beforeSend(hookContext)) {
+            SendMessageDecision.Allow -> Unit
+            is SendMessageDecision.Reject -> return@typedTool ToolOutcome.text(
+                text = decision.message,
+                stillWorking = true,
+                isError = true,
+            )
+        }
+    }
+
+    val outgoingAttachments = args.attachments.map { attachment ->
+        OutgoingAttachment(
+            type = requireNotNull(parseMediaType(attachment.type)),
+            source = AttachmentSource { workspaceRuntime.openFile(attachment.path) },
+            fileName = attachment.fileName?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    if (logger.isInfoEnabled) {
+        val preview = if (args.text.length > 100) "${args.text.take(100)}..." else args.text
+        logger.info(
+            "send_message called: chatId={} replyTo={} attachments={} text={}",
+            session.chatId,
+            replyTo,
+            outgoingAttachments.size,
+            preview,
+        )
+    }
+
+    val messageId = session.adapter.sendMessage(
+        OutgoingMessage(
+            text = args.text,
+            replyToMessageId = replyTo,
+            attachments = outgoingAttachments,
+        ),
+    )
+
+    for (hook in hooks) {
+        try {
+            hook.afterSend(hookContext, messageId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn("SendMessageHook.afterSend failed: chatId={} messageId={}", session.chatId, messageId, error)
+        }
+    }
+
+    ToolOutcome.json(
+        element = buildJsonObject {
+            put("ok", true)
+            put("message_id", messageId)
+        },
+        stillWorking = args.stillWorking ?: false,
+    )
+}
+
+private fun parseMediaType(raw: String): OutgoingMediaType? = when (raw) {
+    "photo" -> OutgoingMediaType.IMAGE
+    "video" -> OutgoingMediaType.VIDEO
+    "voice" -> OutgoingMediaType.VOICE
+    "document" -> OutgoingMediaType.FILE
+    "audio" -> OutgoingMediaType.AUDIO
+    "animation" -> OutgoingMediaType.ANIMATION
+    "video_note" -> OutgoingMediaType.VIDEO_NOTE
+    else -> null
+}

@@ -116,7 +116,10 @@ class EdelweissApp(
             platformClients = clients
             adapters = chatAdapters
 
-            chatToolFactory = ChatToolFactory()
+            chatToolFactory = ChatToolFactory(
+                workspaceRuntime = workspaceRuntime,
+                systemOneClient = systemOneClient,
+            )
             chatSessionRegistry = ChatSessionRegistry(
                 chats = config.chats,
                 clients = platformClients,

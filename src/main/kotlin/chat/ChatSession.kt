@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
+import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.CompactionCheckpoint
 import ink.chyk.edelweiss.agent.CompactionParams
@@ -25,6 +26,7 @@ import ink.chyk.edelweiss.projector.FragileProjector
 import ink.chyk.edelweiss.projector.IntermediateContext
 import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.renderer.Renderer
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -84,6 +86,7 @@ class ChatSession(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val selfUserRefreshInFlight = AtomicBoolean(false)
+    private val runSettledListeners = CopyOnWriteArrayList<() -> Unit>()
 
     // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大数据库事件 ID。
     private var lastAppliedEventId: Long = 0L
@@ -146,6 +149,7 @@ class ChatSession(
     }
 
     private fun createRunningState(): RunningState {
+        runSettledListeners.clear()
         val activeTools = createTools(this)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
@@ -181,6 +185,21 @@ class ChatSession(
         )
         consumerJob.start()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var wasRunning = false
+            agent.state.collect { currentState ->
+                if (currentState > AgentState.IDLE) {
+                    wasRunning = true
+                } else if (wasRunning) {
+                    wasRunning = false
+                    for (listener in runSettledListeners) {
+                        runCatching(listener).onFailure { error ->
+                            logger.warn("Run-settled listener failed: chatId={}", chatId, error)
+                        }
+                    }
+                }
+            }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             agent.runCompletions.collect { completion ->
                 launch {
                     maybeCompact(running, completion)
@@ -191,6 +210,7 @@ class ChatSession(
     }
 
     private fun tearDown(running: RunningState) {
+        runSettledListeners.clear()
         cancelPendingCompactions(running)
         running.scope.cancel()
         running.scheduler.close()
@@ -198,6 +218,11 @@ class ChatSession(
     }
 
     // --- 外部入口 ---
+
+    /** 注册本会话 agent 每次运行结束回到 IDLE 时的回调（供工具重置单次运行态标记）。 */
+    fun onRunSettled(listener: () -> Unit) {
+        runSettledListeners += listener
+    }
 
     /**
      * 非阻塞投递一条已入库的入站事件到本聊天的有界队列。

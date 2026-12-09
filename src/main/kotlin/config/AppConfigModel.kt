@@ -131,6 +131,7 @@ data class ChatConfig(
 data class ChatToolsConfig(
     val maxOutputBytes: Int = DEFAULT_MAX_OUTPUT_BYTES,
     val staySilent: StaySilentToolConfig = StaySilentToolConfig(),
+    val sendMessage: SendMessageToolConfig = SendMessageToolConfig(),
 ) {
     init {
         require(maxOutputBytes > 0) { "chat.tools.maxOutputBytes必须为正数" }
@@ -145,6 +146,32 @@ data class ChatToolsConfig(
 data class StaySilentToolConfig(
     val recordReason: Boolean = true,
 )
+
+/**
+ * `send_message` 工具的草稿审查配置。
+ *
+ * [maxBytes] 为非 focus 模式下普通文本的 UTF-8 字节上限（含代码块或引用块时豁免），设为 null 时不限长；
+ * 各语言习惯守卫在 focus 模式下自动跳过，且单次运行内每种最多拦截一次。
+ */
+data class SendMessageToolConfig(
+    val maxBytes: Int? = DEFAULT_MAX_BYTES,
+    /** 拦截含「确实」的草稿（主要针对 DeepSeek V4 系列高频口癖）。 */
+    val rejectQueshi: Boolean = true,
+    /** 拦截独立成句的「我认 / 认栽」消极让步（主要针对 Opus 4.6 / DeepSeek 0731 口头禅）。 */
+    val rejectConcession: Boolean = true,
+    /** 拦截「不是…而是… / 是…不是… / 不是…是…」固定对比模板（各 LLM 常见通病）。 */
+    val rejectRigidContrast: Boolean = true,
+    /** 命中关键字时调用全局 `systemOne` 审查防御性写作（主要针对 GPT 系列「东坡语法」，需配置顶层 `systemOne`）。 */
+    val rejectDefensiveWriting: Boolean = true,
+) {
+    init {
+        require(maxBytes == null || maxBytes > 0) { "chat.tools.sendMessage.maxBytes必须为正数" }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_BYTES = 512
+    }
+}
 
 /**
  * 单个chat的识图模型配置。

@@ -2,11 +2,30 @@ package ink.chyk.edelweiss.tools
 
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.chat.ChatSession
+import ink.chyk.edelweiss.llm.SystemOneClient
+import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.sendmessage.ConcessionGuard
+import ink.chyk.edelweiss.tools.sendmessage.DefensiveWritingGuard
+import ink.chyk.edelweiss.tools.sendmessage.MessageLengthGuard
+import ink.chyk.edelweiss.tools.sendmessage.QueshiGuard
+import ink.chyk.edelweiss.tools.sendmessage.RigidContrastGuard
+import ink.chyk.edelweiss.tools.sendmessage.SendMessageHook
+import ink.chyk.edelweiss.tools.sendmessage.sendMessageTool
 
 /** 按单个聊天会话的配置与适配器能力，装配该会话可用的工具列表。 */
-class ChatToolFactory {
+class ChatToolFactory(
+    private val workspaceRuntime: WorkspaceRuntime,
+    private val systemOneClient: SystemOneClient? = null,
+) {
     fun createTools(session: ChatSession): List<AgentTool> = buildList {
         val toolsConfig = session.chatConfig.tools
+
+        val sendHooks = buildSendMessageHooks(session)
+        sendHooks.forEach { hook -> session.onRunSettled(hook::onRunSettled) }
+        add(sendMessageTool(session, workspaceRuntime, sendHooks))
+
+        add(enterFocusTool(session))
+
         add(
             if (toolsConfig.staySilent.recordReason) {
                 StaySilentWithReasonTool
@@ -14,5 +33,16 @@ class ChatToolFactory {
                 StaySilentTool
             },
         )
+    }
+
+    private fun buildSendMessageHooks(session: ChatSession): List<SendMessageHook> = buildList {
+        val cfg = session.chatConfig.tools.sendMessage
+        cfg.maxBytes?.let { add(MessageLengthGuard(it)) }
+        if (cfg.rejectQueshi) add(QueshiGuard())
+        if (cfg.rejectConcession) add(ConcessionGuard())
+        if (cfg.rejectRigidContrast) add(RigidContrastGuard())
+        if (cfg.rejectDefensiveWriting && systemOneClient != null) {
+            add(DefensiveWritingGuard(systemOneClient))
+        }
     }
 }

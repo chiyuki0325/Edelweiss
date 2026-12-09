@@ -5,6 +5,8 @@ import ink.chyk.edelweiss.adapter.InboundMediaEnricher
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.PlatformClient
+import ink.chyk.edelweiss.adapter.markdown.PlainTextSegment
+import ink.chyk.edelweiss.adapter.markdown.renderPlainTextSegments
 import ink.chyk.edelweiss.adapter.models.*
 import ink.chyk.edelweiss.config.OneBotConfig
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
@@ -113,7 +115,14 @@ class OneBotClient(
 
     suspend fun sendMessage(chatId: String, message: OutgoingMessage): String {
         val segments = buildList {
-            if (message.text.isNotEmpty()) add(oneBotSegment("text", "text" to message.text))
+            if (message.text.isNotEmpty()) {
+                for (part in renderPlainTextSegments(message.text)) {
+                    when (part) {
+                        is PlainTextSegment.Text -> appendTextSegment(part.text)
+                        is PlainTextSegment.CodeBlock -> appendCodeBlockSegment(part)
+                    }
+                }
+            }
             for (attachment in message.attachments) {
                 val type = when (attachment.type) {
                     OutgoingMediaType.IMAGE, OutgoingMediaType.ANIMATION -> "image"
@@ -129,6 +138,37 @@ class OneBotClient(
             }
         }
         return sendSegments(chatId, segments, message.replyToMessageId)
+    }
+
+    private fun MutableList<OneBotSegment>.appendTextSegment(text: String) {
+        if (text.isEmpty()) return
+        val previous = lastOrNull()
+        if (previous?.type == "text") {
+            val merged = "${previous.data.text("text").orEmpty()}\n$text"
+            set(lastIndex, oneBotSegment("text", "text" to merged))
+        } else {
+            add(oneBotSegment("text", "text" to text))
+        }
+    }
+
+    private suspend fun MutableList<OneBotSegment>.appendCodeBlockSegment(block: PlainTextSegment.CodeBlock) {
+        if (block.code.isBlank()) {
+            appendTextSegment(block.toMarkdownFence())
+            return
+        }
+        try {
+            val png = renderCodeBlockWithSilicon(block.code, block.language)
+            if (png != null) {
+                add(oneBotSegment("image", "file" to "base64://${Base64.getEncoder().encodeToString(png)}"))
+            } else {
+                appendTextSegment(block.toMarkdownFence())
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn("Failed to render OneBot code block with silicon; falling back to plain text", error)
+            appendTextSegment(block.toMarkdownFence())
+        }
     }
 
     suspend fun sendMessage(chatId: String, text: String, replyToMessageId: String? = null): String =

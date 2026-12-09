@@ -114,6 +114,7 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
         const file = new InputFile(uploadedFile, typeof params.fileName === 'string' ? params.fileName : undefined);
         const options = {
           caption: typeof params.caption === 'string' ? params.caption : undefined,
+          parse_mode: params.html === true ? 'HTML' as const : undefined,
           reply_parameters: params.replyToMessageId ? { message_id: messageId(params.replyToMessageId) } : undefined,
         };
         const type = stringParam(params, 'mediaType');

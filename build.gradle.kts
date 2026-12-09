@@ -54,6 +54,13 @@ dependencies {
     // 提示词模板渲染
     implementation("io.pebbletemplates:pebble:4.2.0")
 
+    // 出站消息 Markdown 解析与按平台渲染
+    val commonmarkVersion = "0.33.0"
+    implementation("org.commonmark:commonmark:$commonmarkVersion")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:$commonmarkVersion")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion")
+    implementation("org.commonmark:commonmark-ext-autolink:$commonmarkVersion")
+
     // 图像处理与 Lottie 渲染（Skia / Skottie）
     val skikoVersion = "0.9.37.4"
     val osName = System.getProperty("os.name")

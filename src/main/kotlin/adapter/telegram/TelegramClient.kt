@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.adapter.InboundMediaEnricher
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.PlatformClient
+import ink.chyk.edelweiss.adapter.markdown.renderTelegramHtml
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
@@ -73,8 +74,12 @@ class TelegramClient(
 
     suspend fun sendMessage(chatId: String, message: OutgoingMessage): TelegramMessage {
         if (message.attachments.isEmpty()) {
-            return sendMessage(chatId, message.text, message.replyToMessageId)
+            val htmlText = renderTelegramHtml(message.text, foldLongMessage = true)
+            return sendMessage(chatId, htmlText, message.replyToMessageId, html = true)
         }
+        val renderedCaption = message.text
+            .takeIf { it.isNotEmpty() }
+            ?.let { renderTelegramHtml(it, foldLongMessage = false) }
         var first: TelegramMessage? = null
         for ((index, attachment) in message.attachments.withIndex()) {
             val type = when (attachment.type) {
@@ -86,9 +91,15 @@ class TelegramClient(
                 OutgoingMediaType.ANIMATION -> "animation"
                 OutgoingMediaType.VIDEO_NOTE -> "video_note"
             }
+            val caption = renderedCaption.takeIf { index == 0 }
             val sent = sendMedia(
-                chatId, type, attachment.source, attachment.fileName,
-                message.text.takeIf { index == 0 && it.isNotEmpty() }, message.replyToMessageId,
+                chatId = chatId,
+                mediaType = type,
+                source = attachment.source,
+                fileName = attachment.fileName,
+                caption = caption,
+                replyToMessageId = message.replyToMessageId,
+                html = caption != null,
             )
             if (first == null) first = sent
         }
@@ -114,12 +125,14 @@ class TelegramClient(
         fileName: String? = null,
         caption: String? = null,
         replyToMessageId: String? = null,
+        html: Boolean = false,
     ): TelegramMessage {
         val params = buildJsonObject {
             put("chatId", rawChatId(chatId))
             put("mediaType", mediaType)
             fileName?.let { put("fileName", it) }
             caption?.let { put("caption", it) }
+            if (html) put("html", true)
             replyToMessageId?.let { put("replyToMessageId", it) }
         }
         return decode(
