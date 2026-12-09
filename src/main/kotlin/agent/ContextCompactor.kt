@@ -51,7 +51,6 @@ class ContextCompactor(
     private val chatEventRepository: ChatEventRepository,
     private val stepRepository: AgentStepRepository,
     private val compactionRepository: AgentCompactionRepository,
-    private val promptRenderer: PromptRenderer,
     private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
     private val retryDelay: Duration = DEFAULT_RETRY_DELAY,
     private val clock: Clock = Clock.System,
@@ -180,7 +179,7 @@ class ContextCompactor(
         val compactedSnapshot = compactedProjector.snapshot()
         val compactedRendered = params.renderer.render(compactedSnapshot).nodes
 
-        val instructionText = promptRenderer.render(COMPACTION_PROMPT_TEMPLATE)
+        val instructionText = PromptRenderer.render(COMPACTION_PROMPT_TEMPLATE)
         val timelineEntries = buildList<TimedEntry> {
             val prevSummary = previous?.summary?.takeIf { it.isNotBlank() }
             if (prevSummary != null) {

@@ -5,21 +5,18 @@ import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.PersistentStepJournal
 import ink.chyk.edelweiss.agent.TimedEntry
-import ink.chyk.edelweiss.config.AppConfigLoader
-import ink.chyk.edelweiss.config.DatabaseConfig
-import ink.chyk.edelweiss.database.DatabaseConfiguration
+import ink.chyk.edelweiss.config.AppConfig
+import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.llm.LlmApi
-import ink.chyk.edelweiss.llm.LlmConfiguration
 import ink.chyk.edelweiss.llm.LlmInputContent
+import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
-import ink.chyk.edelweiss.llm.createLlmApi
+import ink.chyk.edelweiss.llm.llmHttpClient
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import java.util.UUID
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -28,32 +25,25 @@ import kotlin.time.Instant
  * 用 `config.yaml` 里的默认模型跑一次 AgentContext + AgentLoop。
  *
  * 外部时间线只有一条用户消息，journal 写进独立的 demo SQLite 库，工具复用天气 demo 的 mock。
- * 这里不启动任何平台适配器，只借用 Spring 装配 LLM 传输和数据库仓库。
  */
 fun main() = runBlocking {
-    val config = AppConfigLoader.load()
+    val config = AppConfig.load()
     val modelName = config.chats.values.firstOrNull()?.model ?: "primary"
     val model = requireNotNull(config.models[modelName]) {
         "config.yaml 里没有模型 '$modelName'；先在 models.entries 下配置它"
     }
 
-    AnnotationConfigApplicationContext().use { context ->
-        context.beanFactory.registerSingleton(
-            "appConfig",
-            config.copy(database = DatabaseConfig(path = DEMO_DATABASE_PATH)),
-        )
-        context.register(LlmConfiguration::class.java, DatabaseConfiguration::class.java)
-        context.refresh()
-
-        val api = createLlmApi(
+    llmHttpClient().use { httpClient ->
+        val database = openDatabase(DEMO_DATABASE_PATH)
+        val api = LlmApi.from(
             model = model,
-            transport = context.getBean(SseHttpTransport::class.java),
-            json = context.getBean(Json::class.java),
+            transport = SseHttpTransport(httpClient),
+            json = LlmJson,
         )
         println("demo database: $DEMO_DATABASE_PATH")
         runAgentWeatherDemo(
             api = api,
-            repository = context.getBean(AgentStepRepository::class.java),
+            repository = AgentStepRepository(database),
             modelName = model.model,
         )
     }

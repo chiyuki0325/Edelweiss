@@ -1,7 +1,11 @@
 package ink.chyk.edelweiss.config
 
+import com.sksamuel.hoplite.ConfigLoaderBuilder
+import com.sksamuel.hoplite.addPathSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import java.nio.file.Path
+import kotlin.io.path.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 
@@ -17,7 +21,62 @@ data class AppConfig(
     val onebot: OneBotConfig? = null,
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456；同时决定要启动哪些平台。
     val chats: Map<String, ChatConfig> = emptyMap(),
-)
+) {
+    init {
+        for ((chatId, chat) in chats) {
+            require(chat.model in models) {
+                "chat '$chatId' references unknown model '${chat.model}'"
+            }
+            chat.imageToText?.let { imageToText ->
+                require(imageToText.model in models) {
+                    "chat '$chatId' imageToText references unknown model '${imageToText.model}'"
+                }
+            }
+            chat.animationToText?.let { animationToText ->
+                require(animationToText.model in models) {
+                    "chat '$chatId' animationToText references unknown model '${animationToText.model}'"
+                }
+            }
+            chat.customEmojiToText?.let { customEmojiToText ->
+                require(customEmojiToText.model in models) {
+                    "chat '$chatId' customEmojiToText references unknown model '${customEmojiToText.model}'"
+                }
+            }
+            chat.compaction.model?.let { compactionModel ->
+                require(compactionModel in models) {
+                    "chat '$chatId' compaction references unknown model '$compactionModel'"
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val CONFIG_ENVIRONMENT_VARIABLE = "EDELWEISS_CONFIG"
+        private const val DEFAULT_CONFIG_PATH = "config.yaml"
+
+        /**
+         * 从环境变量 `EDELWEISS_CONFIG`（必填）或工作目录 `config.yaml`（可选）加载应用配置。
+         */
+        fun load(): AppConfig {
+            val envPath = System.getenv(CONFIG_ENVIRONMENT_VARIABLE)?.takeIf { it.isNotBlank() }
+            val (path: Path, optional: Boolean) = if (envPath != null) {
+                Path(envPath) to false
+            } else {
+                Path(DEFAULT_CONFIG_PATH) to true
+            }
+            return ConfigLoaderBuilder.default()
+                .addPathSource(path, optional = optional)
+                .addNodeTransformer(ProfileNodeTransformer)
+                .addDecoder(JsonObjectDecoder)
+                .addDecoder(UnderscoreIntDecoder)
+                .addDecoder(UnderscoreLongDecoder)
+                .allowEmptyConfigFiles()
+                .strict()
+                .build()
+                .loadConfigOrThrow()
+        }
+    }
+}
 
 /** 单个chat的消费配置，接入目标由AppConfig.chats的key指定。 */
 data class ChatConfig(

@@ -1,7 +1,6 @@
 plugins {
     kotlin("jvm") version "2.4.10"
     kotlin("plugin.serialization") version "2.4.10"
-    kotlin("plugin.spring") version "2.4.10"
     application
 }
 
@@ -23,14 +22,12 @@ application {
 dependencies {
     // 核心库
     implementation(kotlin("stdlib"))
+    // Hoplite / Exposed / Ktor 依赖反射，显式声明以与 Kotlin 编译器版本对齐
+    implementation(kotlin("reflect"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
     // JSON 序列化/反序列化
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
-
-    // 采用 Spring 的 ApplicationContext 管理依赖注入
-    implementation("org.springframework:spring-context:7.0.10")
-    implementation(kotlin("reflect"))
 
     // Ktor HTTP 服务器和客户端
     implementation(platform("io.ktor:ktor-bom:3.6.1"))

@@ -1,18 +1,18 @@
 # 配置与装配入口
 
-将配置文件加载为应用模型，并在Spring注册阶段确定平台与chat的Bean。
+将配置文件加载为应用模型，供`EdelweissApp`确定启用的平台与chat配置。
 
 ## 加载规则
 
-`AppConfigLoader`优先使用环境变量`EDELWEISS_CONFIG`指定的文件，该文件必须存在；未指定时读取工作目录下可选的`config.yaml`。Hoplite使用严格模式加载，并允许空配置文件。
+`AppConfig.load()`优先使用环境变量`EDELWEISS_CONFIG`指定的文件，该文件必须存在；未指定时读取工作目录下可选的`config.yaml`。Hoplite使用严格模式加载，并允许空配置文件。
 
 `ProfileNodeTransformer`将`profiles`、`entries`和`use`展开成具名配置。`use`中的profile按顺序合并，后者覆盖前者，entry自身字段最后覆盖；对象递归合并，其他值整体替换。`JsonObjectDecoder`保留模型`extraBody`需要的原始JSON结构。
 
-## Spring装配
+## 应用装配
 
-`AppBeanRegistrar`在Bean注册阶段加载配置、注册`AppConfig`，随后调用适配器注册器。`chats`的key是完整chat ID，同时决定启用哪些平台、注册哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在启动时失败。
+`Main.kt`通过`AppConfig.load()`加载`AppConfig`，交给`EdelweissApp`自底向上构造全部单例。`chats`的key是完整chat ID，同时决定启用哪些平台、创建哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在`AppConfig`初始化时失败。
 
-`LlmConfiguration`按`models`配置项构建单例`LlmRegistry`，`AdapterBeanRegistrar`注册平台和chat级对象。模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
+`EdelweissApp`按`config.models`通过`LlmApi.from(...)`构造模型实例映射，并按启用的平台构造`PlatformClient`与各chat的`Adapter`。模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
 
 主聊天模型只处理文本。chat配置里的`imageToText.model`和`animationToText.model`分别引用识图和动图描述用的模型；配置对象存在即启用，不配置时附件只保留元数据。识图在入站阶段同步完成，消息进入投影前已经带上描述。
 

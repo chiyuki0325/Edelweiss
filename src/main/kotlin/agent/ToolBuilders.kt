@@ -56,7 +56,7 @@ fun <Args> typedTool(
     waitForWriters: (Args) -> Boolean = { false },
     validate: (Args) -> List<String> = { emptyList() },
     execute: suspend (args: Args, context: ToolExecutionContext) -> ToolOutcome,
-): AgentTool = TypedAgentToolImpl(
+): AgentTool = TypedAgentTool(
     name = name,
     description = description,
     parameters = parameters,
@@ -94,7 +94,7 @@ fun agentTool(
     ): ToolOutcome = execute(arguments, context)
 }
 
-private class TypedAgentToolImpl<Args>(
+private class TypedAgentTool<Args>(
     override val name: String,
     override val description: String?,
     override val parameters: JsonObject,

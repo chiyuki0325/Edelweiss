@@ -1,14 +1,33 @@
 package ink.chyk.edelweiss
 
-import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import ink.chyk.edelweiss.config.AppConfig
 import java.util.concurrent.CountDownLatch
 
 fun main() {
-    val context = AnnotationConfigApplicationContext()
-    context.scan("ink.chyk.edelweiss")
-    context.refresh()
-    context.registerShutdownHook()
-    val config = context.getBean(AppConfig::class.java)
-    if (config.chats.isNotEmpty()) CountDownLatch(1).await()
+    val config = AppConfig.load()
+    val app = EdelweissApp(config)
+    val shutdownLatch = CountDownLatch(1)
+    val shutdownHook = Thread(
+        {
+            app.close()
+            shutdownLatch.countDown()
+        },
+        "edelweiss-shutdown",
+    )
+    Runtime.getRuntime().addShutdownHook(shutdownHook)
+
+    try {
+        app.start()
+    } catch (error: Throwable) {
+        runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
+        app.close()
+        throw error
+    }
+
+    if (config.chats.isNotEmpty()) {
+        shutdownLatch.await()
+    } else {
+        runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
+        app.close()
+    }
 }

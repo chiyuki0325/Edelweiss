@@ -39,7 +39,7 @@ class OneBotClient(
     private var contacts: OneBotContacts? = null
     val isConnected: Boolean get() = client?.isConnected == true
 
-    override fun isRunning(): Boolean = job?.isActive == true
+    override val isRunning: Boolean get() = job?.isActive == true
 
     @Synchronized
     override fun start() {

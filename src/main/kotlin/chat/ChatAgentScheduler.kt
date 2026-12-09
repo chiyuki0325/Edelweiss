@@ -263,7 +263,7 @@ class ChatAgentScheduler(
         evaluate(SchedulingCause.Release(reason))
     }
 
-    /** Spring 关闭时取消计时器和状态观察。agent 自己的协程作用域不在这里结束。 */
+    /** 会话关闭时取消计时器和状态观察。agent 自己的协程作用域不在这里结束。 */
     fun close() {
         scope.cancel()
     }

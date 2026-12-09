@@ -1,0 +1,239 @@
+package ink.chyk.edelweiss
+
+import ink.chyk.edelweiss.adapter.Adapter
+import ink.chyk.edelweiss.adapter.InboundMediaEnricher
+import ink.chyk.edelweiss.adapter.PlatformClient
+import ink.chyk.edelweiss.adapter.chatPlatform
+import ink.chyk.edelweiss.adapter.onebot.OneBotAdapter
+import ink.chyk.edelweiss.adapter.onebot.OneBotClient
+import ink.chyk.edelweiss.adapter.onebot.OneBotGroupAdapter
+import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
+import ink.chyk.edelweiss.adapter.telegram.TelegramClient
+import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
+import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.ContextCompactor
+import ink.chyk.edelweiss.agent.ToolOutputLimiter
+import ink.chyk.edelweiss.chat.ChatSessionRegistry
+import ink.chyk.edelweiss.config.AppConfig
+import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
+import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.database.repos.MediaCacheRepository
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
+import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
+import ink.chyk.edelweiss.llm.LlmApi
+import ink.chyk.edelweiss.llm.LlmJson
+import ink.chyk.edelweiss.llm.SystemOneClient
+import ink.chyk.edelweiss.llm.llmHttpClient
+import ink.chyk.edelweiss.llm.transport.SseHttpTransport
+import ink.chyk.edelweiss.media.MediaCache
+import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.ChatToolFactory
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.slf4j.LoggerFactory
+
+/**
+ * 应用的集中式手写装配与生命周期入口。
+ *
+ * 按依赖自底向上构造全部单例，并在 [start] / [close] 中显式控制启停顺序：
+ * 启动时先清理过期媒体缓存，再恢复聊天历史并订阅事件流，最后建立平台连接；
+ * 关闭时严格按相反顺序停止平台连接、排空会话队列并释放 Agent 与 HTTP 资源。
+ */
+class EdelweissApp(
+    val config: AppConfig,
+) : AutoCloseable {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
+    val database: Database = openDatabase(config.database)
+    val chatEvents: ChatEventRepository = ChatEventRepository(database)
+    val agentSteps: AgentStepRepository = AgentStepRepository(database)
+    val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, chatEvents)
+    val mediaCacheRepository: MediaCacheRepository = MediaCacheRepository(database)
+    val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
+    val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
+
+    val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
+    val llms: Map<String, LlmApi>
+    val systemOneClient: SystemOneClient?
+    val workspaceRuntime: WorkspaceRuntime
+
+    val mediaCache: MediaCache
+    val agentRegistry: AgentRegistry
+    val mediaDescriber: MediaDescriber
+    val contextCompactor: ContextCompactor
+
+    val inboundMediaEnricher: InboundMediaEnricher
+    val platformClients: List<PlatformClient>
+    val adapters: Map<String, Adapter>
+
+    val chatToolFactory: ChatToolFactory
+    val chatSessionRegistry: ChatSessionRegistry
+
+    @Volatile
+    private var started = false
+
+    @Volatile
+    private var closed = false
+
+    val isRunning: Boolean get() = started && !closed
+
+    init {
+        try {
+            val sseTransport = SseHttpTransport(llmHttpClient)
+            llms = config.models.mapValues { (_, model) -> LlmApi.from(model, sseTransport, LlmJson) }
+            systemOneClient = config.systemOne?.let { SystemOneClient(it, llmHttpClient, LlmJson) }
+            workspaceRuntime = WorkspaceRuntime(config.runtime)
+
+            mediaCache = MediaCache(mediaCacheRepository, config.mediaCache.ttl)
+            agentRegistry = AgentRegistry(
+                llms = llms,
+                stepRepository = agentSteps,
+                compactionRepository = agentCompactions,
+                outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime),
+            )
+            mediaDescriber = MediaDescriber(
+                agentRegistry = agentRegistry,
+                descriptions = mediaDescriptions,
+            )
+            contextCompactor = ContextCompactor(
+                agentRegistry = agentRegistry,
+                chatEventRepository = chatEvents,
+                stepRepository = agentSteps,
+                compactionRepository = agentCompactions,
+            )
+
+            inboundMediaEnricher = InboundMediaEnricher(
+                chats = config.chats,
+                mediaCache = mediaCache,
+                mediaDescriptions = mediaDescriptions,
+                mediaDescriber = mediaDescriber,
+            )
+            val (clients, chatAdapters) = buildPlatforms()
+            platformClients = clients
+            adapters = chatAdapters
+
+            chatToolFactory = ChatToolFactory()
+            chatSessionRegistry = ChatSessionRegistry(
+                chats = config.chats,
+                clients = platformClients,
+                adapters = adapters,
+                eventRepository = chatEvents,
+                compactionRepository = agentCompactions,
+                agentRegistry = agentRegistry,
+                contextCompactor = contextCompactor,
+                createTools = chatToolFactory::createTools,
+            )
+        } catch (error: Throwable) {
+            runCatching { llmHttpClient.close() }
+            throw error
+        }
+    }
+
+    @Synchronized
+    fun start() {
+        check(!closed) { "EdelweissApp is closed" }
+        if (started) return
+
+        // 1. 先按 TTL 清理历史过期媒体缓存（TODO: 未来连续长跑时可改为后台定时清理）
+        val removed = runBlocking { mediaCache.cleanup() }
+        if (removed > 0) {
+            logger.info("MediaCache startup cleanup removed {} expired entries", removed)
+        } else {
+            logger.debug("MediaCache startup cleanup found no expired entries")
+        }
+
+        // 2. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
+        chatSessionRegistry.start()
+
+        // 3. 建立各启用平台的连接
+        val startedClients = mutableListOf<PlatformClient>()
+        try {
+            for (client in platformClients) {
+                client.start()
+                startedClients += client
+            }
+        } catch (error: Throwable) {
+            startedClients.asReversed().forEach { client ->
+                runCatching { client.stop() }.onFailure {
+                    logger.warn("Failed to roll back platform client {}: {}", client.javaClass.simpleName, it.message)
+                }
+            }
+            runCatching { chatSessionRegistry.stop() }.onFailure {
+                logger.warn("Failed to roll back ChatSessionRegistry: {}", it.message)
+            }
+            throw error
+        }
+
+        started = true
+    }
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        started = false
+
+        // 1. 先停平台客户端，停止产出新事件
+        platformClients.asReversed().forEach { client ->
+            runCatching { client.stop() }.onFailure {
+                logger.warn("Failed to stop platform client {}: {}", client.javaClass.simpleName, it.message)
+            }
+        }
+
+        // 2. 取消订阅并排空各会话队列、关闭会话调度器
+        runCatching { chatSessionRegistry.stop() }.onFailure {
+            logger.warn("Failed to stop ChatSessionRegistry: {}", it.message)
+        }
+
+        // 3. 关闭全部存活 Agent（含临时媒体 Agent）
+        runCatching { agentRegistry.close() }.onFailure {
+            logger.warn("Failed to close AgentRegistry: {}", it.message)
+        }
+
+        // 4. 释放共享 HTTP 客户端资源
+        runCatching { llmHttpClient.close() }.onFailure {
+            logger.warn("Failed to close LLM HttpClient: {}", it.message)
+        }
+    }
+
+    private fun buildPlatforms(): Pair<List<PlatformClient>, Map<String, Adapter>> {
+        val clients = mutableListOf<PlatformClient>()
+        val chatAdapters = LinkedHashMap<String, Adapter>(config.chats.size)
+        for ((platform, chatIds) in config.chats.keys.groupBy(::chatPlatform)) {
+            when (platform) {
+                "telegram" -> {
+                    val settings = requireNotNull(config.telegram) { "Telegram chats require telegram configuration" }
+                    val client = TelegramClient(settings, chatIds.toSet(), chatEvents, inboundMediaEnricher)
+                    clients += client
+                    for (chatId in chatIds) {
+                        chatAdapters[chatId] = if (chatId.startsWith("telegram:-")) {
+                            TelegramGroupAdapter(chatId, client)
+                        } else {
+                            TelegramAdapter(chatId, client)
+                        }
+                    }
+                }
+
+                "onebot" -> {
+                    val settings = requireNotNull(config.onebot) { "OneBot chats require onebot configuration" }
+                    val client = OneBotClient(settings, chatIds.toSet(), oneBotInbox, inboundMediaEnricher)
+                    clients += client
+                    for (chatId in chatIds) {
+                        chatAdapters[chatId] = if (chatId.startsWith("onebot:private:")) {
+                            OneBotAdapter(chatId, client)
+                        } else {
+                            OneBotGroupAdapter(chatId, client)
+                        }
+                    }
+                }
+
+                else -> error("Unknown platform: $platform")
+            }
+        }
+        return clients to chatAdapters
+    }
+}

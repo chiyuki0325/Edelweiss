@@ -13,25 +13,23 @@ import java.nio.file.Path
  * 基于 Pebble 的纯文本提示词模板渲染器。
  *
  * 关闭 HTML 自动转义，确保 Markdown 和 `<message>` 等 XML 示例原样输出。
- * 默认从 classpath 下的 `prompts/` 读取内置模板；若工作目录存在 [overrideDir]，
+ * 默认从 classpath 下的 `prompts/` 读取内置模板；若工作目录存在 `./prompts`，
  * 同名文件优先覆盖内置模板，方便运行期直接调整人设或系统提示词。
  */
-class PromptRenderer(
-    overrideDir: Path? = Path.of("./prompts"),
-) {
-    private val engine: PebbleEngine
+object PromptRenderer {
+    private val overrideDir: Path = Path.of("./prompts")
 
-    init {
+    private val engine: PebbleEngine by lazy {
         val classpathLoader = ClasspathLoader().apply {
             prefix = "prompts/"
         }
-        val loader: Loader<*> = if (overrideDir != null && Files.isDirectory(overrideDir)) {
+        val loader: Loader<*> = if (Files.isDirectory(overrideDir)) {
             val fileLoader = FileLoader(overrideDir.toAbsolutePath().normalize().toString())
             DelegatingLoader(listOf(fileLoader, classpathLoader))
         } else {
             classpathLoader
         }
-        engine = PebbleEngine.Builder()
+        PebbleEngine.Builder()
             .loader(loader)
             .autoEscaping(false)
             .build()

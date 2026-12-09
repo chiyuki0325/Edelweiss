@@ -12,4 +12,4 @@
 
 时间列中的`*_ms`使用Unix时间戳毫秒。`payload`是统一事件载荷JSON，`raw`是OneBot原始事件JSON。
 
-这里声明数据形状，事务边界由[仓库](../repos/README.md)负责；表初始化位于父包的`DatabaseConfiguration`。
+这里声明数据形状，事务边界由[仓库](../repos/README.md)负责；表初始化位于父包的`Database.kt`（`openDatabase`）。

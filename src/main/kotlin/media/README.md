@@ -19,7 +19,7 @@
 
 - `MediaId` 直接存储媒体字节的 64 位小写十六进制 SHA-256，跨 chat 共享，同一份字节在 `media_cache` 里只存一行。入站下载后把 `sha256` 写进 `ChatAttachment.imageId` 随事件持久化。
 - 缓存里只存原始字节，送往视觉模型前再按像素预算按需缩放，保留原图清晰度供后续精读。
-- `MediaCache` 是无状态 Spring 单例：`put` 计算 SHA-256 并写库，`get` 读取并刷新 `last_accessed_at_ms`，`cleanup` 按这个时间清理长期未访问条目；应用启动时由 `SmartLifecycle` 自动执行一次清理。
+- `MediaCache` 是无状态单例：`put` 计算 SHA-256 并写库，`get` 读取并刷新 `last_accessed_at_ms`，`cleanup` 按这个时间清理长期未访问条目；应用启动时由 `EdelweissApp.start()` 自动执行一次清理。
 - Custom Emoji 体积小且没有原图追问需求，不写入 `media_cache`。
 
 ## 视觉转文字与描述持久化（`MediaDescriber`）

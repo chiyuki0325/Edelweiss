@@ -17,7 +17,7 @@ Node统一维护Telegram客户端、登录会话、实体解析、双入口去�
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
-`TelegramClient`管理平台连接和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。Spring根据配置将Client、各chat的Adapter和会话注册为独立Bean；Bean名称分别为`adapter:<统一chat ID>`和`chatSession:<统一chat ID>`。`ChatSession`持有该聊天最新的`IntermediateContext`，启动时从SQLite恢复，运行时由`ChatEventDispatcher`顺序投递事件更新。
+`TelegramClient`管理平台连接和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession`持有该聊天最新的`IntermediateContext`，启动时从SQLite恢复，运行时由`ChatSessionRegistry`顺序投递事件更新。
 
 ## 运行
 
@@ -64,7 +64,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 ./gradlew run
 ```
 
-只有`chats`中引用Telegram时才会启动TelegramClient，此时必须提供`telegram`配置；对应原始chat ID也需要列入Node的`TELEGRAM_CHAT_IDS`。Spring通过SmartLifecycle的phase统一启停：事件分发器为0，平台Client为100，先订阅事件再建立连接；关闭时先停止平台Client，再排空消费队列。Node进程独立启动和管理，不由Kotlin自动拉起。
+只有`chats`中引用Telegram时才会启动TelegramClient，此时必须提供`telegram`配置；对应原始chat ID也需要列入Node的`TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并订阅事件流），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。
 
 跨机器运行时，在Node前配置支持WebSocket和HTTP上传的TLS反向代理，Kotlin使用`wss://`，附件上传使用同一地址对应的`https://`。代理的上传大小和超时配置也会影响文件发送。不要直接把明文WS、HTTP和key暴露到公网。
 

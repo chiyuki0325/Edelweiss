@@ -29,7 +29,7 @@ ORDER BY received_at_ms, id;
 
 ## 初始化与任务
 
-`DatabaseConfiguration`注册数据库和仓库Bean，用`SchemaUtils.create(...)`初始化表。当前开发阶段不维护旧表结构迁移和历史数据回填。
+`openDatabase`（位于`Database.kt`）打开SQLite连接并用`SchemaUtils.create(...)`初始化全部业务表，各仓库由`EdelweissApp`或调用方直接构造。当前开发阶段不维护旧表结构迁移和历史数据回填。
 
 默认数据库路径为`./data/edelweiss.db`，可通过配置修改。OneBot待转换原始事件也保存在数据库中，转换完成后移除。
 

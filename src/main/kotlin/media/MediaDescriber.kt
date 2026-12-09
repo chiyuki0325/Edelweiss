@@ -38,9 +38,7 @@ data class MediaDescription(
  */
 class MediaDescriber(
     private val agentRegistry: AgentRegistry,
-    private val promptRenderer: PromptRenderer,
     private val descriptions: MediaDescriptionRepository,
-    private val frameExtractor: FrameExtractor = FrameExtractor(),
     private val clock: Clock = Clock.System,
 ) {
     enum class ImageScene(
@@ -135,7 +133,7 @@ class MediaDescriber(
                 ImageDetail.HIGH -> "high"
                 ImageDetail.LOW -> "low"
             }
-            val systemPrompt = promptRenderer.render(
+            val systemPrompt = PromptRenderer.render(
                 scene.templateName,
                 mapOf(
                     "detail" to detailKey,
@@ -202,7 +200,7 @@ class MediaDescriber(
 
         return describeCached(effectiveCacheKey, normalizedSetName) {
             val bytes = loadBytes()
-            val extracted = frameExtractor.extract(
+            val extracted = FrameExtractor.extract(
                 bytes = bytes,
                 mimeType = mimeType,
                 maxFrames = maxFrames,
@@ -213,7 +211,7 @@ class MediaDescriber(
                 ?.takeIf { it.isNotEmpty() }
                 ?.joinToString(", ") { "${formatSeconds(it)}s" }
 
-            val systemPrompt = promptRenderer.render(
+            val systemPrompt = PromptRenderer.render(
                 scene.templateName,
                 mapOf(
                     "frameCount" to extracted.frames.size,

@@ -10,7 +10,7 @@
 
 `LlmOutputContent.Refusal`表示模型拒绝生成的内容；文本和拒绝内容都保留来源 message 的 id 与 `phase`，协议层据此把同一消息的多个内容块聚合成一个 item 回放。
 
-每个`models`配置项对应一个`LlmApi`实例，实例持有该模型的配置和共享传输资源，不保存对话状态。`LlmApi`本身是协议实现的抽象基类，`ChatCompletionsApi`、`ResponsesApi`和`AnthropicMessagesApi`分别实现一种`apiFormat`。`LlmConfiguration`注册共享HTTP客户端、SSE传输以及单例`LlmRegistry`，按`models`配置构建实例并校验chat引用的模型名；Agent层通过`LlmRegistry.resolve(name)`按模型名取用。调度循环和工具执行在[agent](../agent/README.md)包。
+每个`models`配置项对应一个`LlmApi`实例，实例持有该模型的配置和共享传输资源，不保存对话状态。`LlmApi`本身是协议实现的抽象基类，`ChatCompletionsApi`、`ResponsesApi`和`AnthropicMessagesApi`分别实现一种`apiFormat`。`LlmJson`、`llmHttpClient()`和`LlmApi.from(...)`提供共享JSON、HTTP客户端和协议实例构造；应用层按模型名组织为`Map<String, LlmApi>`交给`AgentRegistry`。调度循环和工具执行在[agent](../agent/README.md)包。
 
 ## 公共策略
 

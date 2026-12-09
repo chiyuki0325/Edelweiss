@@ -14,7 +14,9 @@ dependencies {
     implementation(project(":"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
-    implementation("org.springframework:spring-context:7.0.10")
+    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation("io.ktor:ktor-client-core")
+    implementation("org.jetbrains.exposed:exposed-jdbc:1.6.1")
 }
 
 fun registerDemo(

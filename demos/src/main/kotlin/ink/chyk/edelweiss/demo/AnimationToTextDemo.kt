@@ -1,20 +1,21 @@
 package ink.chyk.edelweiss.demo
 
-import ink.chyk.edelweiss.agent.AgentConfiguration
-import ink.chyk.edelweiss.config.AppConfigLoader
-import ink.chyk.edelweiss.config.DatabaseConfig
-import ink.chyk.edelweiss.database.DatabaseConfiguration
-import ink.chyk.edelweiss.llm.LlmConfiguration
+import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.config.AppConfig
+import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
+import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
+import ink.chyk.edelweiss.llm.LlmApi
+import ink.chyk.edelweiss.llm.llmHttpClient
+import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.FrameExtractor
 import ink.chyk.edelweiss.media.ImagePreprocessor
 import ink.chyk.edelweiss.media.MediaCache
-import ink.chyk.edelweiss.media.MediaConfiguration
 import ink.chyk.edelweiss.media.MediaDescriber
-import ink.chyk.edelweiss.prompt.PromptConfiguration
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.runBlocking
-import org.springframework.context.annotation.AnnotationConfigApplicationContext
 
 /**
  * 传入本地动图/视频/TGS 贴纸，经抽帧预处理 + Pebble 中文提示词 + 临时普通 Agent 生成文字描述。
@@ -27,7 +28,7 @@ fun main(args: Array<String>) = runBlocking {
     val filePathArg = args.firstOrNull()?.takeIf { it.isNotBlank() }
         ?: System.getenv("EDELWEISS_DEMO_ANIMATION")?.takeIf { it.isNotBlank() }
         ?: error("请传入动图/视频路径：./gradlew :demos:animationToText --args=\"/path/to/anim.gif\"")
-    val config = AppConfigLoader.load()
+    val config = AppConfig.load()
     val animationConfig = config.chats.values.firstNotNullOfOrNull { it.animationToText }
     val maxFrames = System.getenv("EDELWEISS_DEMO_MAX_FRAMES")?.toIntOrNull()
         ?: animationConfig?.maxFrames
@@ -53,41 +54,39 @@ fun main(args: Array<String>) = runBlocking {
         "config.yaml 里没有模型 '$modelName'"
     }
 
-    AnnotationConfigApplicationContext().use { context ->
-        context.beanFactory.registerSingleton(
-            "appConfig",
-            config.copy(database = DatabaseConfig(path = DEMO_DATABASE_PATH)),
-        )
-        context.register(
-            LlmConfiguration::class.java,
-            DatabaseConfiguration::class.java,
-            AgentConfiguration::class.java,
-            PromptConfiguration::class.java,
-            MediaConfiguration::class.java,
-        )
-        context.refresh()
+    llmHttpClient().use { httpClient ->
+        val database = openDatabase(DEMO_DATABASE_PATH)
+        val llm = LlmApi.from(config.models.getValue(modelName), SseHttpTransport(httpClient))
+        AgentRegistry(
+            llms = mapOf(modelName to llm),
+            stepRepository = AgentStepRepository(database),
+            compactionRepository = AgentCompactionRepository(database),
+        ).use { agentRegistry ->
+            val describer = MediaDescriber(
+                agentRegistry = agentRegistry,
+                descriptions = MediaDescriptionRepository(database),
+            )
+            println("animation: $filePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
+            println("model: $modelName (${config.models.getValue(modelName).model}), maxFrames: $maxFrames")
 
-        val describer = context.getBean(MediaDescriber::class.java)
-        println("animation: $filePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
-        println("model: $modelName (${config.models.getValue(modelName).model}), maxFrames: $maxFrames")
-
-        val result = describer.describeAnimation(
-            model = modelName,
-            mimeType = mimeType,
-            maxFrames = maxFrames,
-            framePixelBudget = framePixelBudget,
-            cacheKey = "animation_$sha256",
-            bytes = bytes,
-        )
-        if (result == null) {
-            println("未生成描述（详见日志）")
-        } else {
-            println("sha256: $sha256, fromCache: ${result.fromCache}")
-            if (result.frameCount != null) {
-                println("frames: ${result.frameCount}, durationSec: ${result.durationSec}")
+            val result = describer.describeAnimation(
+                model = modelName,
+                mimeType = mimeType,
+                maxFrames = maxFrames,
+                framePixelBudget = framePixelBudget,
+                cacheKey = "animation_$sha256",
+                bytes = bytes,
+            )
+            if (result == null) {
+                println("未生成描述（详见日志）")
+            } else {
+                println("sha256: $sha256, fromCache: ${result.fromCache}")
+                if (result.frameCount != null) {
+                    println("frames: ${result.frameCount}, durationSec: ${result.durationSec}")
+                }
+                println("--- description ---")
+                println(result.text)
             }
-            println("--- description ---")
-            println(result.text)
         }
     }
 }

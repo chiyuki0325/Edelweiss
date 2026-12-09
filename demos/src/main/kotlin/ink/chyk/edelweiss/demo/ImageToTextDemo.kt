@@ -1,20 +1,21 @@
 package ink.chyk.edelweiss.demo
 
-import ink.chyk.edelweiss.agent.AgentConfiguration
-import ink.chyk.edelweiss.config.AppConfigLoader
-import ink.chyk.edelweiss.config.DatabaseConfig
-import ink.chyk.edelweiss.database.DatabaseConfiguration
+import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.config.AppConfig
+import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
+import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.llm.ImageDetail
-import ink.chyk.edelweiss.llm.LlmConfiguration
+import ink.chyk.edelweiss.llm.LlmApi
+import ink.chyk.edelweiss.llm.llmHttpClient
+import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.ImagePreprocessor
 import ink.chyk.edelweiss.media.MediaCache
-import ink.chyk.edelweiss.media.MediaConfiguration
 import ink.chyk.edelweiss.media.MediaDescriber
-import ink.chyk.edelweiss.prompt.PromptConfiguration
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.runBlocking
-import org.springframework.context.annotation.AnnotationConfigApplicationContext
 
 /**
  * 传入一张本地图片，经 Skiko 预处理 + Pebble 系统提示词 + 临时普通 Agent 生成文字描述。
@@ -39,7 +40,7 @@ fun main(args: Array<String>) = runBlocking {
     val mimeType = Files.probeContentType(imagePath)
     val sha256 = MediaCache.sha256(bytes)
 
-    val config = AppConfigLoader.load()
+    val config = AppConfig.load()
     val imageConfig = config.chats.values.firstNotNullOfOrNull { it.imageToText }
     val modelName = System.getenv("EDELWEISS_DEMO_MODEL")?.takeIf { it.isNotBlank() }
         ?: imageConfig?.model
@@ -50,40 +51,38 @@ fun main(args: Array<String>) = runBlocking {
     }
     val pixelBudget = if (imageConfig != null) imageConfig.pixelBudget else ImagePreprocessor.DEFAULT_IMAGE_PIXEL_BUDGET
 
-    AnnotationConfigApplicationContext().use { context ->
-        context.beanFactory.registerSingleton(
-            "appConfig",
-            config.copy(database = DatabaseConfig(path = DEMO_DATABASE_PATH)),
-        )
-        context.register(
-            LlmConfiguration::class.java,
-            DatabaseConfiguration::class.java,
-            AgentConfiguration::class.java,
-            PromptConfiguration::class.java,
-            MediaConfiguration::class.java,
-        )
-        context.refresh()
+    llmHttpClient().use { httpClient ->
+        val database = openDatabase(DEMO_DATABASE_PATH)
+        val llm = LlmApi.from(config.models.getValue(modelName), SseHttpTransport(httpClient))
+        AgentRegistry(
+            llms = mapOf(modelName to llm),
+            stepRepository = AgentStepRepository(database),
+            compactionRepository = AgentCompactionRepository(database),
+        ).use { agentRegistry ->
+            val describer = MediaDescriber(
+                agentRegistry = agentRegistry,
+                descriptions = MediaDescriptionRepository(database),
+            )
+            println("image: $imagePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
+            println("model: $modelName (${config.models.getValue(modelName).model}), detail: $detail")
 
-        val describer = context.getBean(MediaDescriber::class.java)
-        println("image: $imagePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
-        println("model: $modelName (${config.models.getValue(modelName).model}), detail: $detail")
-
-        val result = describer.describeImage(
-            model = modelName,
-            detail = detail,
-            pixelBudget = pixelBudget,
-            cacheKey = "img_$sha256",
-            bytes = bytes,
-        )
-        if (result == null) {
-            println("未生成描述（详见日志）")
-        } else {
-            println("sha256: $sha256, fromCache: ${result.fromCache}")
-            if (result.width != null && result.height != null) {
-                println("preparedSize: ${result.width}x${result.height}")
+            val result = describer.describeImage(
+                model = modelName,
+                detail = detail,
+                pixelBudget = pixelBudget,
+                cacheKey = "img_$sha256",
+                bytes = bytes,
+            )
+            if (result == null) {
+                println("未生成描述（详见日志）")
+            } else {
+                println("sha256: $sha256, fromCache: ${result.fromCache}")
+                if (result.width != null && result.height != null) {
+                    println("preparedSize: ${result.width}x${result.height}")
+                }
+                println("--- description ---")
+                println(result.text)
             }
-            println("--- description ---")
-            println(result.text)
         }
     }
 }

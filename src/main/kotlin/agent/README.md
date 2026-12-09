@@ -19,7 +19,7 @@
 - `find(id)` 查找已存活的代理；
 - `getOrCreate(id) { spec }` 在存活时返回原对象，不存在时按配方 `AgentSpec` 组装 `AgentContext`、`StepJournal` 和 `AgentLoop`；注册表不保存配方，也不负责自动重建；
 - 标记 `AgentSpec.evictable = true` 的代理受 `AgentRegistry.maxEvictable` 上限约束，超出时按 `Agent.lastActiveAt` 淘汰最久未活跃的空闲代理；常驻代理和运行中的代理不会被自动淘汰；
-- `remove(id)` 移除并关闭指定代理，`close()` 在容器关闭时统一关闭所有存活代理。
+- `remove(id)` 移除并关闭指定代理，`close()` 在应用关闭时统一关闭所有存活代理。
 
 `AgentLoop` 是一个长期存在的代理执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源、系统提示词 provider 和 journal）和创建时装配的 `AgentTool`。
 

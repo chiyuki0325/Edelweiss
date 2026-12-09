@@ -4,6 +4,12 @@ import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import kotlinx.serialization.json.*
 
+/** LLM 协议与 System One 共用的 JSON 编解码器。 */
+val LlmJson: Json = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+}
+
 internal fun endpoint(
     model: ModelConfig,
     path: String,

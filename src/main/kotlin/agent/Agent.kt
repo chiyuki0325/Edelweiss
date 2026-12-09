@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
  * 配方只在不存在存活实例时用于装配 [AgentContext] 和 [AgentLoop]，注册表不保存它。
  */
 data class AgentSpec(
-    /** 配置里的模型名，由 LlmRegistry 解析为具体的 LlmApi。 */
+    /** 配置里的模型名，由 [AgentRegistry] 解析为具体的 [ink.chyk.edelweiss.llm.LlmApi]。 */
     val model: String,
 
     /**

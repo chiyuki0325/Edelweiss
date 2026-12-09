@@ -2,7 +2,14 @@ package ink.chyk.edelweiss.llm
 
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.llm.chatcomp.ChatCompletionsApi
+import ink.chyk.edelweiss.llm.messages.AnthropicMessagesApi
+import ink.chyk.edelweiss.llm.responses.ResponsesApi
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.java.Java
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -44,6 +51,29 @@ abstract class LlmApi(
 
     /** 协议自身的请求构造与流解析；模型配置已经由实例持有。 */
     protected abstract fun stream(call: LlmCall): Flow<LlmEvent>
+
+    companion object {
+        /** 按 [ModelConfig.apiFormat] 构造对应的协议实现。 */
+        fun from(
+            model: ModelConfig,
+            transport: SseHttpTransport,
+            json: Json = LlmJson,
+        ): LlmApi = when (model.apiFormat) {
+            ModelApiFormat.CHAT_COMPLETIONS -> ChatCompletionsApi(model, transport, json)
+            ModelApiFormat.RESPONSES -> ResponsesApi(model, transport, json)
+            ModelApiFormat.ANTHROPIC_MESSAGES -> AnthropicMessagesApi(model, transport, json)
+        }
+    }
+}
+
+/** 构造供 LLM SSE 传输与 System One 复用的 Ktor [HttpClient]，由调用方负责关闭。 */
+fun llmHttpClient(
+    json: Json = LlmJson,
+): HttpClient = HttpClient(Java) {
+    expectSuccess = false
+    install(ContentNegotiation) {
+        json(json)
+    }
 }
 
 data class LlmCall(

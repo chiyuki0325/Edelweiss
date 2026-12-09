@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.chat
 
-import ink.chyk.edelweiss.adapter.AdapterRegistry
+import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.agent.AgentRegistry
@@ -20,28 +20,24 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.ObjectProvider
-import org.springframework.context.SmartLifecycle
 
 /**
- * 持有并管理所有已配置 [ChatSession] 的单例注册表，同时负责启停会话并将平台事件与 typing 信号路由到对应会话。
+ * 持有并管理所有已配置 [ChatSession] 的注册表，同时负责启停会话并将平台事件与 typing 信号路由到对应会话。
  *
- * 平台事件流没有 replay，因此本注册表的 phase(0) 早于各 [PlatformClient] (100)，
- * 确保连接建立前已完成所有会话的历史恢复并订阅实时流；关闭时顺序相反，
- * 平台 Client 停止产出事件后再排空各会话队列并关闭调度器。
- *
- * Client 通过 [ObjectProvider] 在启动阶段取得，避免 Spring 因直接 Bean 依赖优先启动 Client。
+ * 平台事件流没有 replay，因此 [start] 必须在各 [PlatformClient] 建立连接之前调用，
+ * 确保历史恢复和实时流订阅已经就绪；关闭时顺序相反，平台 Client 停止产出事件后再调用 [stop] 排空各会话队列。
  */
 class ChatSessionRegistry(
     private val chats: Map<String, ChatConfig>,
-    private val clients: ObjectProvider<PlatformClient>,
-    private val adapterRegistry: AdapterRegistry,
+    private val clients: List<PlatformClient>,
+    adapters: Map<String, Adapter>,
     private val eventRepository: ChatEventRepository,
     private val compactionRepository: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
-) : SmartLifecycle {
+) {
+    private val adapters: Map<String, Adapter> = adapters.toMap()
     private val logger = LoggerFactory.getLogger(javaClass)
 
     private var scope: CoroutineScope? = null
@@ -55,16 +51,14 @@ class ChatSessionRegistry(
 
     fun find(chatId: String): ChatSession? = sessions[chatId]
 
-    override fun isRunning(): Boolean = running
-    override fun isAutoStartup(): Boolean = chats.isNotEmpty()
-    override fun getPhase(): Int = 0
+    val isRunning: Boolean get() = running
 
     @Synchronized
-    override fun start() {
+    fun start() {
         if (running || chats.isEmpty()) return
         val activeSessions = chats.mapValues { (chatId, chatConfig) ->
             ChatSession(
-                adapter = adapterRegistry.resolve(chatId),
+                adapter = requireNotNull(adapters[chatId]) { "Unknown adapter for chat '$chatId'" },
                 chatConfig = chatConfig,
                 repository = eventRepository,
                 compactions = compactionRepository,
@@ -87,7 +81,7 @@ class ChatSessionRegistry(
         scope = activeScope
 
         // 平台事件流没有 replay；订阅必须在建立连接前就绪，否则启动期间的消息只会入库而无人消费。
-        subscriptions = clients.orderedStream().toList().flatMap { client ->
+        subscriptions = clients.flatMap { client ->
             buildList {
                 add(
                     activeScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -129,7 +123,7 @@ class ChatSessionRegistry(
     }
 
     @Synchronized
-    override fun stop() {
+    fun stop() {
         if (scope == null) return
         val activeSessions = sessions
         try {

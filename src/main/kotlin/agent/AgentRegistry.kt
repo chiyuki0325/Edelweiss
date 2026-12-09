@@ -2,7 +2,7 @@ package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
-import ink.chyk.edelweiss.llm.LlmRegistry
+import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 
@@ -19,13 +19,14 @@ import kotlin.time.Clock
  * 常驻 agent 和运行中的 agent 不会被自动淘汰。
  */
 class AgentRegistry(
-    private val llmRegistry: LlmRegistry,
+    llms: Map<String, LlmApi>,
     private val stepRepository: AgentStepRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val clock: Clock = Clock.System,
 ) : AutoCloseable {
+    private val llms: Map<String, LlmApi> = llms.toMap()
     init {
         require(maxEvictable >= 0) { "maxEvictable must not be negative" }
     }
@@ -101,7 +102,7 @@ class AgentRegistry(
 
     private fun createAgent(id: String, spec: AgentSpec): Agent {
         // 组装几大件：llm api, journal, context, loop
-        val llm = llmRegistry.resolve(spec.model)
+        val llm = requireNotNull(llms[spec.model]) { "Unknown model: ${spec.model}" }
         val journal: StepJournal = if (spec.persistJournal) {
             PersistentStepJournal(agentId = id, repository = stepRepository)
         } else {

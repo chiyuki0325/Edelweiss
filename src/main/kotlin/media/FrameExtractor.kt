@@ -30,12 +30,15 @@ data class ExtractedFrames(
  * - `.tgs`（gzip 压缩的 Lottie JSON）：使用 Skiko 内置 Skottie 离屏 CPU 渲染；
  * - MP4 / WebM / GIF 等：调用系统 `ffprobe` 与 `ffmpeg` 抽帧，再由 [ImagePreprocessor] 统一缩放与铺白底。
  */
-class FrameExtractor(
-    private val ffmpegBin: String = "ffmpeg",
-    private val ffprobeBin: String = "ffprobe",
-    private val maxFileBytes: Int = DEFAULT_MAX_FILE_BYTES,
-    private val processTimeoutSec: Long = 60,
-) {
+object FrameExtractor {
+    const val DEFAULT_MAX_FRAMES = 5
+    const val DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024
+
+    private const val ffmpegBin = "ffmpeg"
+    private const val ffprobeBin = "ffprobe"
+    private const val maxFileBytes = DEFAULT_MAX_FILE_BYTES
+    private const val processTimeoutSec = 60L
+
     @Volatile
     private var videoCommandsChecked = false
 
@@ -308,18 +311,13 @@ class FrameExtractor(
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
-    companion object {
-        const val DEFAULT_MAX_FRAMES = 5
-        const val DEFAULT_MAX_FILE_BYTES = 20 * 1024 * 1024
-
-        /** 在总帧数内等距挑出最多 [maxFrames] 帧（包含首尾帧）。 */
-        internal fun pickFrameIndices(totalFrames: Int, maxFrames: Int): List<Int> {
-            if (totalFrames <= 0) return listOf(0)
-            if (totalFrames <= maxFrames) return (0 until totalFrames).toList()
-            if (maxFrames == 1) return listOf(0)
-            return List(maxFrames) { i ->
-                (i.toDouble() * (totalFrames - 1) / (maxFrames - 1)).roundToInt()
-            }
+    /** 在总帧数内等距挑出最多 [maxFrames] 帧（包含首尾帧）。 */
+    internal fun pickFrameIndices(totalFrames: Int, maxFrames: Int): List<Int> {
+        if (totalFrames <= 0) return listOf(0)
+        if (totalFrames <= maxFrames) return (0 until totalFrames).toList()
+        if (maxFrames == 1) return listOf(0)
+        return List(maxFrames) { i ->
+            (i.toDouble() * (totalFrames - 1) / (maxFrames - 1)).roundToInt()
         }
     }
 }
