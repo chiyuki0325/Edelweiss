@@ -9,6 +9,7 @@ import kotlin.time.Duration.Companion.days
 
 data class AppConfig(
     val models: Map<String, ModelConfig> = emptyMap(),
+    val systemOne: SystemOneConfig? = null,
     val database: DatabaseConfig = DatabaseConfig(),
     val mediaCache: MediaCacheConfig = MediaCacheConfig(),
     val telegram: TelegramConfig? = null,
@@ -268,6 +269,41 @@ enum class ToolChoice {
     LOCAL_FORCE,
     NONE,
     LOCAL_NONE,
+}
+
+/**
+ * System One（Typesafe.ai）判别式分类接口配置。
+ *
+ * 与通用对话模型不同，该接口为单次非流式打分调用，独立于 `models`；未配置时不启用对应审查能力。
+ */
+data class SystemOneConfig(
+    val apiKey: String,
+    val endpoint: String = DEFAULT_ENDPOINT,
+    val model: String = DEFAULT_MODEL,
+    val threshold: Double = DEFAULT_THRESHOLD,
+    val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+) {
+    init {
+        require(apiKey.isNotBlank()) { "systemOne.apiKey不能为空" }
+        require(endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+            "systemOne.endpoint必须是HTTP(S)地址"
+        }
+        require(model.isNotBlank()) { "systemOne.model不能为空" }
+        require(threshold.isFinite() && threshold in 0.0..1.0) {
+            "systemOne.threshold必须在0.0到1.0之间"
+        }
+        require(timeoutMs > 0) { "systemOne.timeoutMs必须为正数" }
+    }
+
+    override fun toString(): String =
+        "SystemOneConfig(endpoint=$endpoint, apiKey=***, model=$model, threshold=$threshold, timeoutMs=$timeoutMs)"
+
+    companion object {
+        const val DEFAULT_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+        const val DEFAULT_MODEL = "jev-latest"
+        const val DEFAULT_THRESHOLD = 0.55
+        const val DEFAULT_TIMEOUT_MS = 5_000L
+    }
 }
 
 data class DatabaseConfig(

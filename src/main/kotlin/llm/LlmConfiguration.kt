@@ -40,6 +40,19 @@ class LlmConfiguration {
     ): SseHttpTransport = SseHttpTransport(llmHttpClient)
 
     @Bean
+    fun systemOneClient(
+        config: AppConfig,
+        llmHttpClient: HttpClient,
+        llmJson: Json,
+    ): SystemOneClient? = config.systemOne?.let { systemOneConfig ->
+        SystemOneClient(
+            config = systemOneConfig,
+            httpClient = llmHttpClient,
+            json = llmJson,
+        )
+    }
+
+    @Bean
     fun llmRegistry(
         config: AppConfig,
         transport: SseHttpTransport,

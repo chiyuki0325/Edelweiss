@@ -125,3 +125,11 @@ models:
         # extraBody 里的值会作为 JSON 直接传给模型 API，用于调节思考强度等（各供应商写法不同）
         reasoning:
           effort: medium
+
+# 可选：System One 判别式分类接口，用于草稿写作审查等单次打分场景
+# systemOne:
+#   apiKey: "${SYSTEM_ONE_API_KEY}"
+#   endpoint: "https://api.typesafe.ai/v1/systemone"
+#   model: "jev-latest"
+#   threshold: 0.55
+#   timeoutMs: 5_000
