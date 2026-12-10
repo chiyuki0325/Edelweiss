@@ -42,6 +42,9 @@ class AgentCompactionRepository(
             cutoffAt = Instant.fromEpochMilliseconds(row[AgentCompactionsTable.cutoffAtMs]),
             cutoffEventId = row[AgentCompactionsTable.cutoffEventId],
             cutoffStepId = row[AgentCompactionsTable.cutoffStepId],
+            cutoffTaskCompletedAt = row[AgentCompactionsTable.cutoffTaskCompletedAtMs]
+                ?.let(Instant::fromEpochMilliseconds),
+            cutoffTaskId = row[AgentCompactionsTable.cutoffTaskId],
             summary = row[AgentCompactionsTable.summary],
             chatTitle = row[AgentCompactionsTable.chatTitle],
             users = json.decodeFromString(usersSerializer, row[AgentCompactionsTable.usersJson]),
@@ -58,6 +61,8 @@ class AgentCompactionRepository(
                     it[cutoffAtMs] = checkpoint.cutoffAt.toEpochMilliseconds()
                     it[cutoffEventId] = checkpoint.cutoffEventId
                     it[cutoffStepId] = checkpoint.cutoffStepId
+                    it[cutoffTaskCompletedAtMs] = checkpoint.cutoffTaskCompletedAt?.toEpochMilliseconds()
+                    it[cutoffTaskId] = checkpoint.cutoffTaskId
                     it[summary] = checkpoint.summary
                     it[chatTitle] = checkpoint.chatTitle
                     it[usersJson] = encodedUsers
@@ -67,6 +72,8 @@ class AgentCompactionRepository(
                     it[cutoffAtMs] = checkpoint.cutoffAt.toEpochMilliseconds()
                     it[cutoffEventId] = checkpoint.cutoffEventId
                     it[cutoffStepId] = checkpoint.cutoffStepId
+                    it[cutoffTaskCompletedAtMs] = checkpoint.cutoffTaskCompletedAt?.toEpochMilliseconds()
+                    it[cutoffTaskId] = checkpoint.cutoffTaskId
                     it[summary] = checkpoint.summary
                     it[chatTitle] = checkpoint.chatTitle
                     it[usersJson] = encodedUsers

@@ -26,8 +26,8 @@ import kotlin.time.Instant
  * 每次 [snapshot] 先取 step 开始时间，再读时间线，只取 [Snapshot.startedAt] 及之前的条目。
  * 读时间线期间到达的外部消息会落在 [Snapshot.startedAt] 之后，自然进入下一次 snapshot。
  *
- * 不引入「turn」概念：AgentLoop 只决定什么时候从 IDLE 变成 RUNNING；step 是模型调用边界，
- * 一个 RUNNING 期间可以连续跑多个 step，每个 step 结束都可能看到新的外部消息。
+ * 不引入「turn」概念：AgentLoop 只决定什么时候从 IDLE 进入运行态（REASONING / ACTING）；step 是模型调用边界，
+ * 一次运行期间可以连续跑多个 step，每个 step 结束都可能看到新的外部消息。
  */
 class AgentContext(
     val agentId: String,

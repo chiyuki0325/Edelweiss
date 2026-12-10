@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentTool
+import ink.chyk.edelweiss.agent.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ModelConfig
@@ -36,6 +37,7 @@ class ChatSessionRegistry(
     private val compactionRepository: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
+    private val backgroundTasks: BackgroundTaskManager? = null,
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     private val models: Map<String, ModelConfig> = emptyMap(),
 ) {
@@ -66,6 +68,7 @@ class ChatSessionRegistry(
                 compactions = compactionRepository,
                 agentRegistry = agentRegistry,
                 contextCompactor = contextCompactor,
+                backgroundTasks = backgroundTasks,
                 createTools = createTools,
                 toolChoice = models[chatConfig.model]?.toolChoice,
             )

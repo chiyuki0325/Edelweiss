@@ -78,6 +78,8 @@ data class SchedulingSnapshot(
     val agentState: AgentState,
     val hasPendingInput: Boolean,
     val hasPendingImmediate: Boolean,
+    /** 内部事件（如后台任务完成）要求绕过防抖启动；不触发推理期打断，并在运行/hold 期间持久保留。 */
+    val hasPendingWake: Boolean = false,
     val debounceWaiting: Boolean,
     val batchDeadlineMs: Long?,
     val extendNextWait: Boolean,
@@ -132,7 +134,7 @@ fun evaluateScheduling(
     }
 
     val triggerReason = (cause as? SchedulingCause.Trigger)?.reason
-    if (triggerReason == TriggerReason.WAKE) return SchedulingDecision.Start
+    if (snapshot.hasPendingWake || triggerReason == TriggerReason.WAKE) return SchedulingDecision.Start
     if (!snapshot.hasPendingInput) return SchedulingDecision.Idle
     if (snapshot.hasPendingImmediate) return SchedulingDecision.Start
     if (deadlineExpired) return SchedulingDecision.Start
@@ -157,6 +159,7 @@ fun evaluateScheduling(
 private class ScheduleState {
     var hasPendingInput = false
     var hasPendingImmediate = false
+    var hasPendingWake = false
     var debounceWaiting = false
     var batchDeadlineMs: Long? = null
     var extendNextWait = false
@@ -241,10 +244,16 @@ class ChatAgentScheduler(
         return true
     }
 
-    /** 让内部事件绕过防抖启动一次运行。 */
+    /**
+     * 让内部事件（如后台任务完成）绕过防抖启动一次运行。
+     *
+     * 使用独立的 [ScheduleState.hasPendingWake] 标记而非复用 [ScheduleState.hasPendingInput]：
+     * agent 正在推理时不会把后台完成误当成新用户消息打断当前推理；
+     * 若当前正在运行或被压缩 hold 住，待恢复空闲后会立刻启动而不会退回普通防抖。
+     */
     @Synchronized
     fun wake() {
-        schedule.hasPendingInput = true
+        schedule.hasPendingWake = true
         evaluate(SchedulingCause.Trigger(TriggerReason.WAKE))
     }
 
@@ -297,6 +306,7 @@ class ChatAgentScheduler(
             agentState = agent.state.value,
             hasPendingInput = schedule.hasPendingInput,
             hasPendingImmediate = schedule.hasPendingImmediate,
+            hasPendingWake = schedule.hasPendingWake,
             debounceWaiting = schedule.debounceWaiting,
             batchDeadlineMs = schedule.batchDeadlineMs,
             extendNextWait = schedule.extendNextWait,
@@ -346,6 +356,7 @@ class ChatAgentScheduler(
                     schedule.inFocus = false
                     schedule.hasPendingInput = false
                     schedule.hasPendingImmediate = false
+                    schedule.hasPendingWake = false
                     onRunStarted()
                 }
             }

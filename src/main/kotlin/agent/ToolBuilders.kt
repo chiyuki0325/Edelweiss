@@ -28,6 +28,8 @@ inline fun <reified Args> typedTool(
     description: String? = null,
     lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
+    backgroundable: Boolean = false,
+    noinline defaultIntention: (Args) -> String? = { null },
     json: Json = DefaultToolJson,
     noinline waitForWriters: (Args) -> Boolean = { false },
     noinline validate: (Args) -> List<String> = { emptyList() },
@@ -39,6 +41,8 @@ inline fun <reified Args> typedTool(
     description = description,
     lane = lane,
     recoveryPolicy = recoveryPolicy,
+    backgroundable = backgroundable,
+    defaultIntention = defaultIntention,
     json = json,
     waitForWriters = waitForWriters,
     validate = validate,
@@ -52,6 +56,8 @@ fun <Args> typedTool(
     description: String? = null,
     lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
+    backgroundable: Boolean = false,
+    defaultIntention: (Args) -> String? = { null },
     json: Json = DefaultToolJson,
     waitForWriters: (Args) -> Boolean = { false },
     validate: (Args) -> List<String> = { emptyList() },
@@ -63,6 +69,8 @@ fun <Args> typedTool(
     serializer = serializer,
     lane = lane,
     recoveryPolicy = recoveryPolicy,
+    backgroundable = backgroundable,
+    defaultIntentionProvider = defaultIntention,
     json = json,
     waitForWritersPredicate = waitForWriters,
     validateArgs = validate,
@@ -77,6 +85,7 @@ fun agentTool(
     lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
     waitForWriters: (JsonElement) -> Boolean = { false },
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
+    backgroundPolicy: ToolBackgroundPolicy = ToolBackgroundPolicy.Disabled,
     validate: (JsonElement) -> List<String> = { emptyList() },
     execute: suspend (arguments: JsonElement, context: ToolExecutionContext) -> ToolOutcome,
 ): AgentTool = object : AgentTool {
@@ -85,6 +94,7 @@ fun agentTool(
     override val parameters: JsonObject = parameters
     override val executionPolicy: ToolExecutionPolicy = ToolExecutionPolicy(lane, waitForWriters)
     override val recoveryPolicy: ToolRecoveryPolicy = recoveryPolicy
+    override val backgroundPolicy: ToolBackgroundPolicy = backgroundPolicy
 
     override fun validate(arguments: JsonElement): List<String> = validate(arguments)
 
@@ -101,11 +111,25 @@ private class TypedAgentTool<Args>(
     private val serializer: KSerializer<Args>,
     lane: ToolExecutionLane,
     override val recoveryPolicy: ToolRecoveryPolicy,
+    backgroundable: Boolean,
+    private val defaultIntentionProvider: (Args) -> String?,
     private val json: Json,
     private val waitForWritersPredicate: (Args) -> Boolean,
     private val validateArgs: (Args) -> List<String>,
     private val handler: suspend (args: Args, context: ToolExecutionContext) -> ToolOutcome,
 ) : AgentTool {
+    override val backgroundPolicy: ToolBackgroundPolicy = if (backgroundable) {
+        ToolBackgroundPolicy.Enabled(
+            defaultIntention = { raw ->
+                when (val decoded = decodeOrError(raw)) {
+                    is DecodeResult.Success -> defaultIntentionProvider(decoded.value)
+                    is DecodeResult.Failure -> null
+                }
+            },
+        )
+    } else {
+        ToolBackgroundPolicy.Disabled
+    }
     override val executionPolicy: ToolExecutionPolicy = ToolExecutionPolicy(
         lane = lane,
         waitForWriters = { raw ->
@@ -125,13 +149,10 @@ private class TypedAgentTool<Args>(
         arguments: JsonElement,
         context: ToolExecutionContext,
     ): ToolOutcome {
+        // 入参业务校验已由 AgentLoop 在调度前通过 validate 完成，这里只做解码后执行
         val args = when (val decoded = decodeOrError(arguments)) {
             is DecodeResult.Failure -> return ToolOutcome.error(decoded.message)
             is DecodeResult.Success -> decoded.value
-        }
-        val errors = validateArgs(args)
-        if (errors.isNotEmpty()) {
-            return ToolOutcome.error("Arguments do not match schema: ${errors.joinToString("; ")}")
         }
         return handler(args, context)
     }

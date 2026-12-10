@@ -8,6 +8,7 @@ import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 
 // 配置建模
 
@@ -131,19 +132,25 @@ data class ChatConfig(
  * 单个 chat 的工具装配与输出限制配置。
  *
  * [maxOutputBytes] 控制单次工具返回文本的统一字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。
+ * [backgroundThresholdSec] 控制允许转后台的工具在前台最多同步等待多久，超时仍未结束则自动升级为后台任务。
  */
 data class ChatToolsConfig(
     val maxOutputBytes: Int = DEFAULT_MAX_OUTPUT_BYTES,
+    val backgroundThresholdSec: Long = DEFAULT_BACKGROUND_THRESHOLD_SEC,
     val staySilent: StaySilentToolConfig = StaySilentToolConfig(),
     val sendMessage: SendMessageToolConfig = SendMessageToolConfig(),
     val reactMessage: ReactMessageToolConfig = ReactMessageToolConfig(),
 ) {
     init {
         require(maxOutputBytes > 0) { "chat.tools.maxOutputBytes必须为正数" }
+        require(backgroundThresholdSec > 0) { "chat.tools.backgroundThresholdSec必须为正数" }
     }
+
+    val backgroundThreshold: Duration get() = backgroundThresholdSec.seconds
 
     companion object {
         const val DEFAULT_MAX_OUTPUT_BYTES = 10_240
+        const val DEFAULT_BACKGROUND_THRESHOLD_SEC = 10L
     }
 }
 

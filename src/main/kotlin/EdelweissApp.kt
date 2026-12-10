@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
@@ -18,6 +19,7 @@ import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.MediaCacheRepository
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
@@ -55,11 +57,13 @@ class EdelweissApp(
     val mediaCacheRepository: MediaCacheRepository = MediaCacheRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
+    val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database)
 
     val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
     val llms: Map<String, LlmApi>
     val systemOneClient: SystemOneClient?
     val workspaceRuntime: WorkspaceRuntime
+    val backgroundTasks: BackgroundTaskManager
 
     val mediaCache: MediaCache
     val agentRegistry: AgentRegistry
@@ -87,13 +91,19 @@ class EdelweissApp(
             llms = config.models.mapValues { (_, model) -> LlmApi.from(model, sseTransport, LlmJson) }
             systemOneClient = config.systemOne?.let { SystemOneClient(it, llmHttpClient, LlmJson) }
             workspaceRuntime = WorkspaceRuntime(config.runtime)
+            val outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime)
+            backgroundTasks = BackgroundTaskManager(
+                repository = backgroundTaskRepository,
+                outputLimiter = outputLimiter,
+            )
 
             mediaCache = MediaCache(mediaCacheRepository, config.mediaCache.ttl)
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,
                 compactionRepository = agentCompactions,
-                outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime),
+                outputLimiter = outputLimiter,
+                backgroundTasks = backgroundTasks,
             )
             mediaDescriber = MediaDescriber(
                 agentRegistry = agentRegistry,
@@ -104,6 +114,7 @@ class EdelweissApp(
                 chatEventRepository = chatEvents,
                 stepRepository = agentSteps,
                 compactionRepository = agentCompactions,
+                backgroundTaskRepository = backgroundTaskRepository,
             )
 
             inboundMediaEnricher = InboundMediaEnricher(
@@ -118,7 +129,9 @@ class EdelweissApp(
 
             chatToolFactory = ChatToolFactory(
                 workspaceRuntime = workspaceRuntime,
+                outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
+                backgroundTasks = backgroundTasks,
             )
             chatSessionRegistry = ChatSessionRegistry(
                 chats = config.chats,
@@ -128,6 +141,7 @@ class EdelweissApp(
                 compactionRepository = agentCompactions,
                 agentRegistry = agentRegistry,
                 contextCompactor = contextCompactor,
+                backgroundTasks = backgroundTasks,
                 createTools = chatToolFactory::createTools,
                 models = config.models,
             )
@@ -150,10 +164,13 @@ class EdelweissApp(
             logger.debug("MediaCache startup cleanup found no expired entries")
         }
 
-        // 2. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
+        // 2. 启动会话前先把上次进程遗留的未完成后台任务标为 INTERRUPTED，避免卡在 RUNNING 状态
+        runBlocking { backgroundTasks.recoverInterrupted() }
+
+        // 3. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
         chatSessionRegistry.start()
 
-        // 3. 建立各启用平台的连接
+        // 4. 建立各启用平台的连接
         val startedClients = mutableListOf<PlatformClient>()
         try {
             for (client in platformClients) {
@@ -193,9 +210,12 @@ class EdelweissApp(
             logger.warn("Failed to stop ChatSessionRegistry: {}", it.message)
         }
 
-        // 3. 关闭全部存活 Agent（含临时媒体 Agent）
+        // 3. 关闭全部存活 Agent（含临时媒体 Agent）与后台任务（回收运行中的子进程树）
         runCatching { agentRegistry.close() }.onFailure {
             logger.warn("Failed to close AgentRegistry: {}", it.message)
+        }
+        runCatching { backgroundTasks.close() }.onFailure {
+            logger.warn("Failed to close BackgroundTaskManager: {}", it.message)
         }
 
         // 4. 释放共享 HTTP 客户端资源

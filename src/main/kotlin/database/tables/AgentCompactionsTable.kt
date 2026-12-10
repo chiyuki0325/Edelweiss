@@ -12,6 +12,8 @@ object AgentCompactionsTable : Table("agent_compactions") {
     val cutoffAtMs = long("cutoff_at_ms")
     val cutoffEventId = long("cutoff_event_id")
     val cutoffStepId = long("cutoff_step_id")
+    val cutoffTaskCompletedAtMs = long("cutoff_task_completed_at_ms").nullable()
+    val cutoffTaskId = long("cutoff_task_id").default(0L)
     val summary = text("summary")
     val chatTitle = text("chat_title").nullable()
     val usersJson = text("users_json")

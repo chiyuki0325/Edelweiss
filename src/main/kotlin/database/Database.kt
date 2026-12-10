@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.database
 import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
+import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.MediaCacheTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
@@ -32,6 +33,7 @@ fun openDatabase(path: String): Database {
             MediaCacheTable,
             MediaDescriptionsTable,
             AgentCompactionsTable,
+            BackgroundTasksTable,
         )
     }
     return database

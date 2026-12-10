@@ -24,6 +24,7 @@ class AgentRegistry(
     private val compactionRepository: AgentCompactionRepository? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
+    private val backgroundTasks: BackgroundTaskManager? = null,
     private val clock: Clock = Clock.System,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
@@ -126,6 +127,8 @@ class AgentRegistry(
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
             clock = clock,
             outputLimiter = outputLimiter,
+            backgroundTasks = backgroundTasks,
+            backgroundThreshold = spec.backgroundThreshold,
         )
         return Agent(
             id = id,

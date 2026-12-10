@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.llm.LlmMessage
+import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +38,12 @@ data class AgentSpec(
     val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
 
     /**
+     * 允许转后台的工具在前台最多同步等待多久；为 null 时该 agent 不启用自动转后台
+     * （如临时识图、上下文压缩等一次性 agent）。
+     */
+    val backgroundThreshold: Duration? = null,
+
+    /**
      * 为 true 时，一段时间内不使用的话会被回收（如果采用的 AgentContext 是持久化的话可以重建）；
      * 常驻聊天 agent 保持 false。
      * */
@@ -49,6 +56,9 @@ data class AgentSpec(
         require(model.isNotBlank()) { "model must not be blank" }
         require(maxSteps > 0) { "maxSteps must be positive" }
         require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
+        require(backgroundThreshold == null || backgroundThreshold.isPositive()) {
+            "backgroundThreshold must be positive"
+        }
     }
 }
 

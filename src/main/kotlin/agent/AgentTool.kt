@@ -4,7 +4,11 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmTool
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -31,6 +35,14 @@ interface AgentTool {
         get() = ToolRecoveryPolicy.FAIL_ON_RECOVERY
 
     /**
+     * 是否允许在前台等待超时后自动转入后台任务。
+     *
+     * 默认关闭，避免 `send_message`、`react_message` 等有外部副作用或控制流工具在慢网络下意外转后台。
+     */
+    val backgroundPolicy: ToolBackgroundPolicy
+        get() = ToolBackgroundPolicy.Disabled
+
+    /**
      * 在真正调度执行前校验模型传入的参数。
      *
      * 返回空列表表示通过；非空列表表示错误明细，AgentLoop 会直接把错误作为工具结果返还模型，
@@ -44,22 +56,75 @@ interface AgentTool {
     ): ToolOutcome
 }
 
+internal const val BACKGROUND_INTENTION_FIELD = "intention"
+
+private val BACKGROUND_INTENTION_SCHEMA: JsonObject = buildJsonObject {
+    put("type", "string")
+    put(
+        "description",
+        "Optional brief description of what this call is doing (shown in background task status if it runs in the background).",
+    )
+}
+
+/**
+ * 将 [AgentTool] 转为发往模型协议层的 [LlmTool]。
+ *
+ * 允许转后台的工具由框架统一在 schema 末尾追加可选的 `intention` 字段，
+ * 让所有慢工具共享一致的意图说明入口，各工具自身的入参模型不需要重复声明它。
+ */
 internal fun AgentTool.toLlmTool(): LlmTool = LlmTool(
     name = name,
-    parameters = parameters,
+    parameters = if (backgroundPolicy is ToolBackgroundPolicy.Enabled) {
+        appendOptionalIntentionProperty(parameters)
+    } else {
+        parameters
+    },
     description = description,
 )
+
+private fun appendOptionalIntentionProperty(schema: JsonObject): JsonObject {
+    val existingProps = schema["properties"] as? JsonObject ?: return schema
+    if (BACKGROUND_INTENTION_FIELD in existingProps) return schema
+    val updatedProps = buildJsonObject {
+        for ((key, value) in existingProps) {
+            put(key, value)
+        }
+        put(BACKGROUND_INTENTION_FIELD, BACKGROUND_INTENTION_SCHEMA)
+    }
+    return buildJsonObject {
+        for ((key, value) in schema) {
+            if (key == "properties") {
+                put(key, updatedProps)
+            } else {
+                put(key, value)
+            }
+        }
+    }
+}
+
+/**
+ * 从模型传入的工具参数中提取框架注入的 `intention` 字段并剥离，避免干扰严格入参校验。
+ */
+internal fun extractAndStripIntention(arguments: JsonElement): Pair<String?, JsonElement> {
+    val obj = arguments as? JsonObject ?: return null to arguments
+    val raw = obj[BACKGROUND_INTENTION_FIELD] ?: return null to arguments
+    val intention = (raw as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    val stripped = JsonObject(obj.filterKeys { it != BACKGROUND_INTENTION_FIELD })
+    return intention to stripped
+}
 
 /**
  * 单次工具调用的运行时上下文。
  *
  * [outputMaxBytes] 透传当前 Agent 的统一输出字节上限，供需要提前做语义化裁剪或分页的工具
- * 与框架兜底层共用同一把尺子；跨 step 的聊天会话级状态（例如 focus 模式）由外层调度器自行维护。
+ * 与框架兜底层共用同一把尺子；[taskProgress] 仅在工具经由 [BackgroundTaskManager] 执行时非空，
+ * 供长时工具上报运行摘要与输出文件路径。
  */
 data class ToolExecutionContext(
     val agentId: String,
     val callId: String,
     val outputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
+    val taskProgress: ToolTaskProgress? = null,
 )
 
 /**
@@ -115,6 +180,20 @@ enum class ToolRecoveryPolicy {
 
     /** 无外部副作用或幂等，恢复时允许安全重跑。 */
     RETRYABLE,
+}
+
+/**
+ * 声明单个工具是否允许在前台等待超时后自动转入后台运行。
+ *
+ * 等待阈值由会话配置 `chat.tools.backgroundThresholdSec` 统一控制，不设总超时上限；
+ * [Enabled.defaultIntention] 在模型未填写框架注入的可选 `intention` 字段时提供兜底摘要。
+ */
+sealed interface ToolBackgroundPolicy {
+    data object Disabled : ToolBackgroundPolicy
+
+    data class Enabled(
+        val defaultIntention: (JsonElement) -> String? = { null },
+    ) : ToolBackgroundPolicy
 }
 
 /**

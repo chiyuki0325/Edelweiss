@@ -11,7 +11,9 @@ import ink.chyk.edelweiss.llm.LlmUsage
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Instant
+import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +57,8 @@ class AgentLoop(
     private val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
     private val clock: Clock = Clock.System,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
+    private val backgroundTasks: BackgroundTaskManager? = null,
+    private val backgroundThreshold: Duration? = null,
 ) : AutoCloseable {
     init {
         require(context.agentId == id) {
@@ -281,6 +285,8 @@ class AgentLoop(
         val index: Int,
         val call: LlmOutputContent.ToolCall,
         val tool: AgentTool,
+        val arguments: JsonElement,
+        val intention: String?,
     )
 
     /**
@@ -309,8 +315,14 @@ class AgentLoop(
                 continue
             }
 
+            val (intention, cleanArguments) = if (tool.backgroundPolicy is ToolBackgroundPolicy.Enabled) {
+                extractAndStripIntention(call.arguments)
+            } else {
+                null to call.arguments
+            }
+
             val validationErrors = try {
-                tool.validate(call.arguments)
+                tool.validate(cleanArguments)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -349,7 +361,13 @@ class AgentLoop(
                 continue
             }
 
-            val prepared = PreparedToolCall(index = index, call = call, tool = tool)
+            val prepared = PreparedToolCall(
+                index = index,
+                call = call,
+                tool = tool,
+                arguments = cleanArguments,
+                intention = intention,
+            )
             when (tool.executionPolicy.lane) {
                 ToolExecutionLane.PRELUDE -> prelude += prepared
                 ToolExecutionLane.WRITER -> writers += prepared
@@ -398,7 +416,7 @@ class AgentLoop(
     }
 
     private fun shouldWaitForWriters(item: PreparedToolCall): Boolean = try {
-        item.tool.executionPolicy.waitForWriters(item.call.arguments)
+        item.tool.executionPolicy.waitForWriters(item.arguments)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -418,27 +436,56 @@ class AgentLoop(
     ) {
         currentCoroutineContext().ensureActive()
         val call = item.call
-        val execContext = ToolExecutionContext(
-            agentId = id,
-            callId = call.callId,
-            outputMaxBytes = toolOutputMaxBytes,
-        )
-        val rawOutcome = try {
-            item.tool.execute(call.arguments, execContext)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            logger.warn(
-                "Tool execution failed: agentId={} tool={} callId={}",
-                id,
-                call.name,
-                call.callId,
-                error,
+        val bgPolicy = item.tool.backgroundPolicy
+        val bgManager = backgroundTasks
+        val bgWait = backgroundThreshold
+
+        val rawOutcome = if (bgManager != null && bgWait != null && bgPolicy is ToolBackgroundPolicy.Enabled) {
+            val resolvedIntention = item.intention
+                ?: runCatching { bgPolicy.defaultIntention(item.arguments) }.getOrNull()
+            when (
+                val runResult = bgManager.runOrBackground(
+                    agentId = id,
+                    toolName = call.name,
+                    intention = resolvedIntention,
+                    foregroundWait = bgWait,
+                    outputMaxBytes = toolOutputMaxBytes,
+                ) { progress ->
+                    val execContext = ToolExecutionContext(
+                        agentId = id,
+                        callId = call.callId,
+                        outputMaxBytes = toolOutputMaxBytes,
+                        taskProgress = progress,
+                    )
+                    item.tool.execute(item.arguments, execContext)
+                }
+            ) {
+                is RunOrBackgroundResult.Completed -> runResult.outcome
+                is RunOrBackgroundResult.Backgrounded -> formatBackgroundedOutcome(runResult)
+            }
+        } else {
+            val execContext = ToolExecutionContext(
+                agentId = id,
+                callId = call.callId,
+                outputMaxBytes = toolOutputMaxBytes,
             )
-            ToolOutcome.error(
-                message = "Tool ${call.name} failed: ${error.message ?: error::class.simpleName}",
-                stillWorking = true,
-            )
+            try {
+                item.tool.execute(item.arguments, execContext)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logger.warn(
+                    "Tool execution failed: agentId={} tool={} callId={}",
+                    id,
+                    call.name,
+                    call.callId,
+                    error,
+                )
+                ToolOutcome.error(
+                    message = "Tool ${call.name} failed: ${error.message ?: error::class.simpleName}",
+                    stillWorking = true,
+                )
+            }
         }
 
         val finalOutcome = outputLimiter.limitOutcome(call.name, rawOutcome, toolOutputMaxBytes)
@@ -451,6 +498,25 @@ class AgentLoop(
                 stillWorking = finalOutcome.stillWorking,
             ),
         )
+    }
+
+    private fun formatBackgroundedOutcome(result: RunOrBackgroundResult.Backgrounded): ToolOutcome {
+        val text = buildString {
+            append("status: running_in_background\n")
+            append("task_id: ${result.taskId}\n")
+            if (!result.outputPath.isNullOrBlank()) {
+                append("output_file: ${result.outputPath}\n")
+            }
+            append(
+                "message: Command is still running and has been moved to a background task. " +
+                    "You will be notified automatically when it finishes. Use kill_task to cancel.",
+            )
+            if (result.liveSummary.isNotBlank()) {
+                append("\n\n")
+                append(result.liveSummary)
+            }
+        }
+        return ToolOutcome.text(text = text, stillWorking = true)
     }
 
     private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {

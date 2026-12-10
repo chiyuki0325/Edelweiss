@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.config.CompactionConfig
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
@@ -51,6 +52,7 @@ class ContextCompactor(
     private val chatEventRepository: ChatEventRepository,
     private val stepRepository: AgentStepRepository,
     private val compactionRepository: AgentCompactionRepository,
+    private val backgroundTaskRepository: BackgroundTaskRepository? = null,
     private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
     private val retryDelay: Duration = DEFAULT_RETRY_DELAY,
     private val clock: Clock = Clock.System,
@@ -75,7 +77,12 @@ class ContextCompactor(
     ): Long = reportedInputTokens?.takeIf { it > 0L }
         ?: TokenEstimator.estimateContext(system, messages)
 
-    /** 判断当前是否满足自动压缩条件（未在压缩中且有效 token 超过上限）。 */
+    /**
+     * 判断当前是否达到自动压缩的触发阈值（未在压缩中且有效总 token 超过 `maxContextTokens`）。
+     *
+     * 这是纯内存的第一阶段触发判断：未达上限时不查库；真正进入压缩后，
+     * 再由 [selectCompactionSlice] 按 `workingWindowTokens` 决定能切出哪一段历史（无可切条目时跳过）。
+     */
     fun shouldAutoCompact(
         agentId: String,
         reportedInputTokens: Long?,
@@ -156,16 +163,22 @@ class ContextCompactor(
         val previous = compactionRepository.load(params.agentId)
         val prevEventId = previous?.cutoffEventId ?: 0L
         val prevStepId = previous?.cutoffStepId ?: 0L
+        val prevTaskCompletedAt = previous?.cutoffTaskCompletedAt
+        val prevTaskId = previous?.cutoffTaskId ?: 0L
 
         val storedEvents = chatEventRepository.loadAfter(params.chatId, prevEventId)
         val completedSteps = stepRepository.load(params.agentId, prevStepId)
             .filter { it.status == StepStatus.COMPLETED }
+        val completedTasks = backgroundTaskRepository
+            ?.loadCompletedAfter(params.agentId, prevTaskCompletedAt, prevTaskId)
+            .orEmpty()
 
         val slice = selectCompactionSlice(
             params = params,
             previous = previous,
             storedEvents = storedEvents,
             completedSteps = completedSteps,
+            completedTasks = completedTasks,
         ) ?: throw NothingToCompactException("working window covers all current entries")
 
         // 只用被压缩的前缀事件跑一次临时投影，精确拿到 cutoffEventId 那一刻的 chatTitle、users 种子与渲染节点。
@@ -186,6 +199,7 @@ class ContextCompactor(
                 add(StaticUserEntry(previous.cutoffAt, "<conversation-summary>\n$prevSummary\n</conversation-summary>"))
             }
             addAll(compactedRendered)
+            addAll(slice.compactedTasks)
             addAll(slice.compactedSteps)
         }.sortedBy { it.at }
 
@@ -249,6 +263,8 @@ class ContextCompactor(
             cutoffAt = slice.cutoffAt,
             cutoffEventId = slice.cutoffEventId,
             cutoffStepId = slice.cutoffStepId,
+            cutoffTaskCompletedAt = slice.cutoffTaskCompletedAt,
+            cutoffTaskId = slice.cutoffTaskId,
             summary = summary,
             chatTitle = compactedSnapshot.chatTitle,
             users = compactedSnapshot.users,
@@ -259,13 +275,17 @@ class ContextCompactor(
     private data class CompactionSlice(
         val compactedEvents: List<StoredChatEvent>,
         val compactedSteps: List<AgentStep>,
+        val compactedTasks: List<BackgroundTaskRecord>,
         val cutoffAt: Instant,
         val cutoffEventId: Long,
         val cutoffStepId: Long,
+        val cutoffTaskCompletedAt: Instant?,
+        val cutoffTaskId: Long,
     )
 
     private sealed interface SliceItem {
         val at: Instant
+        val tieBreakerId: Long
         val estimatedTokens: Long
 
         data class EventItem(
@@ -273,6 +293,7 @@ class ContextCompactor(
             override val estimatedTokens: Long,
         ) : SliceItem {
             override val at: Instant get() = stored.event.receivedAt
+            override val tieBreakerId: Long get() = stored.id
         }
 
         data class StepItem(
@@ -280,22 +301,32 @@ class ContextCompactor(
             override val estimatedTokens: Long,
         ) : SliceItem {
             override val at: Instant get() = step.at
+            override val tieBreakerId: Long get() = step.id
+        }
+
+        data class TaskItem(
+            val task: BackgroundTaskRecord,
+            override val estimatedTokens: Long,
+        ) : SliceItem {
+            override val at: Instant get() = task.at
+            override val tieBreakerId: Long get() = task.id
         }
     }
 
     /**
      * 按时间从新到旧累计保留约 [CompactionConfig.workingWindowTokens] 的尾部原始条目，
-     * 其余较早的事件和完整 step 划入本次压缩切片。
+     * 其余较早的事件、后台任务完成记录和完整 step 划入本次压缩切片。
      */
     private fun selectCompactionSlice(
         params: CompactionParams,
         previous: CompactionCheckpoint?,
         storedEvents: List<StoredChatEvent>,
         completedSteps: List<AgentStep>,
+        completedTasks: List<BackgroundTaskRecord>,
     ): CompactionSlice? {
-        if (storedEvents.isEmpty() && completedSteps.isEmpty()) return null
+        if (storedEvents.isEmpty() && completedSteps.isEmpty() && completedTasks.isEmpty()) return null
 
-        val items = ArrayList<SliceItem>(storedEvents.size + completedSteps.size)
+        val items = ArrayList<SliceItem>(storedEvents.size + completedSteps.size + completedTasks.size)
         for (stored in storedEvents) {
             val singleProjector = newProjector(params.chatId, params.projectionEnabled)
             singleProjector.accept(stored.event)
@@ -307,7 +338,11 @@ class ContextCompactor(
         for (step in completedSteps) {
             items += SliceItem.StepItem(step, TokenEstimator.estimateEntry(step).coerceAtLeast(1L))
         }
-        items.sortBy { it.at }
+        for (task in completedTasks) {
+            items += SliceItem.TaskItem(task, TokenEstimator.estimateEntry(task).coerceAtLeast(1L))
+        }
+        // 同毫秒按 id 升序，确保后台任务切片与 loadCompletedAfter 的 (completed_at_ms, id) 复合游标顺序完全一致
+        items.sortWith(compareBy<SliceItem> { it.at }.thenBy { it.tieBreakerId })
 
         val budget = params.compactionConfig.workingWindowTokens
         var retainedTokens = 0L
@@ -326,20 +361,38 @@ class ContextCompactor(
         val toCompact = items.subList(0, splitIndex)
         val compactedEvents = toCompact.filterIsInstance<SliceItem.EventItem>().map { it.stored }
         val compactedSteps = toCompact.filterIsInstance<SliceItem.StepItem>().map { it.step }
+        val compactedTasks = toCompact.filterIsInstance<SliceItem.TaskItem>().map { it.task }
 
         val prevEventId = previous?.cutoffEventId ?: 0L
         val prevStepId = previous?.cutoffStepId ?: 0L
+        val prevTaskCompletedAt = previous?.cutoffTaskCompletedAt
+        val prevTaskId = previous?.cutoffTaskId ?: 0L
         val newCutoffEventId = compactedEvents.maxOfOrNull { it.id } ?: prevEventId
         val newCutoffStepId = compactedSteps.maxOfOrNull { it.id } ?: prevStepId
-        if (newCutoffEventId <= prevEventId && newCutoffStepId <= prevStepId) return null
+        val lastCompactedTask = compactedTasks.maxWithOrNull(
+            compareBy<BackgroundTaskRecord> { it.at }.thenBy { it.id },
+        )
+        val newCutoffTaskCompletedAt = lastCompactedTask?.at ?: prevTaskCompletedAt
+        val newCutoffTaskId = lastCompactedTask?.id ?: prevTaskId
+        val taskCursorAdvanced = lastCompactedTask != null && (
+            prevTaskCompletedAt == null ||
+                newCutoffTaskCompletedAt!! > prevTaskCompletedAt ||
+                (newCutoffTaskCompletedAt == prevTaskCompletedAt && newCutoffTaskId > prevTaskId)
+            )
+        if (newCutoffEventId <= prevEventId && newCutoffStepId <= prevStepId && !taskCursorAdvanced) {
+            return null
+        }
 
         val newCutoffAt = toCompact.last().at
         return CompactionSlice(
             compactedEvents = compactedEvents,
             compactedSteps = compactedSteps,
+            compactedTasks = compactedTasks,
             cutoffAt = newCutoffAt,
             cutoffEventId = newCutoffEventId,
             cutoffStepId = newCutoffStepId,
+            cutoffTaskCompletedAt = newCutoffTaskCompletedAt,
+            cutoffTaskId = newCutoffTaskId,
         )
     }
 
@@ -369,6 +422,9 @@ class ContextCompactor(
         override val description: String? = delegate.description
         override val parameters = delegate.parameters
 
+        // 透传 backgroundPolicy 让 toLlmTool() 产出的 schema（含可选 intention）与主对话字节级一致，避免击穿前缀缓存
+        override val backgroundPolicy: ToolBackgroundPolicy = delegate.backgroundPolicy
+
         override suspend fun execute(
             arguments: JsonElement,
             context: ToolExecutionContext,
@@ -376,6 +432,7 @@ class ContextCompactor(
             content = listOf(
                 LlmInputContent.Text("Tool calls are disabled during compaction; output plain-text summary only."),
             ),
+            // 压缩阶段禁止工具调用：故意设 stillWorking = false 让循环立刻停下，外层检测到 ToolCall 后直接判本次压缩无效
             stillWorking = false,
         )
     }

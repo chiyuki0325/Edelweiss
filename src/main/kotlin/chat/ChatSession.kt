@@ -12,6 +12,7 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.AgentTool
+import ink.chyk.edelweiss.agent.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.CompactionCheckpoint
 import ink.chyk.edelweiss.agent.CompactionParams
 import ink.chyk.edelweiss.agent.ContextCompactor
@@ -66,6 +67,7 @@ class ChatSession(
     private val compactions: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
+    private val backgroundTasks: BackgroundTaskManager? = null,
     val renderer: Renderer = Renderer(),
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
@@ -87,6 +89,7 @@ class ChatSession(
         val eventQueue: Channel<StoredChatEvent>,
         val compactionCommands: Channel<CompactionCommand>,
         val consumerJob: Job,
+        val unsubscribeBackgroundTasks: () -> Unit = {},
         val compacting: AtomicBoolean = AtomicBoolean(false),
     )
 
@@ -118,6 +121,13 @@ class ChatSession(
 
     // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大数据库事件 ID。
     private var lastAppliedEventId: Long = 0L
+
+    // 最近一次压缩覆盖到的后台任务复合游标 (completedAt, id)，读取后台任务时间线时跳过已摘要的历史任务。
+    @Volatile
+    private var lastCompactedTaskCompletedAt: kotlin.time.Instant? = null
+
+    @Volatile
+    private var lastCompactedTaskId: Long = 0L
 
     @Volatile
     private var projector: Projector = newProjector()
@@ -181,15 +191,22 @@ class ChatSession(
         humanLikenessTracker.clear()
         resetTriggerState()
         val activeTools = createTools(this)
+        val externalTimelines = buildList<suspend () -> List<ink.chyk.edelweiss.agent.TimedEntry>> {
+            add { renderer.render(current).nodes }
+            if (backgroundTasks != null) {
+                add { backgroundTasks.completedTimeline(agentId, lastCompactedTaskCompletedAt, lastCompactedTaskId) }
+            }
+        }
         lateinit var agent: Agent
         agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
                 model = chatConfig.model,
                 systemPrompt = systemPrompt,
                 trailingPrompt = { buildTrailingPrompt(agent) },
-                externalTimelines = listOf { renderer.render(current).nodes },
+                externalTimelines = externalTimelines,
                 tools = activeTools,
                 toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
+                backgroundThreshold = if (backgroundTasks != null) chatConfig.tools.backgroundThreshold else null,
                 evictable = false,
                 persistJournal = true,
             )
@@ -229,6 +246,10 @@ class ChatSession(
         val consumerJob = scope.launch(start = CoroutineStart.LAZY) {
             runActorLoop(running)
         }
+        val unsubscribeBg = backgroundTasks?.onTaskCompleted(agentId) {
+            // 后台任务完成时直接绕过防抖唤醒，让模型及时看到结果并决定是否回复
+            scheduler.wake()
+        } ?: {}
         running = RunningState(
             agent = agent,
             scheduler = scheduler,
@@ -237,6 +258,7 @@ class ChatSession(
             eventQueue = eventQueue,
             compactionCommands = compactionCommands,
             consumerJob = consumerJob,
+            unsubscribeBackgroundTasks = unsubscribeBg,
         )
         consumerJob.start()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -265,6 +287,7 @@ class ChatSession(
     }
 
     private fun tearDown(running: RunningState) {
+        running.unsubscribeBackgroundTasks()
         runSettledListeners.clear()
         humanLikenessTracker.clear()
         resetTriggerState()
@@ -298,6 +321,7 @@ class ChatSession(
             isReplied = triggers.isReplied,
             isAssociatedChannelPost = triggers.isAssociatedChannelPost,
             humanLikenessXml = humanLikenessTracker.renderXml(),
+            activeBackgroundTasks = backgroundTasks?.activeTasks(agentId).orEmpty(),
         )
     }
 
@@ -459,6 +483,8 @@ class ChatSession(
             restored.accept(stored.event)
         }
         lastAppliedEventId = loaded.maxOfOrNull { it.id } ?: afterEventId
+        lastCompactedTaskCompletedAt = checkpoint?.cutoffTaskCompletedAt
+        lastCompactedTaskId = checkpoint?.cutoffTaskId ?: 0L
         projector = restored
     }
 

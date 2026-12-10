@@ -22,4 +22,8 @@ When you respond, pass that post's message id to the `reply_to` argument so your
 
 {{ humanLikenessXml }}
 {%- endif %}
-{# TODO: 后台任务机制尚未实现，后续在此追加 <active-background-tasks> 状态摘要 #}
+{%- if backgroundTasksXml is not empty %}
+
+Active background tasks:
+{{ backgroundTasksXml }}
+{%- endif %}
