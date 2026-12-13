@@ -222,6 +222,7 @@ class ChatSession(
                     ),
                     evictable = false,
                     persistJournal = true,
+                    trimStaleSteps = chatConfig.trimStaleSteps,
                 )
             }
             try {

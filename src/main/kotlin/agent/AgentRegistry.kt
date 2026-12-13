@@ -167,6 +167,7 @@ class AgentRegistry(
             trailingPrompt = { spec.trailingPrompt(agent) },
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
             backgroundTasks = backgroundTasks,
+            trimStaleSteps = spec.trimStaleSteps,
         )
         val compactor = spec.compaction?.let { compactionSpec ->
             val repository = requireNotNull(compactionRepository) {

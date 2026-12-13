@@ -44,13 +44,15 @@ class AgentContext(
     private val compactionRepository: AgentCompactionRepository? = null,
     /** 本 Agent 的后台任务管理器；启用后台任务时，已完成任务作为一条外部时间线接入。 */
     private val backgroundTasks: BackgroundTaskManager? = null,
+    /** 为 true 时，journal 交给上下文和压缩切片的 step 先经过 [StepHistoryTrimmer] 裁剪。 */
+    private val trimStaleSteps: Boolean = false,
     private val clock: Clock = Clock.System,
 ) {
     /** step journal 的追加式压缩适配器；`advanceCursor` 在检查点恢复时推进内存游标。 */
     private val stepJournalTimeline = AppendOnlyTimeline(
         key = AGENT_STEPS_TIMELINE_KEY,
         read = {
-            journal.completedSteps().map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
+            visibleSteps(journal.completedSteps()).map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
         },
         advance = journal::advanceCursor,
     )
@@ -136,7 +138,7 @@ class AgentContext(
         }
         val completedSteps = journal.completedSteps()
         lastCompletedStep = completedSteps.lastOrNull()
-        timelines += completedSteps
+        timelines += visibleSteps(completedSteps)
         val merged = buildList {
             val summary = activeCheckpoint?.summary?.takeIf { it.isNotBlank() }
             if (summary != null) {
@@ -160,6 +162,14 @@ class AgentContext(
             estimatedTokens = TokenEstimator.estimateContext(system, messages),
         )
     }
+
+    /**
+     * journal 里真正进入上下文和压缩切片的 step。
+     *
+     * [trimStaleSteps] 关闭时就是原始记录本身。
+     */
+    private fun visibleSteps(completed: List<AgentStep>): List<AgentStep> =
+        if (trimStaleSteps) StepHistoryTrimmer.trim(completed) else completed
 
     /**
      * 幂等的冷启动恢复。

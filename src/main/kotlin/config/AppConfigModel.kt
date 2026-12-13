@@ -122,6 +122,13 @@ data class ChatConfig(
      * 不配置时使用默认阈值并复用主模型。
      */
     val compaction: CompactionConfig = CompactionConfig(),
+
+    /**
+     * 为 true 时裁剪进上下文的历史 step：只留最近 5 个没有工具调用的 step，并把最旧的超长工具结果收短。
+     *
+     * 默认关闭，因为群友反馈雪绒花的缓存命中率低：裁剪会在历史中段改动前缀，从改动处往后的缓存全部失效。
+     */
+    val trimStaleSteps: Boolean = false,
 ) {
     init {
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }

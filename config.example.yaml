@@ -118,6 +118,9 @@ chats:
         workingWindowTokens: 8_000
         # model: primary
 
+      # 自动裁剪历史 agent 活动轨迹。省 token，但会在历史中段改动前缀、拉低缓存命中率。
+      trimStaleSteps: false
+
   entries: {}
   # entries:
   #   "telegram:-1001234567890":

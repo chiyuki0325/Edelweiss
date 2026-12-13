@@ -120,6 +120,17 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 `AgentContext` 的系统提示词通过创建时传入的 provider 在每次 `snapshot()` 时动态生成，默认退回到内置提示词。
 
+## 历史 step 裁剪（trimStaleSteps）
+
+`AgentSpec.trimStaleSteps`（聊天侧来自 `chat.trimStaleSteps`）为 true 时，journal 交给上下文和压缩切片的 step 先过一遍 `StepHistoryTrimmer`。两条规则移植自旧版 Edelweiss 的 `trimStaleNoToolCallTRs` 和 `trimToolResults`，单位是 step：
+
+- 模型没有调用工具的 step 只留最近 5 个，更早的整步丢掉；
+- 超长工具结果（文本超过 512 字符，或图片没降过精度）只留最近 5 个原样，更早的文本收成头尾各 200 字符、图片降成 `LOW`。
+
+裁剪是只读视图：journal 里的原始记录不变，每次 `snapshot()` 和压缩切片都从原始记录重算，所以被丢掉的 step、被收短的结果不会回来，冷启动后看到的也是同一份视图。
+
+默认关闭；为什么做成开关、开着要付什么代价，见 `ChatConfig.trimStaleSteps` 的注释。
+
 ## 上下文压缩
 
 压缩是 `agent` 层的通用能力，不再绑定聊天。`AgentSpec.compaction` 非 null 时，`AgentRegistry` 为这个 agent 装配一个 `ContextCompactor`（持有同一个 `AgentContext`、压缩模型、工具 schema 与 `AgentCompactionRepository`），由 `ContextBudgetHook` 在每个 step 落盘之后的 `AFTER_STEP` 阶段调用它。
@@ -169,6 +180,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 - k 路归并任意多条时间线；
 - 工具按 `ToolExecutionLane` 并发调度（含 `waitForWriters` 屏障），结果顺序与 toolCall 顺序一致；
 - `AgentTool` 定义策略字段（`executionPolicy`、`recoveryPolicy`）、参数校验、`typedTool`/`agentTool` 工厂与 Schema DSL；工具输出上限由 per-chat `tools.maxOutputBytes`（经 `AgentSpec` -> `AgentLoop`）统一做 50%/50% 头尾截断并保存完整结果；
+- 历史 step 裁剪由 `trimStaleSteps` 开关控制，只作用于视图，压缩切片用同一个视图；
 - 只做 `maxSteps`。
 
 TODO：
@@ -176,5 +188,5 @@ TODO：
 - PENDING 恢复时按工具 `recoveryPolicy` 回填失败结果或重跑；
 - 混合恢复策略：一个 step 里同时有可重试和不可重试工具时如何处理；
 - `ToolChoice.LOCAL_FORCE` / `LOCAL_NONE` 的提示词约束与本地重试（协议层目前只处理 FORCE / NONE）；
-- token 预算、上下文裁剪、跨模型 reasoning 清理；
+- token 预算、跨模型 reasoning 清理；
 - 达到 `maxSteps` 且仍有 `stillWorking` 时如何重新拉起。

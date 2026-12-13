@@ -81,6 +81,12 @@ data class AgentSpec(
 
     /** 为 true 时使用持久化 [PersistentStepJournal]；为 false 时使用纯内存 [TemporaryStepJournal]，不落盘。 */
     val persistJournal: Boolean = true,
+
+    /**
+     * 为 true 时，进上下文的历史 step 先经过 [StepHistoryTrimmer]：丢掉放旧的、模型没有调用工具的 step，
+     * 并把放旧了的超长工具结果收短。原始记录始终留在 journal 里。
+     */
+    val trimStaleSteps: Boolean = false,
 ) {
     init {
         require(model.isNotBlank()) { "model must not be blank" }
