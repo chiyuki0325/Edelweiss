@@ -3,6 +3,10 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.config.ToolChoice
 import kotlin.time.Duration
 import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -145,8 +149,15 @@ class Agent internal constructor(
     /** 本 agent 一次运行期间的临时状态，[AgentLoop] 每次启动时清空。 */
     val tempStates = TemporaryStates()
 
+    /**
+     * 不属于任何一次运行的后台工作在这里跑，如上下文压缩；随 agent 关闭一起取消。
+     * 这些任务不会随 run 结束被取消，所以和后台任务一样要在 [close] 里显式收掉。
+     */
+    val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private lateinit var context: AgentContext
     private lateinit var loop: AgentLoop
+    private var compactor: ContextCompactor? = null
     private var backgroundTasks: BackgroundTaskManager? = null
 
     /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
@@ -158,6 +169,7 @@ class Agent internal constructor(
         loop: AgentLoop,
         tools: List<AgentTool>,
         backgroundTasks: BackgroundTaskManager?,
+        compactor: ContextCompactor?,
     ) {
         require(context.agentId == id) {
             "Context belongs to ${context.agentId}, expected $id"
@@ -169,6 +181,7 @@ class Agent internal constructor(
         this.loop = loop
         this.tools = tools
         this.backgroundTasks = backgroundTasks
+        this.compactor = compactor
     }
 
     val state: StateFlow<AgentState> get() = loop.state
@@ -204,18 +217,28 @@ class Agent internal constructor(
     suspend fun restore() = context.restore()
 
     /**
+     * 手动压缩一次上下文并等它跑完；没配压缩策略时返回 null。
+     *
+     * 和自动压缩共用同一个在飞任务：正在自动压缩时就等它跑完，不会两边各压一遍。
+     * 游标替换与取快照互斥，所以调用时不需要等 agent 空闲。
+     */
+    suspend fun compact(): CompactionOutcome? = compactor?.compactionJob(backgroundScope)?.await()
+
+    /**
      * 关闭该 agent。
      *
      * 先关执行循环阻止新 run 与新的工具调用，再关后台任务等进程树退出。
      * （后台任务自身有独立作用域，不会随 run 结束被取消，所以必须在这里显式关闭。）
      */
     override fun close() {
+        backgroundScope.cancel()
         loop.close()
         backgroundTasks?.close()
     }
 
     internal fun closeIfIdle(): Boolean {
         if (!loop.closeIfIdle { backgroundTasks?.hasActiveTasks != true }) return false
+        backgroundScope.cancel()
         backgroundTasks?.close()
         return true
     }

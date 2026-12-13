@@ -36,7 +36,7 @@
 <path class="old" d="M402 91 L430 91"/>
 <path class="old" d="M608 91 L636 91"/>
 <path class="old" d="M894 91 L922 91"/>
-<text class="k" x="763" y="150" text-anchor="middle">到水位：压一次</text>
+<text class="k" x="763" y="150" text-anchor="middle">到水位：后台压一次，超模型窗口时等它压完</text>
 <text class="k" x="763" y="170" text-anchor="middle">超窗且没配压缩：停下，通知注册表摘除</text>
 <text class="s" x="20" y="150">AFTER_STEP 期间 interrupt() 返回 false</text>
 </svg>

@@ -13,7 +13,15 @@ import ink.chyk.edelweiss.llm.LlmUsage
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -36,8 +44,8 @@ enum class CompactionOutcome {
  * 一个 agent 的上下文压缩执行器。
  *
  * 由 [AgentRegistry] 在创建 agent 时装配，持有同一份 [AgentContext]、压缩模型和工具 schema。
- * 压缩由 [ContextBudgetHook] 在 step 边界同步调用：先从各 [CompactableTimeline] 切出前缀，
- * 直接发一次内部 [LlmCall] 生成摘要，落盘后交给 [AgentContext.applyCompaction] 推进游标。
+ * 压缩由 [ContextBudgetHook] 在 step 边界触发，或由 [Agent.compact] 手动触发，都经 [compactionJob] 在后台执行：
+ * 先从各 [CompactableTimeline] 切出前缀，直接发一次内部 [LlmCall] 生成摘要，落盘后交给 [AgentContext.applyCompaction] 推进游标。
  *
  * 复用主模型时保持 `tools -> system -> messages` 和 `tool_choice` 与刚才的 step 一致，以命中前缀 KV 缓存。
  * `tool_choice` 来自模型配置，压缩请求走同一个 [LlmApi] 实例，所以自然一致。
@@ -86,13 +94,43 @@ class ContextCompactor(
     /** 触发压缩的水位，供 [AgentLoop] 在 step 边界判断要不要压。 */
     val maxContextTokens: Long get() = spec.maxContextTokens
 
+    private val stateLock = Mutex()
+    private var inFlight: Deferred<CompactionOutcome>? = null
+
+    /**
+     * 拿到正在进行的压缩任务，没有就用 [scope] 起一个。
+     *
+     * 自动压缩和手动压缩共用这一个槽位：同一个 agent 同一时间只压一次，
+     * 不会两边从同一个旧检查点各压一遍。[onOutcome] 在任务跑完时调用，调用方用它记自己的账。
+     */
+    suspend fun compactionJob(
+        scope: CoroutineScope,
+        onOutcome: (CompactionOutcome) -> Unit = {},
+    ): Deferred<CompactionOutcome> = stateLock.withLock {
+        inFlight ?: scope.async(start = CoroutineStart.LAZY) { compact(onOutcome) }
+            .also { job ->
+                inFlight = job
+                job.start()
+            }
+    }
+
+    private suspend fun compact(onOutcome: (CompactionOutcome) -> Unit): CompactionOutcome {
+        try {
+            return compactIfNeeded().also(onOutcome)
+        } finally {
+            // 任务被取消时也要把位置让出来，否则这个 agent 之后再也起不了压缩。
+            withContext(NonCancellable) { stateLock.withLock { inFlight = null } }
+        }
+    }
+
     /**
      * 执行一次压缩，失败时按 [AgentCompactionSpec.maxAttempts] / `retryDelay` 重试。
      *
      * 重试只覆盖“切片 + 生成摘要 + 保存检查点”这条链路；[AgentContext.applyCompaction]
      * 失败时不重试——盘上已经有新检查点，重启恢复会以它为准。
+     * 压缩由 [ContextBudgetHook] 派发到后台执行，写盘和应用到内存之间不可取消。
      */
-    suspend fun compactIfNeeded(): CompactionOutcome {
+    private suspend fun compactIfNeeded(): CompactionOutcome {
         var lastError: Exception? = null
         for (attempt in 1..spec.maxAttempts) {
             val checkpoint = try {
@@ -114,18 +152,20 @@ class ContextCompactor(
                 }
                 continue
             }
-            return try {
-                repository.save(checkpoint)
-                context.applyCompaction(checkpoint)
-                CompactionOutcome.Compacted
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                logger.error(
-                    "Compaction committed to storage but failed to apply: agentId={}",
-                    context.agentId, error,
-                )
-                CompactionOutcome.Failed
+            // 压缩在后台跑，写盘和应用到内存之间不能被打断：中途取消会让盘上的检查点比内存里的新，
+            // 之后同一次进程里的压缩就会从旧的内存检查点出发，把已经压过的条目再压一遍。
+            return withContext(NonCancellable) {
+                try {
+                    repository.save(checkpoint)
+                    context.applyCompaction(checkpoint)
+                    CompactionOutcome.Compacted
+                } catch (error: Exception) {
+                    logger.error(
+                        "Compaction committed to storage but failed to apply: agentId={}",
+                        context.agentId, error,
+                    )
+                    CompactionOutcome.Failed
+                }
             }
         }
         logger.error(

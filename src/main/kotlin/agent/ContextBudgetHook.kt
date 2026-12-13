@@ -1,5 +1,8 @@
 package ink.chyk.edelweiss.agent
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+
 /** 上下文用满的现场：此刻的体积和模型的窗口，用来在日志里说清为什么拆。 */
 data class ContextOverflow(
     val estimatedTokens: Long,
@@ -43,15 +46,28 @@ fun decideContextBudget(estimatedTokens: Long, compactAt: Long?, window: Long?):
  * 有压缩策略的 agent 只会得到「继续」或「压一次」，压不下来也不会被拆；没有压缩策略的
  * 才会在超过模型窗口时用满，通知 [onOverflow] 之后停下，交给外层摘除这个 agent。
  *
- * 压缩失败会在本次运行剩下的 step 里被记住，不再反复重试：每一步都连续重试容易触发某些提供商的风控。
- * 下一轮运行从空袋子开始，重新判断。
+ * 压缩本身派发到 [backgroundScope] 后台执行，本次运行不等它，下一个 step 照常发请求。
+ * 只有估算已经超过模型窗口时才等它跑完，否则下一个请求会被提供商拒掉。
+ * 压缩完成后的游标替换由 [AgentContext.applyCompaction] 和 [AgentContext.snapshot] 互斥，
+ * 运行中的 step 看到的要么是替换前的上下文，要么是替换后的。
+ *
+ * 同一时间只有一个压缩任务，由 [ContextCompactor.compactionJob] 保证：上一个还没跑完时再触发就直接跳过。
+ * 压缩失败后本次运行剩下的 step 不再发起压缩：每一步都连续重试容易触发某些提供商的风控。
+ * 下一轮运行开始时重新判断。
  */
 class ContextBudgetHook(
     private val compactor: ContextCompactor?,
     private val contextWindowTokens: Long?,
-    private val tempStates: TemporaryStates,
+    private val backgroundScope: CoroutineScope,
     private val onOverflow: (ContextOverflow) -> Unit,
 ) : AgentHook {
+    @Volatile
+    private var failedInThisRun = false
+
+    override fun onRunStart() {
+        failedInThisRun = false
+    }
+
     override suspend fun onStepComplete(completion: StepCompletion): StepDecision {
         // 模型报过输入 token 就以它为准，再加上这个 step 刚产生、还没被下一次请求覆盖的内容；
         // 报错或用量缺失时退回快照的估算值。
@@ -63,9 +79,10 @@ class ContextBudgetHook(
             CompactionDecision.WithinBudget -> StepDecision.Continue
 
             CompactionDecision.Compact -> {
-                if (tempStates[COMPACTION_FAILED] == true) return StepDecision.Continue
-                if (requireNotNull(compactor).compactIfNeeded() == CompactionOutcome.Failed) {
-                    tempStates[COMPACTION_FAILED] = true
+                if (failedInThisRun) return StepDecision.Continue
+                val job = compactionJob()
+                if (contextWindowTokens != null && estimated > contextWindowTokens) {
+                    job.await()
                 }
                 StepDecision.Continue
             }
@@ -77,7 +94,9 @@ class ContextBudgetHook(
         }
     }
 
-    private companion object {
-        const val COMPACTION_FAILED = "compaction_failed"
-    }
+    /** 拿到正在进行的压缩任务，没有就起一个；任务失败时记下来，本次运行剩下的 step 不再发起。 */
+    private suspend fun compactionJob(): Deferred<CompactionOutcome> =
+        requireNotNull(compactor).compactionJob(backgroundScope) { outcome ->
+            if (outcome == CompactionOutcome.Failed) failedInThisRun = true
+        }
 }

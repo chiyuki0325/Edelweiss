@@ -16,6 +16,7 @@ import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.CompactableTimeline
+import ink.chyk.edelweiss.agent.CompactionOutcome
 import ink.chyk.edelweiss.agent.PreparedTimelineSlice
 import ink.chyk.edelweiss.agent.RunEndEvent
 import ink.chyk.edelweiss.agent.RunEndReason
@@ -105,6 +106,7 @@ class ChatSession(
         val eventQueue: Channel<StoredChatEvent>,
         val compactionCommands: Channel<CompactionCommand>,
         val notices: Channel<String>,
+        val compacting: AtomicBoolean,
         val consumerJob: Job,
     )
 
@@ -291,6 +293,7 @@ class ChatSession(
             eventQueue = eventQueue,
             compactionCommands = compactionCommands,
             notices = notices,
+            compacting = AtomicBoolean(false),
             consumerJob = consumerJob,
         )
         consumerJob.start()
@@ -505,30 +508,71 @@ class ChatSession(
      * 处理一条发给自己的命令；返回 false 表示不是已知命令，按普通消息处理。
      *
      * 状态变更在串行循环里同步完成，和后续事件的先后才是确定的；机械回复只入队，不等平台返回。
+     * 离线期间只有 `/online` 会出声并解除离线，其余命令一律不响应。
      */
-    private suspend fun handleCommand(running: RunningState, command: ChatContent.Command): Boolean =
-        when (command.name) {
+    private suspend fun handleCommand(running: RunningState, command: ChatContent.Command): Boolean {
+        logger.info("Command received: chatId={} command=/{}", chatId, command.name)
+        return when (command.name) {
             "offline" -> {
-                setOffline(running, offline = true)
-                running.notices.trySend(OFFLINE_NOTICE)
-                logger.info("Command handled: chatId={} command=/offline", chatId)
+                if (!running.scheduler.isOffline) {
+                    setOffline(running, offline = true)
+                    running.notices.trySend(OFFLINE_NOTICE)
+                }
                 true
             }
 
             "online" -> {
-                setOffline(running, offline = false)
-                running.notices.trySend(ONLINE_NOTICE)
-                logger.info("Command handled: chatId={} command=/online", chatId)
+                if (running.scheduler.isOffline) {
+                    setOffline(running, offline = false)
+                    running.notices.trySend(ONLINE_NOTICE)
+                }
+                true
+            }
+
+            "compact" -> {
+                if (!running.scheduler.isOffline) compactInBackground(running)
                 true
             }
 
             else -> false
         }
+    }
 
     /** 切换离线状态：先落盘再改内存，写失败时状态不变，调用方也不会发通知。 */
     private suspend fun setOffline(running: RunningState, offline: Boolean) {
         modeRepository.save(chatId, offline)
         if (offline) running.scheduler.goOffline() else running.scheduler.goOnline()
+    }
+
+    /**
+     * 手动压缩在会话协程里跑，不占用串行事件循环：聊天时间线的 `applyCheckpoint` 要投回同一个循环等结果。
+     * 压缩和取快照互斥，运行中的那一轮照常进行。
+     */
+    private fun compactInBackground(running: RunningState) {
+        running.scope.launch {
+            if (!running.compacting.compareAndSet(false, true)) {
+                running.notices.trySend(COMPACT_BUSY_NOTICE)
+                return@launch
+            }
+            try {
+                running.notices.trySend(COMPACT_START_NOTICE)
+                running.notices.trySend(
+                    when (running.agent.compact()) {
+                        CompactionOutcome.Compacted -> COMPACT_DONE_NOTICE
+                        CompactionOutcome.NothingToCompact -> COMPACT_NOTHING_NOTICE
+                        CompactionOutcome.Failed -> COMPACT_FAILED_NOTICE
+                        null -> COMPACT_FAILED_NOTICE
+                    },
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logger.error("Manual compaction failed: chatId={}", chatId, error)
+                running.notices.trySend(COMPACT_FAILED_NOTICE)
+            } finally {
+                running.compacting.set(false)
+            }
+        }
     }
 
     //endregion
@@ -721,8 +765,13 @@ class ChatSession(
     companion object {
         const val DEFAULT_DRAIN_TIMEOUT_MS = 5_000L
         const val COMPACTION_PROMPT_TEMPLATE = "compaction-trailing.peb.md"
-        const val OFFLINE_NOTICE = "已离线：之后不会主动发言，被 @ 或回复时会恢复在线。"
-        const val ONLINE_NOTICE = "已恢复在线。"
+        const val OFFLINE_NOTICE = "我已离线，之后不会主动发言。被 @ 或回复时会恢复在线。"
+        const val ONLINE_NOTICE = "在线状态已恢复。"
+        const val COMPACT_START_NOTICE = "正在压缩上下文…"
+        const val COMPACT_DONE_NOTICE = "上下文压缩完成。"
+        const val COMPACT_NOTHING_NOTICE = "没有可压缩的内容。"
+        const val COMPACT_FAILED_NOTICE = "上下文压缩失败，详见日志。"
+        const val COMPACT_BUSY_NOTICE = "已经在压缩了，请稍候。"
     }
 }
 

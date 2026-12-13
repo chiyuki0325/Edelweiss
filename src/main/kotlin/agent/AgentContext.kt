@@ -90,6 +90,7 @@ class AgentContext(
     }
 
     private val restoreMutex = Mutex()
+    private val swapMutex = Mutex()
     private var restored = false
     private var checkpoint: CompactionCheckpoint? = null
 
@@ -127,8 +128,12 @@ class AgentContext(
      *
      * 若存在已落盘的 [CompactionCheckpoint]，冷启动时先按其游标恢复各时间线，
      * 并把压缩摘要固定放在时间线最开头。
+     *
+     * 压缩在后台完成时 [applyCompaction] 会逐条推进时间线游标，和这里读时间线互斥：
+     * 一次请求看到的要么是替换前的完整上下文，要么是替换后的，不会撞见「聊天已换到新游标、
+     * journal 还在旧游标、摘要也还是旧的」这种中间状态。
      */
-    suspend fun snapshot(): Snapshot {
+    suspend fun snapshot(): Snapshot = swapMutex.withLock {
         val activeCheckpoint = restore()
         val startedAt = clock.now()
         val timelines = ArrayList<List<TimedEntry>>(externalTimelines.size + 2)
@@ -249,8 +254,11 @@ class AgentContext(
      *
      * 只对 `(cursor, state)` 相对上一轮发生变化的源调 [CompactableTimeline.applyCheckpoint]，
      * 避免无谓重建未推进的源（例如本次只压了 step、聊天事件全在保留窗口）。
+     *
+     * 压缩在后台完成时这里会和正在进行的 [snapshot] 抢同一把锁；聊天投影的重建要等会话的串行队列，
+     * 所以锁可能多持有几十毫秒。
      */
-    suspend fun applyCompaction(checkpoint: CompactionCheckpoint) {
+    suspend fun applyCompaction(checkpoint: CompactionCheckpoint) = swapMutex.withLock {
         require(checkpoint.agentId == agentId) {
             "Compaction belongs to ${checkpoint.agentId}, expected $agentId"
         }

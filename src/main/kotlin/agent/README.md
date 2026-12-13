@@ -42,7 +42,7 @@
 
 `AgentRegistry` 会额外挂上两个 hook：`ContextBudgetHook` 负责上下文压缩和用满判定，`LocalToolChoiceHook` 负责 `LOCAL_FORCE` / `LOCAL_NONE` 的本地重试。
 
-`Agent.tempStates` 是 run 级临时状态，`AgentLoop` 每次从 `IDLE` 启动时清空。压缩是否在本轮失败过、`enter_focus` 设的 focus 模式、`send_message` 各 guard 的单次拦截标记都记在这里；工具在建出来时拿到 agent，执行时读写这个袋子。
+`Agent.tempStates` 是 run 级临时状态，`AgentLoop` 每次从 `IDLE` 启动时清空。`enter_focus` 设的 focus 模式、`send_message` 各 guard 的单次拦截标记都记在这里；工具在建出来时拿到 agent，执行时读写这个袋子。
 
 ### step 是什么
 
@@ -141,7 +141,9 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 每个 step 落盘后由 `decideContextBudget` 给出结论：有压缩策略的只有 `WithinBudget` / `Compact` 两档，没有的只有 `WithinBudget` / `Overflow` 两档。占用按本步增量算——`usage.inputTokens`（提供商未返回时用本地估算）加上刚落盘 step 的 `TokenEstimator.estimateEntry`。
 
-`ContextBudgetHook` 把「本轮 run 压缩失败过一次」记在 `Agent.tempStates` 里：压缩失败一次后，本轮剩余的 step 不再发起压缩，等下一轮 run 重新判断。这期间上下文照样增长，请求也照样发出去，压缩失败本身不会让 agent 停下。
+`ContextBudgetHook` 把压缩派发到 `Agent.backgroundScope` 后台执行，本次运行不等它；只有估算超过模型窗口时才等它跑完。同一时间只有一个压缩任务，压缩失败后本轮剩余的 step 不再发起压缩，等下一轮 run 重新判断。这期间上下文照样增长，请求也照样发出去，压缩失败本身不会让 agent 停下。
+
+`Agent.compact()` 是手动压缩入口，和自动压缩共用同一个在飞任务，等它跑完再返回结果。
 
 切片规则不在 hook 里，而在 `ContextCompactor`：
 
@@ -177,7 +179,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 已定：
 
 - 没有 turn；状态为 `IDLE < REASONING < ACTING < AFTER_STEP` 和模型调用 step，仅 `REASONING` 允许打断；
-- 压缩由 hook 在 step 边界同步执行，切片按全局保留窗口跨源计算，压缩请求走内部单次 `LlmCall`；
+- 压缩由 hook 在 step 边界触发、在后台执行；游标替换与 `snapshot()` 互斥；切片按全局保留窗口跨源计算，压缩请求走内部单次 `LlmCall`；
 - 一个 step 内的 assistant + toolResult 原子提交；
 - PENDING 落盘，恢复逻辑暂缓；
 - 外部世界可多来源，只按 `TimedEntry` 拉链，来源不定义接口；

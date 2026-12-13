@@ -111,9 +111,10 @@ chats:
         #   棉花: 2
         #   爪子: 2
 
-      # 上下文自动压缩：达到 maxContextTokens 时异步把旧消息压成摘要，尾部保留 workingWindowTokens。
+      # 上下文自动压缩：达到 maxContextTokens 时把旧消息压成摘要，尾部保留 workingWindowTokens。
       # model 不写时复用主模型
       compaction:
+        # 注意：maxContextTokens 不要卡着模型上下文窗口！压缩是后台进行的，需要留空间给此时到达的新消息。
         maxContextTokens: 128_000
         workingWindowTokens: 8_000
         # model: primary

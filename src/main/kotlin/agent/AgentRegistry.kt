@@ -188,7 +188,7 @@ class AgentRegistry(
         val budgetHook = ContextBudgetHook(
             compactor = compactor,
             contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens,
-            tempStates = agent.tempStates,
+            backgroundScope = agent.backgroundScope,
             onOverflow = { reason -> tearDown(agent, reason) },
         )
         val loop = AgentLoop(
@@ -206,7 +206,7 @@ class AgentRegistry(
         )
 
         // getting everything together... Bang!
-        agent.assemble(context, loop, tools, backgroundTasks)
+        agent.assemble(context, loop, tools, backgroundTasks, compactor)
         return agent
     }
 

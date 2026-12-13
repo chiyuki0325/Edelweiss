@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * agent 在一次运行期间的临时状态，[AgentLoop] 每次从 IDLE 启动时清空。
  *
- * 放进来的是「这次运行结束就不必再记得」的东西，目前是上下文压缩这一轮是否已经失败过。
+ * 放进来的是「这次运行结束就不必再记得」的东西，如 `enter_focus` 设的 focus 模式和 `send_message` 各 guard 的单次拦截标记。
  * 下一次运行从空袋子开始，不需要谁在运行结束时逐项清零。
  *
  * key 是普通字符串，写错不会报错、只会读不到，所以每个 key 都应该在用它的那个类里定义成常量。

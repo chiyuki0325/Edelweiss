@@ -8,17 +8,21 @@
 
 ## 触发时机
 
-压缩发生在每个 step 落盘之后。
+压缩在每个 step 落盘之后触发，在后台执行。
 
 ![一次运行里的切点](images/compaction-cut-point.svg)
 
-一次运行由若干 step 组成，每个 step 是「调一次模型，把 assistant 消息和工具结果作为一个整体写进 journal」。step 落盘后，`AgentLoop` 进入不可打断的 `AFTER_STEP` 状态，把这一步的结果交给 `ContextBudgetHook`。hook 估算上下文占用，到水位就压一次，然后回到推理跑下一个 step。
+一次运行由若干 step 组成，每个 step 是「调一次模型，把 assistant 消息和工具结果作为一个整体写进 journal」。step 落盘后，`AgentLoop` 进入不可打断的 `AFTER_STEP` 状态，把这一步的结果交给 `ContextBudgetHook`。hook 估算上下文占用，到水位就把压缩派发到后台，本次运行不等它，直接回到推理跑下一个 step。压缩完成后的游标替换和取快照互斥，运行中的 step 看到的要么是替换前的上下文，要么是替换后的。
 
 切点选在这里有三个原因：
 
 - **tool call 和 tool result 不会拆散。** 压缩只切完整落盘的 step，无论切点落在哪里，消息序列在协议上始终合法。
 - **用户收到回复不因此变慢。** 最后一轮 `send_message` 在工具执行阶段就发出去了，之后的压缩不和用户抢时间。
 - **压缩期间不会被新消息掐断。** `AFTER_STEP` 状态下 `interrupt()` 返回 `false`，群里这时来的新消息照常进上下文，压缩完的下一次快照一起看到。
+
+旧版的自动压缩也是后台跑的：跑完写回游标，下一轮请求直接读到瘦身后的上下文。区别是旧版没处理交错，压缩和取快照可以撞在一起。
+
+手动压缩：聊天会话收到 `/compact` 时调用 `Agent.compact()`，它和自动压缩共用同一个在飞任务，等它跑完再按结果回一条群消息。游标替换和取快照互斥，所以不需要等 agent 空闲，也不 hold 调度器；离线期间不响应。
 
 ### 水位的计算
 
@@ -125,7 +129,7 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 
 默认从纯文本提取：模型返回的内容里有工具调用，或者提取出来的文本是空的，这次尝试就算无效。走 `stay_silent` 时则是：工具调用不止一个、调用的不是 `stay_silent`、或者 `reason` 是空的，算无效。无效的尝试按 `maxAttempts`（默认 3 次）和 `retryDelay`（默认 10 秒）重试。重试只覆盖「切片、生成摘要、保存检查点」这一段；检查点已经写盘、只是应用到内存失败时不重试，因为盘上已经是新检查点，重启恢复会以它为准。
 
-某一步压缩用完重试次数之后，hook 把 `compaction_failed` 记进 `Agent.tempStates`，本次运行剩下的 step 不再发起压缩。否则还剩十几步时每一步都连续重试，容易触发某些提供商的风控。下一次运行启动时袋子清空，重新判断。
+某一步压缩用完重试次数之后，hook 记下「本次运行已失败」，剩下的 step 不再发起压缩。否则还剩十几步时每一步都连续重试，容易触发某些提供商的风控。下一次运行开始时重新判断。同一时间只有一个压缩任务：上一个还没跑完时再触发就直接跳过。
 
 ## 检查点与恢复
 
@@ -157,7 +161,7 @@ data class CompactionCheckpoint(
 
 ### 检查点的应用
 
-检查点写盘之后 `applyCompaction` 把它应用到内存：只对 `(游标, 状态)` 相对上一轮有变化的时间线调 `applyCheckpoint`。比如这次只压了 step、聊天事件全在保留窗口里，就不重建聊天投影。全部时间线推进成功之后才切换内存里的检查点，中途失败时保持上一份，重试还能切到同一段历史。
+检查点写盘之后 `applyCompaction` 把它应用到内存：只对 `(游标, 状态)` 相对上一轮有变化的时间线调 `applyCheckpoint`。它和 `snapshot()` 抢同一把锁，替换过程中不会有请求读到半新半旧的上下文。写盘和应用这两步不可取消，中途取消会让盘上的检查点比内存里的新。比如这次只压了 step、聊天事件全在保留窗口里，就不重建聊天投影。全部时间线推进成功之后才切换内存里的检查点，中途失败时保持上一份，重试还能切到同一段历史。
 
 ## 装配
 
@@ -169,7 +173,7 @@ data class CompactionCheckpoint(
 
 | 部件 | 拿到什么 |
 | --- | --- |
-| `ContextBudgetHook` | `ContextCompactor?`、模型窗口、`tempStates`、用满时的回调 |
+| `ContextBudgetHook` | `ContextCompactor?`、模型窗口、`Agent.backgroundScope`、用满时的回调 |
 | `ContextCompactor` | `AgentContext`、压缩模型、工具 schema、`AgentCompactionSpec`、不带参数的提示词闭包、repository |
 | `AgentContext` | 外部时间线、journal、提示词 provider、repository |
 

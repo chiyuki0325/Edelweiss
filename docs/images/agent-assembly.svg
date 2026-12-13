@@ -25,7 +25,7 @@
 <rect class="n" x="32" y="140" width="528" height="66"/>
 <text class="m" x="48" y="166">tempStates</text>
 <text class="k" x="150" y="166">每次启动清空</text>
-<text class="k" x="48" y="190">focus_mode · guard 标记 · compaction_failed</text>
+<text class="k" x="48" y="190">focus_mode · guard 标记</text>
 <rect class="b" x="32" y="220" width="528" height="220"/>
 <text class="m" x="48" y="246">AgentLoop</text>
 <text class="s" x="136" y="246">状态机 IDLE / REASONING / ACTING / AFTER_STEP</text>
