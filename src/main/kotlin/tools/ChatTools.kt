@@ -47,6 +47,8 @@ fun chatTools(
         },
     )
 
+    add(SleepTool)
+
     add(bashTool(workspaceRuntime, outputLimiter, toolsConfig.maxOutputBytes))
 }
 
