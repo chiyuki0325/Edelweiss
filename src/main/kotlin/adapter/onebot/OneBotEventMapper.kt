@@ -76,7 +76,9 @@ object OneBotEventMapper {
                 }
                 "face" -> {
                     val id = data.requiredText("id")
-                    content += ChatContent.Face(id, data.text("text") ?: "[QQ表情:$id]")
+                    content += ChatContent.Face(
+                        id, QqFaces.describe(id) ?: data.text("text") ?: "[QQ表情:$id]",
+                    )
                 }
                 "reply" -> Unit
                 "image", "record", "video", "file" -> {
