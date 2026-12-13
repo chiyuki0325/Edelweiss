@@ -14,7 +14,7 @@ import kotlinx.serialization.json.put
 /**
  * 装配给 AgentLoop 的工具契约。
  *
- * 工具不是 AgentLoop 的固定能力，而是创建时的参数：聊天代理装配发消息等工具，
+ * 工具不是 AgentLoop 的固定能力，而是创建时的参数：聊天 agent 装配发消息等工具，
  * 视觉识图等纯模型循环可以一个工具都不装。[name]、[description]、[parameters] 由 AgentLoop
  * 在发起模型请求时转换为协议层的 [LlmTool]；[validate] 在调度前校验入参，[execute] 执行调用。
  */
@@ -50,10 +50,7 @@ interface AgentTool {
      */
     fun validate(arguments: JsonElement): List<String> = emptyList()
 
-    suspend fun execute(
-        arguments: JsonElement,
-        context: ToolExecutionContext,
-    ): ToolOutcome
+    suspend fun execute(arguments: JsonElement): ToolOutcome
 }
 
 internal const val BACKGROUND_INTENTION_FIELD = "intention"
@@ -112,20 +109,6 @@ internal fun extractAndStripIntention(arguments: JsonElement): Pair<String?, Jso
     val stripped = JsonObject(obj.filterKeys { it != BACKGROUND_INTENTION_FIELD })
     return intention to stripped
 }
-
-/**
- * 单次工具调用的运行时上下文。
- *
- * [outputMaxBytes] 透传当前 Agent 的统一输出字节上限，供需要提前做语义化裁剪或分页的工具
- * 与框架兜底层共用同一把尺子；[taskProgress] 仅在工具经由 [BackgroundTaskManager] 执行时非空，
- * 供长时工具上报运行摘要与输出文件路径。
- */
-data class ToolExecutionContext(
-    val agentId: String,
-    val callId: String,
-    val outputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
-    val taskProgress: ToolTaskProgress? = null,
-)
 
 /**
  * 同一个模型 step 内工具的并发泳道。

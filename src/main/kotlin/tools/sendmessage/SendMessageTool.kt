@@ -114,7 +114,7 @@ fun sendMessageTool(
             }
         }
     },
-) { args, toolContext ->
+) { args ->
     val replyTo = args.replyTo?.takeIf { it.isNotBlank() }
     val hookContext = SendMessageContext(
         text = args.text,
@@ -123,7 +123,6 @@ fun sendMessageTool(
         inFocus = session.scheduler?.inFocus == true,
         canReact = session.adapter is ReactionAdapter,
         session = session,
-        toolContext = toolContext,
     )
 
     for (hook in hooks) {

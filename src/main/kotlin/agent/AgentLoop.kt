@@ -52,7 +52,7 @@ class AgentLoop(
     val id: String,
     private val context: AgentContext,
     private val llm: LlmApi,
-    private val tools: List<AgentTool>,
+    val tools: List<AgentTool>,
     private val maxSteps: Int = 16,
     private val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
     private val clock: Clock = Clock.System,
@@ -68,10 +68,7 @@ class AgentLoop(
         require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
     }
 
-    private data class ActiveRun(
-        val job: Job,
-        val completion: CompletableDeferred<LlmMessage.Assistant?>,
-    )
+    //region 运行状态与对外属性
 
     private val logger = LoggerFactory.getLogger(javaClass)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -93,6 +90,10 @@ class AgentLoop(
     @Volatile
     var lastActiveAt: Instant = clock.now()
         private set
+
+    //endregion
+
+    //region 对外生命周期控制
 
     /**
      * 请求开始执行。只有处于空闲且未关闭时才会成功，返回 false 表示已经在跑或已关闭。
@@ -142,13 +143,27 @@ class AgentLoop(
         }
     }
 
-    /** 仅在空闲时关闭循环，避免淘汰判定与并发启动之间出现竞态。 */
-    internal fun closeIfIdle(): Boolean = synchronized(lifecycleLock) {
+    /**
+     * 仅在空闲时关闭循环，避免淘汰判定与并发启动之间出现竞态。
+     *
+     * [canClose] 在外层持有同一把锁时求值，让「空闲」与「没有运行中后台任务」成为一个原子判定。
+     */
+    internal fun closeIfIdle(canClose: () -> Boolean): Boolean = synchronized(lifecycleLock) {
         if (closed || _state.value != AgentState.IDLE) return false
+        if (!canClose()) return false
         closed = true
         scope.cancel()
         true
     }
+
+    //endregion
+
+    //region 协程启动与状态切换
+
+    private data class ActiveRun(
+        val job: Job,
+        val completion: CompletableDeferred<LlmMessage.Assistant?>,
+    )
 
     // 写所有synchronized(同一个对象)的代码块都会被强制顺序执行，防止并发启动/关闭/打断导致状态混乱。
 
@@ -202,6 +217,10 @@ class AgentLoop(
             }
         }
     }
+
+    //endregion
+
+    //region 主执行循环与模型调用
 
     private suspend fun runLoop(
         onStepCompleted: (StepCompletion) -> Unit,
@@ -281,6 +300,10 @@ class AgentLoop(
         return requireNotNull(completed) { "LLM stream finished without Completed event" }
     }
 
+    //endregion
+
+    //region 工具校验与泳道调度
+
     private data class PreparedToolCall(
         val index: Int,
         val call: LlmOutputContent.ToolCall,
@@ -307,6 +330,7 @@ class AgentLoop(
         val messages = ArrayList<PreparedToolCall>()
         val serial = ArrayList<PreparedToolCall>()
 
+        // 逐个校验参数并按泳道分桶
         for ((index, call) in calls.withIndex()) {
             currentCoroutineContext().ensureActive()
             val tool = toolsByName[call.name]
@@ -430,6 +454,19 @@ class AgentLoop(
         true
     }
 
+    private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
+        val outcome = ToolOutcome.error(message, stillWorking = true)
+        return StepEntry.ToolResult(
+            callId = callId,
+            content = outcome.content,
+            stillWorking = outcome.stillWorking,
+        )
+    }
+
+    //endregion
+
+    //region 单工具执行与后台转入
+
     private suspend fun executePrepared(
         item: PreparedToolCall,
         results: AtomicReferenceArray<StepEntry.ToolResult>,
@@ -441,51 +478,26 @@ class AgentLoop(
         val bgWait = backgroundThreshold
 
         val rawOutcome = if (bgManager != null && bgWait != null && bgPolicy is ToolBackgroundPolicy.Enabled) {
+            // 后台路径（可转后台的工具。跑一段时间后会被后台管理器接管，前台协程返回 stillWorking=true 的结果）
             val resolvedIntention = item.intention
                 ?: runCatching { bgPolicy.defaultIntention(item.arguments) }.getOrNull()
             when (
                 val runResult = bgManager.runOrBackground(
-                    agentId = id,
                     toolName = call.name,
                     intention = resolvedIntention,
                     foregroundWait = bgWait,
                     outputMaxBytes = toolOutputMaxBytes,
-                ) { progress ->
-                    val execContext = ToolExecutionContext(
-                        agentId = id,
-                        callId = call.callId,
-                        outputMaxBytes = toolOutputMaxBytes,
-                        taskProgress = progress,
-                    )
-                    item.tool.execute(item.arguments, execContext)
-                }
+                    // 异常交给后台管理器接住：它要据此把任务标成 FAILED 而不是 COMPLETED。
+                    // 前台同步路径由 invokeTool 兜底成工具错误结果。
+                    block = { item.tool.execute(item.arguments) },
+                )
             ) {
                 is RunOrBackgroundResult.Completed -> runResult.outcome
                 is RunOrBackgroundResult.Backgrounded -> formatBackgroundedOutcome(runResult)
             }
         } else {
-            val execContext = ToolExecutionContext(
-                agentId = id,
-                callId = call.callId,
-                outputMaxBytes = toolOutputMaxBytes,
-            )
-            try {
-                item.tool.execute(item.arguments, execContext)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                logger.warn(
-                    "Tool execution failed: agentId={} tool={} callId={}",
-                    id,
-                    call.name,
-                    call.callId,
-                    error,
-                )
-                ToolOutcome.error(
-                    message = "Tool ${call.name} failed: ${error.message ?: error::class.simpleName}",
-                    stillWorking = true,
-                )
-            }
+            // 前台路径
+            invokeTool(item)
         }
 
         val finalOutcome = outputLimiter.limitOutcome(call.name, rawOutcome, toolOutputMaxBytes)
@@ -497,6 +509,25 @@ class AgentLoop(
                 content = finalOutcome.content,
                 stillWorking = finalOutcome.stillWorking,
             ),
+        )
+    }
+
+    /** 执行单个工具并把业务异常兜底成工具错误结果；取消信号继续向上抛给结构化并发。 */
+    private suspend fun invokeTool(item: PreparedToolCall): ToolOutcome = try {
+        item.tool.execute(item.arguments)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        logger.warn(
+            "Tool execution failed: agentId={} tool={} callId={}",
+            id,
+            item.call.name,
+            item.call.callId,
+            error,
+        )
+        ToolOutcome.error(
+            message = "Tool ${item.call.name} failed: ${error.message ?: error::class.simpleName}",
+            stillWorking = true,
         )
     }
 
@@ -519,15 +550,10 @@ class AgentLoop(
         return ToolOutcome.text(text = text, stillWorking = true)
     }
 
-    private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
-        val outcome = ToolOutcome.error(message, stillWorking = true)
-        return StepEntry.ToolResult(
-            callId = callId,
-            content = outcome.content,
-            stillWorking = outcome.stillWorking,
-        )
-    }
+    //endregion
 }
+
+//region 对外公开类型
 
 /** 单个已完成 step 的输入快照与用量，供外层做上下文压缩判定等事后处理。 */
 data class StepCompletion(
@@ -538,7 +564,7 @@ data class StepCompletion(
 )
 
 /**
- * 代理的执行状态。
+ * agent 的执行状态。
  *
  * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING`），可直接比较大小；请保持顺序不变。
  */
@@ -552,3 +578,5 @@ enum class AgentState {
     /** 已收到工具调用开始或正在执行工具，不允许被打断。 */
     ACTING,
 }
+
+//endregion

@@ -27,7 +27,7 @@ fun enterFocusTool(session: ChatSession): AgentTool = agentTool(
             "without being disturbed.",
     lane = ToolExecutionLane.PRELUDE,
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
-    execute = { _, _ ->
+    execute = {
         session.scheduler?.enterFocus()
         ToolOutcome.json(ENTER_FOCUS_OK, stillWorking = true)
     },

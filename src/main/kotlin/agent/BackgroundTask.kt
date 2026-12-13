@@ -2,9 +2,13 @@ package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
+import ink.chyk.edelweiss.util.escapeXmlAttr
+import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 enum class BackgroundTaskStatus {
     RUNNING,
@@ -82,20 +86,28 @@ data class ActiveBackgroundTask(
 )
 
 /**
- * 工具与 [BackgroundTaskManager] 之间的轻量进度桥梁。
+ * 工具与 [BackgroundTaskManager] 之间的轻量进度桥梁，作为一种协程上下文元素随执行协程传递。
  *
- * 普通慢工具（如未来的 `web_fetch` / `web_search`）不需要接触它；
  * 长时工具（如 `bash`）通过它上报实时摘要与输出文件路径，让尾部提示词和完成通知都能找到工作区里的输出文件。
+ *
+ * 工具在自己的协程里用 `currentCoroutineContext()[ToolTaskProgress]` 取到它：
+ * 只有经由 [BackgroundTaskManager.runOrBackground] 执行的调用才带着这个元素，
+ * 直接在 AgentLoop 前台执行的调用取到 null。
  */
-class ToolTaskProgress internal constructor() {
+class ToolTaskProgress internal constructor() : AbstractCoroutineContextElement(ToolTaskProgress) {
+    companion object Key : CoroutineContext.Key<ToolTaskProgress>
+
     @Volatile
     private var liveSummaryProvider: () -> String = { "" }
 
+    // 后台任务需要给个文件来写输出
     @Volatile
     private var outputPathProvider: () -> String? = { null }
 
     @Volatile
     private var backgroundedTaskId: Long? = null
+
+    // 是否超出前台时长然后切到后台？
 
     val isBackgrounded: Boolean get() = backgroundedTaskId != null
     val taskId: Long? get() = backgroundedTaskId
@@ -125,14 +137,3 @@ private fun formatTimestamp(instant: Instant, zone: ZoneId): String {
     val javaInstant = java.time.Instant.ofEpochSecond(instant.epochSeconds, instant.nanosecondsOfSecond.toLong())
     return RUNTIME_EVENT_TIME_FORMAT.format(javaInstant.atZone(zone))
 }
-
-private fun escapeXmlAttr(value: String): String = value
-    .replace("&", "&amp;")
-    .replace("\"", "&quot;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-
-private fun escapeXmlText(value: String): String = value
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")

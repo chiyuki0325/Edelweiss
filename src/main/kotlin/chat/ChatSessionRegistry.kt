@@ -5,7 +5,6 @@ import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ModelConfig
@@ -21,6 +20,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import org.slf4j.LoggerFactory
 
 /**
@@ -37,7 +37,6 @@ class ChatSessionRegistry(
     private val compactionRepository: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
-    private val backgroundTasks: BackgroundTaskManager? = null,
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     private val models: Map<String, ModelConfig> = emptyMap(),
 ) {
@@ -68,7 +67,6 @@ class ChatSessionRegistry(
                 compactions = compactionRepository,
                 agentRegistry = agentRegistry,
                 contextCompactor = contextCompactor,
-                backgroundTasks = backgroundTasks,
                 createTools = createTools,
                 toolChoice = models[chatConfig.model]?.toolChoice,
             )
@@ -133,13 +131,21 @@ class ChatSessionRegistry(
         if (scope == null) return
         val activeSessions = sessions
         try {
-            runBlocking {
+            runBlocking(Dispatchers.IO) {
                 subscriptions.forEach { it.cancel() }
                 subscriptions.joinAll()
-                activeSessions.values.forEach { it.stop() }
+                // 每个会话的 stop 会等消费队列排空、再由 Agent 关闭等后台进程退出，是阻塞等待。
+                // 必须在 IO 线程池上并发，否则 runBlocking 的单线程事件循环被第一个会话堵死，耗时仍随会话数线性增长。
+                supervisorScope {
+                    activeSessions.values.forEach { session -> launch { runCatching { session.stop() } } }
+                }
             }
         } finally {
-            activeSessions.values.forEach { it.close() }
+            runBlocking(Dispatchers.IO) {
+                supervisorScope {
+                    activeSessions.values.forEach { session -> launch { runCatching { session.close() } } }
+                }
+            }
             sessions = emptyMap()
             scope?.cancel()
             scope = null

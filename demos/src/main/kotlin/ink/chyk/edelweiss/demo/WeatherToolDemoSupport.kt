@@ -1,7 +1,6 @@
 package ink.chyk.edelweiss.demo
 
 import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.ToolExecutionContext
 import ink.chyk.edelweiss.agent.ToolExecutionPolicy
 import ink.chyk.edelweiss.agent.ToolOutcome
 import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
@@ -116,10 +115,8 @@ internal val weatherAgentTool: AgentTool = object : AgentTool {
     override val executionPolicy: ToolExecutionPolicy get() = ToolExecutionPolicy.READONLY
     override val recoveryPolicy: ToolRecoveryPolicy get() = ToolRecoveryPolicy.RETRYABLE
 
-    override suspend fun execute(
-        arguments: JsonElement,
-        context: ToolExecutionContext,
-    ): ToolOutcome = ToolOutcome.text(executeMockWeather(arguments), stillWorking = true)
+    override suspend fun execute(arguments: JsonElement): ToolOutcome =
+        ToolOutcome.text(executeMockWeather(arguments), stillWorking = true)
 }
 
 private fun executeMockTool(toolCall: LlmOutputContent.ToolCall): String {

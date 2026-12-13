@@ -61,7 +61,7 @@ fun reactMessageTool(
             if (args.emoji.isBlank()) add("emoji must not be blank")
         }
     },
-) { args, _ ->
+) { args ->
     val adapter = session.adapter as? ReactionAdapter
         ?: return@typedTool ToolOutcome.error("Reactions are not supported in this chat.")
 

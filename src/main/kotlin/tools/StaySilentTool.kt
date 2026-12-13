@@ -30,7 +30,7 @@ object StaySilentTool : AgentTool by agentTool(
     description = STAY_SILENT_DESCRIPTION,
     lane = ToolExecutionLane.READONLY,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
-    execute = { _, _ -> ToolOutcome.json(STAY_SILENT_OK, stillWorking = false) },
+    execute = { ToolOutcome.json(STAY_SILENT_OK, stillWorking = false) },
 )
 
 /**
@@ -48,5 +48,5 @@ object StaySilentWithReasonTool : AgentTool by typedTool<StaySilentReasonArgs>(
     },
     lane = ToolExecutionLane.READONLY,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
-    execute = { _, _ -> ToolOutcome.json(STAY_SILENT_OK, stillWorking = false) },
+    execute = { ToolOutcome.json(STAY_SILENT_OK, stillWorking = false) },
 )

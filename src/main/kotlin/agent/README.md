@@ -1,6 +1,6 @@
 # AgentLoop 与上下文组装
 
-这里放长期存在的代理执行循环、外部世界时间线、step journal 和上下文组装。核心单位是 **AgentLoop** 和 **step**。
+这里放长期存在的 agent 执行循环、外部世界时间线、step journal 和上下文组装。核心单位是 **AgentLoop** 和 **step**。
 
 ## 不再以 turn 为回合单位
 
@@ -16,12 +16,12 @@
 
 `Agent` 是对外的唯一句柄，内部包装 `AgentContext` 和 `AgentLoop`。调度器、适配器和工具只持有 `Agent`，通过单例 `AgentRegistry` 获取和管理：
 
-- `find(id)` 查找已存活的代理；
+- `find(id)` 查找已存活的 agent；
 - `getOrCreate(id) { spec }` 在存活时返回原对象，不存在时按配方 `AgentSpec` 组装 `AgentContext`、`StepJournal` 和 `AgentLoop`；注册表不保存配方，也不负责自动重建；
-- 标记 `AgentSpec.evictable = true` 的代理受 `AgentRegistry.maxEvictable` 上限约束，超出时按 `Agent.lastActiveAt` 淘汰最久未活跃的空闲代理；常驻代理和运行中的代理不会被自动淘汰；
-- `remove(id)` 移除并关闭指定代理，`close()` 在应用关闭时统一关闭所有存活代理。
+- 标记 `AgentSpec.evictable = true` 的 agent 受 `AgentRegistry.maxEvictable` 上限约束，超出时按 `Agent.lastActiveAt` 淘汰最久未活跃的空闲 agent；常驻 agent 和运行中的 agent 不会被自动淘汰；
+- `remove(id)` 移除并关闭指定 agent，`close()` 在应用关闭时统一关闭所有存活 agent。
 
-`AgentLoop` 是一个长期存在的代理执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源、系统提示词 provider 和 journal）和创建时装配的 `AgentTool`。
+`AgentLoop` 是一个长期存在的 agent 执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源、系统提示词 provider 和 journal）和创建时装配的 `AgentTool`。
 
 状态按声明顺序可比较：`IDLE < REASONING < ACTING`。调度器只在 `IDLE` 时决定是否摁开；运行中只在 `REASONING` 时允许打断，进入 `ACTING` 后 `interrupt()` 直接失败返回 `false`。
 
@@ -64,8 +64,8 @@ interface TimedEntry {
 
 `StepJournal` 是每个 loop 的内部世界接口，提供两种实现（由 `AgentSpec.persistJournal` 选择）：
 
-- `PersistentStepJournal`：持久化到 `agent_steps` 表，供聊天等长期代理使用；
-- `TemporaryStepJournal`：纯内存实现，不落盘也不恢复，供媒体识别等临时代理使用。
+- `PersistentStepJournal`：持久化到 `agent_steps` 表，供聊天等长期 agent 使用；
+- `TemporaryStepJournal`：纯内存实现，不落盘也不恢复，供媒体识别等临时 agent 使用。
 
 step 状态：
 

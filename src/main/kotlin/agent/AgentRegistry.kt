@@ -2,9 +2,14 @@ package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
+import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 
 /**
  * Edelweiss-Next 中统一持有所有存活 [Agent] 的注册表。
@@ -22,9 +27,9 @@ class AgentRegistry(
     llms: Map<String, LlmApi>,
     private val stepRepository: AgentStepRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
+    private val backgroundTaskRepository: BackgroundTaskRepository? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
-    private val backgroundTasks: BackgroundTaskManager? = null,
     private val clock: Clock = Clock.System,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
@@ -69,14 +74,20 @@ class AgentRegistry(
         return true
     }
 
-    /** 按 LRU 规则主动清理超出 [maxEvictable] 的空闲可淘汰代理，返回实际淘汰数。 */
+    /** 按 LRU 规则主动清理超出 [maxEvictable] 的空闲可淘汰 agent，返回实际淘汰数。 */
     fun evictIdle(): Int = evictOverflow(protectedId = null)
 
     /** 关闭所有仍存活的 [Agent]，释放其内部协程作用域。 */
     override fun close() {
         closed = true
-        for (id in agents.keys.toList()) {
-            agents.remove(id)?.close()
+        val closing = agents.keys.toList().mapNotNull { agents.remove(it) }
+        // 每个 Agent 关闭时最多等 3s 让后台进程树退出。
+        // close() 内部是阻塞等待，必须切到 IO 线程池，否则 runBlocking 的单线程事件循环会被第一个 Agent 堵死，
+        // 其余 Agent 排不上队，并发退化成串行 N × 3s。
+        runBlocking(Dispatchers.IO) {
+            supervisorScope {
+                closing.forEach { agent -> launch { runCatching { agent.close() } } }
+            }
         }
     }
 
@@ -109,6 +120,26 @@ class AgentRegistry(
         } else {
             TemporaryStepJournal(agentId = id)
         }
+        val backgroundTasks = if (spec.backgroundThreshold != null) {
+            val taskStore: BackgroundTaskStore = if (spec.persistJournal && backgroundTaskRepository != null) {
+                PersistentBackgroundTaskStore(agentId = id, repository = backgroundTaskRepository)
+            } else {
+                InMemoryBackgroundTaskStore(agentId = id)
+            }
+            BackgroundTaskManager(
+                store = taskStore,
+                outputLimiter = outputLimiter,
+                clock = clock,
+            )
+        } else {
+            null
+        }
+        // 启用后台任务的 Agent 自动附带 kill_task，模型才能终止自己启动的长时任务
+        val tools = if (backgroundTasks != null && spec.tools.none { it.name == KILL_TASK_TOOL_NAME }) {
+            spec.tools + backgroundTasks.killTaskTool
+        } else {
+            spec.tools
+        }
         val context = AgentContext(
             agentId = id,
             externalTimelines = spec.externalTimelines,
@@ -116,13 +147,14 @@ class AgentRegistry(
             systemPrompt = spec.systemPrompt,
             trailingPrompt = spec.trailingPrompt,
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
+            backgroundTasks = backgroundTasks,
             clock = clock,
         )
         val loop = AgentLoop(
             id = id,
             context = context,
             llm = llm,
-            tools = spec.tools,
+            tools = tools,
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
             clock = clock,
@@ -134,6 +166,7 @@ class AgentRegistry(
             id = id,
             context = context,
             loop = loop,
+            backgroundTasks = backgroundTasks,
             evictable = spec.evictable,
         )
     }

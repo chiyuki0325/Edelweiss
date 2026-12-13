@@ -7,8 +7,8 @@ import kotlin.time.Instant
 /**
  * 一个 [AgentLoop] 的内部世界：记录已完成的 step 和进行中的 step。
  *
- * 聊天等长期代理使用 [PersistentStepJournal] 持久化到数据库；
- * 媒体识别等临时代理使用 [TemporaryStepJournal] 仅保存在内存中。
+ * 聊天等长期 agent 使用 [PersistentStepJournal] 持久化到数据库；
+ * 媒体识别等临时 agent 使用 [TemporaryStepJournal] 仅保存在内存中。
  */
 interface StepJournal {
     val agentId: String

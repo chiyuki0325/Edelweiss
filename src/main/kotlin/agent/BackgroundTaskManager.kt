@@ -1,64 +1,59 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.llm.LlmInputContent
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
-
-sealed interface RunOrBackgroundResult {
-    /** 工具在前台等待窗口内执行完毕，直接走同步结果返回，不生成后台任务。 */
-    data class Completed(val outcome: ToolOutcome) : RunOrBackgroundResult
-
-    /** 工具超过前台等待阈值仍未结束，已无缝升级为后台任务继续运行。 */
-    data class Backgrounded(
-        val taskId: Long,
-        val outputPath: String?,
-        val liveSummary: String,
-    ) : RunOrBackgroundResult
-}
-
-sealed interface KillTaskResult {
-    data class Killed(val taskId: Long) : KillTaskResult
-    data class NotFound(val message: String) : KillTaskResult
-}
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * 基于协程的通用后台任务管理器。
+ * 归属单个 [Agent] 的后台任务管理器，与 [StepJournal] 平级，由一个 Agent 私有持有。
  *
  * 任意声明了 [ToolBackgroundPolicy.Enabled] 的工具都通过 [runOrBackground] 执行：
  * 先在独立作用域里跑满前台等待窗口，窗口内结束则直接返回结果、不落库；
  * 超时仍未结束时原地升级为受管后台任务，释放当前 step 让 agent 继续响应外部消息，
- * 任务结束后将结果落库并通过注册的唤醒回调通知对应会话。
+ * 任务结束后将结果落库并通过 [taskCompletions] 通知订阅者（通常是 `ChatSession` 唤醒调度器）。
+ *
+ * 因为只服务一个 agent，任务天然按 Agent 隔离：`kill_task` 杀不掉别的会话的任务，
+ * 关闭本 Agent 也只回收它自己的进程树。配置了 `AgentSpec.backgroundThreshold` 的 Agent
+ * 会由 [AgentRegistry] 自动装配 [killTaskTool]，模型因此总能终止自己启动的后台任务。
  *
  * 任务取消依赖 Kotlin 协程的结构化取消（`bash` 在 `finally` 杀进程树，HTTP 工具自动中断请求），
  * 因此管理器本身不耦合任何具体工具实现。
  */
 class BackgroundTaskManager(
-    private val repository: BackgroundTaskRepository,
+    private val store: BackgroundTaskStore,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val clock: Clock = Clock.System,
 ) : AutoCloseable {
+
+    //region 内部状态与对外属性
+
     private class ManagedTask(
         val id: Long,
-        val agentId: String,
         val toolName: String,
         val intention: String?,
         val startedAt: Instant,
@@ -68,217 +63,137 @@ class BackgroundTaskManager(
         val killedByTool: AtomicBoolean = AtomicBoolean(false),
     )
 
+    private data class ExecutionResult(
+        val outcome: ToolOutcome,
+        val failed: Boolean = false,
+    )
+
+    private val agentId: String get() = store.agentId
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scopeJob = SupervisorJob()
+    private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
     private val activeTasks = ConcurrentHashMap<Long, ManagedTask>()
-    private val completionListeners = ConcurrentHashMap<String, CopyOnWriteArrayList<(BackgroundTaskRecord) -> Unit>>()
     private val closed = AtomicBoolean(false)
 
-    /**
-     * 启动时调用：把上次进程异常退出或关闭后遗留的 RUNNING 记录统一标为 INTERRUPTED。
-     *
-     * 后台进程随宿主退出已经不存在，启动时补记终态可以让模型在下次快照里知道旧任务已中断。
-     */
-    suspend fun recoverInterrupted(): Int {
-        val count = repository.markRunningAsInterrupted(
-            completedAt = clock.now(),
-            summary = "Task interrupted: runtime restarted.",
-        )
-        if (count > 0) {
-            logger.info("Marked {} unfinished background task(s) as interrupted on startup", count)
-        }
-        return count
-    }
+    private val _taskCompletions = MutableSharedFlow<BackgroundTaskRecord>(extraBufferCapacity = 64)
 
-    /** 订阅指定 agent 的后台任务完成事件（如 `ChatSession` 用来调用 `scheduler.wake()`），返回取消订阅句柄。 */
-    fun onTaskCompleted(
-        agentId: String,
-        listener: (BackgroundTaskRecord) -> Unit,
-    ): () -> Unit {
-        val list = completionListeners.computeIfAbsent(agentId) { CopyOnWriteArrayList() }
-        list += listener
-        return { list -= listener }
-    }
+    /** 本 Agent 后台任务进入终态时发出，供外层唤醒调度器。订阅者随自身作用域取消即可。 */
+    val taskCompletions: SharedFlow<BackgroundTaskRecord> = _taskCompletions.asSharedFlow()
 
-    /** 读取指定 agent 当前仍在运行的后台任务快照，供尾部提示词展示。 */
-    fun activeTasks(agentId: String): List<ActiveBackgroundTask> = activeTasks.values
-        .asSequence()
-        .filter { it.agentId == agentId }
-        .sortedBy { it.id }
-        .map { managed ->
-            ActiveBackgroundTask(
-                id = managed.id,
-                toolName = managed.toolName,
-                intention = managed.intention,
-                startedAt = managed.startedAt,
-                liveSummary = runCatching { managed.progress.currentLiveSummary() }.getOrDefault(""),
-                outputPath = runCatching { managed.progress.currentOutputPath() }.getOrNull(),
-            )
-        }
-        .toList()
+    /** 当前是否有后台任务在跑；[Agent.closeIfIdle] 据此拒绝淘汰仍有任务的 Agent。 */
+    val hasActiveTasks: Boolean get() = activeTasks.isNotEmpty()
 
-    /** 返回指定压缩复合游标之后的已完成后台任务时间线，直接接入 [AgentContext.externalTimelines]。 */
-    suspend fun completedTimeline(
-        agentId: String,
-        afterCompletedAt: Instant? = null,
-        afterTaskId: Long = 0L,
-    ): List<BackgroundTaskRecord> = repository.loadCompletedAfter(agentId, afterCompletedAt, afterTaskId)
+    //endregion
 
-    /**
-     * 终止指定 agent 归属的运行中后台任务。
-     *
-     * 按 [agentId] 校验归属，防止不同聊天会话互相误杀任务。
-     */
-    fun killTask(agentId: String, taskId: Long): KillTaskResult {
-        val managed = activeTasks[taskId]
-        if (managed == null || managed.agentId != agentId) {
-            return KillTaskResult.NotFound("No running background task with id $taskId")
-        }
-        if (!managed.killedByTool.compareAndSet(false, true)) {
-            return KillTaskResult.Killed(taskId)
-        }
-        logger.info("Killing background task: id={} agentId={} tool={}", taskId, agentId, managed.toolName)
-        managed.job.cancel(CancellationException("Killed by kill_task"))
-        return KillTaskResult.Killed(taskId)
-    }
+    //region 前台执行与后台升级
 
     /**
      * 先在前台等待 [foregroundWait]，窗口内完成则直接返回结果，超时未完则升级为后台任务继续执行。
      */
     suspend fun runOrBackground(
-        agentId: String,
         toolName: String,
         intention: String?,
         foregroundWait: Duration,
         outputMaxBytes: Int,
-        block: suspend (ToolTaskProgress) -> ToolOutcome,
+        block: suspend () -> ToolOutcome,
     ): RunOrBackgroundResult {
         check(!closed.get()) { "BackgroundTaskManager is closed" }
         require(foregroundWait.isPositive()) { "foregroundWait must be positive" }
 
         val startedAt = clock.now()
         val progress = ToolTaskProgress()
-        val foregroundResult = CompletableDeferred<ToolOutcome>()
 
-        // 用 stateLock + promotingLatch 消除「前台超时瞬间恰好完成」的竞态：
-        // 要么前台拿到结果且不写库，要么升级成功后由后台协程负责把终态落盘。
-        val stateLock = Any()
-        var finished = false
-        var promoting = false
-        var promotedTask: ManagedTask? = null
-        val promotedLatch = CompletableDeferred<ManagedTask?>()
-
-        val job = scope.launch {
-            var outcome: ToolOutcome? = null
-            var cancelled = false
-            var failed = false
+        // 1. 工具协程只产出执行结果，不感知前台/后台切换，由本调用方单方决定归属
+        val execution: Deferred<ExecutionResult> = scope.async(progress) {
             try {
-                outcome = block(progress)
+                ExecutionResult(outcome = block(), failed = false)
             } catch (error: CancellationException) {
-                cancelled = true
-                // 取消后仍需走下面的终态落盘流程（区分 kill_task 与关机），此处不直接吞掉关机信号
-                if (closed.get()) throw error
+                throw error
             } catch (error: Exception) {
-                failed = true
                 logger.warn("Backgroundable tool execution failed: agentId={} tool={}", agentId, toolName, error)
-                outcome = ToolOutcome.error(
-                    message = "Tool $toolName failed: ${error.message ?: error::class.simpleName}",
-                    stillWorking = true,
+                ExecutionResult(
+                    outcome = ToolOutcome.error(
+                        message = "Tool $toolName failed: ${error.message ?: error::class.simpleName}",
+                        stillWorking = true,
+                    ),
+                    failed = true,
                 )
-            }
-
-            val managed: ManagedTask? = run {
-                val immediate = synchronized(stateLock) {
-                    if (promotedTask != null) {
-                        promotedTask
-                    } else if (promoting) {
-                        null // 正在写库升级中，切到锁外等 promotedLatch
-                    } else {
-                        finished = true
-                        null
-                    }
-                }
-                if (immediate != null) {
-                    immediate
-                } else if (synchronized(stateLock) { promoting }) {
-                    promotedLatch.await()
-                } else {
-                    null
-                }
-            }
-
-            if (managed == null) {
-                if (cancelled) {
-                    foregroundResult.cancel(CancellationException("Tool execution cancelled"))
-                } else {
-                    foregroundResult.complete(requireNotNull(outcome))
-                }
-            } else {
-                val terminalStatus = when {
-                    managed.killedByTool.get() -> BackgroundTaskStatus.KILLED
-                    cancelled -> BackgroundTaskStatus.INTERRUPTED
-                    failed -> BackgroundTaskStatus.FAILED
-                    else -> BackgroundTaskStatus.COMPLETED
-                }
-                finalizeBackgroundTask(managed, outcome, terminalStatus)
             }
         }
 
-        val quickOutcome = try {
-            withTimeoutOrNull(foregroundWait) { foregroundResult.await() }
+        // 2. 等待前台窗口；窗口内完成或超时边界瞬间已完成则直接返回
+        val quickResult = try {
+            withTimeoutOrNull(foregroundWait) { execution.await() }
         } catch (error: CancellationException) {
-            val shouldCancelJob = synchronized(stateLock) { promotedTask == null && !promoting }
-            if (shouldCancelJob) {
-                job.cancel(error)
-            }
+            execution.cancel(error)
             throw error
         }
 
-        if (quickOutcome != null) {
-            return RunOrBackgroundResult.Completed(quickOutcome)
+        if (quickResult != null) {
+            return RunOrBackgroundResult.Completed(quickResult.outcome)
+        }
+        if (execution.isCompleted) {
+            return RunOrBackgroundResult.Completed(execution.await().outcome)
         }
 
-        val alreadyFinished = synchronized(stateLock) {
-            if (finished) {
-                true
-            } else {
-                promoting = true
-                false
-            }
-        }
-        if (alreadyFinished) {
-            return RunOrBackgroundResult.Completed(foregroundResult.await())
-        }
-
+        // 3. 超时仍未完成：登记为受管后台任务
         val managed = try {
-            val taskId = repository.insertRunning(
-                agentId = agentId,
-                toolName = toolName,
-                intention = intention,
-                startedAt = startedAt,
-            )
+            if (closed.get()) throw CancellationException("BackgroundTaskManager is closed")
+            val taskId = store.recordStarted(toolName, intention, startedAt)
             ManagedTask(
                 id = taskId,
-                agentId = agentId,
                 toolName = toolName,
                 intention = intention,
                 startedAt = startedAt,
                 outputMaxBytes = outputMaxBytes,
-                job = job,
+                job = execution,
                 progress = progress,
             ).also { created ->
                 activeTasks[taskId] = created
-                // 输出路径在工具启动时已经确定，这里只记录 taskId，让完成通知与 active 快照能对应起来
-                progress.markBackgrounded(taskId)
-                synchronized(stateLock) {
-                    promotedTask = created
+                // close() 可能在 recordStarted 期间清空了 activeTasks，发布后再复查一次防止残留
+                if (closed.get()) {
+                    activeTasks.remove(taskId)
+                    throw CancellationException("BackgroundTaskManager is closed")
                 }
-                promotedLatch.complete(created)
+                progress.markBackgrounded(taskId)
             }
         } catch (error: Throwable) {
-            promotedLatch.complete(null)
-            job.cancel(CancellationException("Failed to promote task to background", error))
+            execution.cancel(CancellationException("Failed to promote task to background", error))
             throw error
+        }
+
+        // 4. 挂接独立收尾协程：即使工具在 recordStarted 期间已完成，await() 也会立刻拿到结果并按序落盘；
+        //    killTask 只取消 execution，不会误取消这条收尾协程
+        scope.launch {
+            var result: ExecutionResult? = null
+            var cancelled = false
+            try {
+                result = execution.await()
+            } catch (error: CancellationException) {
+                // 关机取消不写终态，由下次启动恢复统一将 RUNNING 标为 INTERRUPTED
+                if (closed.get()) throw error
+                cancelled = true
+            } catch (error: Throwable) {
+                logger.error(
+                    "Unexpected error in background task: id={} agentId={} tool={}",
+                    managed.id, agentId, toolName, error,
+                )
+                result = ExecutionResult(
+                    outcome = ToolOutcome.error(
+                        message = "Tool $toolName failed: ${error.message ?: error::class.simpleName}",
+                        stillWorking = true,
+                    ),
+                    failed = true,
+                )
+            }
+
+            val terminalStatus = when {
+                managed.killedByTool.get() -> BackgroundTaskStatus.KILLED
+                cancelled -> BackgroundTaskStatus.INTERRUPTED
+                result?.failed == true -> BackgroundTaskStatus.FAILED
+                else -> BackgroundTaskStatus.COMPLETED
+            }
+            finalizeBackgroundTask(managed, result?.outcome, terminalStatus)
         }
 
         logger.info(
@@ -291,6 +206,10 @@ class BackgroundTaskManager(
             liveSummary = runCatching { progress.currentLiveSummary() }.getOrDefault(""),
         )
     }
+
+    //endregion
+
+    //region 后台任务收尾与终态落盘
 
     private suspend fun finalizeBackgroundTask(
         managed: ManagedTask,
@@ -322,20 +241,12 @@ class BackgroundTaskManager(
                     maxBytes = managed.outputMaxBytes,
                 )
                 val completedAt = clock.now()
-                repository.markFinished(
+                val record = store.recordFinished(
                     taskId = managed.id,
-                    status = status,
-                    completedAt = completedAt,
-                    finalSummary = limitedSummary,
-                    outputPath = outputPath,
-                )
-                val record = BackgroundTaskRecord(
-                    id = managed.id,
-                    agentId = managed.agentId,
                     toolName = managed.toolName,
                     intention = managed.intention,
-                    status = status,
                     startedAt = managed.startedAt,
+                    status = status,
                     completedAt = completedAt,
                     finalSummary = limitedSummary,
                     outputPath = outputPath,
@@ -343,24 +254,18 @@ class BackgroundTaskManager(
                 activeTasks.remove(managed.id)
                 logger.info(
                     "Background task finished: id={} agentId={} tool={} status={}",
-                    managed.id, managed.agentId, managed.toolName, status,
+                    managed.id, agentId, managed.toolName, status,
                 )
-                notifyCompleted(record)
+                // 订阅者可能正卡在唤醒调度器里，收尾协程又处在 NonCancellable 中，这里不能挂起
+                if (!_taskCompletions.tryEmit(record)) {
+                    logger.warn("Background task completion event dropped: agentId={} taskId={}", agentId, managed.id)
+                }
             } catch (error: Throwable) {
                 activeTasks.remove(managed.id)
                 logger.error(
                     "Failed to finalize background task: id={} agentId={} tool={}",
-                    managed.id, managed.agentId, managed.toolName, error,
+                    managed.id, agentId, managed.toolName, error,
                 )
-            }
-        }
-    }
-
-    private fun notifyCompleted(record: BackgroundTaskRecord) {
-        val listeners = completionListeners[record.agentId] ?: return
-        for (listener in listeners) {
-            runCatching { listener(record) }.onFailure { error ->
-                logger.warn("Background task completion listener failed: agentId={} taskId={}", record.agentId, record.id, error)
             }
         }
     }
@@ -375,27 +280,142 @@ class BackgroundTaskManager(
     private fun buildCancelledSummary(prefix: String, liveSummary: String): String =
         if (liveSummary.isBlank()) prefix else "$prefix\n\n$liveSummary"
 
+    //endregion
+
+    //region 状态查询与时间线游标
+
+    /** 当前仍在运行的后台任务快照，供尾部提示词展示。 */
+    fun activeTasks(): List<ActiveBackgroundTask> = activeTasks.values
+        .sortedBy { it.id }
+        .map { managed ->
+            ActiveBackgroundTask(
+                id = managed.id,
+                toolName = managed.toolName,
+                intention = managed.intention,
+                startedAt = managed.startedAt,
+                liveSummary = runCatching { managed.progress.currentLiveSummary() }.getOrDefault(""),
+                outputPath = runCatching { managed.progress.currentOutputPath() }.getOrNull(),
+            )
+        }
+
+    /** 返回当前压缩游标之后的已完成任务时间线，直接接入 [AgentContext] 的外部时间线。 */
+    suspend fun completedTimeline(): List<BackgroundTaskRecord> = store.completedTimeline()
+
+    /** 压缩检查点落盘后推进游标，丢弃已经折进 summary 的旧任务。 */
+    suspend fun advanceCursor(cutoffCompletedAt: Instant?, cutoffTaskId: Long) =
+        store.advanceCursor(cutoffCompletedAt, cutoffTaskId)
+
+    //endregion
+
+    //region 任务终止与 kill_task 工具
+
+    /** 终止本 Agent 的运行中后台任务；任务不存在或已结束时返回 [KillTaskResult.NotFound]。 */
+    fun killTask(taskId: Long): KillTaskResult {
+        val managed = activeTasks[taskId]
+            ?: return KillTaskResult.NotFound("No running background task with id $taskId")
+        if (managed.killedByTool.compareAndSet(false, true)) {
+            logger.info("Killing background task: id={} agentId={} tool={}", taskId, agentId, managed.toolName)
+            managed.job.cancel(CancellationException("Killed by kill_task"))
+        }
+        return KillTaskResult.Killed(taskId)
+    }
+
+    /**
+     * 本 Agent 提供的 `kill_task` 工具。
+     *
+     * 只在启用后台任务时由 [AgentRegistry] 自动追加进工具列表，闭包直接操作本管理器，
+     * 因此 `agent` 包不必反向依赖 `tools` 包。
+     */
+    val killTaskTool: AgentTool = typedTool<KillTaskArgs>(
+        name = KILL_TASK_TOOL_NAME,
+        description = "Kill a running background task by its task ID.",
+        parameters = objectSchema {
+            integer(
+                name = "task_id",
+                description = "The background task ID to kill.",
+                required = true,
+                minimum = 1,
+            )
+        },
+        lane = ToolExecutionLane.SERIAL,
+        recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
+        validate = { args ->
+            buildList {
+                if (args.taskId <= 0L) add("task_id must be positive")
+            }
+        },
+        execute = { args ->
+            when (val result = killTask(args.taskId)) {
+                is KillTaskResult.Killed -> ToolOutcome.json(
+                    element = buildJsonObject {
+                        put("ok", true)
+                        put("task_id", result.taskId)
+                    },
+                    stillWorking = true,
+                )
+
+                is KillTaskResult.NotFound -> ToolOutcome.error(
+                    message = result.message,
+                    stillWorking = true,
+                )
+            }
+        },
+    )
+
+    //endregion
+
+    //region 关闭与回收
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        val runningJobs = activeTasks.values.map { it.job }
         activeTasks.clear()
-        completionListeners.clear()
         scope.cancel(CancellationException("BackgroundTaskManager closed"))
-        if (runningJobs.isEmpty()) return
+        if (scopeJob.isCompleted) return
 
-        // 等活跃协程的取消回调与 finally（如 bash 杀进程树、关流）执行完再退出 JVM，避免关机钩子过早返回留下孤儿进程
+        // 等 scope 下所有子协程（含前台/后台工具的取消清理与进行中的收尾）排空再退出，避免留下孤儿进程
         val drained = runBlocking {
-            withTimeoutOrNull(SHUTDOWN_WAIT_MS) {
-                runningJobs.joinAll()
+            withTimeoutOrNull(SHUTDOWN_WAIT_MS.milliseconds) {
+                scopeJob.join()
                 true
             } ?: false
         }
         if (!drained) {
-            logger.warn("Timed out waiting {}ms for {} background task(s) to exit during shutdown", SHUTDOWN_WAIT_MS, runningJobs.size)
+            logger.warn("Timed out waiting {}ms for background task scope to drain during shutdown", SHUTDOWN_WAIT_MS)
         }
     }
+
+    //endregion
 
     private companion object {
         const val SHUTDOWN_WAIT_MS = 3_000L
     }
 }
+
+//region 对外类型与常量
+
+sealed interface RunOrBackgroundResult {
+    /** 工具在前台等待窗口内执行完毕，直接走同步结果返回，不生成后台任务。 */
+    data class Completed(val outcome: ToolOutcome) : RunOrBackgroundResult
+
+    /** 工具超过前台等待阈值仍未结束，已无缝升级为后台任务继续运行。 */
+    data class Backgrounded(
+        val taskId: Long,
+        val outputPath: String?,
+        val liveSummary: String,
+    ) : RunOrBackgroundResult
+}
+
+sealed interface KillTaskResult {
+    data class Killed(val taskId: Long) : KillTaskResult
+    data class NotFound(val message: String) : KillTaskResult
+}
+
+const val KILL_TASK_TOOL_NAME = "kill_task"
+
+@Serializable
+private data class KillTaskArgs(
+    @SerialName("task_id")
+    val taskId: Long,
+)
+
+//endregion

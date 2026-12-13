@@ -43,7 +43,7 @@ enum class TriggerReason {
     /** agent 一次运行结束，状态回到 Idle。 */
     AGENT_SETTLED,
 
-    /** 工具、子 agent 等内部事件显式要求启动，绕过防抖。 */
+    /** 工具、子代理等内部事件显式要求启动，绕过防抖。 */
     WAKE,
 }
 
@@ -181,7 +181,7 @@ private class ScheduleState {
  * 不同之处在于这里没有 Driver，调度器直接调用 [Agent.start]，agent 从 IDLE 进入 REASONING，
  * 循环自己决定跑几个 step，结束后回到 IDLE。
  *
- * 每个 [Agent] 配一个调度器，构造时直接拿到句柄，不经过注册表按 chat 查找。
+ * 每个 [Agent] 配一个调度器，构造时直接拿到实例，不经过注册表按 chat 查找。
  * 调度器不启动协程、不持有运行中的 Job，只维护防抖状态、读 [Agent.state]，
  * 调用 [Agent.start] 或 [Agent.interrupt]。agent 结束后状态回到 Idle，
  * 调度器观察这个变化再判断一次。

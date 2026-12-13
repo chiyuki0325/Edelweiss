@@ -13,9 +13,16 @@ Edelweiss 本来是用 TS 编写的一个 Agent 框架，本分支（Edelweiss N
 
 在和用户讨论好设计并编写代码时，如果遇到「实际的代码情况比预想得更复杂」的话就停下来，避免临时起意让设计复杂化
 
+## 中英对照术语表
+
+@docs/glossary.md
+
+
 ## 关于注释编写
 
-参见 @docs/comments_guide.md
+参见 @docs/comments-guide.md
+
+较长且职责明显分段的文件，统一用 IDEA 的 `//region <名称>` / `//endregion` 分块（不用 `// ---` 等其他分隔线）；短文件不需要强行加。阅读长文件时可以先搜 `//region` 获取块结构和行号范围。
 
 ## 关于文档编写
 

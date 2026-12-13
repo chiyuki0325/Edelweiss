@@ -15,7 +15,7 @@ import kotlin.time.Instant
  * 一个 AgentLoop 的上下文组装器。
  *
  * 它把两侧的时间线拉在一起：
- * - 外部世界：IM 消息（Renderer 产出的 RenderedContext）、后台任务结果、子代理回信等。
+ * - 外部世界：IM 消息（Renderer 产出的 RenderedContext）、本 Agent 的后台任务结果、子代理回信等。
  *   每个来源直接交出自己**最新**的时间线，没有 `until` 参数；来源可以有很多个，彼此没有主次。
  * - 内部世界：当前 AgentLoop 已经完成的 step journal。
  *
@@ -42,6 +42,8 @@ class AgentContext(
     private val systemPrompt: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
     private val trailingPrompt: suspend () -> String? = { null },
     private val compactionRepository: AgentCompactionRepository? = null,
+    /** 本 Agent 的后台任务管理器；启用后台任务时，已完成任务作为一条外部时间线接入。 */
+    private val backgroundTasks: BackgroundTaskManager? = null,
     private val clock: Clock = Clock.System,
 ) {
     init {
@@ -91,9 +93,12 @@ class AgentContext(
         val activeCheckpoint = ensureCheckpointLoaded()
         journal.restore()
         val startedAt = clock.now()
-        val timelines = ArrayList<List<TimedEntry>>(externalTimelines.size + 1)
+        val timelines = ArrayList<List<TimedEntry>>(externalTimelines.size + 2)
         for (timeline in externalTimelines) {
             timelines += timeline().filter { it.at <= startedAt }
+        }
+        if (backgroundTasks != null) {
+            timelines += backgroundTasks.completedTimeline().filter { it.at <= startedAt }
         }
         val completedSteps = journal.completedSteps()
         lastCompletedStep = completedSteps.lastOrNull()
@@ -130,6 +135,7 @@ class AgentContext(
             checkpointLoaded = true
         }
         journal.advanceCursor(checkpoint.cutoffStepId)
+        backgroundTasks?.advanceCursor(checkpoint.cutoffTaskCompletedAt, checkpoint.cutoffTaskId)
     }
 
     private suspend fun ensureCheckpointLoaded(): CompactionCheckpoint? = checkpointMutex.withLock {
@@ -139,6 +145,7 @@ class AgentContext(
             checkpointLoaded = true
             if (loaded != null) {
                 journal.advanceCursor(loaded.cutoffStepId)
+                backgroundTasks?.advanceCursor(loaded.cutoffTaskCompletedAt, loaded.cutoffTaskId)
             }
         }
         checkpoint

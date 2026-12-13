@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.agent.ToolExecutionLane
 import ink.chyk.edelweiss.agent.ToolOutcome
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
+import ink.chyk.edelweiss.agent.ToolTaskProgress
 import ink.chyk.edelweiss.agent.objectSchema
 import ink.chyk.edelweiss.agent.truncateHeadByUtf8Bytes
 import ink.chyk.edelweiss.agent.typedTool
@@ -39,6 +40,7 @@ private data class BashArgs(
 fun bashTool(
     workspaceRuntime: WorkspaceRuntime,
     outputLimiter: ToolOutputLimiter,
+    maxOutputBytes: Int,
 ): AgentTool = typedTool<BashArgs>(
     name = BASH_TOOL_NAME,
     description =
@@ -62,9 +64,10 @@ fun bashTool(
             if (args.command.isBlank()) add("command must not be blank")
         }
     },
-    execute = { args, context ->
+    execute = { args ->
         val outputPath = allocateOutputPath(workspaceRuntime)
-        context.taskProgress?.let { progress ->
+        // 只有经由 BackgroundTaskManager 执行的调用才带这个上下文元素，前台直跑的调用取到 null
+        currentCoroutineContext()[ToolTaskProgress]?.let { progress ->
             progress.setOutputPath { outputPath }
             progress.setLiveSummary { "Command: `${summarizeCommand(args.command)}`" }
         }
@@ -102,7 +105,7 @@ fun bashTool(
                     outputBytes = outputBytes,
                     readError = readError,
                     outputPath = outputPath,
-                    maxBytes = context.outputMaxBytes,
+                    maxBytes = maxOutputBytes,
                     outputLimiter = outputLimiter,
                 ),
                 stillWorking = true,

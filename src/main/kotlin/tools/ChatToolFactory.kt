@@ -2,7 +2,6 @@ package ink.chyk.edelweiss.tools
 
 import ink.chyk.edelweiss.adapter.ReactionAdapter
 import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSession
 import ink.chyk.edelweiss.llm.SystemOneClient
@@ -20,7 +19,6 @@ class ChatToolFactory(
     private val workspaceRuntime: WorkspaceRuntime,
     private val outputLimiter: ToolOutputLimiter,
     private val systemOneClient: SystemOneClient? = null,
-    private val backgroundTasks: BackgroundTaskManager? = null,
 ) {
     fun createTools(session: ChatSession): List<AgentTool> = buildList {
         val toolsConfig = session.chatConfig.tools
@@ -43,10 +41,7 @@ class ChatToolFactory(
             },
         )
 
-        add(bashTool(workspaceRuntime, outputLimiter))
-        if (backgroundTasks != null) {
-            add(killTaskTool(backgroundTasks))
-        }
+        add(bashTool(workspaceRuntime, outputLimiter, toolsConfig.maxOutputBytes))
     }
 
     private fun buildSendMessageHooks(session: ChatSession): List<SendMessageHook> = buildList {

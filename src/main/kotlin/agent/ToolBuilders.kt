@@ -33,7 +33,7 @@ inline fun <reified Args> typedTool(
     json: Json = DefaultToolJson,
     noinline waitForWriters: (Args) -> Boolean = { false },
     noinline validate: (Args) -> List<String> = { emptyList() },
-    noinline execute: suspend (args: Args, context: ToolExecutionContext) -> ToolOutcome,
+    noinline execute: suspend (args: Args) -> ToolOutcome,
 ): AgentTool = typedTool(
     name = name,
     parameters = parameters,
@@ -61,7 +61,7 @@ fun <Args> typedTool(
     json: Json = DefaultToolJson,
     waitForWriters: (Args) -> Boolean = { false },
     validate: (Args) -> List<String> = { emptyList() },
-    execute: suspend (args: Args, context: ToolExecutionContext) -> ToolOutcome,
+    execute: suspend (args: Args) -> ToolOutcome,
 ): AgentTool = TypedAgentTool(
     name = name,
     description = description,
@@ -87,7 +87,7 @@ fun agentTool(
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     backgroundPolicy: ToolBackgroundPolicy = ToolBackgroundPolicy.Disabled,
     validate: (JsonElement) -> List<String> = { emptyList() },
-    execute: suspend (arguments: JsonElement, context: ToolExecutionContext) -> ToolOutcome,
+    execute: suspend (arguments: JsonElement) -> ToolOutcome,
 ): AgentTool = object : AgentTool {
     override val name: String = name
     override val description: String? = description
@@ -98,10 +98,7 @@ fun agentTool(
 
     override fun validate(arguments: JsonElement): List<String> = validate(arguments)
 
-    override suspend fun execute(
-        arguments: JsonElement,
-        context: ToolExecutionContext,
-    ): ToolOutcome = execute(arguments, context)
+    override suspend fun execute(arguments: JsonElement): ToolOutcome = execute(arguments)
 }
 
 private class TypedAgentTool<Args>(
@@ -116,7 +113,7 @@ private class TypedAgentTool<Args>(
     private val json: Json,
     private val waitForWritersPredicate: (Args) -> Boolean,
     private val validateArgs: (Args) -> List<String>,
-    private val handler: suspend (args: Args, context: ToolExecutionContext) -> ToolOutcome,
+    private val handler: suspend (args: Args) -> ToolOutcome,
 ) : AgentTool {
     override val backgroundPolicy: ToolBackgroundPolicy = if (backgroundable) {
         ToolBackgroundPolicy.Enabled(
@@ -145,16 +142,13 @@ private class TypedAgentTool<Args>(
         is DecodeResult.Success -> validateArgs(decoded.value)
     }
 
-    override suspend fun execute(
-        arguments: JsonElement,
-        context: ToolExecutionContext,
-    ): ToolOutcome {
+    override suspend fun execute(arguments: JsonElement): ToolOutcome {
         // 入参业务校验已由 AgentLoop 在调度前通过 validate 完成，这里只做解码后执行
         val args = when (val decoded = decodeOrError(arguments)) {
             is DecodeResult.Failure -> return ToolOutcome.error(decoded.message)
             is DecodeResult.Success -> decoded.value
         }
-        return handler(args, context)
+        return handler(args)
     }
 
     private fun decodeOrError(arguments: JsonElement): DecodeResult<Args> = try {

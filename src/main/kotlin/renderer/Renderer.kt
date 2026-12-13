@@ -55,7 +55,7 @@ class Renderer(
         return RenderedContext(context.chatTitle, rendered)
     }
 
-    // --- 消息 ---
+    //region 消息
 
     private fun renderMessage(node: ContextNode.Message): List<LlmInputContent> {
         val message = node.message
@@ -146,7 +146,9 @@ class Renderer(
         }
     }
 
-    // --- 事件 ---
+    //endregion
+
+    //region 事件
 
     private fun renderReaction(node: ContextNode.Reaction): String {
         val reaction = node.reaction
@@ -203,7 +205,9 @@ class Renderer(
                 "from_name=\"${escapeXmlAttr(formatSender(node.previousUser))}\" " +
                 "to_name=\"${escapeXmlAttr(formatSender(node.currentUser))}\"/>"
 
-    // --- 正文 ---
+    //endregion
+
+    //region 正文
 
     private fun renderContent(nodes: List<ChatContent>): String =
         nodes.joinToString("") { renderContentNode(it) }
@@ -269,7 +273,9 @@ class Renderer(
         }
     }
 
-    // --- 附件 ---
+    //endregion
+
+    //region 附件
 
     private fun renderAttachment(attachment: ChatAttachment, messageId: String, index: Int): String {
         val attrs = buildList {
@@ -302,7 +308,9 @@ class Renderer(
         return "<attachment ${attrs.joinToString(" ")}/>"
     }
 
-    // --- 格式化 ---
+    //endregion
+
+    //region 格式化
 
     private fun formatSender(user: ChatUser): String {
         val contactName = contactNames[user.id]
@@ -326,6 +334,8 @@ class Renderer(
         val javaInstant = java.time.Instant.ofEpochSecond(at.epochSeconds, at.nanosecondsOfSecond.toLong())
         return TIMESTAMP_FORMAT.format(javaInstant.atZone(zone))
     }
+
+    //endregion
 
     private companion object {
         val TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")

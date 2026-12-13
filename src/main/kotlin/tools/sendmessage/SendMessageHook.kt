@@ -1,7 +1,6 @@
 package ink.chyk.edelweiss.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
-import ink.chyk.edelweiss.agent.ToolExecutionContext
 import ink.chyk.edelweiss.chat.ChatSession
 
 /** 单次 `send_message` 调用交给各个 [SendMessageHook] 审查或记录的上下文。 */
@@ -12,7 +11,6 @@ data class SendMessageContext(
     val inFocus: Boolean,
     val canReact: Boolean,
     val session: ChatSession,
-    val toolContext: ToolExecutionContext,
 )
 
 /** 发送前钩子的判定结果。 */

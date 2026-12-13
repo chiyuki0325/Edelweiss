@@ -12,7 +12,6 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.CompactionCheckpoint
 import ink.chyk.edelweiss.agent.CompactionParams
 import ink.chyk.edelweiss.agent.ContextCompactor
@@ -67,7 +66,6 @@ class ChatSession(
     private val compactions: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
     private val contextCompactor: ContextCompactor,
-    private val backgroundTasks: BackgroundTaskManager? = null,
     val renderer: Renderer = Renderer(),
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
@@ -84,12 +82,10 @@ class ChatSession(
     private class RunningState(
         val agent: Agent,
         val scheduler: ChatAgentScheduler,
-        val tools: List<AgentTool>,
         val scope: CoroutineScope,
         val eventQueue: Channel<StoredChatEvent>,
         val compactionCommands: Channel<CompactionCommand>,
         val consumerJob: Job,
-        val unsubscribeBackgroundTasks: () -> Unit = {},
         val compacting: AtomicBoolean = AtomicBoolean(false),
     )
 
@@ -122,13 +118,6 @@ class ChatSession(
     // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大数据库事件 ID。
     private var lastAppliedEventId: Long = 0L
 
-    // 最近一次压缩覆盖到的后台任务复合游标 (completedAt, id)，读取后台任务时间线时跳过已摘要的历史任务。
-    @Volatile
-    private var lastCompactedTaskCompletedAt: kotlin.time.Instant? = null
-
-    @Volatile
-    private var lastCompactedTaskId: Long = 0L
-
     @Volatile
     private var projector: Projector = newProjector()
 
@@ -144,9 +133,9 @@ class ChatSession(
     val current: IntermediateContext get() = projector.snapshot()
     val agent: Agent? get() = state?.agent
     val scheduler: ChatAgentScheduler? get() = state?.scheduler
-    val tools: List<AgentTool> get() = state?.tools.orEmpty()
+    val tools: List<AgentTool> get() = state?.agent?.tools.orEmpty()
 
-    // --- 生命周期 ---
+    //region 生命周期
 
     /**
      * 从最近一次压缩游标恢复内存投影，并启动本聊天的 agent、调度器、串行事件循环和事后压缩监听。
@@ -191,11 +180,8 @@ class ChatSession(
         humanLikenessTracker.clear()
         resetTriggerState()
         val activeTools = createTools(this)
-        val externalTimelines = buildList<suspend () -> List<ink.chyk.edelweiss.agent.TimedEntry>> {
-            add { renderer.render(current).nodes }
-            if (backgroundTasks != null) {
-                add { backgroundTasks.completedTimeline(agentId, lastCompactedTaskCompletedAt, lastCompactedTaskId) }
-            }
+        val externalTimelines = listOf<suspend () -> List<ink.chyk.edelweiss.agent.TimedEntry>> {
+            renderer.render(current).nodes
         }
         lateinit var agent: Agent
         agent = agentRegistry.getOrCreate(agentId) {
@@ -206,7 +192,7 @@ class ChatSession(
                 externalTimelines = externalTimelines,
                 tools = activeTools,
                 toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
-                backgroundThreshold = if (backgroundTasks != null) chatConfig.tools.backgroundThreshold else null,
+                backgroundThreshold = chatConfig.tools.backgroundThreshold,
                 evictable = false,
                 persistJournal = true,
             )
@@ -246,21 +232,21 @@ class ChatSession(
         val consumerJob = scope.launch(start = CoroutineStart.LAZY) {
             runActorLoop(running)
         }
-        val unsubscribeBg = backgroundTasks?.onTaskCompleted(agentId) {
-            // 后台任务完成时直接绕过防抖唤醒，让模型及时看到结果并决定是否回复
-            scheduler.wake()
-        } ?: {}
         running = RunningState(
             agent = agent,
             scheduler = scheduler,
-            tools = activeTools,
             scope = scope,
             eventQueue = eventQueue,
             compactionCommands = compactionCommands,
             consumerJob = consumerJob,
-            unsubscribeBackgroundTasks = unsubscribeBg,
         )
         consumerJob.start()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            agent.backgroundTaskCompletions.collect {
+                // 后台任务完成时直接绕过防抖唤醒，让模型及时看到结果并决定是否回复
+                scheduler.wake()
+            }
+        }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var wasRunning = false
             agent.state.collect { currentState ->
@@ -287,7 +273,6 @@ class ChatSession(
     }
 
     private fun tearDown(running: RunningState) {
-        running.unsubscribeBackgroundTasks()
         runSettledListeners.clear()
         humanLikenessTracker.clear()
         resetTriggerState()
@@ -321,11 +306,13 @@ class ChatSession(
             isReplied = triggers.isReplied,
             isAssociatedChannelPost = triggers.isAssociatedChannelPost,
             humanLikenessXml = humanLikenessTracker.renderXml(),
-            activeBackgroundTasks = backgroundTasks?.activeTasks(agentId).orEmpty(),
+            activeBackgroundTasks = agent.activeBackgroundTasks,
         )
     }
 
-    // --- 外部入口 ---
+    //endregion
+
+    //region 外部入口
 
     /** 注册本会话 agent 每次运行结束回到 IDLE 时的回调（供工具重置单次运行态标记）。 */
     fun onRunSettled(listener: () -> Unit) {
@@ -363,7 +350,9 @@ class ChatSession(
         done.await()
     }
 
-    // --- 串行消费循环 ---
+    //endregion
+
+    //region 串行消费循环
 
     private suspend fun runActorLoop(running: RunningState) {
         try {
@@ -464,7 +453,9 @@ class ChatSession(
         }
     }
 
-    // --- 外部世界投影 ---
+    //endregion
+
+    //region 外部世界投影
 
     private fun applyToProjection(stored: StoredChatEvent) {
         if (stored.id <= lastAppliedEventId) return
@@ -483,8 +474,6 @@ class ChatSession(
             restored.accept(stored.event)
         }
         lastAppliedEventId = loaded.maxOfOrNull { it.id } ?: afterEventId
-        lastCompactedTaskCompletedAt = checkpoint?.cutoffTaskCompletedAt
-        lastCompactedTaskId = checkpoint?.cutoffTaskId ?: 0L
         projector = restored
     }
 
@@ -497,7 +486,9 @@ class ChatSession(
         AppendOnlyProjector(chatId, initialTitle, initialUsers)
     }
 
-    // --- 触发判定（Mention / 回复自己 / 关联频道帖） ---
+    //endregion
+
+    //region 触发判定（Mention / 回复自己 / 关联频道帖）
 
     private suspend fun classifyTriggers(
         running: RunningState,
@@ -557,7 +548,9 @@ class ChatSession(
         }
     }
 
-    // --- 事后上下文压缩 ---
+    //endregion
+
+    //region 事后上下文压缩
 
     /** 每次 agent 运行结束后检查本次输入 token 是否超过上限；满足条件时临时阻断调度器并执行压缩，落盘后同步推进投影与 agent 游标。 */
     private suspend fun maybeCompact(
@@ -585,7 +578,7 @@ class ChatSession(
             projectionEnabled = projectionEnabled,
             renderer = renderer,
             systemPrompt = systemPrompt,
-            tools = running.tools,
+            tools = running.agent.tools,
         )
         running.scheduler.hold(HoldReason.COMPACTING)
         try {
@@ -608,6 +601,8 @@ class ChatSession(
             running.scheduler.release(HoldReason.COMPACTING)
         }
     }
+
+    //endregion
 
     companion object {
         const val DEFAULT_DRAIN_TIMEOUT_MS = 5_000L

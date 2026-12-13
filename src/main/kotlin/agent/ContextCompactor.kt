@@ -425,10 +425,7 @@ class ContextCompactor(
         // 透传 backgroundPolicy 让 toLlmTool() 产出的 schema（含可选 intention）与主对话字节级一致，避免击穿前缀缓存
         override val backgroundPolicy: ToolBackgroundPolicy = delegate.backgroundPolicy
 
-        override suspend fun execute(
-            arguments: JsonElement,
-            context: ToolExecutionContext,
-        ): ToolOutcome = ToolOutcome(
+        override suspend fun execute(arguments: JsonElement): ToolOutcome = ToolOutcome(
             content = listOf(
                 LlmInputContent.Text("Tool calls are disabled during compaction; output plain-text summary only."),
             ),

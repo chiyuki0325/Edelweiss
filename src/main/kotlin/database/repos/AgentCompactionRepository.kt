@@ -17,7 +17,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 import kotlin.time.Instant
 
 /**
- * 代理压缩检查点的 DB 访问层。
+ * agent 压缩检查点的 DB 访问层。
  *
  * 每个 agent 仅存一行，[save] 在已存在时原地覆写。
  */

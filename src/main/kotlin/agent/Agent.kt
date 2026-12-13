@@ -3,8 +3,10 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.llm.LlmMessage
 import kotlin.time.Duration
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * 创建 [Agent] 时交给 [AgentRegistry.getOrCreate] 的配方。
@@ -38,8 +40,9 @@ data class AgentSpec(
     val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
 
     /**
-     * 允许转后台的工具在前台最多同步等待多久；为 null 时该 agent 不启用自动转后台
-     * （如临时识图、上下文压缩等一次性 agent）。
+     * 允许转后台的工具在前台最多同步等待多久；
+     * 为 null 时：该 agent 不启用后台任务能力（如临时识图、上下文压缩等一次性 agent）。
+     * 非 null 时：启用后台任务能力。[AgentRegistry] 会为该 Agent 创建私有的 [BackgroundTaskManager] **并自动附带 `kill_task` 工具**。
      */
     val backgroundThreshold: Duration? = null,
 
@@ -63,14 +66,16 @@ data class AgentSpec(
 }
 
 /**
- * agent 对外的唯一句柄，内部包装 [AgentContext] 和 [AgentLoop]。
+ * 一个 agent 的运行期实体，持有执行循环与上下文，对外提供启动、打断和状态查询。
  *
- * 调度器、适配器和工具都只持有这个句柄，通过 [AgentRegistry] 获取和移除。
+ * 内部包着 [AgentContext] 和 [AgentLoop]，外加本 agent 私有的后台任务管理器（没启用时为空）。
+ * 调度器、适配器和工具都只持有这个实例，通过 [AgentRegistry] 获取和移除。
  */
 class Agent(
     val id: String,
     private val context: AgentContext,
     private val loop: AgentLoop,
+    private val backgroundTasks: BackgroundTaskManager? = null,
     val evictable: Boolean = false,
 ) : AutoCloseable {
     init {
@@ -88,6 +93,16 @@ class Agent(
     val runCompletions: SharedFlow<StepCompletion> get() = loop.runCompletions
 
     val lastActiveAt: Instant get() = loop.lastActiveAt
+
+    /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
+    val tools: List<AgentTool> get() = loop.tools
+
+    /** 当前仍在运行的后台任务；未启用后台任务时为空列表。 */
+    val activeBackgroundTasks: List<ActiveBackgroundTask> get() = backgroundTasks?.activeTasks().orEmpty()
+
+    /** 后台任务进入终态的事件流；未启用后台任务时为空。 */
+    val backgroundTaskCompletions: Flow<BackgroundTaskRecord>
+        get() = backgroundTasks?.taskCompletions ?: emptyFlow()
 
     /** 最近一条已完成 step 的 ID（无已完成记录或尚未加载时为 null）。 */
     val lastCompletedStepId: Long? get() = context.lastCompletedStepId
@@ -110,7 +125,20 @@ class Agent(
     /** 将新落盘的压缩检查点应用到上下文与内存 journal，下一次 snapshot 生效。 */
     suspend fun applyCompaction(checkpoint: CompactionCheckpoint) = context.applyCompaction(checkpoint)
 
-    override fun close() = loop.close()
+    /**
+     * 关闭该 agent。
+     *
+     * 先关执行循环阻止新 run 与新的工具调用，再关后台任务等进程树退出。
+     * （后台任务自身有独立作用域，不会随 run 结束被取消，所以必须在这里显式关闭。）
+     */
+    override fun close() {
+        loop.close()
+        backgroundTasks?.close()
+    }
 
-    internal fun closeIfIdle(): Boolean = loop.closeIfIdle()
+    internal fun closeIfIdle(): Boolean {
+        if (!loop.closeIfIdle { backgroundTasks?.hasActiveTasks != true }) return false
+        backgroundTasks?.close()
+        return true
+    }
 }
