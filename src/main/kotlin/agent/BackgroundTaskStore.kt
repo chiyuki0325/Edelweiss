@@ -37,8 +37,8 @@ interface BackgroundTaskStore {
     /** 返回当前压缩游标之后的已完成任务时间线，按 `(completedAt, id)` 升序。 */
     suspend fun completedTimeline(): List<BackgroundTaskRecord>
 
-    /** 压缩检查点落盘后推进复合游标 `(completedAt, id)`，语义与 [StepJournal.advanceCursor] 一致，单调向前。 */
-    suspend fun advanceCursor(cutoffCompletedAt: Instant?, cutoffTaskId: Long)
+    /** 压缩检查点落盘后单调推进复合游标 `(completedAt, id)`，语义与 [StepJournal.advanceCursor] 一致。 */
+    suspend fun advanceCursor(cutoff: TimelineCursor)
 }
 
 /**
@@ -49,8 +49,7 @@ class PersistentBackgroundTaskStore(
     private val repository: BackgroundTaskRepository,
 ) : BackgroundTaskStore {
     private val cursorMutex = Mutex()
-    private var cursorCompletedAt: Instant? = null
-    private var cursorTaskId: Long = 0L
+    private var cursor: TimelineCursor? = null
 
     override suspend fun recordStarted(
         toolName: String,
@@ -94,15 +93,12 @@ class PersistentBackgroundTaskStore(
     }
 
     override suspend fun completedTimeline(): List<BackgroundTaskRecord> = cursorMutex.withLock {
-        repository.loadCompletedAfter(agentId, cursorCompletedAt, cursorTaskId)
+        repository.loadCompletedAfter(agentId, cursor)
     }
 
-    override suspend fun advanceCursor(cutoffCompletedAt: Instant?, cutoffTaskId: Long) {
-        if (cutoffCompletedAt == null) return
+    override suspend fun advanceCursor(cutoff: TimelineCursor) {
         cursorMutex.withLock {
-            if (!isAfterCursor(cutoffCompletedAt, cutoffTaskId, cursorCompletedAt, cursorTaskId)) return@withLock
-            cursorCompletedAt = cutoffCompletedAt
-            cursorTaskId = cutoffTaskId
+            cursor = TimelineCursor.advance(cursor, cutoff)
         }
     }
 }
@@ -118,8 +114,7 @@ class InMemoryBackgroundTaskStore(
     private val nextTaskId = AtomicLong(0L)
     private val mutex = Mutex()
     private val completed = ArrayList<BackgroundTaskRecord>()
-    private var cursorCompletedAt: Instant? = null
-    private var cursorTaskId: Long = 0L
+    private var cursor: TimelineCursor? = null
 
     override suspend fun recordStarted(
         toolName: String,
@@ -154,34 +149,21 @@ class InMemoryBackgroundTaskStore(
 
     override suspend fun completedTimeline(): List<BackgroundTaskRecord> = mutex.withLock {
         completed
-            .filter { isAfterCursor(it.at, it.id, cursorCompletedAt, cursorTaskId) }
+            .filter { TimelineCursor.of(it.at, it.id).isAfter(cursor) }
             .sortedWith(COMPLETED_ORDER)
     }
 
-    override suspend fun advanceCursor(cutoffCompletedAt: Instant?, cutoffTaskId: Long) {
-        if (cutoffCompletedAt == null) return
+    override suspend fun advanceCursor(cutoff: TimelineCursor) {
         mutex.withLock {
-            if (!isAfterCursor(cutoffCompletedAt, cutoffTaskId, cursorCompletedAt, cursorTaskId)) return@withLock
-            cursorCompletedAt = cutoffCompletedAt
-            cursorTaskId = cutoffTaskId
+            val next = TimelineCursor.advance(cursor, cutoff)
+            if (next == cursor) return@withLock
+            cursor = next
             // 纯内存模式没有数据库兜底，推进游标时顺手丢掉不会再被读到的记录
-            completed.removeAll { !isAfterCursor(it.at, it.id, cursorCompletedAt, cursorTaskId) }
+            completed.removeAll { !TimelineCursor.of(it.at, it.id).isAfter(cursor) }
         }
     }
 }
 
 /** 与 `BackgroundTaskRepository.loadCompletedAfter` 的 `(completed_at_ms, id)` 排序保持一致。 */
 private val COMPLETED_ORDER: Comparator<BackgroundTaskRecord> =
-    compareBy<BackgroundTaskRecord> { it.at }.thenBy { it.id }
-
-private fun isAfterCursor(
-    completedAt: Instant,
-    taskId: Long,
-    afterCompletedAt: Instant?,
-    afterTaskId: Long,
-): Boolean = when {
-    afterCompletedAt == null -> true
-    completedAt > afterCompletedAt -> true
-    completedAt == afterCompletedAt && taskId > afterTaskId -> true
-    else -> false
-}
+    compareBy { TimelineCursor.of(it.at, it.id) }

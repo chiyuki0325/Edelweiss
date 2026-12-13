@@ -18,6 +18,7 @@ class TemporaryStepJournal(
     private val mutex = Mutex()
     private val completed = mutableListOf<AgentStep>()
     private val pending = mutableListOf<AgentStep>()
+    private var cursor: TimelineCursor? = null
     private var nextId = 1L
 
     override suspend fun restore() = Unit
@@ -70,7 +71,12 @@ class TemporaryStepJournal(
         mutex.withLock { pending.removeAll { it.id == step.id } }
     }
 
-    override suspend fun advanceCursor(cutoffStepId: Long) {
-        mutex.withLock { completed.removeAll { it.id <= cutoffStepId } }
+    override suspend fun advanceCursor(cutoff: TimelineCursor) {
+        mutex.withLock {
+            val next = TimelineCursor.advance(cursor, cutoff)
+            if (next == cursor) return@withLock
+            cursor = next
+            completed.removeAll { !TimelineCursor.of(it.at, it.id).isAfter(cursor) }
+        }
     }
 }

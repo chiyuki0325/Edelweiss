@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.media
 
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
+import ink.chyk.edelweiss.agent.ExternalTimeline
 import ink.chyk.edelweiss.agent.TimedEntry
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.llm.ImageDetail
@@ -305,7 +306,7 @@ class MediaDescriber(
             AgentSpec(
                 model = model,
                 systemPrompt = { systemPrompt },
-                externalTimelines = listOf { listOf(entry) },
+                externalTimelines = listOf(ExternalTimeline { listOf(entry) }),
                 tools = emptyList(),
                 maxSteps = 1,
                 evictable = true,

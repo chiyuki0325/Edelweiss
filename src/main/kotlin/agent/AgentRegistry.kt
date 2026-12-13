@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
+import org.slf4j.LoggerFactory
 
 /**
  * Edelweiss-Next 中统一持有所有存活 [Agent] 的注册表。
@@ -37,6 +38,7 @@ class AgentRegistry(
         require(maxEvictable >= 0) { "maxEvictable must not be negative" }
     }
 
+    private val logger = LoggerFactory.getLogger(javaClass)
     private val agents = ConcurrentHashMap<String, Agent>()
     @Volatile private var closed = false
 
@@ -65,6 +67,20 @@ class AgentRegistry(
             evictOverflow(protectedId = id)
         }
         return agent
+    }
+
+    /**
+     * 处理临时 agent 的自行拆除：摘出注册表并关闭它，同一个 id 的下次调用按调用方配方重新装配。
+     *
+     * 先摘出再关闭：关闭后它的状态流不再有新的写入，外层订阅者看到的是最后一次状态。
+     */
+    private fun tearDown(agent: Agent, reason: ContextOverflow) {
+        if (!agents.remove(agent.id, agent)) return
+        logger.warn(
+            "Agent stopped on context overflow: agentId={} estimatedTokens={} contextWindowTokens={}",
+            agent.id, reason.estimatedTokens, reason.contextWindowTokens,
+        )
+        agent.close()
     }
 
     /** 移除并关闭指定 [id] 的 [Agent]；不存在时返回 false。 */
@@ -144,12 +160,28 @@ class AgentRegistry(
             agentId = id,
             externalTimelines = spec.externalTimelines,
             journal = journal,
-            systemPrompt = spec.systemPrompt,
+            systemPromptProvider = spec.systemPrompt,
             trailingPrompt = spec.trailingPrompt,
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
             backgroundTasks = backgroundTasks,
             clock = clock,
         )
+        val compactor = spec.compaction?.let { compactionSpec ->
+            val repository = requireNotNull(compactionRepository) {
+                "Compaction requires AgentRegistry.compactionRepository"
+            }
+            val compactionModel = compactionSpec.model ?: spec.model
+            ContextCompactor(
+                context = context,
+                compactionLlm = requireNotNull(llms[compactionModel]) { "Unknown model: $compactionModel" },
+                reuseMainModel = compactionModel == spec.model,
+                tools = tools.map { it.toLlmTool() },
+                spec = compactionSpec,
+                repository = repository,
+                clock = clock,
+            )
+        }
+        var createdAgent: Agent? = null
         val loop = AgentLoop(
             id = id,
             context = context,
@@ -161,6 +193,9 @@ class AgentRegistry(
             outputLimiter = outputLimiter,
             backgroundTasks = backgroundTasks,
             backgroundThreshold = spec.backgroundThreshold,
+            compaction = compactor,
+            contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens,
+            onContextOverflow = { reason -> createdAgent?.let { tearDown(it, reason) } },
         )
         return Agent(
             id = id,
@@ -168,7 +203,7 @@ class AgentRegistry(
             loop = loop,
             backgroundTasks = backgroundTasks,
             evictable = spec.evictable,
-        )
+        ).also { createdAgent = it }
     }
 
     companion object {

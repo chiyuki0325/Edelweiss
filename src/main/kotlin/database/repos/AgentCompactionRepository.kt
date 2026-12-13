@@ -1,13 +1,14 @@
 package ink.chyk.edelweiss.database.repos
 
 import ink.chyk.edelweiss.agent.CompactionCheckpoint
+import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
-import ink.chyk.edelweiss.projector.ContextUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -28,7 +29,8 @@ class AgentCompactionRepository(
         encodeDefaults = true
         ignoreUnknownKeys = true
     }
-    private val usersSerializer = MapSerializer(String.serializer(), ContextUser.serializer())
+    private val cursorsSerializer = MapSerializer(String.serializer(), TimelineCursor.serializer())
+    private val statesSerializer = MapSerializer(String.serializer(), JsonElement.serializer())
 
     suspend fun load(agentId: String): CompactionCheckpoint? = withContext(Dispatchers.IO) {
         val row = transaction(database) {
@@ -40,43 +42,31 @@ class AgentCompactionRepository(
         CompactionCheckpoint(
             agentId = row[AgentCompactionsTable.agentId],
             cutoffAt = Instant.fromEpochMilliseconds(row[AgentCompactionsTable.cutoffAtMs]),
-            cutoffEventId = row[AgentCompactionsTable.cutoffEventId],
-            cutoffStepId = row[AgentCompactionsTable.cutoffStepId],
-            cutoffTaskCompletedAt = row[AgentCompactionsTable.cutoffTaskCompletedAtMs]
-                ?.let(Instant::fromEpochMilliseconds),
-            cutoffTaskId = row[AgentCompactionsTable.cutoffTaskId],
+            cursors = json.decodeFromString(cursorsSerializer, row[AgentCompactionsTable.cursorsJson]),
+            states = json.decodeFromString(statesSerializer, row[AgentCompactionsTable.statesJson]),
             summary = row[AgentCompactionsTable.summary],
-            chatTitle = row[AgentCompactionsTable.chatTitle],
-            users = json.decodeFromString(usersSerializer, row[AgentCompactionsTable.usersJson]),
             updatedAt = Instant.fromEpochMilliseconds(row[AgentCompactionsTable.updatedAtMs]),
         )
     }
 
     suspend fun save(checkpoint: CompactionCheckpoint) {
         withContext(Dispatchers.IO) {
-            val encodedUsers = json.encodeToString(usersSerializer, checkpoint.users)
+            val encodedCursors = json.encodeToString(cursorsSerializer, checkpoint.cursors)
+            val encodedStates = json.encodeToString(statesSerializer, checkpoint.states)
             transaction(database) {
                 AgentCompactionsTable.insertIgnore {
                     it[agentId] = checkpoint.agentId
                     it[cutoffAtMs] = checkpoint.cutoffAt.toEpochMilliseconds()
-                    it[cutoffEventId] = checkpoint.cutoffEventId
-                    it[cutoffStepId] = checkpoint.cutoffStepId
-                    it[cutoffTaskCompletedAtMs] = checkpoint.cutoffTaskCompletedAt?.toEpochMilliseconds()
-                    it[cutoffTaskId] = checkpoint.cutoffTaskId
+                    it[cursorsJson] = encodedCursors
+                    it[statesJson] = encodedStates
                     it[summary] = checkpoint.summary
-                    it[chatTitle] = checkpoint.chatTitle
-                    it[usersJson] = encodedUsers
                     it[updatedAtMs] = checkpoint.updatedAt.toEpochMilliseconds()
                 }
                 AgentCompactionsTable.update({ AgentCompactionsTable.agentId eq checkpoint.agentId }) {
                     it[cutoffAtMs] = checkpoint.cutoffAt.toEpochMilliseconds()
-                    it[cutoffEventId] = checkpoint.cutoffEventId
-                    it[cutoffStepId] = checkpoint.cutoffStepId
-                    it[cutoffTaskCompletedAtMs] = checkpoint.cutoffTaskCompletedAt?.toEpochMilliseconds()
-                    it[cutoffTaskId] = checkpoint.cutoffTaskId
+                    it[cursorsJson] = encodedCursors
+                    it[statesJson] = encodedStates
                     it[summary] = checkpoint.summary
-                    it[chatTitle] = checkpoint.chatTitle
-                    it[usersJson] = encodedUsers
                     it[updatedAtMs] = checkpoint.updatedAt.toEpochMilliseconds()
                 }
             }

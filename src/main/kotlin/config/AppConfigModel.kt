@@ -377,6 +377,8 @@ data class ModelConfig(
     val extraBody: JsonObject? = null,
     val localForceMaxRetries: Int = 3,
     val toolChoice: ToolChoice? = null,
+    /** 模型的上下文窗口（token 数）；未配置压缩的 agent 用它判定「上下文已用满」。 */
+    val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
 ) {
     init {
         require(maxConcurrency == null || maxConcurrency > 0) {
@@ -384,6 +386,9 @@ data class ModelConfig(
         }
         require(localForceMaxRetries >= 0) {
             "localForceMaxRetries 必须为非负整数"
+        }
+        require(contextWindowTokens > 0) {
+            "contextWindowTokens 必须为正数"
         }
     }
 
@@ -398,8 +403,13 @@ data class ModelConfig(
                 "maxConcurrency=$maxConcurrency, " +
                 "extraBodyKeys=${extraBody?.keys}, " +
                 "localForceMaxRetries=$localForceMaxRetries, " +
-                "toolChoice=$toolChoice" +
+                "toolChoice=$toolChoice, " +
+                "contextWindowTokens=$contextWindowTokens" +
                 ")"
+
+    companion object {
+        const val DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000L
+    }
 }
 
 @Serializable

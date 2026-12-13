@@ -38,21 +38,31 @@ class Renderer(
     fun render(context: IntermediateContext): RenderedContext {
         val rendered = ArrayList<RenderedContextNode>(context.nodes.size)
         for (node in context.nodes) {
-            val content: List<LlmInputContent>? = when (node) {
-                is ContextNode.Message ->
-                    if (node.message.isSelfSent) null else renderMessage(node)
-
-                is ContextNode.MessageEdited -> renderEdited(node)
-                is ContextNode.MessageDeleted -> listOf(LlmInputContent.Text(renderDeleted(node)))
-                is ContextNode.BlockedMessage -> listOf(LlmInputContent.Text(renderBlocked(node)))
-                is ContextNode.Reaction -> listOf(LlmInputContent.Text(renderReaction(node)))
-                is ContextNode.Service -> listOf(LlmInputContent.Text(renderService(node)))
-                is ContextNode.UserRenamed -> listOf(LlmInputContent.Text(renderUserRenamed(node)))
-            }
-            if (content.isNullOrEmpty()) continue
-            rendered += RenderedContextNode(node.receivedAt, content)
+            rendered += renderNode(node) ?: continue
         }
         return RenderedContext(context.chatTitle, rendered)
+    }
+
+    /**
+     * 渲染单个上下文节点；机器人自己发送的回声（[ChatEventPayload.Message.isSelfSent]）返回 null。
+     *
+     * 压缩候选估算会按事件对应的节点区间单独调用它，因此这里必须与 [render] 共用同一套分支，
+     * 否则 XML 外壳、纯图片 `altText` 与回声过滤会算得和真实上下文不一致。
+     */
+    fun renderNode(node: ContextNode): RenderedContextNode? {
+        val content: List<LlmInputContent>? = when (node) {
+            is ContextNode.Message ->
+                if (node.message.isSelfSent) null else renderMessage(node)
+
+            is ContextNode.MessageEdited -> renderEdited(node)
+            is ContextNode.MessageDeleted -> listOf(LlmInputContent.Text(renderDeleted(node)))
+            is ContextNode.BlockedMessage -> listOf(LlmInputContent.Text(renderBlocked(node)))
+            is ContextNode.Reaction -> listOf(LlmInputContent.Text(renderReaction(node)))
+            is ContextNode.Service -> listOf(LlmInputContent.Text(renderService(node)))
+            is ContextNode.UserRenamed -> listOf(LlmInputContent.Text(renderUserRenamed(node)))
+        }
+        if (content.isNullOrEmpty()) return null
+        return RenderedContextNode(node.receivedAt, content)
     }
 
     //region 消息

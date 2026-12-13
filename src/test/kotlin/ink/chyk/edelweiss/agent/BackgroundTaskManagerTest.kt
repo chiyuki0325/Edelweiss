@@ -762,16 +762,16 @@ class BackgroundTaskManagerTest {
                 assertEquals(listOf(2L, 3L, 1L), manager.completedTimeline().map { it.id })
 
                 // 游标推进到 (t1, 2)：同毫秒内 id > 2 的任务 3 和后续任务 1 都必须保留
-                manager.advanceCursor(cutoffCompletedAt = t1, cutoffTaskId = 2L)
+                manager.advanceCursor(TimelineCursor.of(t1, 2L))
                 assertEquals(listOf(3L, 1L), manager.completedTimeline().map { it.id })
 
                 // 传入更旧的游标不得回退
-                manager.advanceCursor(cutoffCompletedAt = t1, cutoffTaskId = 1L)
-                manager.advanceCursor(cutoffCompletedAt = t0, cutoffTaskId = 99L)
+                manager.advanceCursor(TimelineCursor.of(t1, 1L))
+                manager.advanceCursor(TimelineCursor.of(t0, 99L))
                 assertEquals(listOf(3L, 1L), manager.completedTimeline().map { it.id })
 
                 // 推进到最后一条之后时间线清空
-                manager.advanceCursor(cutoffCompletedAt = t2, cutoffTaskId = 1L)
+                manager.advanceCursor(TimelineCursor.of(t2, 1L))
                 assertTrue(manager.completedTimeline().isEmpty())
             } finally {
                 collector.cancel()

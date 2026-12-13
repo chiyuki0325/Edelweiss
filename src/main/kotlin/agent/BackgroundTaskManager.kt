@@ -302,8 +302,7 @@ class BackgroundTaskManager(
     suspend fun completedTimeline(): List<BackgroundTaskRecord> = store.completedTimeline()
 
     /** 压缩检查点落盘后推进游标，丢弃已经折进 summary 的旧任务。 */
-    suspend fun advanceCursor(cutoffCompletedAt: Instant?, cutoffTaskId: Long) =
-        store.advanceCursor(cutoffCompletedAt, cutoffTaskId)
+    suspend fun advanceCursor(cutoff: TimelineCursor) = store.advanceCursor(cutoff)
 
     //endregion
 

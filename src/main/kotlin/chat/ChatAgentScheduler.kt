@@ -47,11 +47,13 @@ enum class TriggerReason {
     WAKE,
 }
 
-/** 阻断调度器拉起 agent 的原因；可同时叠加多种，全部释放后才恢复调度。 */
-enum class HoldReason {
-    /** 上下文压缩及失败重试期间。 */
-    COMPACTING,
-}
+/**
+ * 阻断调度器拉起 agent 的原因；可同时叠加多种，全部释放后才恢复调度。
+ *
+ * 目前没有具体原因：上下文压缩已经下沉到 [Agent] 内部（`COMPACTING` 运行态），不再需要
+ * 调度器 hold；有外部阻断需求时在这里补具体枚举项。（TODO: 可观测性）
+ */
+enum class HoldReason
 
 sealed interface SchedulingDecision {
     /** 当前没有动作；已经排好的计时器需要撤掉。 */

@@ -24,6 +24,8 @@ internal class FragileProjector(
     @Synchronized
     override fun snapshot(): IntermediateContext = IntermediateContext(chatId, nodes.toList(), users.toMap(), chatTitle)
 
+    override val nodeCount: Int get() = nodes.size
+
     @Synchronized
     override fun accept(event: ChatEvent) {
         require(event.chatId == chatId) { "Event belongs to ${event.chatId}, expected $chatId" }

@@ -7,18 +7,20 @@ import ink.chyk.edelweiss.adapter.models.ChatUser
 import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.adapter.models.plainText
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.CompactionCheckpoint
-import ink.chyk.edelweiss.agent.CompactionParams
-import ink.chyk.edelweiss.agent.ContextCompactor
-import ink.chyk.edelweiss.agent.StepCompletion
+import ink.chyk.edelweiss.agent.CompactableTimeline
+import ink.chyk.edelweiss.agent.PreparedTimelineSlice
+import ink.chyk.edelweiss.agent.TimedEntry
+import ink.chyk.edelweiss.agent.TimelineCursor
+import ink.chyk.edelweiss.agent.TimelineSliceCandidate
+import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ToolChoice
-import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
 import ink.chyk.edelweiss.projector.ContextNode
@@ -26,6 +28,7 @@ import ink.chyk.edelweiss.projector.ContextUser
 import ink.chyk.edelweiss.projector.FragileProjector
 import ink.chyk.edelweiss.projector.IntermediateContext
 import ink.chyk.edelweiss.projector.Projector
+import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.renderer.Renderer
 import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
 import java.time.ZoneId
@@ -46,8 +49,12 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import org.slf4j.LoggerFactory
+
+private const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
 
 /**
  * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
@@ -58,14 +65,14 @@ import org.slf4j.LoggerFactory
  *
  * TODO: 主聊天系统提示词模板与真实工具（如 `send_message` / `stay_silent` / `read_image`）尚未正式设计，
  * 当前先沿用默认系统提示词和空工具列表。
+ *
+ * TODO：此文件等效于旧花的driver层，目前过于庞大（700行），有token了再拆
  */
 class ChatSession(
     val adapter: Adapter,
     val chatConfig: ChatConfig,
     private val repository: ChatEventRepository,
-    private val compactions: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
-    private val contextCompactor: ContextCompactor,
     val renderer: Renderer = Renderer(),
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
@@ -74,7 +81,8 @@ class ChatSession(
     private val zone: ZoneId = ZoneId.systemDefault(),
 ) : AutoCloseable {
     private data class CompactionCommand(
-        val checkpoint: CompactionCheckpoint,
+        val cursor: TimelineCursor?,
+        val projectionState: ChatProjectionState?,
         val done: CompletableDeferred<Unit>,
     )
 
@@ -86,7 +94,6 @@ class ChatSession(
         val eventQueue: Channel<StoredChatEvent>,
         val compactionCommands: Channel<CompactionCommand>,
         val consumerJob: Job,
-        val compacting: AtomicBoolean = AtomicBoolean(false),
     )
 
     private data class TriggerSignals(
@@ -118,8 +125,16 @@ class ChatSession(
     // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大数据库事件 ID。
     private var lastAppliedEventId: Long = 0L
 
+    private val projectionJson = Json {
+        encodeDefaults = true
+        ignoreUnknownKeys = true
+    }
+
     @Volatile
     private var projector: Projector = newProjector()
+
+    /** 聊天事件时间线；作为 AgentSpec 的外部时间线，也是压缩时切分聊天历史的唯一入口。 */
+    private val chatEventTimeline = ChatEventTimeline()
 
     @Volatile
     private var cachedSelfUser: ChatUser? = null
@@ -138,16 +153,50 @@ class ChatSession(
     //region 生命周期
 
     /**
-     * 从最近一次压缩游标恢复内存投影，并启动本聊天的 agent、调度器、串行事件循环和事后压缩监听。
+     * 注册并恢复本聊天的 [Agent]，随后启动调度器、串行事件循环与后台任务订阅。
+     *
+     * 恢复必须在进入运行态（`state != null`）之前同步完成：`ChatEventTimeline` 在 `state == null`
+     * 时直接在当前协程重建投影，保证首批实时消息进入投影和 `@mention` / 回复判定前 `Projector` 已就绪。
      *
      * 历史恢复失败时直接抛错，不注册 [Agent] 也不启动任何后台协程；重复调用无副作用。
      */
     suspend fun start() {
         lifecycleMutex.withLock {
             if (state != null) return
-            val checkpoint = compactions.load(agentId)
-            rebuildProjector(checkpoint)
-            state = createRunningState()
+            // createTools 会通过 onRunSettled 注册工具回调，必须在这之前清理本次运行态
+            runSettledListeners.clear()
+            humanLikenessTracker.clear()
+            resetTriggerState()
+
+            val activeTools = createTools(this)
+            lateinit var agent: Agent
+            agent = agentRegistry.getOrCreate(agentId) {
+                AgentSpec(
+                    model = chatConfig.model,
+                    systemPrompt = systemPrompt,
+                    trailingPrompt = { buildTrailingPrompt(agent) },
+                    externalTimelines = listOf(chatEventTimeline),
+                    tools = activeTools,
+                    toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
+                    backgroundThreshold = chatConfig.tools.backgroundThreshold,
+                    compaction = AgentCompactionSpec(
+                        maxContextTokens = chatConfig.compaction.maxContextTokens,
+                        workingWindowTokens = chatConfig.compaction.workingWindowTokens,
+                        model = chatConfig.compaction.model,
+                        instructionPrompt = { PromptRenderer.render(COMPACTION_PROMPT_TEMPLATE) },
+                    ),
+                    evictable = false,
+                    persistJournal = true,
+                )
+            }
+            try {
+                // 此时 this.state 仍为 null，ChatEventTimeline 会在当前协程同步重建 Projector
+                agent.restore()
+            } catch (error: Throwable) {
+                agentRegistry.remove(agentId)
+                throw error
+            }
+            state = createRunningState(agent)
         }
     }
 
@@ -175,28 +224,7 @@ class ChatSession(
         tearDown(running)
     }
 
-    private fun createRunningState(): RunningState {
-        runSettledListeners.clear()
-        humanLikenessTracker.clear()
-        resetTriggerState()
-        val activeTools = createTools(this)
-        val externalTimelines = listOf<suspend () -> List<ink.chyk.edelweiss.agent.TimedEntry>> {
-            renderer.render(current).nodes
-        }
-        lateinit var agent: Agent
-        agent = agentRegistry.getOrCreate(agentId) {
-            AgentSpec(
-                model = chatConfig.model,
-                systemPrompt = systemPrompt,
-                trailingPrompt = { buildTrailingPrompt(agent) },
-                externalTimelines = externalTimelines,
-                tools = activeTools,
-                toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
-                backgroundThreshold = chatConfig.tools.backgroundThreshold,
-                evictable = false,
-                persistJournal = true,
-            )
-        }
+    private fun createRunningState(agent: Agent): RunningState {
         val scheduler = ChatAgentScheduler(
             agent = agent,
             debounce = chatConfig.debounce,
@@ -262,17 +290,13 @@ class ChatSession(
                 }
             }
         }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            agent.runCompletions.collect { completion ->
-                launch {
-                    maybeCompact(running, completion)
-                }
-            }
-        }
         return running
     }
 
     private fun tearDown(running: RunningState) {
+        running.agent.overflow?.let { reason ->
+            logger.warn("Chat agent stopped on context overflow: chatId={} agentId={} reason={}", chatId, agentId, reason)
+        }
         runSettledListeners.clear()
         humanLikenessTracker.clear()
         resetTriggerState()
@@ -332,24 +356,6 @@ class ChatSession(
         state?.scheduler?.onTyping(userId)
     }
 
-    /**
-     * 压缩检查点写盘后重建内存投影器，丢弃游标前的旧节点并与重启恢复路径保持一致。
-     *
-     * 运行期间通过串行队列与入站事件顺序执行，避免并发写入投影器。
-     */
-    suspend fun applyCompaction(checkpoint: CompactionCheckpoint) {
-        val running = state
-        if (running == null) {
-            rebuildProjector(checkpoint)
-            return
-        }
-        val done = CompletableDeferred<Unit>()
-        if (running.compactionCommands.trySend(CompactionCommand(checkpoint, done)).isFailure) {
-            return
-        }
-        done.await()
-    }
-
     //endregion
 
     //region 串行消费循环
@@ -395,7 +401,7 @@ class ChatSession(
                 val queued = running.eventQueue.tryReceive().getOrNull() ?: break
                 handleEventSafely(running, queued)
             }
-            rebuildProjector(command.checkpoint)
+            rebuildProjector(command.cursor, command.projectionState)
             command.done.complete(Unit)
         } catch (error: CancellationException) {
             command.done.cancel(error)
@@ -463,17 +469,16 @@ class ChatSession(
         lastAppliedEventId = stored.id
     }
 
-    private suspend fun rebuildProjector(checkpoint: CompactionCheckpoint?) {
+    private suspend fun rebuildProjector(cursor: TimelineCursor?, projectionState: ChatProjectionState?) {
         val restored = newProjector(
-            initialTitle = checkpoint?.chatTitle,
-            initialUsers = checkpoint?.users.orEmpty(),
+            initialTitle = projectionState?.chatTitle,
+            initialUsers = projectionState?.users.orEmpty(),
         )
-        val afterEventId = checkpoint?.cutoffEventId ?: 0L
-        val loaded = repository.loadAfter(chatId, afterEventId)
+        val loaded = repository.loadAfter(chatId, cursor)
         for (stored in loaded) {
             restored.accept(stored.event)
         }
-        lastAppliedEventId = loaded.maxOfOrNull { it.id } ?: afterEventId
+        lastAppliedEventId = maxOf(loaded.maxOfOrNull { it.id } ?: 0L, cursor?.id ?: 0L)
         projector = restored
     }
 
@@ -484,6 +489,97 @@ class ChatSession(
         FragileProjector(chatId, initialTitle, initialUsers)
     } else {
         AppendOnlyProjector(chatId, initialTitle, initialUsers)
+    }
+
+    //endregion
+
+    //region 聊天事件时间线
+
+    /**
+     * 聊天事件时间线。
+     *
+     * 实时投影器留在 [ChatSession]；这里只负责把事件游标映射成压缩候选、切出待摘要条目
+     * 和切点时刻的投影状态。候选估算依赖两种 Projector「只追加或原地替换节点」的
+     * 结构不变式：逐条 accept 前后读 [Projector.nodeCount] 记下新增节点区间，全部喂完后
+     * 只拍一次 snapshot，从而保持 O(N)。
+     *
+     * 已知边界：状态里只有 `{ chatTitle, users }`，临时投影器的 `messagePositions` 为空，
+     * 因此回复/置顶切点之前旧消息的预览不会重放；这与压缩后 `rebuildProjector` 的行为一致。
+     */
+    private inner class ChatEventTimeline : CompactableTimeline {
+        override val key: String get() = CHAT_EVENTS_TIMELINE_KEY
+
+        override suspend fun currentEntries(): List<TimedEntry> = renderer.render(current).nodes
+
+        override suspend fun listCandidates(
+            after: TimelineCursor?,
+            previousState: JsonElement?,
+        ): List<TimelineSliceCandidate> {
+            val stored = repository.loadAfter(chatId, after)
+            if (stored.isEmpty()) return emptyList()
+            val projectionState = projectionStateOf(previousState)
+            val projector = newProjector(projectionState.chatTitle, projectionState.users)
+            val ranges = ArrayList<IntRange>(stored.size)
+            for (event in stored) {
+                val start = projector.nodeCount
+                projector.accept(event.event)
+                ranges += start until projector.nodeCount
+            }
+            val nodes = projector.snapshot().nodes
+            return stored.mapIndexed { index, storedEvent ->
+                val tokens = ranges[index].sumOf { nodeIndex ->
+                    renderer.renderNode(nodes[nodeIndex])?.let(TokenEstimator::estimateEntry) ?: 0L
+                }
+                TimelineSliceCandidate(
+                    cursor = TimelineCursor.of(storedEvent.event.receivedAt, storedEvent.id),
+                    estimatedTokens = tokens,
+                )
+            }
+        }
+
+        override suspend fun prepareSlice(
+            after: TimelineCursor?,
+            upTo: TimelineCursor,
+            previousState: JsonElement?,
+        ): PreparedTimelineSlice {
+            val projectionState = projectionStateOf(previousState)
+            val projector = newProjector(projectionState.chatTitle, projectionState.users)
+            for (stored in repository.loadAfter(chatId, after)) {
+                if (TimelineCursor.of(stored.event.receivedAt, stored.id) > upTo) break
+                projector.accept(stored.event)
+            }
+            val snapshot = projector.snapshot()
+            return PreparedTimelineSlice(
+                newCursor = upTo,
+                entries = renderer.render(snapshot).nodes,
+                state = projectionJson.encodeToJsonElement(
+                    ChatProjectionState.serializer(),
+                    ChatProjectionState(chatTitle = snapshot.chatTitle, users = snapshot.users),
+                ),
+            )
+        }
+
+        /**
+         * 冷启动（尚未进入运行态）直接在当前协程重建投影；运行期投递到串行队列，
+         * 先排空已入队事件再重建，避免与实时写入并发。
+         */
+        override suspend fun applyCheckpoint(cursor: TimelineCursor?, state: JsonElement?) {
+            val projectionState = state?.let {
+                projectionJson.decodeFromJsonElement(ChatProjectionState.serializer(), it)
+            }
+            val running = this@ChatSession.state
+            if (running == null) {
+                rebuildProjector(cursor, projectionState)
+                return
+            }
+            val done = CompletableDeferred<Unit>()
+            if (running.compactionCommands.trySend(CompactionCommand(cursor, projectionState, done)).isFailure) return
+            done.await()
+        }
+
+        private fun projectionStateOf(state: JsonElement?): ChatProjectionState =
+            state?.let { projectionJson.decodeFromJsonElement(ChatProjectionState.serializer(), it) }
+                ?: ChatProjectionState()
     }
 
     //endregion
@@ -550,64 +646,18 @@ class ChatSession(
 
     //endregion
 
-    //region 事后上下文压缩
-
-    /** 每次 agent 运行结束后检查本次输入 token 是否超过上限；满足条件时临时阻断调度器并执行压缩，落盘后同步推进投影与 agent 游标。 */
-    private suspend fun maybeCompact(
-        running: RunningState,
-        completion: StepCompletion,
-    ) {
-        if (
-            !contextCompactor.shouldAutoCompact(
-                agentId = agentId,
-                reportedInputTokens = completion.usage.inputTokens,
-                system = completion.system,
-                messages = completion.messages,
-                config = chatConfig.compaction,
-            )
-        ) {
-            return
-        }
-        if (!running.compacting.compareAndSet(false, true)) return
-
-        val params = CompactionParams(
-            agentId = agentId,
-            chatId = chatId,
-            chatModel = chatConfig.model,
-            compactionConfig = chatConfig.compaction,
-            projectionEnabled = projectionEnabled,
-            renderer = renderer,
-            systemPrompt = systemPrompt,
-            tools = running.agent.tools,
-        )
-        running.scheduler.hold(HoldReason.COMPACTING)
-        try {
-            contextCompactor.compactIfNeeded(
-                params = params,
-                reportedInputTokens = completion.usage.inputTokens,
-                currentSystem = completion.system,
-                currentMessages = completion.messages,
-                onCommitted = { checkpoint ->
-                    applyCompaction(checkpoint)
-                    running.agent.applyCompaction(checkpoint)
-                },
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            logger.error("Post-run compaction check failed: chatId={} agentId={}", chatId, agentId, error)
-        } finally {
-            running.compacting.set(false)
-            running.scheduler.release(HoldReason.COMPACTING)
-        }
-    }
-
-    //endregion
-
     companion object {
         const val DEFAULT_DRAIN_TIMEOUT_MS = 5_000L
+        const val COMPACTION_PROMPT_TEMPLATE = "compaction-trailing.peb.md"
     }
 }
+
+/** 聊天投影在压缩切点时刻的状态；只用于让重建后的 Projector 接上群名与改名检测。 */
+@Serializable
+private data class ChatProjectionState(
+    val chatTitle: String? = null,
+    val users: Map<String, ContextUser> = emptyMap(),
+)
 
 private fun List<ChatContent>.hasMention(): Boolean = any { node ->
     when (node) {

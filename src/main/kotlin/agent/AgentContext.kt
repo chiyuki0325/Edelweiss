@@ -26,8 +26,8 @@ import kotlin.time.Instant
  * 每次 [snapshot] 先取 step 开始时间，再读时间线，只取 [Snapshot.startedAt] 及之前的条目。
  * 读时间线期间到达的外部消息会落在 [Snapshot.startedAt] 之后，自然进入下一次 snapshot。
  *
- * 不引入「turn」概念：AgentLoop 只决定什么时候从 IDLE 进入运行态（REASONING / ACTING）；step 是模型调用边界，
- * 一次运行期间可以连续跑多个 step，每个 step 结束都可能看到新的外部消息。
+ * 不引入「turn」概念：AgentLoop 只决定什么时候从 IDLE 进入运行态（REASONING / ACTING / COMPACTING）；
+ * step 是模型调用边界，一次运行期间可以连续跑多个 step，每个 step 结束都可能看到新的外部消息。
  */
 class AgentContext(
     val agentId: String,
@@ -37,23 +37,56 @@ class AgentContext(
      * 每次 snapshot 调用一次拿一次最新结果；实现方必须保证返回的列表按 [TimedEntry.at] 非降序，
      * 并且在交出之前已经完成自身去重和回声过滤。
      */
-    private val externalTimelines: List<suspend () -> List<TimedEntry>>,
+    private val externalTimelines: List<ExternalTimeline>,
     private val journal: StepJournal,
-    private val systemPrompt: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
+    private val systemPromptProvider: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
     private val trailingPrompt: suspend () -> String? = { null },
     private val compactionRepository: AgentCompactionRepository? = null,
     /** 本 Agent 的后台任务管理器；启用后台任务时，已完成任务作为一条外部时间线接入。 */
     private val backgroundTasks: BackgroundTaskManager? = null,
     private val clock: Clock = Clock.System,
 ) {
+    /** step journal 的追加式压缩适配器；`advanceCursor` 在检查点恢复时推进内存游标。 */
+    private val stepJournalTimeline = AppendOnlyTimeline(
+        key = AGENT_STEPS_TIMELINE_KEY,
+        read = {
+            journal.completedSteps().map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
+        },
+        advance = journal::advanceCursor,
+    )
+
+    /** 后台任务完成记录的追加式压缩适配器；未启用后台任务时为 null。 */
+    private val backgroundTaskTimeline = backgroundTasks?.let { manager ->
+        AppendOnlyTimeline(
+            key = BACKGROUND_TASKS_TIMELINE_KEY,
+            read = {
+                manager.completedTimeline().map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
+            },
+            advance = manager::advanceCursor,
+        )
+    }
+
+    /**
+     * 参与压缩的时间线，顺序与 [snapshot] 的归并顺序一致：
+     * 外部时间线在前，后台任务次之，step journal 最后。
+     */
+    internal val compactableTimelines: List<CompactableTimeline> = buildList {
+        addAll(externalTimelines.filterIsInstance<CompactableTimeline>())
+        backgroundTaskTimeline?.let(::add)
+        add(stepJournalTimeline)
+    }
+
     init {
         require(journal.agentId == agentId) {
             "Journal belongs to ${journal.agentId}, expected $agentId"
         }
+        require(compactableTimelines.map { it.key }.toSet().size == compactableTimelines.size) {
+            "Compactable timeline keys must be unique: ${compactableTimelines.map { it.key }}"
+        }
     }
 
-    private val checkpointMutex = Mutex()
-    private var checkpointLoaded = false
+    private val restoreMutex = Mutex()
+    private var restored = false
     private var checkpoint: CompactionCheckpoint? = null
 
     @Volatile
@@ -72,11 +105,13 @@ class AgentContext(
      * 一次 step 开始时的上下文快照。
      *
      * [startedAt] 会作为这次 step 的排序键；[messages] 已经按时间把外部世界和 journal 拉在一起。
+     * [estimatedTokens] 是这份快照交给模型时的输入体积估算，调用方据此判断模型窗口够不够。
      */
     data class Snapshot(
         val startedAt: Instant,
         val system: String,
         val messages: List<LlmMessage>,
+        val estimatedTokens: Long = 0,
     )
 
     /**
@@ -86,19 +121,18 @@ class AgentContext(
      * 这样快照里只可能包含开始时间之前的外部消息；模型调用和工具执行期间到达的消息
      * 时间戳更晚，会排在这个 step 之后。
      *
-     * 若存在已落盘的 [CompactionCheckpoint]，冷启动时先按其游标推进 journal 再恢复，
+     * 若存在已落盘的 [CompactionCheckpoint]，冷启动时先按其游标恢复各时间线，
      * 并把压缩摘要固定放在时间线最开头。
      */
     suspend fun snapshot(): Snapshot {
-        val activeCheckpoint = ensureCheckpointLoaded()
-        journal.restore()
+        val activeCheckpoint = restore()
         val startedAt = clock.now()
         val timelines = ArrayList<List<TimedEntry>>(externalTimelines.size + 2)
         for (timeline in externalTimelines) {
-            timelines += timeline().filter { it.at <= startedAt }
+            timelines += timeline.currentEntries().filter { it.at <= startedAt }
         }
-        if (backgroundTasks != null) {
-            timelines += backgroundTasks.completedTimeline().filter { it.at <= startedAt }
+        backgroundTaskTimeline?.let { timeline ->
+            timelines += timeline.currentEntries().filter { it.at <= startedAt }
         }
         val completedSteps = journal.completedSteps()
         lastCompletedStep = completedSteps.lastOrNull()
@@ -118,37 +152,91 @@ class AgentContext(
         } else {
             rendered
         }
+        val system = systemPromptProvider()
         return Snapshot(
             startedAt = startedAt,
-            system = systemPrompt(),
+            system = system,
             messages = messages,
+            estimatedTokens = TokenEstimator.estimateContext(system, messages),
         )
     }
 
-    /** 压缩检查点写盘后切到新游标与新摘要；正在执行的 step 不受影响，下一次 snapshot 自动生效。 */
+    /**
+     * 幂等的冷启动恢复。
+     *
+     * 先把检查点里的 `(cursor, state)` 分发给所有 [compactableTimelines]（外部时间线 + 后台任务 +
+     * step journal），再让 journal 从已推进的游标之后加载。外层显式调用过时直接返回；
+     * 未显式调用的持久化 agent 在首次 [snapshot] 时也走这里，自动完成懒恢复。
+     */
+    suspend fun restore(): CompactionCheckpoint? = restoreMutex.withLock {
+        if (!restored) {
+            val loaded = compactionRepository?.load(agentId)
+            checkpoint = loaded
+            // 从未压缩过（loaded == null）时也要分发 null，让 ChatEventTimeline 在无检查点冷启动时
+            // 从头回放 chat_events 建好 Projector。
+            for (timeline in compactableTimelines) {
+                timeline.applyCheckpoint(
+                    cursor = loaded?.cursors?.get(timeline.key),
+                    state = loaded?.states?.get(timeline.key),
+                )
+            }
+            journal.restore()
+            lastCompletedStep = journal.completedSteps().lastOrNull()
+            restored = true
+        }
+        checkpoint
+    }
+
+    /** 当前生效的检查点，纯内存读取，不触碰数据库。 */
+    internal suspend fun currentCheckpoint(): CompactionCheckpoint? = restoreMutex.withLock { checkpoint }
+
+    /** 系统提示词，供压缩请求在复用主模型时保持前缀一致。 */
+    internal suspend fun systemPrompt(): String = systemPromptProvider()
+
+    /**
+     * 把各时间线切出的前缀按 [compactableTimelines] 的顺序归并、渲染成压缩请求的 messages。
+     *
+     * [entriesByTimeline] 必须与 [compactableTimelines] 一一对应；本次未切出条目的源传空列表。
+     * 上一轮摘要固定置顶，与 [snapshot] 的组装方式一致。
+     */
+    internal fun buildCompactionPrefix(
+        entriesByTimeline: List<List<TimedEntry>>,
+        previous: CompactionCheckpoint?,
+    ): List<LlmMessage> {
+        val merged = buildList {
+            val summary = previous?.summary?.takeIf { it.isNotBlank() }
+            if (summary != null) {
+                add(SummaryTimelineEntry(previous.cutoffAt, summary))
+            }
+            addAll(mergeTimelines(entriesByTimeline))
+        }
+        return render(merged)
+    }
+
+    /**
+     * 压缩检查点写盘后切到新游标与新摘要；正在执行的 step 不受影响，下一次 snapshot 自动生效。
+     *
+     * 只对 `(cursor, state)` 相对上一轮发生变化的源调 [CompactableTimeline.applyCheckpoint]，
+     * 避免无谓重建未推进的源（例如本次只压了 step、聊天事件全在保留窗口）。
+     */
     suspend fun applyCompaction(checkpoint: CompactionCheckpoint) {
         require(checkpoint.agentId == agentId) {
             "Compaction belongs to ${checkpoint.agentId}, expected $agentId"
         }
-        checkpointMutex.withLock {
+        val previous = restoreMutex.withLock { this.checkpoint }
+        for (timeline in compactableTimelines) {
+            val cursor = checkpoint.cursors[timeline.key]
+            val state = checkpoint.states[timeline.key]
+            val unchanged = cursor == previous?.cursors?.get(timeline.key) &&
+                state == previous?.states?.get(timeline.key)
+            if (!unchanged) timeline.applyCheckpoint(cursor, state)
+        }
+        // 全部时间线推进成功后再切换内存检查点；中途失败时保持上一份，重试还能切到同一段历史。
+        restoreMutex.withLock {
             this.checkpoint = checkpoint
-            checkpointLoaded = true
+            restored = true
         }
-        journal.advanceCursor(checkpoint.cutoffStepId)
-        backgroundTasks?.advanceCursor(checkpoint.cutoffTaskCompletedAt, checkpoint.cutoffTaskId)
-    }
-
-    private suspend fun ensureCheckpointLoaded(): CompactionCheckpoint? = checkpointMutex.withLock {
-        if (!checkpointLoaded) {
-            val loaded = compactionRepository?.load(agentId)
-            checkpoint = loaded
-            checkpointLoaded = true
-            if (loaded != null) {
-                journal.advanceCursor(loaded.cutoffStepId)
-                backgroundTasks?.advanceCursor(loaded.cutoffTaskCompletedAt, loaded.cutoffTaskId)
-            }
-        }
-        checkpoint
+        lastCompletedStep = journal.completedSteps().lastOrNull()
     }
 
     /** 模型返回后、工具执行前，把 assistant 内容作为 PENDING step 落盘。 */

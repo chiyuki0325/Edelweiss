@@ -5,10 +5,8 @@ import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ModelConfig
-import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,9 +32,7 @@ class ChatSessionRegistry(
     private val clients: List<PlatformClient>,
     adapters: Map<String, Adapter>,
     private val eventRepository: ChatEventRepository,
-    private val compactionRepository: AgentCompactionRepository,
     private val agentRegistry: AgentRegistry,
-    private val contextCompactor: ContextCompactor,
     private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
     private val models: Map<String, ModelConfig> = emptyMap(),
 ) {
@@ -64,9 +60,7 @@ class ChatSessionRegistry(
                 adapter = requireNotNull(adapters[chatId]) { "Unknown adapter for chat '$chatId'" },
                 chatConfig = chatConfig,
                 repository = eventRepository,
-                compactions = compactionRepository,
                 agentRegistry = agentRegistry,
-                contextCompactor = contextCompactor,
                 createTools = createTools,
                 toolChoice = models[chatConfig.model]?.toolChoice,
             )

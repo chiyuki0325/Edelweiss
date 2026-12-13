@@ -100,13 +100,13 @@ t = 30.0s [ChatSession → 调度器 → AgentLoop]
 
 后台任务的完成顺序和启动 ID 顺序无关（任务 1 可能比任务 2 跑得久），所以压缩用 `(completedAt, id)` 复合游标而不是单列 ID。
 
-`BackgroundTaskManager` 自己维护这个游标，对外的接口与 `StepJournal` 对称：`advanceCursor(...)` 单调推进，`completedTimeline()` 按当前游标取数据。`AgentContext` 在冷启动加载压缩检查点、以及 `applyCompaction` 时同步推进两个游标，`snapshot()` 把这条时间线并入归并列表。
+`BackgroundTaskManager` 自己维护这个游标，对外的接口与 `StepJournal` 对称：`advanceCursor(...)` 单调推进，`completedTimeline()` 按当前游标取数据。`AgentContext` 用 `AppendOnlyTimeline` 把它适配成 `CompactableTimeline`（key 为 `background_tasks`），冷启动 `restore()` 与压缩完成后的 `applyCompaction` 都通过 `applyCheckpoint` 推进这个游标，`snapshot()` 把这条时间线并入归并列表。
 
 ## 关机顺序中的一条约束
 
 `ChatSession.tearDown` 的顺序是 `scope.cancel()` → `scheduler.close()` → `agentRegistry.remove(agentId)`。先取消订阅、再移除 Agent，保证 `Agent.close()` 之后才到达的状态回写不会触发任何已关闭的监听者。
 
-这个顺序是有意义的，改动时要留意：如果把 `agentRegistry.remove()` 提到 `scope.cancel()` 前面，Agent 关闭时取消回调的异步状态回写就会在订阅还活着的时候到达，让 `runSettledListeners`、`maybeCompact` 和后台任务唤醒这些监听者多触发一次。
+这个顺序是有意义的，改动时要留意：如果把 `agentRegistry.remove()` 提到 `scope.cancel()` 前面，Agent 关闭时取消回调的异步状态回写就会在订阅还活着的时候到达，让 `runSettledListeners` 和后台任务唤醒这些监听者多触发一次。
 
 多会话关机是并发的：`ChatSessionRegistry.stop()` 和 `AgentRegistry.close()` 都在 `Dispatchers.IO` 上用 `supervisorScope` 并发关闭，使总耗时回到单个关闭窗口（每个会话队列排空最多 5s，每个 Agent 的后台任务 drain 最多 3s），不会随会话数线性增长。
 

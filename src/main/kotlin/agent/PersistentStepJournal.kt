@@ -22,12 +22,12 @@ import kotlin.time.Instant
 class PersistentStepJournal(
     override val agentId: String,
     private val repository: AgentStepRepository,
-    initialAfterStepId: Long = 0L,
+    initialCursor: TimelineCursor? = null,
 ) : StepJournal {
     private val mutex = Mutex()
     private val completed = mutableListOf<AgentStep>()
     private val pending = mutableListOf<AgentStep>()
-    private var cursorStepId = initialAfterStepId
+    private var cursor: TimelineCursor? = initialCursor
     private var restored = false
 
     /** 冷启动时从盘重建内存；重复调用只生效一次。 */
@@ -35,7 +35,7 @@ class PersistentStepJournal(
         mutex.lock()
         try {
             if (restored) return
-            val rows = repository.load(agentId, afterStepId = cursorStepId)
+            val rows = repository.load(agentId, after = cursor)
             completed += rows.filter { it.status == StepStatus.COMPLETED }
             pending += rows.filter { it.status == StepStatus.PENDING }
             completed.sortWith(STEP_ORDER)
@@ -109,10 +109,12 @@ class PersistentStepJournal(
         mutex.withLock { pending.removeAll { it.id == step.id } }
     }
 
-    override suspend fun advanceCursor(cutoffStepId: Long) {
+    override suspend fun advanceCursor(cutoff: TimelineCursor) {
         mutex.withLock {
-            if (cutoffStepId > cursorStepId) cursorStepId = cutoffStepId
-            completed.removeAll { it.id <= cursorStepId }
+            val next = TimelineCursor.advance(cursor, cutoff)
+            if (next == cursor) return@withLock
+            cursor = next
+            completed.removeAll { !TimelineCursor.of(it.at, it.id).isAfter(cursor) }
         }
     }
 }

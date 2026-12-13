@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.database.repos
 import ink.chyk.edelweiss.agent.AgentStep
 import ink.chyk.edelweiss.agent.StepEntry
 import ink.chyk.edelweiss.agent.StepStatus
+import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,9 +11,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.jdbc.Database
-import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -77,21 +76,19 @@ class AgentStepRepository(
         }
     }
 
-    /** 按 step 开始时间、记录 ID 升序加载指定游标之后的 journal；[afterStepId] 为 0 时加载全部。 */
+    /** 按 `(stepStartedAt, id)` 升序加载指定游标之后的 journal；[after] 为 null 时加载全部。 */
     suspend fun load(
         agentId: String,
-        afterStepId: Long = 0L,
+        after: TimelineCursor? = null,
     ): List<AgentStep> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
-            val query = AgentStepsTable.selectAll()
+            AgentStepsTable.selectAll()
                 .where { AgentStepsTable.agentId eq agentId }
-            if (afterStepId > 0L) {
-                query.andWhere { AgentStepsTable.id greater afterStepId }
-            }
-            query.orderBy(
-                AgentStepsTable.stepStartedAtMs to SortOrder.ASC,
-                AgentStepsTable.id to SortOrder.ASC,
-            ).toList()
+                .andAfterCursor(AgentStepsTable.stepStartedAtMs, AgentStepsTable.id, after)
+                .orderBy(
+                    AgentStepsTable.stepStartedAtMs to SortOrder.ASC,
+                    AgentStepsTable.id to SortOrder.ASC,
+                ).toList()
         }
         rows.map { row ->
             AgentStep(

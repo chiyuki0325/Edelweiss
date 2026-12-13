@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.demo
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentState
+import ink.chyk.edelweiss.agent.ExternalTimeline
 import ink.chyk.edelweiss.agent.PersistentStepJournal
 import ink.chyk.edelweiss.agent.TimedEntry
 import ink.chyk.edelweiss.config.AppConfig
@@ -73,7 +74,7 @@ private suspend fun runAgentWeatherDemo(
     }
     val context = AgentContext(
         agentId = agentId,
-        externalTimelines = listOf(timeline),
+        externalTimelines = listOf(ExternalTimeline { timeline() }),
         journal = journal,
     )
     val loop = AgentLoop(

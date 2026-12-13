@@ -25,11 +25,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
@@ -40,10 +37,15 @@ import org.slf4j.LoggerFactory
  * 聊天、图片识别都使用该类，差别只在它绑定的 [AgentContext]（外部世界来源和 journal）以及创建时装配的 [tools]。
  *
  * agent 执行循环由自己管理，对外暴露 [state]、[start]、[interrupt]
- * 和 [runAndAwait]。状态按 [AgentState.IDLE] < [AgentState.REASONING] < [AgentState.ACTING] 递增，
+ * 和 [runAndAwait]。状态按 [AgentState.IDLE] < [AgentState.REASONING] < [AgentState.ACTING] <
+ * [AgentState.COMPACTING] 递增，
  * 没有显式「turn」边界：启动后每个 step 先进入 [AgentState.REASONING] 调模型，收到首个工具调用开始时切到
  * [AgentState.ACTING] 并持续到工具执行结束；继续下一个 step 时回到 [AgentState.REASONING]，
  * 直到模型不再要求继续，或达到 [maxSteps] 后回到 [AgentState.IDLE]；期间外部消息随时可以进入下一次 snapshot。
+ *
+ * 每个 step 的 `completeStep` 落盘之后按上下文占用决定下一步：超过压缩水位就在回到推理前进入
+ * [AgentState.COMPACTING] 压一次（不允许打断）；超过模型窗口则停下并通知外层摘除这个 agent，
+ * 不再继续调模型。
  *
  * step 是模型调用边界。每个 step 结束时，assistant 消息和工具调用/工具结果会作为一个原子单位
  * 写进 [AgentContext]；工具执行期间到达的外部消息时间戳更晚，会排在这个 step 之后。
@@ -59,6 +61,11 @@ class AgentLoop(
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val backgroundTasks: BackgroundTaskManager? = null,
     private val backgroundThreshold: Duration? = null,
+    private val compaction: ContextCompactor? = null,
+    /** 模型窗口；为 null 时不做用满判定。 */
+    private val contextWindowTokens: Long? = null,
+    /** 上下文用满时在运行协程里同步调用，回调方通常就是 [AgentRegistry]。 */
+    private val onContextOverflow: (ContextOverflow) -> Unit = {},
 ) : AutoCloseable {
     init {
         require(context.agentId == id) {
@@ -81,10 +88,10 @@ class AgentLoop(
     /** 外部能看到的唯一执行状态。调度器订阅它，在回到 IDLE 时重新判断。 */
     val state: StateFlow<AgentState> = _state.asStateFlow()
 
-    private val _runCompletions = MutableSharedFlow<StepCompletion>(extraBufferCapacity = 16)
-
-    /** 每次运行回到 IDLE 时发出该次运行最后一个已完成 step 的摘要，供外层触发事后处理（如上下文压缩）。 */
-    val runCompletions: SharedFlow<StepCompletion> = _runCompletions.asSharedFlow()
+    /** 上下文用满的现场；不为 null 表示这个 loop 已经停下，不会再发起运行。 */
+    @Volatile
+    var overflow: ContextOverflow? = null
+        private set
 
     /** 最近一次创建、启动或结束运行的时刻。供自动回收。 */
     @Volatile
@@ -125,8 +132,8 @@ class AgentLoop(
     /**
      * 请求打断当前执行。
      *
-     * 只在 [AgentState.REASONING] 时允许打断并返回 true；处于 [AgentState.ACTING]（已开始调用或执行工具）
-     * 或 [AgentState.IDLE] 时直接失败并返回 false。状态回到 IDLE 仍由执行协程自己完成。
+     * 只在 [AgentState.REASONING] 时允许打断并返回 true；处于 [AgentState.ACTING]（已开始调用或执行工具）、
+     * [AgentState.COMPACTING] 或 [AgentState.IDLE] 时直接失败并返回 false。状态回到 IDLE 仍由执行协程自己完成。
      */
     fun interrupt(): Boolean = synchronized(lifecycleLock) {
         if (_state.value != AgentState.REASONING) return false
@@ -173,10 +180,9 @@ class AgentLoop(
         lastActiveAt = clock.now()
         val completion = CompletableDeferred<LlmMessage.Assistant?>()
         val lastResult = AtomicReference<LlmMessage.Assistant?>(null) // 暂存本次 runLoop 的返回值
-        val lastCompletedStep = AtomicReference<StepCompletion?>(null)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                lastResult.set(runLoop { lastCompletedStep.set(it) })
+                lastResult.set(runLoop())
             } catch (error: CancellationException) {
                 // 取消异常要继续往上抛给协程框架
                 throw error
@@ -194,7 +200,6 @@ class AgentLoop(
                 lastActiveAt = clock.now()
                 _state.value = AgentState.IDLE
             }
-            lastCompletedStep.get()?.let { _runCompletions.tryEmit(it) }
             completion.complete(lastResult.get())
         }
         run = job
@@ -218,16 +223,23 @@ class AgentLoop(
         }
     }
 
+    private fun enterCompacting() {
+        synchronized(lifecycleLock) {
+            if (run?.isActive == true && _state.value != AgentState.IDLE) {
+                _state.value = AgentState.COMPACTING
+            }
+        }
+    }
+
     //endregion
 
     //region 主执行循环与模型调用
 
-    private suspend fun runLoop(
-        onStepCompleted: (StepCompletion) -> Unit,
-    ): LlmMessage.Assistant {
+    private suspend fun runLoop(): LlmMessage.Assistant {
         val toolsByName = tools.associateBy { it.name }
         var stepCount = 0
         var lastAssistant: List<LlmOutputContent> = emptyList()
+        var compactionFailed = false
         while (stepCount < maxSteps) {
             currentCoroutineContext().ensureActive()
             enterReasoning()
@@ -238,28 +250,33 @@ class AgentLoop(
             lastAssistant = assistant
             val toolCalls = assistant.filterIsInstance<LlmOutputContent.ToolCall>()
 
-            // 模型没有要求调用工具：落一个完整的空结果 step，然后结束本次运行。
-            if (toolCalls.isEmpty()) {
-                val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
-                context.completeStep(step, emptyList())
-                onStepCompleted(StepCompletion(llm.config.model, snapshot.system, snapshot.messages, result.usage))
+            // 纯文本直接结束的分支也落一个完整的空结果 step，与工具分支合流到压缩判定后再退出。
+            val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
+            val toolResults = if (toolCalls.isEmpty()) {
+                emptyList()
+            } else {
+                // 兜底：即使底层实现未先发出 ToolCallDelta，执行工具前也必须处于 ACTING。
+                enterActing()
+                try {
+                    executeTools(toolCalls, toolsByName)
+                } catch (error: CancellationException) {
+                    runCatching { context.abortStep(step) }
+                    throw error
+                }
+            }
+
+            context.completeStep(step, toolResults)
+            stepCount++
+
+            if (handleContextBudget(snapshot, step, result.usage, compactionFailed)) {
+                compactionFailed = true
+            }
+            overflow?.let { reason ->
+                onContextOverflow(reason)
                 return LlmMessage.Assistant(lastAssistant)
             }
 
-            // 兜底：即使底层实现未先发出 ToolCallDelta，执行工具前也必须处于 ACTING。
-            enterActing()
-            // 工具执行前先把 assistant/toolCall 落成 PENDING，保证工具副作用有对应的意图记录。
-            val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
-            val toolResults = try {
-                executeTools(toolCalls, toolsByName)
-            } catch (error: CancellationException) {
-                runCatching { context.abortStep(step) }
-                throw error
-            }
-            context.completeStep(step, toolResults)
-            onStepCompleted(StepCompletion(llm.config.model, snapshot.system, snapshot.messages, result.usage))
-            stepCount++
-
+            if (toolCalls.isEmpty()) return LlmMessage.Assistant(lastAssistant)
             if (toolResults.none { it.stillWorking }) return LlmMessage.Assistant(lastAssistant)
         }
 
@@ -271,6 +288,38 @@ class AgentLoop(
             maxSteps,
         )
         return LlmMessage.Assistant(lastAssistant)
+    }
+
+    /**
+     * step 落盘后按剩余的上下文空间决定接下来怎么办。
+     *
+     * 有压缩策略的 agent 只会得到「继续」或「压一次」，压不下来也不会被拆；没有压缩策略的
+     * 才会在超过模型窗口时用满，交给外层摘除。
+     *
+     * 返回 true 表示这次压缩失败了。调用方据此在本轮 run 剩下的 step 里不再发起压缩，等下一轮 run 重新判断。
+     */
+    private suspend fun handleContextBudget(
+        snapshot: AgentContext.Snapshot,
+        completedStep: AgentStep,
+        usage: LlmUsage,
+        compactionFailed: Boolean,
+    ): Boolean {
+        val estimated = usage.inputTokens.takeIf { it > 0L }
+            ?.plus(TokenEstimator.estimateEntry(completedStep))
+            ?: snapshot.estimatedTokens
+        val decision = decideContextBudget(estimated, compaction?.maxContextTokens, contextWindowTokens)
+        return when (decision) {
+            CompactionDecision.WithinBudget -> false
+            CompactionDecision.Compact -> {
+                if (compactionFailed) return false
+                enterCompacting()
+                requireNotNull(compaction).compactIfNeeded() == CompactionOutcome.Failed
+            }
+            is CompactionDecision.Overflow -> {
+                overflow = ContextOverflow(decision.estimatedTokens, decision.contextWindowTokens)
+                false
+            }
+        }
     }
 
     /**
@@ -555,18 +604,10 @@ class AgentLoop(
 
 //region 对外公开类型
 
-/** 单个已完成 step 的输入快照与用量，供外层做上下文压缩判定等事后处理。 */
-data class StepCompletion(
-    val modelName: String,
-    val system: String,
-    val messages: List<LlmMessage>,
-    val usage: LlmUsage,
-)
-
 /**
  * agent 的执行状态。
  *
- * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING`），可直接比较大小；请保持顺序不变。
+ * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING < COMPACTING`），可直接比较大小；请保持顺序不变。
  */
 enum class AgentState {
     /** 没有正在执行，可以被调度器拉起。 */
@@ -577,6 +618,9 @@ enum class AgentState {
 
     /** 已收到工具调用开始或正在执行工具，不允许被打断。 */
     ACTING,
+
+    /** 正在做 step 后的上下文压缩，不允许被打断；完成后回到 REASONING 或 IDLE。 */
+    COMPACTING,
 }
 
 //endregion

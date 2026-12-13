@@ -11,4 +11,12 @@ import ink.chyk.edelweiss.adapter.models.ChatEvent
 internal interface Projector {
     fun accept(event: ChatEvent)
     fun snapshot(): IntermediateContext
+
+    /**
+     * 当前节点数量。
+     *
+     * 压缩候选估算会在逐条 `accept` 前后读取它来划分每条事件新增的节点区间，
+     * 避免为每条事件都调用 [snapshot] 拷贝一次节点列表。
+     */
+    val nodeCount: Int
 }

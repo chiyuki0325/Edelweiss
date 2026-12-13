@@ -138,6 +138,8 @@ enum class ToolExecutionLane {
  *
  * [waitForWriters] 为 true 时，该次调用会等待同 step 内所有 [ToolExecutionLane.WRITER] 全部结束后再开始，
  * 例如带工作区附件的发消息、或读取工作区本地图片的工具。
+ *
+ * TODO: 工具全部写完之后重设计
  */
 data class ToolExecutionPolicy(
     val lane: ToolExecutionLane = ToolExecutionLane.SERIAL,

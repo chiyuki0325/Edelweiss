@@ -11,7 +11,6 @@ import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.ContextCompactor
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
 import ink.chyk.edelweiss.config.AppConfig
@@ -67,8 +66,6 @@ class EdelweissApp(
     val mediaCache: MediaCache
     val agentRegistry: AgentRegistry
     val mediaDescriber: MediaDescriber
-    val contextCompactor: ContextCompactor
-
     val inboundMediaEnricher: InboundMediaEnricher
     val platformClients: List<PlatformClient>
     val adapters: Map<String, Adapter>
@@ -104,14 +101,6 @@ class EdelweissApp(
                 agentRegistry = agentRegistry,
                 descriptions = mediaDescriptions,
             )
-            contextCompactor = ContextCompactor(
-                agentRegistry = agentRegistry,
-                chatEventRepository = chatEvents,
-                stepRepository = agentSteps,
-                compactionRepository = agentCompactions,
-                backgroundTaskRepository = backgroundTaskRepository,
-            )
-
             inboundMediaEnricher = InboundMediaEnricher(
                 chats = config.chats,
                 mediaCache = mediaCache,
@@ -132,9 +121,7 @@ class EdelweissApp(
                 clients = platformClients,
                 adapters = adapters,
                 eventRepository = chatEvents,
-                compactionRepository = agentCompactions,
                 agentRegistry = agentRegistry,
-                contextCompactor = contextCompactor,
                 createTools = chatToolFactory::createTools,
                 models = config.models,
             )

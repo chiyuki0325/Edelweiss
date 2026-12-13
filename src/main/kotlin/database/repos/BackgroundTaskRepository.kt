@@ -2,16 +2,14 @@ package ink.chyk.edelweiss.database.repos
 
 import ink.chyk.edelweiss.agent.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.BackgroundTaskStatus
+import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
-import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.neq
-import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -89,24 +87,17 @@ class BackgroundTaskRepository(
      */
     suspend fun loadCompletedAfter(
         agentId: String,
-        afterCompletedAt: Instant? = null,
-        afterTaskId: Long = 0L,
+        after: TimelineCursor? = null,
     ): List<BackgroundTaskRecord> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
-            val query = BackgroundTasksTable.selectAll()
+            BackgroundTasksTable.selectAll()
                 .where { BackgroundTasksTable.agentId eq agentId }
                 .andWhere { BackgroundTasksTable.status neq BackgroundTaskStatus.RUNNING.name }
-            if (afterCompletedAt != null) {
-                val cutoffMs = afterCompletedAt.toEpochMilliseconds()
-                query.andWhere {
-                    (BackgroundTasksTable.completedAtMs greater cutoffMs) or
-                        ((BackgroundTasksTable.completedAtMs eq cutoffMs) and (BackgroundTasksTable.id greater afterTaskId))
-                }
-            }
-            query.orderBy(
-                BackgroundTasksTable.completedAtMs to SortOrder.ASC,
-                BackgroundTasksTable.id to SortOrder.ASC,
-            ).toList()
+                .andAfterCursor(BackgroundTasksTable.completedAtMs, BackgroundTasksTable.id, after)
+                .orderBy(
+                    BackgroundTasksTable.completedAtMs to SortOrder.ASC,
+                    BackgroundTasksTable.id to SortOrder.ASC,
+                ).toList()
         }
         rows.map(::toRecord)
     }

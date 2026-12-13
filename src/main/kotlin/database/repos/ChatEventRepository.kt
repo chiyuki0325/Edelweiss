@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.database.repos
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.StoredChatEvent
+import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.searchableText
 import ink.chyk.edelweiss.database.messageIdOrNull
@@ -12,7 +13,6 @@ import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
@@ -69,21 +69,19 @@ class ChatEventRepository(
         }
     }
 
-    /** 按自增 ID 游标加载之后的事件，避免冷启动或压缩后全量回放历史。 */
+    /** 按 `(receivedAt, id)` 复合游标加载之后的事件，避免冷启动或压缩后全量回放历史。 */
     suspend fun loadAfter(
         chatId: String,
-        afterEventId: Long = 0L,
+        after: TimelineCursor? = null,
     ): List<StoredChatEvent> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
-            val query = ChatEventsTable.selectAll()
+            ChatEventsTable.selectAll()
                 .where { ChatEventsTable.chatId eq chatId }
-            if (afterEventId > 0L) {
-                query.andWhere { ChatEventsTable.id greater afterEventId }
-            }
-            query.orderBy(
-                ChatEventsTable.receivedAtMs to SortOrder.ASC,
-                ChatEventsTable.id to SortOrder.ASC,
-            ).toList()
+                .andAfterCursor(ChatEventsTable.receivedAtMs, ChatEventsTable.id, after)
+                .orderBy(
+                    ChatEventsTable.receivedAtMs to SortOrder.ASC,
+                    ChatEventsTable.id to SortOrder.ASC,
+                ).toList()
         }
         rows.map { row ->
             StoredChatEvent(

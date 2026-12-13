@@ -40,9 +40,9 @@ interface StepJournal {
     /** 放弃一个尚未完成的 step。 */
     suspend fun abort(step: AgentStep, committedAt: Instant)
 
-    /** 压缩完成后推进内存游标，丢弃已折叠进 summary 的旧 step（id <= [cutoffStepId]）。 */
-    suspend fun advanceCursor(cutoffStepId: Long)
+    /** 压缩完成后单调推进游标，丢弃已折叠进 summary 的旧 step。 */
+    suspend fun advanceCursor(cutoff: TimelineCursor)
 }
 
 internal val STEP_ORDER: Comparator<AgentStep> =
-    compareBy<AgentStep> { it.stepStartedAt }.thenBy { it.id }
+    compareBy { TimelineCursor.of(it.at, it.id) }

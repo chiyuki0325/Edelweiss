@@ -4,7 +4,6 @@ import ink.chyk.edelweiss.llm.LlmMessage
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
@@ -31,7 +30,23 @@ data class AgentSpec(
     val trailingPrompt: suspend () -> String? = { null },
 
     /** 外部世界提供的时间线来源；每条时间线需自行按时间非降序排列。 */
-    val externalTimelines: List<suspend () -> List<TimedEntry>> = emptyList(),
+    val externalTimelines: List<ExternalTimeline> = emptyList(),
+
+    /**
+     * 上下文压缩策略；为 null 时该 agent 不压缩。
+     *
+     * 非 null 时要求 [persistJournal] 为 true，且所有 [externalTimelines] 都实现 [CompactableTimeline]，
+     * 防止新增外部时间线忘了接游标而静默漏在上下文里。
+     */
+    val compaction: AgentCompactionSpec? = null,
+
+    /**
+     * 模型的上下文窗口（token 数）；为 null 时由 [AgentRegistry] 取模型配置里的值。
+     *
+     * 只有没配 [compaction] 的 agent 用它：这类 agent 的历史本来就不需要保留，超过窗口即视为用满，
+     * 由 [AgentRegistry] 摘除。配了压缩的 agent 会一直压下去，不看这个数。
+     */
+    val contextWindowTokens: Long? = null,
 
     val tools: List<AgentTool> = emptyList(),
     val maxSteps: Int = 64,
@@ -62,8 +77,23 @@ data class AgentSpec(
         require(backgroundThreshold == null || backgroundThreshold.isPositive()) {
             "backgroundThreshold must be positive"
         }
+        require(compaction == null || persistJournal) {
+            "In-memory agents (persistJournal = false) do not support compaction"
+        }
+        require(compaction == null || externalTimelines.all { it is CompactableTimeline }) {
+            "Every external timeline of a compactable agent must implement CompactableTimeline"
+        }
+        require(contextWindowTokens == null || contextWindowTokens > 0) {
+            "contextWindowTokens must be positive"
+        }
     }
 }
+
+/** 上下文用满的现场：此刻的体积和模型的窗口，用来在日志里说清为什么拆。 */
+data class ContextOverflow(
+    val estimatedTokens: Long,
+    val contextWindowTokens: Long,
+)
 
 /**
  * 一个 agent 的运行期实体，持有执行循环与上下文，对外提供启动、打断和状态查询。
@@ -77,6 +107,8 @@ class Agent(
     private val loop: AgentLoop,
     private val backgroundTasks: BackgroundTaskManager? = null,
     val evictable: Boolean = false,
+    /** 上下文用满、agent 决定停下时调用；[AgentRegistry] 用它把这个 agent 从注册表摘出。 */
+    private val onContextOverflow: (ContextOverflow) -> Unit = {},
 ) : AutoCloseable {
     init {
         require(id.isNotBlank()) { "agentId must not be blank" }
@@ -89,8 +121,6 @@ class Agent(
     }
 
     val state: StateFlow<AgentState> get() = loop.state
-
-    val runCompletions: SharedFlow<StepCompletion> get() = loop.runCompletions
 
     val lastActiveAt: Instant get() = loop.lastActiveAt
 
@@ -110,6 +140,9 @@ class Agent(
     /** 最近一条已完成 step 是否仍有 `stillWorking = true` 的工具调用等待后续跟进。 */
     val hasUnfinishedToolLoop: Boolean get() = context.hasUnfinishedToolLoop
 
+    /** 上下文用满的现场；不为 null 表示这个 agent 已经停下、不再接受新的运行。 */
+    val overflow: ContextOverflow? get() = loop.overflow
+
     fun start(): Boolean = loop.start()
 
     fun interrupt(): Boolean = loop.interrupt()
@@ -122,8 +155,8 @@ class Agent(
      */
     suspend fun runAndAwait(): LlmMessage.Assistant? = loop.runAndAwait()
 
-    /** 将新落盘的压缩检查点应用到上下文与内存 journal，下一次 snapshot 生效。 */
-    suspend fun applyCompaction(checkpoint: CompactionCheckpoint) = context.applyCompaction(checkpoint)
+    /** 幂等的冷启动恢复：加载压缩检查点并分发给各时间线，再恢复 step journal。 */
+    suspend fun restore() = context.restore()
 
     /**
      * 关闭该 agent。

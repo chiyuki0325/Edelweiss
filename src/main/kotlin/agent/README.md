@@ -23,7 +23,7 @@
 
 `AgentLoop` 是一个长期存在的 agent 执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源、系统提示词 provider 和 journal）和创建时装配的 `AgentTool`。
 
-状态按声明顺序可比较：`IDLE < REASONING < ACTING`。调度器只在 `IDLE` 时决定是否摁开；运行中只在 `REASONING` 时允许打断，进入 `ACTING` 后 `interrupt()` 直接失败返回 `false`。
+状态按声明顺序可比较：`IDLE < REASONING < ACTING < COMPACTING`。调度器只在 `IDLE` 时决定是否摁开；运行中只在 `REASONING` 时允许打断，进入 `ACTING` 或 `COMPACTING` 后 `interrupt()` 直接失败返回 `false`。`COMPACTING` 是每个 step 落盘后的自动压缩阶段，详见下文「上下文压缩」。
 
 `AgentLoop` 自己持有协程作用域和当前 Job，对外通过 `Agent` 暴露 `state`、`start()`、`interrupt()`、`runAndAwait()` 和 `close()`。`runAndAwait()` 启动一次运行并等待结束，目前暂时取最后一轮的 assistant message 作为返回值，以后有需求再设计专门的返回工具。
 
@@ -57,6 +57,8 @@ interface TimedEntry {
 - 自身按 `TimedEntry.at` 非降序排列；
 - 同一平台消息的重复投递、当前 loop 自己发送产生的回声，由产出 `RenderedContextNode` 的渲染/投影层按消息 ID 和自身标记处理，不进 AgentContext；
 - 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，同 Instant 时来源下标小的排在前面。
+
+代码里的接口是 `ExternalTimeline { suspend fun currentEntries(): List<TimedEntry> }`；一次性临时来源（如媒体识图）用 SAM lambda 即可。需要参与压缩的来源额外实现 `CompactableTimeline`（见下文）。
 
 聊天侧的具体时间线由 [Renderer](../renderer/README.md) 产出的 RenderedContext 提供。
 
@@ -101,11 +103,49 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 `AgentContext` 的系统提示词通过创建时传入的 provider 在每次 `snapshot()` 时动态生成，默认退回到内置提示词。
 
+## 上下文压缩
+
+压缩是 `agent` 层的通用能力，不再绑定聊天。`AgentSpec.compaction` 非 null 时，`AgentRegistry` 为这个 agent 装配一个 `ContextCompactor`（持有同一个 `AgentContext`、压缩模型、工具 schema 与 `AgentCompactionRepository`），`AgentLoop` 在每个 step 的 `completeStep` 落盘之后调用它。
+
+每个 step 落盘后由 `decideContextBudget` 给出结论：有压缩策略的只有 `WithinBudget` / `Compact` 两档，没有的只有 `WithinBudget` / `Overflow` 两档。占用按本步增量算——`usage.inputTokens`（提供商未返回时用本地估算）加上刚落盘 step 的 `TokenEstimator.estimateEntry`。
+
+`AgentLoop` 用 `runLoop` 的局部变量记「本轮 run 压缩失败过一次」：压缩失败一次后，本轮剩余的 step 不再发起压缩，等下一轮 run 重新判断。这期间上下文照样增长，请求也照样发出去，压缩失败本身不会让 agent 停下。
+
+切片规则不在 `AgentLoop` 里，而在 `ContextCompactor`：
+
+1. 收集所有 `CompactableTimeline.listCandidates`，按 `(atMs, timelineIndex, id)` 排序，与 `AgentContext` 的归并顺序同序；
+2. 从最新往前累计 `workingWindowTokens` 划一刀，至少保留最新一条；覆盖住全部条目时按 `NothingToCompact` 跳过；
+3. 把全局前缀映射回每条时间线的 `upTo`，调 `prepareSlice` 拿到待摘要条目与切点状态种子；
+4. 用与 `snapshot()` 相同的归并/渲染组装前缀，末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
+5. 摘要落盘到 `agent_compactions` 后调 `AgentContext.applyCompaction`，只推进 `(cursor, state)` 变化了的源。
+
+复用主模型时 `system` 与 `tools` 保持与刚才的 step 一致以命中前缀 KV 缓存；配置独立压缩模型时改用压缩器专用 system 且不传 tools。因为不经过工具执行循环，模型即便输出 `ToolCall` 也没有副作用，只会被判为无效输出并重试。
+
+时间线适配：
+
+- 追加式无状态来源（`StepJournal`、`BackgroundTaskManager`）用 `AppendOnlyTimeline` 适配，`state` 恒为 null，接口本身不变；
+- 聊天来源是 `ChatSession` 里的 `ChatEventTimeline`，候选估算逐条 `accept` 并借 `Projector.nodeCount` 划出节点区间，全部喂完后只拍一次 `snapshot()` 保持 O(N)；
+- 纯内存 agent（`persistJournal = false`）不支持压缩，`AgentSpec.init` 会直接拒绝。
+
+兜底：没有压缩策略的 agent 超过模型窗口时直接摘除（见上文「没有压缩策略的 agent：用满即摘除」）。
+
+冷启动恢复统一为 `AgentContext.restore()`（`Agent.restore()` 转发）：先读出检查点并把 `(cursor, state)` 分发给所有可压缩时间线，再让 journal 从新游标之后加载。`ChatSession.start()` 在进入运行态前显式调用一次，保证首批实时消息进入投影前 `Projector` 已就绪。
+
+### 没有压缩策略的 agent：用满即摘除
+
+有没有压缩策略，决定超过窗口之后怎么办，两类互不影响：
+
+- **有压缩策略**（聊天 agent）：只看 `maxContextTokens`，到水位就压，压不动也继续尝试，永远不会用满、也不会被摘除。真装不下时请求会被提供商拒绝，那是 provider 的事。
+- **没有压缩策略**（媒体识图这类一次性 agent）：它们的历史本来就不需要保留，超过模型窗口（`AgentSpec.contextWindowTokens`，默认取模型配置里的 `contextWindowTokens`，128k）就记一个 `ContextOverflow（体积、窗口）`，结束本次 run，不再调模型。
+
+摘除由 `AgentRegistry` 完成：`AgentLoop.onContextOverflow` 回调进来，先把 agent 从注册表摘出再关闭。同一个 id 的下一次调用会按调用方的配方重新装配，历史不会带回来。
+
 ## 已定与 TODO
 
 已定：
 
-- 没有 turn；状态为 `IDLE < REASONING < ACTING` 和模型调用 step，仅 `REASONING` 允许打断；
+- 没有 turn；状态为 `IDLE < REASONING < ACTING < COMPACTING` 和模型调用 step，仅 `REASONING` 允许打断；
+- 压缩在 step 边界同步执行，切片按全局保留窗口跨源计算，压缩请求走内部单次 `LlmCall`；
 - 一个 step 内的 assistant + toolResult 原子提交；
 - PENDING 落盘，恢复逻辑暂缓；
 - 外部世界可多来源，只按 `TimedEntry` 拉链，来源不定义接口；

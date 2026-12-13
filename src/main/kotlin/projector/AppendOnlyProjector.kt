@@ -12,7 +12,7 @@ import ink.chyk.edelweiss.adapter.models.ChatServiceAction
  * render 层基于 nodes 和 chatTitle 渲染出最终扔给模型的上下文。
  * users 是用于计算 user renamed 的当前聊天用户列表快照，不被外部消费。
  * chatTitle 在 append only 模式下，只取第一次出现的值，后续的 chat title 更新不会被采纳，而是作为 Service 节点追加到 nodes 中。
- * compact 后，再更新 chatTitle。（TODO：compact 游标）
+ * compact 后，再更新 chatTitle。
  *
  * 相同 message ID 的两条消息事件（本地产生+聊天平台回传）在此模式下依然会被合并，
  * 它们一般出现在最底下，不会破坏稳定的前缀缓存
@@ -29,6 +29,8 @@ internal class AppendOnlyProjector(
 
     @Synchronized
     override fun snapshot(): IntermediateContext = IntermediateContext(chatId, nodes.toList(), users.toMap(), chatTitle)
+
+    override val nodeCount: Int get() = nodes.size
 
     @Synchronized
     override fun accept(event: ChatEvent) {
