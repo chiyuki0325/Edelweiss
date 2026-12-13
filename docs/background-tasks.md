@@ -44,7 +44,7 @@ currentCoroutineContext()[ToolTaskProgress]?.let { progress ->
 
 `runOrBackground` 启动协程时注入这个元素，所以直接在 `AgentLoop` 前台执行的调用取到 null，`bash` 也就不上报进度。
 
-工具的其它运行时参数（如输出字节上限）同样经由构造参数传入，`bashTool(workspaceRuntime, outputLimiter, maxOutputBytes)` 由 `ChatToolFactory` 从 `chatConfig.tools.maxOutputBytes` 提供。
+工具的其它运行时参数（如输出字节上限）同样经由构造参数传入，`bashTool(workspaceRuntime, outputLimiter, maxOutputBytes)` 由 `chatTools` 从 `chatConfig.tools.maxOutputBytes` 提供。
 
 ## 一次完整流转
 

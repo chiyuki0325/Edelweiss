@@ -30,7 +30,6 @@ import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
-import ink.chyk.edelweiss.tools.ChatToolFactory
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.runBlocking
 import kotlin.time.Clock
@@ -70,7 +69,6 @@ class EdelweissApp(
     val platformClients: List<PlatformClient>
     val adapters: Map<String, Adapter>
 
-    val chatToolFactory: ChatToolFactory
     val chatSessionRegistry: ChatSessionRegistry
 
     @Volatile
@@ -111,18 +109,15 @@ class EdelweissApp(
             platformClients = clients
             adapters = chatAdapters
 
-            chatToolFactory = ChatToolFactory(
-                workspaceRuntime = workspaceRuntime,
-                outputLimiter = outputLimiter,
-                systemOneClient = systemOneClient,
-            )
             chatSessionRegistry = ChatSessionRegistry(
                 chats = config.chats,
                 clients = platformClients,
                 adapters = adapters,
                 eventRepository = chatEvents,
                 agentRegistry = agentRegistry,
-                createTools = chatToolFactory::createTools,
+                workspaceRuntime = workspaceRuntime,
+                outputLimiter = outputLimiter,
+                systemOneClient = systemOneClient,
                 models = config.models,
             )
         } catch (error: Throwable) {

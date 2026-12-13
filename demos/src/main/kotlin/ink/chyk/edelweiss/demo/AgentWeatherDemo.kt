@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.ExternalTimeline
 import ink.chyk.edelweiss.agent.PersistentStepJournal
+import ink.chyk.edelweiss.agent.TemporaryStates
 import ink.chyk.edelweiss.agent.TimedEntry
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
@@ -82,6 +83,7 @@ private suspend fun runAgentWeatherDemo(
         context = context,
         llm = api,
         tools = listOf(weatherAgentTool),
+        tempStates = TemporaryStates(),
     )
 
     check(loop.start()) { "AgentLoop 已经在运行" }

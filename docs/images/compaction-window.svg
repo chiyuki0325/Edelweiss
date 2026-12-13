@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 240" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:10}
+.n{fill:none;stroke:#3b82c4;stroke-width:1.6;stroke-dasharray:6 5;rx:10}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:14px;fill:#1f2328}
+.s{font-size:13px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.old{fill:none;stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.new{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.old{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+<text class="m" x="20" y="30">压缩前</text>
+<rect class="b" x="20" y="44" width="110" height="50"/>
+<text class="s" x="75.0" y="74" text-anchor="middle">system</text>
+<rect class="b" x="136" y="44" width="150" height="50"/>
+<text class="s" x="211.0" y="74" text-anchor="middle">上一轮摘要</text>
+<rect class="b" x="292" y="44" width="330" height="50"/>
+<text class="s" x="457.0" y="74" text-anchor="middle">远期历史：聊天消息、step、后台任务</text>
+<rect class="b" x="628" y="44" width="220" height="50"/>
+<text class="s" x="738.0" y="74" text-anchor="middle">近期原件（保留窗口）</text>
+<rect class="b" x="854" y="44" width="130" height="50"/>
+<text class="s" x="919.0" y="74" text-anchor="middle">新记录</text>
+<rect class="b" x="990" y="44" width="90" height="50"/>
+<text class="s" x="1035.0" y="74" text-anchor="middle">trailing</text>
+<path class="new" d="M624 40 L624 100"/>
+<text class="k" x="624" y="118" text-anchor="middle">切点</text>
+<text class="m" x="20" y="160">压缩后</text>
+<rect class="b" x="20" y="174" width="110" height="50"/>
+<text class="s" x="75.0" y="204" text-anchor="middle">system</text>
+<rect class="b" x="136" y="174" width="170" height="50"/>
+<text class="s" x="221.0" y="204" text-anchor="middle">新摘要</text>
+<rect class="b" x="312" y="174" width="220" height="50"/>
+<text class="s" x="422.0" y="204" text-anchor="middle">保留窗口原件</text>
+<rect class="b" x="538" y="174" width="130" height="50"/>
+<text class="s" x="603.0" y="204" text-anchor="middle">新记录</text>
+<rect class="b" x="674" y="174" width="90" height="50"/>
+<text class="s" x="719.0" y="204" text-anchor="middle">trailing</text>
+<path class="old" d="M486 199 L510 199"/>
+<text class="s" x="800" y="190">远期历史整段换成一条摘要</text>
+<text class="s" x="800" y="212">保留窗口里的原件一个字节都没动</text>
+</svg>

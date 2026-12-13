@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 190" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:10}
+.n{fill:none;stroke:#3b82c4;stroke-width:1.6;stroke-dasharray:6 5;rx:10}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:14px;fill:#1f2328}
+.s{font-size:13px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.old{fill:none;stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.new{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.old{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+<text class="m" x="20" y="34">一次运行里的一个 step</text>
+<rect class="b" x="20" y="56" width="170" height="70"/>
+<text class="s" x="105" y="84" text-anchor="middle">REASONING</text>
+<text class="s" x="105" y="106" text-anchor="middle">调模型</text>
+<rect class="b" x="226" y="56" width="170" height="70"/>
+<text class="s" x="311" y="84" text-anchor="middle">ACTING</text>
+<text class="s" x="311" y="106" text-anchor="middle">执行工具</text>
+<rect class="b" x="432" y="56" width="170" height="70"/>
+<text class="s" x="517" y="84" text-anchor="middle">completeStep</text>
+<text class="s" x="517" y="106" text-anchor="middle">整体落盘</text>
+<rect class="n" x="638" y="56" width="250" height="70"/>
+<text class="k" x="763" y="84" text-anchor="middle">AFTER_STEP</text>
+<text class="k" x="763" y="106" text-anchor="middle">ContextBudgetHook 判定</text>
+<rect class="b" x="924" y="56" width="156" height="70"/>
+<text class="s" x="1002" y="84" text-anchor="middle">下一个 step</text>
+<text class="s" x="1002" y="106" text-anchor="middle">或本次运行结束</text>
+<path class="old" d="M196 91 L224 91"/>
+<path class="old" d="M402 91 L430 91"/>
+<path class="old" d="M608 91 L636 91"/>
+<path class="old" d="M894 91 L922 91"/>
+<text class="k" x="763" y="150" text-anchor="middle">到水位：压一次</text>
+<text class="k" x="763" y="170" text-anchor="middle">超窗且没配压缩：停下，通知注册表摘除</text>
+<text class="s" x="20" y="150">AFTER_STEP 期间 interrupt() 返回 false</text>
+</svg>

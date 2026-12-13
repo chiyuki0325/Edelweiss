@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
+import ink.chyk.edelweiss.agent.TemporaryStates
 import ink.chyk.edelweiss.chat.ChatSession
 
 /** 单次 `send_message` 调用交给各个 [SendMessageHook] 审查或记录的上下文。 */
@@ -11,7 +12,17 @@ data class SendMessageContext(
     val inFocus: Boolean,
     val canReact: Boolean,
     val session: ChatSession,
-)
+    /** 本次运行期间的临时状态；各 guard 的「单次运行最多拦一次」标记写在这里。 */
+    val states: TemporaryStates,
+) {
+    /** 本 Guard 是否在本次运行里已经拦截过一次。 */
+    fun wasFlagged(key: String): Boolean = states[key] == true
+
+    /** 记下「本次运行已经拦过一次」；随运行结束一起失效。 */
+    fun flag(key: String) {
+        states[key] = true
+    }
+}
 
 /** 发送前钩子的判定结果。 */
 sealed interface SendMessageDecision {
@@ -31,7 +42,4 @@ interface SendMessageHook {
     suspend fun beforeSend(context: SendMessageContext): SendMessageDecision = SendMessageDecision.Allow
 
     suspend fun afterSend(context: SendMessageContext, messageId: MessageId) {}
-
-    /** 本次 agent 运行结束回到 IDLE 时回调，用于重置「单次运行最多拦一次」类状态。 */
-    fun onRunSettled() {}
 }

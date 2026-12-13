@@ -28,7 +28,7 @@ data class AgentCompactionSpec(
      * 默认要一份「交接摘要」：让下一个接手这份上下文的模型知道进度、约束和下一步该做什么。
      * 聊天会覆盖成自己的群聊摘要模板，因为它对消息格式和引用有额外要求。
      */
-    val instructionPrompt: suspend () -> String = { HANDOFF_INSTRUCTION_PROMPT },
+    val instructionPrompt: suspend (Agent) -> String = { HANDOFF_INSTRUCTION_PROMPT },
     /** 压缩失败时的最大尝试次数（含首次）；用完后本轮 run 不再重试。 */
     val maxAttempts: Int = 3,
     /** 两次重试之间的等待时间。 */
@@ -59,35 +59,4 @@ data class AgentCompactionSpec(
             Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
         """.trimIndent()
     }
-}
-
-/** 一份上下文落在哪一档。 */
-sealed interface CompactionDecision {
-    /** 还很宽裕，不必动它。 */
-    data object WithinBudget : CompactionDecision
-
-    /** 到了压缩水位，可以压一次腾空间。 */
-    data object Compact : CompactionDecision
-
-    /** 已经超过模型窗口，而这个 agent 没有压缩策略，历史该丢掉了。 */
-    data class Overflow(val estimatedTokens: Long, val contextWindowTokens: Long) : CompactionDecision
-}
-
-/**
- * 判断上下文占用落在哪一档。
- *
- * [compactAt] 是触发压缩的水位，为 null 表示这个 agent 没有压缩策略。两类 agent 走的是互斥的两条判断：
- *
- * - 有压缩策略的，超过 [compactAt] 就去压，永远不会用满。压不下来也只能带着超限的上下文发请求，
- *   由提供商自己拒绝。
- * - 没有压缩策略的，历史本来就没有保留价值，超过 [window] 就用满、该丢掉了。
- */
-fun decideContextBudget(estimatedTokens: Long, compactAt: Long?, window: Long?): CompactionDecision = when {
-    compactAt != null ->
-        if (estimatedTokens > compactAt) CompactionDecision.Compact else CompactionDecision.WithinBudget
-
-    window != null && estimatedTokens > window ->
-        CompactionDecision.Overflow(estimatedTokens, window)
-
-    else -> CompactionDecision.WithinBudget
 }

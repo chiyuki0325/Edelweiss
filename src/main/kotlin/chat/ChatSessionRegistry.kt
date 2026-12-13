@@ -4,10 +4,12 @@ import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.AgentTool
+import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.llm.SystemOneClient
+import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -33,7 +35,9 @@ class ChatSessionRegistry(
     adapters: Map<String, Adapter>,
     private val eventRepository: ChatEventRepository,
     private val agentRegistry: AgentRegistry,
-    private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
+    private val workspaceRuntime: WorkspaceRuntime,
+    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
+    private val systemOneClient: SystemOneClient? = null,
     private val models: Map<String, ModelConfig> = emptyMap(),
 ) {
     private val adapters: Map<String, Adapter> = adapters.toMap()
@@ -61,7 +65,9 @@ class ChatSessionRegistry(
                 chatConfig = chatConfig,
                 repository = eventRepository,
                 agentRegistry = agentRegistry,
-                createTools = createTools,
+                workspaceRuntime = workspaceRuntime,
+                outputLimiter = outputLimiter,
+                systemOneClient = systemOneClient,
                 toolChoice = models[chatConfig.model]?.toolChoice,
             )
         }

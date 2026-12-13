@@ -49,16 +49,9 @@ class MessageLengthGuard(
  * 主要针对 DeepSeek V4 Preview 模型高频发送「确实」的口癖（类似 Gemini 2.5 Pro / 3 系列的「极其」）。
  */
 class QueshiGuard : SendMessageHook {
-    @Volatile
-    private var flaggedThisRun = false
-
-    override fun onRunSettled() {
-        flaggedThisRun = false
-    }
-
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || flaggedThisRun || !context.text.contains("确实")) return SendMessageDecision.Allow
-        flaggedThisRun = true
+        if (context.inFocus || context.wasFlagged(FLAGGED) || !context.text.contains("确实")) return SendMessageDecision.Allow
+        context.flag(FLAGGED)
 
         val ackOption = acknowledgementOnlyHint(
             canReact = context.canReact,
@@ -73,6 +66,10 @@ class QueshiGuard : SendMessageHook {
             """.trimIndent(),
         )
     }
+
+    private companion object {
+        const val FLAGGED = "queshi_flagged"
+    }
 }
 
 /**
@@ -82,18 +79,11 @@ class QueshiGuard : SendMessageHook {
  * 前面不能是「不」，避免把「我认为」「我认识」「我认同」「我认可」「我认真」「我认出」「我认定」等正常词误判成口癖。
  */
 class ConcessionGuard : SendMessageHook {
-    @Volatile
-    private var flaggedThisRun = false
-
-    override fun onRunSettled() {
-        flaggedThisRun = false
-    }
-
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || flaggedThisRun || !CONCESSION_REGEX.containsMatchIn(context.text)) {
+        if (context.inFocus || context.wasFlagged(FLAGGED) || !CONCESSION_REGEX.containsMatchIn(context.text)) {
             return SendMessageDecision.Allow
         }
-        flaggedThisRun = true
+        context.flag(FLAGGED)
 
         val ackOption = acknowledgementOnlyHint(
             canReact = context.canReact,
@@ -110,6 +100,8 @@ class ConcessionGuard : SendMessageHook {
     }
 
     private companion object {
+        const val FLAGGED = "concession_flagged"
+
         val CONCESSION_REGEX = Regex(
             """(?<!不)(?:我认(?:栽|了)?|认栽了?)(?=[\s，。！？!?、；;：:…~～）」』”’"'》]|$)""",
         )
@@ -122,18 +114,11 @@ class ConcessionGuard : SendMessageHook {
  * 绝大多数 LLM 都容易高频产出这类固定转折句式，常见于无意义的铺垫。
  */
 class RigidContrastGuard : SendMessageHook {
-    @Volatile
-    private var flaggedThisRun = false
-
-    override fun onRunSettled() {
-        flaggedThisRun = false
-    }
-
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || flaggedThisRun || !RIGID_CONTRAST_REGEX.containsMatchIn(context.text)) {
+        if (context.inFocus || context.wasFlagged(FLAGGED) || !RIGID_CONTRAST_REGEX.containsMatchIn(context.text)) {
             return SendMessageDecision.Allow
         }
-        flaggedThisRun = true
+        context.flag(FLAGGED)
 
         return SendMessageDecision.Reject(
             """
@@ -144,6 +129,8 @@ class RigidContrastGuard : SendMessageHook {
     }
 
     private companion object {
+        const val FLAGGED = "rigid_contrast_flagged"
+
         val RIGID_CONTRAST_REGEX = Regex(
             """(?:不是[\s\S]{1,20}?(?:而是|(?<![不而])是)|(?<!不)是[\s\S]{1,20}?不是)""",
         )
@@ -159,15 +146,8 @@ class RigidContrastGuard : SendMessageHook {
 class DefensiveWritingGuard(
     private val systemOne: SystemOneClient,
 ) : SendMessageHook {
-    @Volatile
-    private var flaggedThisRun = false
-
-    override fun onRunSettled() {
-        flaggedThisRun = false
-    }
-
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || flaggedThisRun) return SendMessageDecision.Allow
+        if (context.inFocus || context.wasFlagged(FLAGGED)) return SendMessageDecision.Allow
         if (!GATE_REGEX.containsMatchIn(context.text)) return SendMessageDecision.Allow
 
         val reviewContext = selectReviewContext(context.session.current, context.replyToMessageId)
@@ -196,7 +176,7 @@ class DefensiveWritingGuard(
         val isUninvited = reviewContext != null && result.exceedsThreshold(QUESTION_UNINVITED, threshold)
         val isDefensive = result.exceedsThreshold(QUESTION_DEFENSIVE, threshold)
         if (!isUninvited && !isDefensive) return SendMessageDecision.Allow
-        flaggedThisRun = true
+        context.flag(FLAGGED)
 
         return if (isUninvited) {
             SendMessageDecision.Reject(buildUninvitedRejection(context.canReact, context.replyToMessageId))
@@ -254,6 +234,8 @@ class DefensiveWritingGuard(
     }
 
     private companion object {
+        const val FLAGGED = "defensive_writing_flagged"
+
         const val QUESTION_DEFENSIVE = "is_defensive_writing"
         const val QUESTION_UNINVITED = "is_uninvited_reply"
         const val CONTEXT_MESSAGE_LIMIT = 3

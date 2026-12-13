@@ -1,11 +1,12 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -31,7 +32,6 @@ class AgentRegistry(
     private val backgroundTaskRepository: BackgroundTaskRepository? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
-    private val clock: Clock = Clock.System,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
     init {
@@ -130,7 +130,9 @@ class AgentRegistry(
 
     private fun createAgent(id: String, spec: AgentSpec): Agent {
         // 组装几大件：llm api, journal, context, loop
+        val agent = Agent(id, spec.evictable)
         val llm = requireNotNull(llms[spec.model]) { "Unknown model: ${spec.model}" }
+
         val journal: StepJournal = if (spec.persistJournal) {
             PersistentStepJournal(agentId = id, repository = stepRepository)
         } else {
@@ -145,26 +147,26 @@ class AgentRegistry(
             BackgroundTaskManager(
                 store = taskStore,
                 outputLimiter = outputLimiter,
-                clock = clock,
             )
         } else {
             null
         }
         // 启用后台任务的 Agent 自动附带 kill_task，模型才能终止自己启动的长时任务
-        val tools = if (backgroundTasks != null && spec.tools.none { it.name == KILL_TASK_TOOL_NAME }) {
-            spec.tools + backgroundTasks.killTaskTool
+        val specTools = spec.tools(agent)
+        val tools = if (backgroundTasks != null && specTools.none { it.name == KILL_TASK_TOOL_NAME }) {
+            specTools + backgroundTasks.killTaskTool
         } else {
-            spec.tools
+            specTools
         }
+
         val context = AgentContext(
             agentId = id,
             externalTimelines = spec.externalTimelines,
             journal = journal,
-            systemPromptProvider = spec.systemPrompt,
-            trailingPrompt = spec.trailingPrompt,
+            systemPromptProvider = { spec.systemPrompt(agent) },
+            trailingPrompt = { spec.trailingPrompt(agent) },
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
             backgroundTasks = backgroundTasks,
-            clock = clock,
         )
         val compactor = spec.compaction?.let { compactionSpec ->
             val repository = requireNotNull(compactionRepository) {
@@ -177,33 +179,51 @@ class AgentRegistry(
                 reuseMainModel = compactionModel == spec.model,
                 tools = tools.map { it.toLlmTool() },
                 spec = compactionSpec,
+                instructionPrompt = { compactionSpec.instructionPrompt(agent) },
                 repository = repository,
-                clock = clock,
             )
         }
-        var createdAgent: Agent? = null
+        val budgetHook = ContextBudgetHook(
+            compactor = compactor,
+            contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens,
+            tempStates = agent.tempStates,
+            onOverflow = { reason -> tearDown(agent, reason) },
+        )
         val loop = AgentLoop(
             id = id,
             context = context,
             llm = llm,
             tools = tools,
+            tempStates = agent.tempStates,
+            hooks = spec.hooks(agent) + budgetHook + localToolChoiceHook(id, llm.config, spec.localToolChoice),
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
-            clock = clock,
             outputLimiter = outputLimiter,
             backgroundTasks = backgroundTasks,
             backgroundThreshold = spec.backgroundThreshold,
-            compaction = compactor,
-            contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens,
-            onContextOverflow = { reason -> createdAgent?.let { tearDown(it, reason) } },
         )
-        return Agent(
-            id = id,
-            context = context,
-            loop = loop,
-            backgroundTasks = backgroundTasks,
-            evictable = spec.evictable,
-        ).also { createdAgent = it }
+
+        // getting everything together... Bang!
+        agent.assemble(context, loop, tools, backgroundTasks)
+        return agent
+    }
+
+    /** 按配方与模型配置解析出真正生效的本地策略；协议层自己能处理的 FORCE / NONE 不需要 hook。 */
+    private fun localToolChoiceHook(
+        agentId: String,
+        model: ModelConfig,
+        policy: LocalToolChoicePolicy,
+    ): List<AgentHook> {
+        val toolChoice = when (policy) {
+            LocalToolChoicePolicy.Inherit -> model.toolChoice
+            LocalToolChoicePolicy.Disabled -> null
+            is LocalToolChoicePolicy.Override -> policy.toolChoice
+        }
+        return if (toolChoice == ToolChoice.LOCAL_FORCE || toolChoice == ToolChoice.LOCAL_NONE) {
+            listOf(LocalToolChoiceHook(agentId, toolChoice, model.localForceMaxRetries))
+        } else {
+            emptyList()
+        }
     }
 
     companion object {

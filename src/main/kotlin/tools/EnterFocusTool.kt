@@ -1,15 +1,18 @@
 package ink.chyk.edelweiss.tools
 
+import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ToolExecutionLane
 import ink.chyk.edelweiss.agent.ToolOutcome
 import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.agentTool
-import ink.chyk.edelweiss.chat.ChatSession
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val ENTER_FOCUS_TOOL_NAME = "enter_focus"
+
+/** [Agent.tempStates] 里标记本次运行处于 focus 模式的键；`enter_focus` 写入，调度器和 `send_message` 各 guard 读取。 */
+const val FOCUS_MODE = "focus_mode"
 
 private val ENTER_FOCUS_OK = buildJsonObject { put("ok", true) }
 
@@ -17,9 +20,10 @@ private val ENTER_FOCUS_OK = buildJsonObject { put("ok", true) }
  * 让当前聊天运行进入 focus 模式，在回到 IDLE 前屏蔽新消息触发的推理期打断，
  * 同时放宽同一次运行内 `send_message` 的字数与口癖拦截。
  *
+ * 状态写在 [Agent.tempStates] 里，`AgentLoop` 下次启动时整个袋子清空，不需要另外的清理。
  * 位于 [ToolExecutionLane.PRELUDE]，保证同一 step 里排在后面的 `send_message` 能立刻看到 focus 状态。
  */
-fun enterFocusTool(session: ChatSession): AgentTool = agentTool(
+fun enterFocusTool(agent: Agent): AgentTool = agentTool(
     name = ENTER_FOCUS_TOOL_NAME,
     description =
         "Enter focus mode so your current task is not interrupted by new messages. " +
@@ -28,7 +32,7 @@ fun enterFocusTool(session: ChatSession): AgentTool = agentTool(
     lane = ToolExecutionLane.PRELUDE,
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     execute = {
-        session.scheduler?.enterFocus()
+        agent.tempStates[FOCUS_MODE] = true
         ToolOutcome.json(ENTER_FOCUS_OK, stillWorking = true)
     },
 )

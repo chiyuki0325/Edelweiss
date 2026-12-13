@@ -14,18 +14,35 @@
 
 ## Agent、AgentLoop 与 AgentRegistry
 
-`Agent` 是对外的唯一句柄，内部包装 `AgentContext` 和 `AgentLoop`。调度器、适配器和工具只持有 `Agent`，通过单例 `AgentRegistry` 获取和管理：
+`Agent` 是对外的唯一句柄，内部包装 `AgentContext` 和 `AgentLoop`。调度器、适配器和工具都只持有 `Agent`，通过单例 `AgentRegistry` 获取和管理：
 
 - `find(id)` 查找已存活的 agent；
-- `getOrCreate(id) { spec }` 在存活时返回原对象，不存在时按配方 `AgentSpec` 组装 `AgentContext`、`StepJournal` 和 `AgentLoop`；注册表不保存配方，也不负责自动重建；
+- `getOrCreate(id) { spec }` 在存活时返回原对象，不存在时按配方 `AgentSpec` 装配；注册表不保存配方，也不负责自动重建；
 - 标记 `AgentSpec.evictable = true` 的 agent 受 `AgentRegistry.maxEvictable` 上限约束，超出时按 `Agent.lastActiveAt` 淘汰最久未活跃的空闲 agent；常驻 agent 和运行中的 agent 不会被自动淘汰；
 - `remove(id)` 移除并关闭指定 agent，`close()` 在应用关闭时统一关闭所有存活 agent。
 
+装配从壳开始：先建出只有 id、`evictable` 和 `tempStates` 的 `Agent`，再依次建工具、`AgentContext`、`ContextCompactor`、hook 和 `AgentLoop`，最后用 `Agent.assemble()` 补进壳里。配方里交给 agent 的每个回调都收 `Agent`（`tools`、`hooks`、`systemPrompt`、`trailingPrompt`、`compaction.instructionPrompt`），所以工具和 hook 在被建出来的那一刻就拿得到 agent。
+
 `AgentLoop` 是一个长期存在的 agent 执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源、系统提示词 provider 和 journal）和创建时装配的 `AgentTool`。
 
-状态按声明顺序可比较：`IDLE < REASONING < ACTING < COMPACTING`。调度器只在 `IDLE` 时决定是否摁开；运行中只在 `REASONING` 时允许打断，进入 `ACTING` 或 `COMPACTING` 后 `interrupt()` 直接失败返回 `false`。`COMPACTING` 是每个 step 落盘后的自动压缩阶段，详见下文「上下文压缩」。
+状态按声明顺序可比较：`IDLE < REASONING < ACTING < AFTER_STEP`。调度器只在 `IDLE` 时决定是否摁开；运行中只在 `REASONING` 时允许打断，进入 `ACTING` 或 `AFTER_STEP` 后 `interrupt()` 直接失败返回 `false`。`AFTER_STEP` 是每个 step 落盘后跑 hook 的阶段，上下文压缩就在这里，详见下文「上下文压缩」。
 
-`AgentLoop` 自己持有协程作用域和当前 Job，对外通过 `Agent` 暴露 `state`、`start()`、`interrupt()`、`runAndAwait()` 和 `close()`。`runAndAwait()` 启动一次运行并等待结束，目前暂时取最后一轮的 assistant message 作为返回值，以后有需求再设计专门的返回工具。
+`AgentLoop` 自己持有协程作用域和当前 Job，对外通过 `Agent` 暴露 `state`、`start()`、`interrupt()`、`runAndAwait()` 和 `close()`。`runAndAwait()` 启动一次运行并等待结束，返回 `RunResult`：目前暂时取最后一轮的 assistant message 作为内容，出错或被打断时为 null，结束原因记在 `RunEndReason` 里。
+
+### 生命周期 hook
+
+`AgentSpec.hooks` 工厂装配的 `AgentHook` 在运行协程里同步执行，抛出的异常只记日志、不中断运行（取消信号例外）。切点有六个：
+
+- `onRunStart()`：运行启动后、第一个 step 之前；
+- `beforeLlmCall(call, attempt)`：每次发起模型请求前，可以改写请求；
+- `onLlmEvent(call, event, attempt)`：流式接收每个事件时，早于状态切到 `ACTING`，可以要求中断并重试；
+- `afterLlmCall(call, result, attempt)`：模型完整返回后、落 journal 和执行工具之前，可以丢弃本次输出在当前 step 内重试；
+- `onStepComplete(completion)`：每个 step 落盘后，状态处于 `AFTER_STEP`，返回 `Stop` 时本次运行就此收尾；
+- `onRunEnd(event)`：回到 `IDLE`、释放生命周期锁之后。
+
+`AgentRegistry` 会额外挂上两个 hook：`ContextBudgetHook` 负责上下文压缩和用满判定，`LocalToolChoiceHook` 负责 `LOCAL_FORCE` / `LOCAL_NONE` 的本地重试。
+
+`Agent.tempStates` 是 run 级临时状态，`AgentLoop` 每次从 `IDLE` 启动时清空。压缩是否在本轮失败过、`enter_focus` 设的 focus 模式、`send_message` 各 guard 的单次拦截标记都记在这里；工具在建出来时拿到 agent，执行时读写这个袋子。
 
 ### step 是什么
 
@@ -105,13 +122,13 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 ## 上下文压缩
 
-压缩是 `agent` 层的通用能力，不再绑定聊天。`AgentSpec.compaction` 非 null 时，`AgentRegistry` 为这个 agent 装配一个 `ContextCompactor`（持有同一个 `AgentContext`、压缩模型、工具 schema 与 `AgentCompactionRepository`），`AgentLoop` 在每个 step 的 `completeStep` 落盘之后调用它。
+压缩是 `agent` 层的通用能力，不再绑定聊天。`AgentSpec.compaction` 非 null 时，`AgentRegistry` 为这个 agent 装配一个 `ContextCompactor`（持有同一个 `AgentContext`、压缩模型、工具 schema 与 `AgentCompactionRepository`），由 `ContextBudgetHook` 在每个 step 落盘之后的 `AFTER_STEP` 阶段调用它。
 
 每个 step 落盘后由 `decideContextBudget` 给出结论：有压缩策略的只有 `WithinBudget` / `Compact` 两档，没有的只有 `WithinBudget` / `Overflow` 两档。占用按本步增量算——`usage.inputTokens`（提供商未返回时用本地估算）加上刚落盘 step 的 `TokenEstimator.estimateEntry`。
 
-`AgentLoop` 用 `runLoop` 的局部变量记「本轮 run 压缩失败过一次」：压缩失败一次后，本轮剩余的 step 不再发起压缩，等下一轮 run 重新判断。这期间上下文照样增长，请求也照样发出去，压缩失败本身不会让 agent 停下。
+`ContextBudgetHook` 把「本轮 run 压缩失败过一次」记在 `Agent.tempStates` 里：压缩失败一次后，本轮剩余的 step 不再发起压缩，等下一轮 run 重新判断。这期间上下文照样增长，请求也照样发出去，压缩失败本身不会让 agent 停下。
 
-切片规则不在 `AgentLoop` 里，而在 `ContextCompactor`：
+切片规则不在 hook 里，而在 `ContextCompactor`：
 
 1. 收集所有 `CompactableTimeline.listCandidates`，按 `(atMs, timelineIndex, id)` 排序，与 `AgentContext` 的归并顺序同序；
 2. 从最新往前累计 `workingWindowTokens` 划一刀，至少保留最新一条；覆盖住全部条目时按 `NothingToCompact` 跳过；
@@ -119,7 +136,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 4. 用与 `snapshot()` 相同的归并/渲染组装前缀，末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
 5. 摘要落盘到 `agent_compactions` 后调 `AgentContext.applyCompaction`，只推进 `(cursor, state)` 变化了的源。
 
-复用主模型时 `system` 与 `tools` 保持与刚才的 step 一致以命中前缀 KV 缓存；配置独立压缩模型时改用压缩器专用 system 且不传 tools。因为不经过工具执行循环，模型即便输出 `ToolCall` 也没有副作用，只会被判为无效输出并重试。
+复用主模型时 `system`、`tools` 与 `tool_choice` 保持与刚才的 step 一致以命中前缀 KV 缓存；配置独立压缩模型时改用压缩器专用 system 且不传 tools。主模型配了 `ToolChoice.FORCE` 时提供商不允许纯文本，压缩器改为让模型调用 `stay_silent` 并把摘要写进 `reason` 参数。两种情况下都不经过工具执行循环，工具调用没有副作用。
 
 时间线适配：
 
@@ -136,16 +153,16 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 有没有压缩策略，决定超过窗口之后怎么办，两类互不影响：
 
 - **有压缩策略**（聊天 agent）：只看 `maxContextTokens`，到水位就压，压不动也继续尝试，永远不会用满、也不会被摘除。真装不下时请求会被提供商拒绝，那是 provider 的事。
-- **没有压缩策略**（媒体识图这类一次性 agent）：它们的历史本来就不需要保留，超过模型窗口（`AgentSpec.contextWindowTokens`，默认取模型配置里的 `contextWindowTokens`，128k）就记一个 `ContextOverflow（体积、窗口）`，结束本次 run，不再调模型。
+- **没有压缩策略**（媒体识图这类一次性 agent）：它们的历史本来就不需要保留，超过模型窗口（`AgentSpec.contextWindowTokens`，默认取模型配置里的 `contextWindowTokens`，128k）就通过 `ContextBudgetHook` 的用满回调通知 `AgentRegistry`，并结束本次 run，不再调模型。
 
-摘除由 `AgentRegistry` 完成：`AgentLoop.onContextOverflow` 回调进来，先把 agent 从注册表摘出再关闭。同一个 id 的下一次调用会按调用方的配方重新装配，历史不会带回来。
+摘除由 `AgentRegistry` 完成：用满回调进来，先把 agent 从注册表摘出再关闭。同一个 id 的下一次调用会按调用方的配方重新装配，历史不会带回来。
 
 ## 已定与 TODO
 
 已定：
 
-- 没有 turn；状态为 `IDLE < REASONING < ACTING < COMPACTING` 和模型调用 step，仅 `REASONING` 允许打断；
-- 压缩在 step 边界同步执行，切片按全局保留窗口跨源计算，压缩请求走内部单次 `LlmCall`；
+- 没有 turn；状态为 `IDLE < REASONING < ACTING < AFTER_STEP` 和模型调用 step，仅 `REASONING` 允许打断；
+- 压缩由 hook 在 step 边界同步执行，切片按全局保留窗口跨源计算，压缩请求走内部单次 `LlmCall`；
 - 一个 step 内的 assistant + toolResult 原子提交；
 - PENDING 落盘，恢复逻辑暂缓；
 - 外部世界可多来源，只按 `TimedEntry` 拉链，来源不定义接口；

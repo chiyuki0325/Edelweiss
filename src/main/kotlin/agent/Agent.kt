@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.llm.LlmMessage
+import ink.chyk.edelweiss.config.ToolChoice
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.emptyFlow
  * 创建 [Agent] 时交给 [AgentRegistry.getOrCreate] 的配方。
  *
  * 配方只在不存在存活实例时用于装配 [AgentContext] 和 [AgentLoop]，注册表不保存它。
+ * 配方里交给 agent 的每个回调都收 [Agent]，由 [AgentRegistry] 在建壳之后调用。
  */
 data class AgentSpec(
     /** 配置里的模型名，由 [AgentRegistry] 解析为具体的 [ink.chyk.edelweiss.llm.LlmApi]。 */
@@ -20,14 +21,14 @@ data class AgentSpec(
      * 每次 step 取快照时动态合成系统提示词。
      * TODO：调研前缀是否稳定，是否改为单次合成
      * */
-    val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
+    val systemPrompt: suspend (Agent) -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
 
     /**
      * 每次 step 取快照时动态拼在上下文末尾的尾部提示词（不落盘、不进入 journal）。
      *
      * 返回 null 或空白时不追加；非空时以独立 `LlmMessage.User` 附在末尾，保持前方消息前缀缓存稳定。
      */
-    val trailingPrompt: suspend () -> String? = { null },
+    val trailingPrompt: suspend (Agent) -> String? = { null },
 
     /** 外部世界提供的时间线来源；每条时间线需自行按时间非降序排列。 */
     val externalTimelines: List<ExternalTimeline> = emptyList(),
@@ -48,8 +49,19 @@ data class AgentSpec(
      */
     val contextWindowTokens: Long? = null,
 
-    val tools: List<AgentTool> = emptyList(),
+    val tools: (Agent) -> List<AgentTool> = { emptyList() },
     val maxSteps: Int = 64,
+
+    /**
+     * 本地工具选择的拦截策略。
+     *
+     * `LOCAL_FORCE` / `LOCAL_NONE` 写不进协议层，由 [AgentRegistry] 按这里的策略决定是否挂载
+     * [LocalToolChoiceHook]：默认跟随模型配置，特定 agent 可以关掉或改成相反的策略。
+     */
+    val localToolChoice: LocalToolChoicePolicy = LocalToolChoicePolicy.Inherit,
+
+    /** 挂在运行生命周期上的扩展点；[AgentRegistry] 会把上下文预算和本地工具选择的 hook 接在后面。 */
+    val hooks: (Agent) -> List<AgentHook> = { emptyList() },
 
     /** 单次工具调用返回文本的字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。 */
     val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
@@ -89,43 +101,73 @@ data class AgentSpec(
     }
 }
 
-/** 上下文用满的现场：此刻的体积和模型的窗口，用来在日志里说清为什么拆。 */
-data class ContextOverflow(
-    val estimatedTokens: Long,
-    val contextWindowTokens: Long,
-)
+/** [AgentSpec.localToolChoice] 的取值，决定一个 agent 是否拦截本地工具选择。 */
+sealed interface LocalToolChoicePolicy {
+    /** 跟随 [ink.chyk.edelweiss.config.ModelConfig.toolChoice]，只对 `LOCAL_FORCE` / `LOCAL_NONE` 生效。 */
+    data object Inherit : LocalToolChoicePolicy
+
+    /** 不挂载本地拦截。 */
+    data object Disabled : LocalToolChoicePolicy
+
+    /** 覆盖本次 agent 的本地策略。 */
+    data class Override(val toolChoice: ToolChoice) : LocalToolChoicePolicy {
+        init {
+            require(toolChoice == ToolChoice.LOCAL_FORCE || toolChoice == ToolChoice.LOCAL_NONE) {
+                "Override only accepts LOCAL_FORCE or LOCAL_NONE, got $toolChoice"
+            }
+        }
+    }
+}
 
 /**
  * 一个 agent 的运行期实体，持有执行循环与上下文，对外提供启动、打断和状态查询。
  *
- * 内部包着 [AgentContext] 和 [AgentLoop]，外加本 agent 私有的后台任务管理器（没启用时为空）。
- * 调度器、适配器和工具都只持有这个实例，通过 [AgentRegistry] 获取和移除。
+ * 实例分两步建出来：[AgentRegistry] 先建壳（只有 [id]、[evictable] 和 [tempStates]），
+ * 把壳交给配方里的工具工厂和 hook 工厂，再建 [AgentContext] 和 [AgentLoop]，最后用 [assemble] 补上。
+ * 配方里的回调因此在建工具、建 hook 的那一刻就能拿到这个 agent。
+ *
+ * 装配完成之前实例不会进注册表，外面拿不到；调度器、适配器和工具都只持有装配完成后的实例。
  */
-class Agent(
+class Agent internal constructor(
     val id: String,
-    private val context: AgentContext,
-    private val loop: AgentLoop,
-    private val backgroundTasks: BackgroundTaskManager? = null,
     val evictable: Boolean = false,
-    /** 上下文用满、agent 决定停下时调用；[AgentRegistry] 用它把这个 agent 从注册表摘出。 */
-    private val onContextOverflow: (ContextOverflow) -> Unit = {},
 ) : AutoCloseable {
     init {
         require(id.isNotBlank()) { "agentId must not be blank" }
+    }
+
+    /** 本 agent 一次运行期间的临时状态，[AgentLoop] 每次启动时清空。 */
+    val tempStates = TemporaryStates()
+
+    private lateinit var context: AgentContext
+    private lateinit var loop: AgentLoop
+    private var backgroundTasks: BackgroundTaskManager? = null
+
+    /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
+    lateinit var tools: List<AgentTool>
+        private set
+
+    internal fun assemble(
+        context: AgentContext,
+        loop: AgentLoop,
+        tools: List<AgentTool>,
+        backgroundTasks: BackgroundTaskManager?,
+    ) {
         require(context.agentId == id) {
             "Context belongs to ${context.agentId}, expected $id"
         }
         require(loop.id == id) {
             "Loop belongs to ${loop.id}, expected $id"
         }
+        this.context = context
+        this.loop = loop
+        this.tools = tools
+        this.backgroundTasks = backgroundTasks
     }
 
     val state: StateFlow<AgentState> get() = loop.state
 
     val lastActiveAt: Instant get() = loop.lastActiveAt
-
-    /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
-    val tools: List<AgentTool> get() = loop.tools
 
     /** 当前仍在运行的后台任务；未启用后台任务时为空列表。 */
     val activeBackgroundTasks: List<ActiveBackgroundTask> get() = backgroundTasks?.activeTasks().orEmpty()
@@ -140,9 +182,6 @@ class Agent(
     /** 最近一条已完成 step 是否仍有 `stillWorking = true` 的工具调用等待后续跟进。 */
     val hasUnfinishedToolLoop: Boolean get() = context.hasUnfinishedToolLoop
 
-    /** 上下文用满的现场；不为 null 表示这个 agent 已经停下、不再接受新的运行。 */
-    val overflow: ContextOverflow? get() = loop.overflow
-
     fun start(): Boolean = loop.start()
 
     fun interrupt(): Boolean = loop.interrupt()
@@ -150,10 +189,10 @@ class Agent(
     /**
      * 启动一次运行并等待本次运行结束。
      *
-     * 我们暂时取最后一轮的 assistant message 作为返回值，以后有需求再设计专门的返回工具。
-     * 运行出错或被打断时返回 null，具体错误记录在日志里。
+     * 我们暂时取最后一轮的 assistant message 作为返回内容，以后有需求再设计专门的返回工具。
+     * 运行出错或被打断时 [RunResult.assistant] 为 null，结束原因写在 [RunResult.reason] 里。
      */
-    suspend fun runAndAwait(): LlmMessage.Assistant? = loop.runAndAwait()
+    suspend fun runAndAwait(): RunResult = loop.runAndAwait()
 
     /** 幂等的冷启动恢复：加载压缩检查点并分发给各时间线，再恢复 step journal。 */
     suspend fun restore() = context.restore()

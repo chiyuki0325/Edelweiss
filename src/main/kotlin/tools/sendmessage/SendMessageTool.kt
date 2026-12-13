@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.adapter.OutgoingAttachment
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.ReactionAdapter
+import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ToolExecutionLane
 import ink.chyk.edelweiss.agent.ToolOutcome
@@ -13,6 +14,7 @@ import ink.chyk.edelweiss.agent.objectSchema
 import ink.chyk.edelweiss.agent.typedTool
 import ink.chyk.edelweiss.chat.ChatSession
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.FOCUS_MODE
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -51,6 +53,7 @@ private data class SendMessageArgs(
  * 平台格式转换（Telegram HTML / OneBot 降级纯文本）统一交给对应平台的 `Adapter.sendMessage` 完成。
  */
 fun sendMessageTool(
+    agent: Agent,
     session: ChatSession,
     workspaceRuntime: WorkspaceRuntime,
     hooks: List<SendMessageHook> = emptyList(),
@@ -120,9 +123,10 @@ fun sendMessageTool(
         text = args.text,
         replyToMessageId = replyTo,
         hasAttachments = args.attachments.isNotEmpty(),
-        inFocus = session.scheduler?.inFocus == true,
+        inFocus = agent.tempStates[FOCUS_MODE] == true,
         canReact = session.adapter is ReactionAdapter,
         session = session,
+        states = agent.tempStates,
     )
 
     for (hook in hooks) {

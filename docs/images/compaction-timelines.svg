@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 370" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:10}
+.n{fill:none;stroke:#3b82c4;stroke-width:1.6;stroke-dasharray:6 5;rx:10}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:14px;fill:#1f2328}
+.s{font-size:13px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.old{fill:none;stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.new{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.old{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+<rect class="b" x="16" y="20" width="640" height="330"/>
+<text class="t" x="32" y="48">AgentContext</text>
+<text class="s" x="170" y="48">顺序与 snapshot 的归并顺序一致</text>
+<rect class="b" x="32" y="66" width="608" height="80"/>
+<text class="m" x="48" y="92">外部时间线</text>
+<text class="k" x="150" y="92">chat_events · 带状态</text>
+<text class="s" x="48" y="116">聊天事件 → 投影器 → 渲染。切点处要重放一遍，拿到当时的群名和成员表</text>
+<rect class="b" x="32" y="158" width="608" height="80"/>
+<text class="m" x="48" y="184">后台任务完成记录</text>
+<text class="k" x="216" y="184">background_tasks · 追加式</text>
+<text class="s" x="48" y="208">AppendOnlyTimeline 包装，切点直接截取</text>
+<rect class="b" x="32" y="250" width="608" height="80"/>
+<text class="m" x="48" y="276">step journal</text>
+<text class="k" x="170" y="276">agent_steps · 追加式</text>
+<text class="s" x="48" y="300">AppendOnlyTimeline 包装，切点直接截取</text>
+<rect class="b" x="680" y="20" width="304" height="330"/>
+<text class="m" x="696" y="48">CompactableTimeline</text>
+<text class="k" x="696" y="84">listCandidates</text>
+<text class="s" x="696" y="104">列出游标之后还没压的条目和 token 估算</text>
+<text class="k" x="696" y="144">prepareSlice</text>
+<text class="s" x="696" y="164">切点定好后，切出前缀和当时的状态</text>
+<text class="k" x="696" y="204">applyCheckpoint</text>
+<text class="s" x="696" y="224">检查点落盘或冷启动时推进游标</text>
+<text class="s" x="696" y="270">三个方法都只读数据，</text>
+<text class="s" x="696" y="292">真正改内存状态只在 applyCheckpoint</text>
+<path class="old" d="M640 106 L678 106"/>
+<path class="old" d="M640 198 L678 198"/>
+<path class="old" d="M640 290 L678 290"/>
+</svg>

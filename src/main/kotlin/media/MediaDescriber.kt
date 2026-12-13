@@ -307,14 +307,14 @@ class MediaDescriber(
                 model = model,
                 systemPrompt = { systemPrompt },
                 externalTimelines = listOf(ExternalTimeline { listOf(entry) }),
-                tools = emptyList(),
+                tools = { emptyList() },
                 maxSteps = 1,
                 evictable = true,
                 persistJournal = false,
             )
         }
         val assistant = try {
-            agent.runAndAwait()
+            agent.runAndAwait().assistant
         } finally {
             agentRegistry.remove(agentId)
         }

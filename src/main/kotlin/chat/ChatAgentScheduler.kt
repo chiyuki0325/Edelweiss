@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.chat
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.config.DebounceConfig
+import ink.chyk.edelweiss.tools.FOCUS_MODE
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,7 +51,7 @@ enum class TriggerReason {
 /**
  * 阻断调度器拉起 agent 的原因；可同时叠加多种，全部释放后才恢复调度。
  *
- * 目前没有具体原因：上下文压缩已经下沉到 [Agent] 内部（`COMPACTING` 运行态），不再需要
+ * 目前没有具体原因：上下文压缩已经下沉到 [Agent] 内部（`AFTER_STEP` 运行态），不再需要
  * 调度器 hold；有外部阻断需求时在这里补具体枚举项。（TODO: 可观测性）
  */
 enum class HoldReason
@@ -87,6 +88,7 @@ data class SchedulingSnapshot(
     val extendNextWait: Boolean,
     val lastTypingAtMs: Long,
     val holds: Set<HoldReason> = emptySet(),
+    /** 本次运行是否处于 focus 模式；读自 [Agent.tempStates]，下一次运行启动时清空。 */
     val inFocus: Boolean = false,
 )
 
@@ -170,7 +172,6 @@ private class ScheduleState {
     var timer: Job? = null
     var wasRunning = false
     var interruptedByInput = false
-    var inFocus = false
     val holds: MutableSet<HoldReason> = linkedSetOf()
 }
 
@@ -188,7 +189,7 @@ private class ScheduleState {
  * 调用 [Agent.start] 或 [Agent.interrupt]。agent 结束后状态回到 Idle，
  * 调度器观察这个变化再判断一次。
  *
- * 调度器由 [ChatSession] 创建并驱动，接入入站事件、typing、focus 与上下文压缩信号；
+ * 调度器由 [ChatSession] 创建并驱动，接入入站事件与 typing 信号；
  * “已处理到哪”的持久化游标与 offline 等旧信号尚未接入。
  */
 class ChatAgentScheduler(
@@ -196,9 +197,6 @@ class ChatAgentScheduler(
     private val debounce: DebounceConfig = DebounceConfig(),
     private val interruptInFlight: Boolean = true,
     private val now: () -> Long = System::currentTimeMillis,
-    private val onRunStarted: () -> Unit = {},
-    private val onRunInterrupted: () -> Unit = {},
-    private val onRunSettled: (interrupted: Boolean) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val schedule = ScheduleState()
@@ -228,22 +226,6 @@ class ChatAgentScheduler(
         if (userId != null && userId in debounce.typingExemptUsers) return
         schedule.lastTypingAtMs = now()
         evaluate(SchedulingCause.Trigger(TriggerReason.TYPING))
-    }
-
-    /** 当前这次运行是否处于 focus 模式；回到 IDLE 时自动失效并清零。 */
-    val inFocus: Boolean
-        @Synchronized get() = schedule.inFocus && agent.state.value > AgentState.IDLE
-
-    /**
-     * 让当前正在进行的运行进入 focus 模式，期间推理阶段收到新消息不会触发打断。
-     *
-     * 仅在 agent 处于运行态时生效，返回 false 表示当前已空闲。
-     */
-    @Synchronized
-    fun enterFocus(): Boolean {
-        if (agent.state.value == AgentState.IDLE) return false
-        schedule.inFocus = true
-        return true
     }
 
     /**
@@ -288,7 +270,6 @@ class ChatAgentScheduler(
      */
     @Synchronized
     private fun onAgentSettled() {
-        schedule.inFocus = false
         if (!schedule.wasRunning) return
         schedule.wasRunning = false
         val interrupted = schedule.interruptedByInput
@@ -298,7 +279,6 @@ class ChatAgentScheduler(
             schedule.batchDeadlineMs = null
         }
         schedule.interruptedByInput = false
-        onRunSettled(interrupted)
         evaluate(SchedulingCause.Trigger(TriggerReason.AGENT_SETTLED))
     }
 
@@ -314,7 +294,7 @@ class ChatAgentScheduler(
             extendNextWait = schedule.extendNextWait,
             lastTypingAtMs = schedule.lastTypingAtMs,
             holds = schedule.holds.toSet(),
-            inFocus = schedule.inFocus,
+            inFocus = agent.tempStates[FOCUS_MODE] == true,
         )
         apply(evaluateScheduling(snapshot, cause, now(), debounce, interruptInFlight))
     }
@@ -345,7 +325,6 @@ class ChatAgentScheduler(
                     schedule.debounceWaiting = false
                     schedule.interruptedByInput = true
                     schedule.extendNextWait = true
-                    onRunInterrupted()
                 }
             }
 
@@ -355,11 +334,9 @@ class ChatAgentScheduler(
                 schedule.extendNextWait = false
                 if (agent.start()) {
                     schedule.wasRunning = true
-                    schedule.inFocus = false
                     schedule.hasPendingInput = false
                     schedule.hasPendingImmediate = false
                     schedule.hasPendingWake = false
-                    onRunStarted()
                 }
             }
         }

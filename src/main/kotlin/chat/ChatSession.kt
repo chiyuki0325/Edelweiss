@@ -9,12 +9,15 @@ import ink.chyk.edelweiss.adapter.models.plainText
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.AgentContext
+import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
-import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.AgentTool
+import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.CompactableTimeline
 import ink.chyk.edelweiss.agent.PreparedTimelineSlice
+import ink.chyk.edelweiss.agent.RunEndEvent
+import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.TimedEntry
 import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.agent.TimelineSliceCandidate
@@ -22,6 +25,7 @@ import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
 import ink.chyk.edelweiss.projector.ContextNode
 import ink.chyk.edelweiss.projector.ContextUser
@@ -30,9 +34,10 @@ import ink.chyk.edelweiss.projector.IntermediateContext
 import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.renderer.Renderer
+import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.chatTools
 import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
 import java.time.ZoneId
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
@@ -53,6 +58,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
 
@@ -74,7 +80,9 @@ class ChatSession(
     private val repository: ChatEventRepository,
     private val agentRegistry: AgentRegistry,
     val renderer: Renderer = Renderer(),
-    private val createTools: (ChatSession) -> List<AgentTool> = { emptyList() },
+    private val workspaceRuntime: WorkspaceRuntime,
+    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
+    private val systemOneClient: SystemOneClient? = null,
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
     private val toolChoice: ToolChoice? = null,
     private val clock: Clock = Clock.System,
@@ -113,7 +121,6 @@ class ChatSession(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val selfUserRefreshInFlight = AtomicBoolean(false)
-    private val runSettledListeners = CopyOnWriteArrayList<() -> Unit>()
     private val triggerLock = Any()
     private var pendingTriggers = TriggerSignals()
     private var activeRunTriggers = TriggerSignals()
@@ -163,20 +170,48 @@ class ChatSession(
     suspend fun start() {
         lifecycleMutex.withLock {
             if (state != null) return
-            // createTools 会通过 onRunSettled 注册工具回调，必须在这之前清理本次运行态
-            runSettledListeners.clear()
             humanLikenessTracker.clear()
             resetTriggerState()
 
-            val activeTools = createTools(this)
-            lateinit var agent: Agent
-            agent = agentRegistry.getOrCreate(agentId) {
+            // hook 要随 agent 交给 AgentSpec，agent 的运行收尾又需要 RunningState，而两者的生命周期都属于会话。
+            // 收尾回调里读 state 而不是闭包捕获：会话已经 stop 时状态可能是新的 RunningState 或 null，都不能碰。
+            // 首次运行最早也要等调度器和消费者协程启动，那时 state 已经赋值。
+            val lifecycle = object : AgentHook {
+                // 把运行开始前累积的触发信号转到 activeRunTriggers，尾部提示词据此渲染「被@/被回复」等标记。
+                override fun onRunStart() {
+                    synchronized(triggerLock) {
+                        activeRunTriggers = pendingTriggers
+                        pendingTriggers = TriggerSignals()
+                    }
+                }
+
+                override fun onRunEnd(event: RunEndEvent) {
+                    val running = state ?: return
+                    synchronized(triggerLock) {
+                        if (event.reason == RunEndReason.INTERRUPTED) {
+                            // 被新消息打断：这一批触发信号还没兑现，连同新到达的信号一起留到下一次运行。
+                            pendingTriggers = activeRunTriggers + pendingTriggers
+                            activeRunTriggers = TriggerSignals()
+                            if (running.agent.hasUnfinishedToolLoop) {
+                                interruptedAfterStepId = running.agent.lastCompletedStepId
+                            }
+                        } else {
+                            activeRunTriggers = TriggerSignals()
+                            interruptedAfterStepId = null
+                        }
+                    }
+                }
+            }
+            val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     model = chatConfig.model,
-                    systemPrompt = systemPrompt,
-                    trailingPrompt = { buildTrailingPrompt(agent) },
+                    systemPrompt = { systemPrompt() },
+                    trailingPrompt = { agent -> buildTrailingPrompt(agent) },
                     externalTimelines = listOf(chatEventTimeline),
-                    tools = activeTools,
+                    tools = { agent ->
+                        chatTools(agent, this, workspaceRuntime, outputLimiter, systemOneClient)
+                    },
+                    hooks = { listOf(lifecycle) },
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                     backgroundThreshold = chatConfig.tools.backgroundThreshold,
                     compaction = AgentCompactionSpec(
@@ -209,7 +244,7 @@ class ChatSession(
             currentState
         }
         try {
-            if (withTimeoutOrNull(drainTimeoutMs) { running.consumerJob.join() } == null) {
+            if (withTimeoutOrNull(drainTimeoutMs.milliseconds) { running.consumerJob.join() } == null) {
                 logger.warn("Chat session consumer did not drain within shutdown timeout: chatId={}", chatId)
             }
         } finally {
@@ -229,29 +264,6 @@ class ChatSession(
             agent = agent,
             debounce = chatConfig.debounce,
             interruptInFlight = chatConfig.interruptInFlight,
-            onRunStarted = {
-                synchronized(triggerLock) {
-                    activeRunTriggers = pendingTriggers
-                    pendingTriggers = TriggerSignals()
-                }
-            },
-            onRunInterrupted = {
-                synchronized(triggerLock) {
-                    pendingTriggers = activeRunTriggers + pendingTriggers
-                    activeRunTriggers = TriggerSignals()
-                    if (agent.hasUnfinishedToolLoop) {
-                        interruptedAfterStepId = agent.lastCompletedStepId
-                    }
-                }
-            },
-            onRunSettled = { interrupted ->
-                synchronized(triggerLock) {
-                    if (!interrupted) {
-                        activeRunTriggers = TriggerSignals()
-                        interruptedAfterStepId = null
-                    }
-                }
-            },
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
@@ -275,29 +287,10 @@ class ChatSession(
                 scheduler.wake()
             }
         }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var wasRunning = false
-            agent.state.collect { currentState ->
-                if (currentState > AgentState.IDLE) {
-                    wasRunning = true
-                } else if (wasRunning) {
-                    wasRunning = false
-                    for (listener in runSettledListeners) {
-                        runCatching(listener).onFailure { error ->
-                            logger.warn("Run-settled listener failed: chatId={}", chatId, error)
-                        }
-                    }
-                }
-            }
-        }
         return running
     }
 
     private fun tearDown(running: RunningState) {
-        running.agent.overflow?.let { reason ->
-            logger.warn("Chat agent stopped on context overflow: chatId={} agentId={} reason={}", chatId, agentId, reason)
-        }
-        runSettledListeners.clear()
         humanLikenessTracker.clear()
         resetTriggerState()
         cancelPendingCompactions(running)
@@ -337,11 +330,6 @@ class ChatSession(
     //endregion
 
     //region 外部入口
-
-    /** 注册本会话 agent 每次运行结束回到 IDLE 时的回调（供工具重置单次运行态标记）。 */
-    fun onRunSettled(listener: () -> Unit) {
-        runSettledListeners += listener
-    }
 
     /**
      * 非阻塞投递一条已入库的入站事件到本聊天的有界队列。

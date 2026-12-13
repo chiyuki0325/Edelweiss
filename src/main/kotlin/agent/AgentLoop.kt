@@ -7,7 +7,6 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
-import ink.chyk.edelweiss.llm.LlmUsage
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.time.Clock
@@ -38,34 +37,33 @@ import org.slf4j.LoggerFactory
  *
  * agent 执行循环由自己管理，对外暴露 [state]、[start]、[interrupt]
  * 和 [runAndAwait]。状态按 [AgentState.IDLE] < [AgentState.REASONING] < [AgentState.ACTING] <
- * [AgentState.COMPACTING] 递增，
+ * [AgentState.AFTER_STEP] 递增，
  * 没有显式「turn」边界：启动后每个 step 先进入 [AgentState.REASONING] 调模型，收到首个工具调用开始时切到
  * [AgentState.ACTING] 并持续到工具执行结束；继续下一个 step 时回到 [AgentState.REASONING]，
  * 直到模型不再要求继续，或达到 [maxSteps] 后回到 [AgentState.IDLE]；期间外部消息随时可以进入下一次 snapshot。
  *
- * 每个 step 的 `completeStep` 落盘之后按上下文占用决定下一步：超过压缩水位就在回到推理前进入
- * [AgentState.COMPACTING] 压一次（不允许打断）；超过模型窗口则停下并通知外层摘除这个 agent，
- * 不再继续调模型。
- *
  * step 是模型调用边界。每个 step 结束时，assistant 消息和工具调用/工具结果会作为一个原子单位
  * 写进 [AgentContext]；工具执行期间到达的外部消息时间戳更晚，会排在这个 step 之后。
+ *
+ * 每个 step 落盘之后进入不可打断的 [AgentState.AFTER_STEP]，把这一步的结果交给装配进来的 [hooks]。
+ * 上下文压缩、上下文用满判定都跑在这里，hook 要求停下时本次运行就此收尾。
+ *
+ * 每次从 IDLE 启动都会清空 [tempStates]，运行的生命周期切点也交给 [hooks]。
+ * 运行结束时先把状态切回 IDLE、释放锁，再通知 [AgentHook.onRunEnd]。
  */
 class AgentLoop(
     val id: String,
     private val context: AgentContext,
     private val llm: LlmApi,
     val tools: List<AgentTool>,
+    private val tempStates: TemporaryStates,
+    private val hooks: List<AgentHook> = emptyList(),
     private val maxSteps: Int = 16,
     private val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
     private val clock: Clock = Clock.System,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val backgroundTasks: BackgroundTaskManager? = null,
     private val backgroundThreshold: Duration? = null,
-    private val compaction: ContextCompactor? = null,
-    /** 模型窗口；为 null 时不做用满判定。 */
-    private val contextWindowTokens: Long? = null,
-    /** 上下文用满时在运行协程里同步调用，回调方通常就是 [AgentRegistry]。 */
-    private val onContextOverflow: (ContextOverflow) -> Unit = {},
 ) : AutoCloseable {
     init {
         require(context.agentId == id) {
@@ -88,11 +86,6 @@ class AgentLoop(
     /** 外部能看到的唯一执行状态。调度器订阅它，在回到 IDLE 时重新判断。 */
     val state: StateFlow<AgentState> = _state.asStateFlow()
 
-    /** 上下文用满的现场；不为 null 表示这个 loop 已经停下，不会再发起运行。 */
-    @Volatile
-    var overflow: ContextOverflow? = null
-        private set
-
     /** 最近一次创建、启动或结束运行的时刻。供自动回收。 */
     @Volatile
     var lastActiveAt: Instant = clock.now()
@@ -112,10 +105,10 @@ class AgentLoop(
     /**
      * 启动一次运行并等待本次运行结束。
      *
-     * 我们暂时取最后一轮的 assistant message 作为返回值，以后有需求再设计专门的返回工具。
-     * 运行出错或被打断时返回 null，具体错误记录在日志里。
+     * 我们暂时取最后一轮的 assistant message 作为返回内容，以后有需求再设计专门的返回工具。
+     * 运行出错或被打断时 [RunResult.assistant] 为 null，结束原因写在 [RunResult.reason] 里。
      */
-    suspend fun runAndAwait(): LlmMessage.Assistant? {
+    suspend fun runAndAwait(): RunResult {
         check(!closed) { "Agent $id is closed" }
         val active = startInternal() ?: run {
             check(!closed) { "Agent $id is closed" }
@@ -133,7 +126,7 @@ class AgentLoop(
      * 请求打断当前执行。
      *
      * 只在 [AgentState.REASONING] 时允许打断并返回 true；处于 [AgentState.ACTING]（已开始调用或执行工具）、
-     * [AgentState.COMPACTING] 或 [AgentState.IDLE] 时直接失败并返回 false。状态回到 IDLE 仍由执行协程自己完成。
+     * [AgentState.AFTER_STEP] 或 [AgentState.IDLE] 时直接失败并返回 false。状态回到 IDLE 仍由执行协程自己完成。
      */
     fun interrupt(): Boolean = synchronized(lifecycleLock) {
         if (_state.value != AgentState.REASONING) return false
@@ -169,7 +162,13 @@ class AgentLoop(
 
     private data class ActiveRun(
         val job: Job,
-        val completion: CompletableDeferred<LlmMessage.Assistant?>,
+        val completion: CompletableDeferred<RunResult>,
+    )
+
+    /** [runLoop] 正常返回时带出的收尾信息；被打断或抛异常时没有。[Agent] 内部使用 */
+    private data class LoopResult(
+        val reason: RunEndReason,
+        val assistant: LlmMessage.Assistant,
     )
 
     // 写所有synchronized(同一个对象)的代码块都会被强制顺序执行，防止并发启动/关闭/打断导致状态混乱。
@@ -177,9 +176,10 @@ class AgentLoop(
     private fun startInternal(): ActiveRun? = synchronized(lifecycleLock) {
         if (closed) return null
         if (!_state.compareAndSet(AgentState.IDLE, AgentState.REASONING)) return null
+        tempStates.clear()
         lastActiveAt = clock.now()
-        val completion = CompletableDeferred<LlmMessage.Assistant?>()
-        val lastResult = AtomicReference<LlmMessage.Assistant?>(null) // 暂存本次 runLoop 的返回值
+        val completion = CompletableDeferred<RunResult>()
+        val lastResult = AtomicReference<LoopResult?>(null) // 暂存本次 runLoop 的返回值
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 lastResult.set(runLoop())
@@ -200,9 +200,18 @@ class AgentLoop(
                 lastActiveAt = clock.now()
                 _state.value = AgentState.IDLE
             }
-            completion.complete(lastResult.get())
+            val loopResult = lastResult.get()
+            val result = when {
+                loopResult != null -> RunResult(loopResult.assistant, loopResult.reason)
+                job.isCancelled -> RunResult(null, RunEndReason.INTERRUPTED)
+                else -> RunResult(null, RunEndReason.FAILED)
+            }
+            // 锁已经释放，hook 里可以直接调 start() / interrupt()。
+            notifyRunEnd(RunEndEvent(result.reason))
+            completion.complete(result)
         }
         run = job
+        notifyRunStart()
         job.start()
         ActiveRun(job, completion)
     }
@@ -223,10 +232,10 @@ class AgentLoop(
         }
     }
 
-    private fun enterCompacting() {
+    private fun enterAfterStep() {
         synchronized(lifecycleLock) {
             if (run?.isActive == true && _state.value != AgentState.IDLE) {
-                _state.value = AgentState.COMPACTING
+                _state.value = AgentState.AFTER_STEP
             }
         }
     }
@@ -235,11 +244,10 @@ class AgentLoop(
 
     //region 主执行循环与模型调用
 
-    private suspend fun runLoop(): LlmMessage.Assistant {
+    private suspend fun runLoop(): LoopResult {
         val toolsByName = tools.associateBy { it.name }
         var stepCount = 0
         var lastAssistant: List<LlmOutputContent> = emptyList()
-        var compactionFailed = false
         while (stepCount < maxSteps) {
             currentCoroutineContext().ensureActive()
             enterReasoning()
@@ -250,7 +258,7 @@ class AgentLoop(
             lastAssistant = assistant
             val toolCalls = assistant.filterIsInstance<LlmOutputContent.ToolCall>()
 
-            // 纯文本直接结束的分支也落一个完整的空结果 step，与工具分支合流到压缩判定后再退出。
+            // 纯文本直接结束的分支也落一个完整的空结果 step，与工具分支合流到 step 后的 hook 再退出。
             val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
             val toolResults = if (toolCalls.isEmpty()) {
                 emptyList()
@@ -265,19 +273,17 @@ class AgentLoop(
                 }
             }
 
-            context.completeStep(step, toolResults)
+            val completed = context.completeStep(step, toolResults)
             stepCount++
 
-            if (handleContextBudget(snapshot, step, result.usage, compactionFailed)) {
-                compactionFailed = true
-            }
-            overflow?.let { reason ->
-                onContextOverflow(reason)
-                return LlmMessage.Assistant(lastAssistant)
+            if (runAfterStep(StepCompletion(snapshot, completed, result.usage)) == StepDecision.Stop) {
+                return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
             }
 
-            if (toolCalls.isEmpty()) return LlmMessage.Assistant(lastAssistant)
-            if (toolResults.none { it.stillWorking }) return LlmMessage.Assistant(lastAssistant)
+            if (toolCalls.isEmpty()) return LoopResult(RunEndReason.COMPLETED, LlmMessage.Assistant(lastAssistant))
+            if (toolResults.none { it.stillWorking }) {
+                return LoopResult(RunEndReason.COMPLETED, LlmMessage.Assistant(lastAssistant))
+            }
         }
 
         // TODO: 达到 maxSteps 且还有 stillWorking 的工具时，应由调度器在本轮结束后再次拉起，
@@ -287,66 +293,131 @@ class AgentLoop(
             id,
             maxSteps,
         )
-        return LlmMessage.Assistant(lastAssistant)
+        return LoopResult(RunEndReason.MAX_STEPS, LlmMessage.Assistant(lastAssistant))
     }
 
     /**
-     * step 落盘后按剩余的上下文空间决定接下来怎么办。
+     * 进入不可打断的 step 后阶段，把这一步的结果交给各个 [AgentHook.onStepComplete]。
      *
-     * 有压缩策略的 agent 只会得到「继续」或「压一次」，压不下来也不会被拆；没有压缩策略的
-     * 才会在超过模型窗口时用满，交给外层摘除。
-     *
-     * 返回 true 表示这次压缩失败了。调用方据此在本轮 run 剩下的 step 里不再发起压缩，等下一轮 run 重新判断。
+     * 任一 hook 要求停下就立刻返回 [StepDecision.Stop]，后面的 hook 不再执行。
      */
-    private suspend fun handleContextBudget(
-        snapshot: AgentContext.Snapshot,
-        completedStep: AgentStep,
-        usage: LlmUsage,
-        compactionFailed: Boolean,
-    ): Boolean {
-        val estimated = usage.inputTokens.takeIf { it > 0L }
-            ?.plus(TokenEstimator.estimateEntry(completedStep))
-            ?: snapshot.estimatedTokens
-        val decision = decideContextBudget(estimated, compaction?.maxContextTokens, contextWindowTokens)
-        return when (decision) {
-            CompactionDecision.WithinBudget -> false
-            CompactionDecision.Compact -> {
-                if (compactionFailed) return false
-                enterCompacting()
-                requireNotNull(compaction).compactIfNeeded() == CompactionOutcome.Failed
-            }
-            is CompactionDecision.Overflow -> {
-                overflow = ContextOverflow(decision.estimatedTokens, decision.contextWindowTokens)
-                false
-            }
+    private suspend fun runAfterStep(completion: StepCompletion): StepDecision {
+        enterAfterStep()
+        for (hook in hooks) {
+            val decision = runHook(hook) { it.onStepComplete(completion) } ?: continue
+            if (decision == StepDecision.Stop) return decision
         }
+        return StepDecision.Continue
     }
 
     /**
-     * TODO(ToolChoice): 协议层目前只会把 FORCE / NONE 写进请求。
-     * LOCAL_FORCE / LOCAL_NONE 需要在这里用提示词约束工具选择，并在模型没有按规则调用时本地重试。
+     * 发起一次模型请求，并把 hook 的重试诉求收敛成一个最终的 [LlmResult]。
+     *
+     * 协议层只认 FORCE / NONE；LOCAL_FORCE / LOCAL_NONE 这类「本地约束」由 [AgentHook] 在两个位置介入：
+     * [AgentHook.onLlmEvent] 在流式阶段掐断违规输出，[AgentHook.afterLlmCall] 拿到完整结果后再兜底。
+     *
+     * 同一 step 内的重试共用一个 attempt 计数（从 0 开始，即第几次尝试）。重试用掉的 output token
+     * 也累进最终结果的 usage，否则模型越爱违规，账面上反而记得越少。
      */
     private suspend fun requestCompletion(snapshot: AgentContext.Snapshot): LlmResult {
-        val call = LlmCall(
+        var call = LlmCall(
             messages = snapshot.messages,
             system = snapshot.system,
             tools = tools.map { it.toLlmTool() },
         )
-        var completed: LlmResult? = null
-        llm.execute(call).collect { event ->
-            when (event) {
-                is LlmEvent.ToolCallDelta -> enterActing()
-                is LlmEvent.Completed -> {
-                    if (event.result.content.any { it is LlmOutputContent.ToolCall }) {
-                        enterActing()
-                    }
-                    completed = event.result
-                }
-
-                else -> Unit
+        var attempt = 0
+        var outputTokens = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            for (hook in hooks) {
+                call = runHook(hook) { it.beforeLlmCall(call, attempt) } ?: continue
             }
+
+            var completed: LlmResult? = null
+            var retryCall: LlmCall? = null
+            try {
+                llm.execute(call).collect { event ->
+                    for (hook in hooks) {
+                        val decision = runHook(hook) { it.onLlmEvent(call, event, attempt) } ?: continue
+                        // 用异常退出 collect：这样流连同它持有的连接会被立刻取消，而不是把剩下的 token 读完。
+                        if (decision is LlmEventDecision.AbortAndRetry) throw RetrySignal(decision.nextCall)
+                    }
+                    when (event) {
+                        is LlmEvent.ToolCallDelta -> enterActing()
+                        is LlmEvent.Completed -> {
+                            outputTokens += event.result.usage.outputTokens
+                            if (event.result.content.any { it is LlmOutputContent.ToolCall }) {
+                                enterActing()
+                            }
+                            completed = event.result
+                        }
+
+                        else -> Unit
+                    }
+                }
+            } catch (signal: RetrySignal) {
+                retryCall = signal.nextCall
+            }
+            if (retryCall != null) {
+                call = retryCall
+                attempt++
+                continue
+            }
+
+            val result = checkNotNull(completed) { "LLM stream finished without Completed event" }
+            // 默认接受：没有 hook 或 hook 全部 Accept 时直接收尾，只有显式 Retry 才回到循环顶部。
+            var accepted: LlmResult = result
+            var retry: LlmCall? = null
+            for (hook in hooks) {
+                when (val decision = runHook(hook) { it.afterLlmCall(call, result, attempt) } ?: continue) {
+                    is LlmCallDecision.Accept -> accepted = decision.result
+                    is LlmCallDecision.Retry -> {
+                        retry = decision.nextCall
+                        break
+                    }
+                }
+            }
+            if (retry != null) {
+                call = retry
+                attempt++
+                continue
+            }
+            return accepted.copy(usage = accepted.usage.copy(outputTokens = outputTokens))
         }
-        return requireNotNull(completed) { "LLM stream finished without Completed event" }
+    }
+
+    /** [AgentHook.onLlmEvent] 要求重试时用来跳出 `llm.execute(call).collect`，顺带取消这次流。 */
+    private class RetrySignal(val nextCall: LlmCall) : Exception() {
+        override fun fillInStackTrace(): Throwable = this
+    }
+
+    /**
+     * 调用单个 hook，把异常记成日志后吞掉。
+     *
+     * hook 属于业务扩展，它出错不应该让整个运行失败，也不该挡住其他 hook；
+     * 取消信号例外，必须原样抛出，否则打断就失效了。
+     */
+    private inline fun <T> runHook(hook: AgentHook, block: (AgentHook) -> T): T? = try {
+        block(hook)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        logger.warn("Agent hook failed: agentId={} hook={}", id, hook::class.java.simpleName, error)
+        null
+    }
+
+    private fun notifyRunStart() {
+        for (hook in hooks) {
+            runCatching { hook.onRunStart() }
+                .onFailure { logger.warn("onRunStart failed: agentId={} hook={}", id, hook::class.java.simpleName, it) }
+        }
+    }
+
+    private fun notifyRunEnd(event: RunEndEvent) {
+        for (hook in hooks) {
+            runCatching { hook.onRunEnd(event) }
+                .onFailure { logger.warn("onRunEnd failed: agentId={} hook={}", id, hook::class.java.simpleName, it) }
+        }
     }
 
     //endregion
@@ -604,10 +675,16 @@ class AgentLoop(
 
 //region 对外公开类型
 
+/** 一次运行收尾后的结果。[assistant] 是最后一轮的 assistant 消息，出错或被打断时为 null。 */
+data class RunResult(
+    val assistant: LlmMessage.Assistant?,
+    val reason: RunEndReason,
+)
+
 /**
  * agent 的执行状态。
  *
- * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING < COMPACTING`），可直接比较大小；请保持顺序不变。
+ * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING < AFTER_STEP`），可直接比较大小；请保持顺序不变。
  */
 enum class AgentState {
     /** 没有正在执行，可以被调度器拉起。 */
@@ -619,8 +696,8 @@ enum class AgentState {
     /** 已收到工具调用开始或正在执行工具，不允许被打断。 */
     ACTING,
 
-    /** 正在做 step 后的上下文压缩，不允许被打断；完成后回到 REASONING 或 IDLE。 */
-    COMPACTING,
+    /** step 已落盘，正在跑 step 后的 hook（如上下文压缩），不允许被打断；完成后回到 REASONING 或 IDLE。 */
+    AFTER_STEP,
 }
 
 //endregion
