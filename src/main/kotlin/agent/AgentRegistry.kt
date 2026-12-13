@@ -168,6 +168,7 @@ class AgentRegistry(
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
             backgroundTasks = backgroundTasks,
             trimStaleSteps = spec.trimStaleSteps,
+            currentModelName = llm.config.model,
         )
         val compactor = spec.compaction?.let { compactionSpec ->
             val repository = requireNotNull(compactionRepository) {

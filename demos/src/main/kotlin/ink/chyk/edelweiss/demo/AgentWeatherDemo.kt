@@ -77,6 +77,7 @@ private suspend fun runAgentWeatherDemo(
         agentId = agentId,
         externalTimelines = listOf(ExternalTimeline { timeline() }),
         journal = journal,
+        currentModelName = api.config.model,
     )
     val loop = AgentLoop(
         id = agentId,

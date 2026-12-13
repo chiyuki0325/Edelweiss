@@ -46,6 +46,8 @@ class AgentContext(
     private val backgroundTasks: BackgroundTaskManager? = null,
     /** 为 true 时，journal 交给上下文和压缩切片的 step 先经过 [StepHistoryTrimmer] 裁剪。 */
     private val trimStaleSteps: Boolean = false,
+    /** 当前模型的 id（`llm.config.model`）；其他模型留下的 reasoning 不会回放给模型。 */
+    private val currentModelName: String,
     private val clock: Clock = Clock.System,
 ) {
     /** step journal 的追加式压缩适配器；`advanceCursor` 在检查点恢复时推进内存游标。 */
@@ -166,10 +168,29 @@ class AgentContext(
     /**
      * journal 里真正进入上下文和压缩切片的 step。
      *
-     * [trimStaleSteps] 关闭时就是原始记录本身。
+     * 先剥掉其他模型留下的 reasoning，再按 [trimStaleSteps] 决定要不要裁剪；开关关闭时结果就是只剥过 reasoning 的原始记录。
      */
     private fun visibleSteps(completed: List<AgentStep>): List<AgentStep> =
-        if (trimStaleSteps) StepHistoryTrimmer.trim(completed) else completed
+        stripForeignReasoning(completed)
+            .let { if (trimStaleSteps) StepHistoryTrimmer.trim(it) else it }
+
+    /**
+     * 清掉其他模型留下的 reasoning，剥完变空的 assistant 条目一并丢掉。
+     *
+     * 移植自旧版 Edelweiss `composeContext` 里的 `stripReasoning`：reasoning 的签名只在本模型内有效，
+     * 换模型后原样回放会带着对方模型的签名。[AgentStep.modelName] 记的是当时调用模型的 id。
+     * 始终生效，不进配置：它清理的是请求内容本身，和 `trimStaleSteps` 那个省 token 的取舍无关。
+     */
+    private fun stripForeignReasoning(steps: List<AgentStep>): List<AgentStep> = steps.map { step ->
+        if (step.modelName == currentModelName) return@map step
+        step.copy(
+            entries = step.entries.mapNotNull { entry ->
+                if (entry !is StepEntry.Assistant) return@mapNotNull entry
+                val content = entry.content.filterNot { it is LlmOutputContent.Reasoning }
+                if (content.isEmpty()) null else StepEntry.Assistant(content)
+            },
+        )
+    }
 
     /**
      * 幂等的冷启动恢复。

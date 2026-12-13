@@ -131,6 +131,10 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 默认关闭；为什么做成开关、开着要付什么代价，见 `ChatConfig.trimStaleSteps` 的注释。
 
+## 跨模型 reasoning 清理
+
+`AgentContext` 每次组装都按当前模型 id（`llm.config.model`）过一遍：step 的 `modelName` 和当前模型不一致时，整步剥掉 reasoning，剥完变空的 assistant 条目一并丢掉。原因是 reasoning 的签名只在本模型内有效，换模型后原样回放会带着对方模型的签名。这一步移植自旧版 Edelweiss 的 `stripReasoning`，始终生效，不受 `trimStaleSteps` 影响。
+
 ## 上下文压缩
 
 压缩是 `agent` 层的通用能力，不再绑定聊天。`AgentSpec.compaction` 非 null 时，`AgentRegistry` 为这个 agent 装配一个 `ContextCompactor`（持有同一个 `AgentContext`、压缩模型、工具 schema 与 `AgentCompactionRepository`），由 `ContextBudgetHook` 在每个 step 落盘之后的 `AFTER_STEP` 阶段调用它。
@@ -181,6 +185,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 - 工具按 `ToolExecutionLane` 并发调度（含 `waitForWriters` 屏障），结果顺序与 toolCall 顺序一致；
 - `AgentTool` 定义策略字段（`executionPolicy`、`recoveryPolicy`）、参数校验、`typedTool`/`agentTool` 工厂与 Schema DSL；工具输出上限由 per-chat `tools.maxOutputBytes`（经 `AgentSpec` -> `AgentLoop`）统一做 50%/50% 头尾截断并保存完整结果；
 - 历史 step 裁剪由 `trimStaleSteps` 开关控制，只作用于视图，压缩切片用同一个视图；
+- 其他模型留下的 reasoning 在进上下文前剥掉；
 - 只做 `maxSteps`。
 
 TODO：
@@ -188,5 +193,5 @@ TODO：
 - PENDING 恢复时按工具 `recoveryPolicy` 回填失败结果或重跑；
 - 混合恢复策略：一个 step 里同时有可重试和不可重试工具时如何处理；
 - `ToolChoice.LOCAL_FORCE` / `LOCAL_NONE` 的提示词约束与本地重试（协议层目前只处理 FORCE / NONE）；
-- token 预算、跨模型 reasoning 清理；
+- token 预算；
 - 达到 `maxSteps` 且仍有 `stillWorking` 时如何重新拉起。
