@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
+import ink.chyk.edelweiss.database.tables.ChatModesTable
 import ink.chyk.edelweiss.database.tables.MediaCacheTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
@@ -28,6 +29,7 @@ fun openDatabase(path: String): Database {
     transaction(database) {
         SchemaUtils.create(
             ChatEventsTable,
+            ChatModesTable,
             OneBotInboxTable,
             AgentStepsTable,
             MediaCacheTable,

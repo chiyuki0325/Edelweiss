@@ -6,6 +6,8 @@
 
 `chat_events`是追加式事件历史，原消息、编辑、删除和反应分别保存。事件载荷以JSON保留完整结构，同时独立保存`chat_id`、`message_id`、接收时间、发生时间和可搜索的`text`。
 
+`chat_modes`是每个 chat 一行的运行模式表，保存离线开关，跨启动保留。
+
 `agent_steps`是 agent step journal。每个 step 一行，保存 `agent_id`、step 开始时间、提交时间、状态、assistant/toolResult 的 JSON、token 用量和模型名。`PENDING` 行在工具执行前写入，工具结果补齐后更新为 `COMPLETED`；不参与上下文组装的状态由 `StepJournal` 过滤。
 
 `media_cache`是全局媒体原文件缓存。主键`sha256`是媒体内容的 64 位小写十六进制 SHA-256，保存原始字节、MIME 类型和最近访问时间。最近访问时间既在读取命中时刷新，也用于按 TTL 清理。

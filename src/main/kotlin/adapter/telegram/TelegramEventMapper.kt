@@ -85,6 +85,7 @@ object TelegramEventMapper {
                     "url" -> ChatContent.Link(literal, inner)
                     "text_link" -> entity.url?.let { ChatContent.Link(it, inner) }
                     "mention", "text_mention" -> ChatContent.Mention(inner, entity.userId)
+                    "bot_command" -> parseCommand(literal)
                     "custom_emoji" -> entity.customEmojiId?.let { ChatContent.CustomEmoji(it, inner) }
                     else -> null
                 }

@@ -51,10 +51,13 @@ enum class TriggerReason {
 /**
  * 阻断调度器拉起 agent 的原因；可同时叠加多种，全部释放后才恢复调度。
  *
- * 目前没有具体原因：上下文压缩已经下沉到 [Agent] 内部（`AFTER_STEP` 运行态），不再需要
- * 调度器 hold；有外部阻断需求时在这里补具体枚举项。（TODO: 可观测性）
+ * 上下文压缩已经下沉到 [Agent] 内部（`AFTER_STEP` 运行态），不需要调度器 hold；
+ * 离线模式是第一个具体原因。（TODO: 可观测性）
  */
-enum class HoldReason
+enum class HoldReason {
+    /** 离线模式：不拉起任何运行，消息照常进入上下文；由 [ChatAgentScheduler.goOnline] 解除。 */
+    OFFLINE,
+}
 
 sealed interface SchedulingDecision {
     /** 当前没有动作；已经排好的计时器需要撤掉。 */
@@ -190,7 +193,7 @@ private class ScheduleState {
  * 调度器观察这个变化再判断一次。
  *
  * 调度器由 [ChatSession] 创建并驱动，接入入站事件与 typing 信号；
- * “已处理到哪”的持久化游标与 offline 等旧信号尚未接入。
+ * “已处理到哪”的持久化游标尚未接入。
  */
 class ChatAgentScheduler(
     private val agent: Agent,
@@ -258,6 +261,14 @@ class ChatAgentScheduler(
         if (!schedule.holds.remove(reason)) return
         evaluate(SchedulingCause.Release(reason))
     }
+
+    /** 进入离线：之后任何输入和 wake 都不再拉起运行；已经在跑的那一轮不打断，跑完也不会再拉起。 */
+    fun goOffline() = hold(HoldReason.OFFLINE)
+
+    /** 回到在线：解除离线阻断后立刻重新评估调度。 */
+    fun goOnline() = release(HoldReason.OFFLINE)
+
+    val isOffline: Boolean @Synchronized get() = HoldReason.OFFLINE in schedule.holds
 
     /** 会话关闭时取消计时器和状态观察。agent 自己的协程作用域不在这里结束。 */
     fun close() {

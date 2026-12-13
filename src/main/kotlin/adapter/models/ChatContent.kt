@@ -89,6 +89,19 @@ sealed interface ChatContent {
         val userId: String? = null, // 平台原始用户ID；仅文本提及或OneBot全体成员提及可为空
     ) : ChatContent
 
+    /**
+     * 平台认出的命令写法，例如 `/offline` 或 `/offline@BotName`。
+     *
+     * 只有各平台适配器认得出的写法才会变成这个节点，命令后面的正文仍是普通文本。
+     * 上层只把「正文第一个节点是命令」的消息当命令处理，不认识的命令按普通消息处理。
+     */
+    @Serializable
+    @SerialName("command")
+    data class Command(
+        val name: String,
+        val target: String? = null, // 命令指定的目标 bot 用户名，不带 @；没有指定时为 null
+    ) : ChatContent
+
     @Serializable
     @SerialName("custom_emoji")
     data class CustomEmoji(
@@ -134,6 +147,7 @@ internal fun List<ChatContent>.plainText(): String = joinToString("") { node ->
         is ChatContent.Pre -> node.text
         is ChatContent.Rich -> node.text
         is ChatContent.Face -> node.text
+        is ChatContent.Command -> node.literal
         is ChatContent.Bold -> node.children.plainText()
         is ChatContent.Italic -> node.children.plainText()
         is ChatContent.Underline -> node.children.plainText()
@@ -148,3 +162,20 @@ internal fun List<ChatContent>.plainText(): String = joinToString("") { node ->
             .filter { it.isNotEmpty() }.joinToString("\n").ifEmpty { node.url }
     }
 }
+
+/** 命令节点的原始写法；渲染和检索文本都按它原样输出。 */
+internal val ChatContent.Command.literal: String
+    get() = "/" + name + (target?.let { "@$it" } ?: "")
+
+private val COMMAND_PATTERN = Regex("""^/([a-z0-9_]{1,32})(?:@([A-Za-z0-9_]{5,32}))?(?=\s|$)""")
+
+/**
+ * 从消息开头解析命令写法；不是命令写法时返回 null。
+ *
+ * 名字和用户名的字符范围沿用 Telegram 的规定：命令名 1–32 个小写字母、数字或下划线，
+ * 用户名 5–32 个字母、数字或下划线，后面必须是空白或消息结束。
+ */
+internal fun parseCommand(text: String): ChatContent.Command? =
+    COMMAND_PATTERN.find(text)?.let { match ->
+        ChatContent.Command(match.groupValues[1], match.groupValues[2].takeIf(String::isNotEmpty))
+    }

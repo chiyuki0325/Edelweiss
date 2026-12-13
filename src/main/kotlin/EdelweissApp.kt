@@ -19,6 +19,7 @@ import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.database.repos.MediaCacheRepository
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
@@ -50,6 +51,7 @@ class EdelweissApp(
 
     val database: Database = openDatabase(config.database)
     val chatEvents: ChatEventRepository = ChatEventRepository(database)
+    val chatModes: ChatModeRepository = ChatModeRepository(database)
     val agentSteps: AgentStepRepository = AgentStepRepository(database)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, chatEvents)
     val mediaCacheRepository: MediaCacheRepository = MediaCacheRepository(database)
@@ -114,6 +116,7 @@ class EdelweissApp(
                 clients = platformClients,
                 adapters = adapters,
                 eventRepository = chatEvents,
+                modeRepository = chatModes,
                 agentRegistry = agentRegistry,
                 workspaceRuntime = workspaceRuntime,
                 outputLimiter = outputLimiter,

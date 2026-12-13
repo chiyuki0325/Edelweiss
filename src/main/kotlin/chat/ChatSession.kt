@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.Adapter
+import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.models.ChatContent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
@@ -25,6 +26,7 @@ import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
 import ink.chyk.edelweiss.projector.ContextNode
@@ -78,6 +80,7 @@ class ChatSession(
     val adapter: Adapter,
     val chatConfig: ChatConfig,
     private val repository: ChatEventRepository,
+    private val modeRepository: ChatModeRepository,
     private val agentRegistry: AgentRegistry,
     val renderer: Renderer = Renderer(),
     private val workspaceRuntime: WorkspaceRuntime,
@@ -101,6 +104,7 @@ class ChatSession(
         val scope: CoroutineScope,
         val eventQueue: Channel<StoredChatEvent>,
         val compactionCommands: Channel<CompactionCommand>,
+        val notices: Channel<String>,
         val consumerJob: Job,
     )
 
@@ -166,12 +170,16 @@ class ChatSession(
      * 时直接在当前协程重建投影，保证首批实时消息进入投影和 `@mention` / 回复判定前 `Projector` 已就绪。
      *
      * 历史恢复失败时直接抛错，不注册 [Agent] 也不启动任何后台协程；重复调用无副作用。
+     *
+     * 离线状态跨启动保留：启动时从 [modeRepository] 读出来，静默恢复，不发通知。
      */
     suspend fun start() {
         lifecycleMutex.withLock {
             if (state != null) return
             humanLikenessTracker.clear()
             resetTriggerState()
+            // 读不到模式就不注册 agent，免得留下一个没人驱动的实例
+            val offline = modeRepository.load(chatId)
 
             // hook 要随 agent 交给 AgentSpec，agent 的运行收尾又需要 RunningState，而两者的生命周期都属于会话。
             // 收尾回调里读 state 而不是闭包捕获：会话已经 stop 时状态可能是新的 RunningState 或 null，都不能碰。
@@ -232,7 +240,9 @@ class ChatSession(
                 agentRegistry.remove(agentId)
                 throw error
             }
-            state = createRunningState(agent)
+            val running = createRunningState(agent)
+            state = running
+            if (offline) running.scheduler.goOffline()
         }
     }
 
@@ -269,6 +279,7 @@ class ChatSession(
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
         val compactionCommands = Channel<CompactionCommand>(Channel.UNLIMITED)
+        val notices = Channel<String>(Channel.UNLIMITED)
         lateinit var running: RunningState
         val consumerJob = scope.launch(start = CoroutineStart.LAZY) {
             runActorLoop(running)
@@ -279,6 +290,7 @@ class ChatSession(
             scope = scope,
             eventQueue = eventQueue,
             compactionCommands = compactionCommands,
+            notices = notices,
             consumerJob = consumerJob,
         )
         consumerJob.start()
@@ -286,6 +298,18 @@ class ChatSession(
             agent.backgroundTaskCompletions.collect {
                 // 后台任务完成时直接绕过防抖唤醒，让模型及时看到结果并决定是否回复
                 scheduler.wake()
+            }
+        }
+        scope.launch {
+            // 机械回复按入队顺序逐条发送，不占用串行事件循环
+            for (text in notices) {
+                try {
+                    adapter.sendMessage(OutgoingMessage(text))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    logger.warn("Failed to send notice: chatId={}", chatId, error)
+                }
             }
         }
         return running
@@ -437,7 +461,13 @@ class ChatSession(
                 )
             }
             if (!payload.isSelfSent && !payload.isMyself) {
+                val command = payload.content.firstOrNull() as? ChatContent.Command
+                if (command != null && isAddressedToMe(command) && handleCommand(running, command)) return
                 val triggers = classifyTriggers(running, payload, current)
+                // 离线时只有被 @ 或被回复才唤醒：先回到在线，再照常拉起这一轮
+                if (running.scheduler.isOffline && (triggers.isMentioned || triggers.isReplied)) {
+                    setOffline(running, offline = false)
+                }
                 if (triggers.shouldSkipDebounce) {
                     synchronized(triggerLock) {
                         pendingTriggers += triggers
@@ -446,6 +476,59 @@ class ChatSession(
                 running.scheduler.onContextUpdated(immediate = triggers.shouldSkipDebounce)
             }
         }
+    }
+
+    /**
+     * 命令带 `@目标` 时只处理写给自己这个 bot 的；身份未知时先等一次平台查询再判断。
+     */
+    private suspend fun isAddressedToMe(command: ChatContent.Command): Boolean {
+        val target = command.target ?: return true
+        val self = cachedSelfUser ?: resolveSelfUser() ?: return false
+        return self.username?.equals(target, ignoreCase = true) == true
+    }
+
+    /**
+     * 身份未知时在当前协程里等一次平台查询，结果进缓存；断连或查询失败时返回 null，这次不认。
+     *
+     * 只在带 `@目标` 的命令第一次出现时走到，平台 RPC 自带请求超时，不会无限等待。
+     */
+    private suspend fun resolveSelfUser(): ChatUser? = try {
+        adapter.getMe().also { cachedSelfUser = it }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        logger.warn("Failed to resolve self user: chatId={}", chatId, error)
+        null
+    }
+
+    /**
+     * 处理一条发给自己的命令；返回 false 表示不是已知命令，按普通消息处理。
+     *
+     * 状态变更在串行循环里同步完成，和后续事件的先后才是确定的；机械回复只入队，不等平台返回。
+     */
+    private suspend fun handleCommand(running: RunningState, command: ChatContent.Command): Boolean =
+        when (command.name) {
+            "offline" -> {
+                setOffline(running, offline = true)
+                running.notices.trySend(OFFLINE_NOTICE)
+                logger.info("Command handled: chatId={} command=/offline", chatId)
+                true
+            }
+
+            "online" -> {
+                setOffline(running, offline = false)
+                running.notices.trySend(ONLINE_NOTICE)
+                logger.info("Command handled: chatId={} command=/online", chatId)
+                true
+            }
+
+            else -> false
+        }
+
+    /** 切换离线状态：先落盘再改内存，写失败时状态不变，调用方也不会发通知。 */
+    private suspend fun setOffline(running: RunningState, offline: Boolean) {
+        modeRepository.save(chatId, offline)
+        if (offline) running.scheduler.goOffline() else running.scheduler.goOnline()
     }
 
     //endregion
@@ -638,6 +721,8 @@ class ChatSession(
     companion object {
         const val DEFAULT_DRAIN_TIMEOUT_MS = 5_000L
         const val COMPACTION_PROMPT_TEMPLATE = "compaction-trailing.peb.md"
+        const val OFFLINE_NOTICE = "已离线：之后不会主动发言，被 @ 或回复时会恢复在线。"
+        const val ONLINE_NOTICE = "已恢复在线。"
     }
 }
 

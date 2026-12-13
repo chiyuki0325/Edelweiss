@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import kotlinx.coroutines.CancellationException
@@ -34,6 +35,7 @@ class ChatSessionRegistry(
     private val clients: List<PlatformClient>,
     adapters: Map<String, Adapter>,
     private val eventRepository: ChatEventRepository,
+    private val modeRepository: ChatModeRepository,
     private val agentRegistry: AgentRegistry,
     private val workspaceRuntime: WorkspaceRuntime,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
@@ -64,6 +66,7 @@ class ChatSessionRegistry(
                 adapter = requireNotNull(adapters[chatId]) { "Unknown adapter for chat '$chatId'" },
                 chatConfig = chatConfig,
                 repository = eventRepository,
+                modeRepository = modeRepository,
                 agentRegistry = agentRegistry,
                 workspaceRuntime = workspaceRuntime,
                 outputLimiter = outputLimiter,

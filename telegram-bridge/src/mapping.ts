@@ -100,6 +100,7 @@ const entityTypes: Record<string, string> = {
   MessageEntityBold: 'bold', MessageEntityItalic: 'italic', MessageEntityCode: 'code',
   MessageEntityPre: 'pre', MessageEntityTextUrl: 'text_link', MessageEntityUrl: 'url',
   MessageEntityMention: 'mention', MessageEntityMentionName: 'text_mention',
+  MessageEntityBotCommand: 'bot_command',
   MessageEntityUnderline: 'underline', MessageEntityStrike: 'strikethrough',
   MessageEntitySpoiler: 'spoiler', MessageEntityCustomEmoji: 'custom_emoji',
   MessageEntityBlockquote: 'blockquote',

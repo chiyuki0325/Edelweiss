@@ -6,6 +6,8 @@
 
 Kotlin监听配置的地址和端口，由NapCat主动连接。`OneBotTransport`负责鉴权、连接和带echo的RPC；`OneBotClient`组织发送、查询、下载和生命周期；`OneBotEventMapper`处理消息段与通知的模型转换。
 
+首个文本段以`/name`开头时转换为命令节点。
+
 群与私聊Adapter共用Client，群Adapter提供历史查询。联系人缓存也在Client侧共享：群成员按群和用户缓存十分钟，最多保留五千条最近访问记录；好友备注使用十分钟列表快照。同一信息的并发查询共用请求，避免提及转换重复访问平台。
 
 ## 入站恢复

@@ -45,6 +45,7 @@ object OneBotEventMapper {
         val attachments = mutableListOf<ChatAttachment>()
         val segments = oneBotSegments(event.getValue("message"))
         appendSegments(segments, content, attachments, 0)
+        promoteLeadingCommand(content)
         val isMyself = senderId == event.text("self_id")
         return ChatEventPayload.Message(
             messageId = event.requiredText("message_id"),
@@ -55,6 +56,15 @@ object OneBotEventMapper {
             isMyself = isMyself,
             isSelfSent = isMyself && event.text("post_type") == "message_sent",
         )
+    }
+
+    /** 首个文本段以 `/name` 开头时，把它换成命令节点，剩余文本照常留在命令后面。 */
+    private fun promoteLeadingCommand(content: MutableList<ChatContent>) {
+        val head = content.firstOrNull() as? ChatContent.Text ?: return
+        val command = parseCommand(head.text) ?: return
+        val rest = head.text.substring(command.literal.length)
+        content[0] = command
+        if (rest.isNotEmpty()) content.add(1, ChatContent.Text(rest))
     }
 
     private fun appendSegments(

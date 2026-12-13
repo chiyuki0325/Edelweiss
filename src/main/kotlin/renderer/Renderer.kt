@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatForwardInfo
 import ink.chyk.edelweiss.adapter.models.ChatServiceAction
 import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.adapter.models.literal
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.projector.ContextNode
 import ink.chyk.edelweiss.projector.IntermediateContext
@@ -235,6 +236,7 @@ class Renderer(
         is ChatContent.Text -> escapeXmlText(node.text)
         is ChatContent.Code -> inlineCode(node.text)
         is ChatContent.Pre -> fencedCode(node.text, node.language)
+        is ChatContent.Command -> escapeXmlText(node.literal)
         is ChatContent.Bold -> wrapMarkdown("**", renderContent(node.children))
         is ChatContent.Italic -> wrapMarkdown("*", renderContent(node.children))
         is ChatContent.Underline -> wrapMarkdown("__", renderContent(node.children))
