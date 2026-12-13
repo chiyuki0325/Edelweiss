@@ -11,6 +11,8 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.projector.ContextNode
 import ink.chyk.edelweiss.projector.IntermediateContext
 import ink.chyk.edelweiss.projector.MessageSnapshot
+import ink.chyk.edelweiss.util.escapeXmlAttr
+import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
@@ -58,13 +60,13 @@ class Renderer(
     private fun renderMessage(node: ContextNode.Message): List<LlmInputContent> {
         val message = node.message
         val attrs = buildList {
-            add("id=\"${escapeXml(message.messageId)}\"")
-            message.sender?.let { add("sender=\"${escapeXml(formatSender(it))}\"") }
+            add("id=\"${escapeXmlAttr(message.messageId)}\"")
+            message.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
             if (message.isMyself) add("myself=\"true\"")
             add("t=\"${formatTimestamp(node.occurredAt)}\"")
             node.editedAt?.let { add("edited=\"${formatTimestamp(it)}\"") }
             message.forwardInfo?.let {
-                add("forwarded_from=\"${escapeXml(formatForwardSource(it))}\"")
+                add("forwarded_from=\"${escapeXmlAttr(formatForwardSource(it))}\"")
             }
         }
 
@@ -82,11 +84,11 @@ class Renderer(
     }
 
     private fun renderBlocked(node: ContextNode.BlockedMessage): String =
-        "<message id=\"${escapeXml(node.messageId)}\" " +
+        "<message id=\"${escapeXmlAttr(node.messageId)}\" " +
                 "t=\"${formatTimestamp(node.occurredAt)}\" deleted=\"true\"/>"
 
     private fun renderDeleted(node: ContextNode.MessageDeleted): String =
-        "<message-deleted id=\"${escapeXml(node.messageId)}\" " +
+        "<message-deleted id=\"${escapeXmlAttr(node.messageId)}\" " +
                 "t=\"${formatTimestamp(node.occurredAt)}\"/>"
 
     /**
@@ -95,8 +97,8 @@ class Renderer(
      */
     private fun renderEdited(node: ContextNode.MessageEdited): List<LlmInputContent> {
         val attrs = buildList {
-            add("id=\"${escapeXml(node.messageId)}\"")
-            node.sender?.let { add("sender=\"${escapeXml(formatSender(it))}\"") }
+            add("id=\"${escapeXmlAttr(node.messageId)}\"")
+            node.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
             add("t=\"${formatTimestamp(node.occurredAt)}\"")
         }
         val parts = buildList {
@@ -114,9 +116,9 @@ class Renderer(
     private fun addReplyPreview(message: ChatEventPayload.Message, target: MessageSnapshot?): String? {
         val replyToMessageId = message.replyToMessageId ?: return null
         val attrs = buildList {
-            add("id=\"${escapeXml(replyToMessageId)}\"")
-            target?.sender?.let { add("sender=\"${escapeXml(formatSender(it))}\"") }
-            message.replyQuoteText?.let { add("quote=\"${escapeXml(it)}\"") }
+            add("id=\"${escapeXmlAttr(replyToMessageId)}\"")
+            target?.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
+            message.replyQuoteText?.let { add("quote=\"${escapeXmlAttr(it)}\"") }
         }
         val content = target?.content?.filterNot { it is ChatContent.LinkPreview }
         val preview = if (content.isNullOrEmpty()) {
@@ -151,10 +153,10 @@ class Renderer(
         val attrs = buildList {
             add("type=\"reaction_added\"")
             add("t=\"${formatTimestamp(node.occurredAt)}\"")
-            add("message_id=\"${escapeXml(reaction.messageId)}\"")
-            add("emoji=\"${escapeXml(reaction.emoji)}\"")
+            add("message_id=\"${escapeXmlAttr(reaction.messageId)}\"")
+            add("emoji=\"${escapeXmlAttr(reaction.emoji)}\"")
             if (reaction.count > 1) add("count=\"${reaction.count}\"")
-            reaction.sender?.let { add("sender=\"${escapeXml(formatSender(it))}\"") }
+            reaction.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
         }
         return "<event ${attrs.joinToString(" ")}/>"
     }
@@ -163,20 +165,20 @@ class Renderer(
         val action = node.service.action
         val t = formatTimestamp(node.occurredAt)
         val actor = node.service.actor
-            ?.let { " actor=\"${escapeXml(formatSender(it))}\"" }
+            ?.let { " actor=\"${escapeXmlAttr(formatSender(it))}\"" }
             .orEmpty()
 
         return when (action) {
             is ChatServiceAction.MembersJoined ->
                 "<event type=\"members_joined\" t=\"$t\"$actor " +
-                        "members=\"${escapeXml(action.members.joinToString(", ") { formatSender(it) })}\"/>"
+                        "members=\"${escapeXmlAttr(action.members.joinToString(", ") { formatSender(it) })}\"/>"
 
             is ChatServiceAction.MemberLeft ->
                 "<event type=\"member_left\" t=\"$t\"$actor " +
-                        "member=\"${escapeXml(formatSender(action.member))}\"/>"
+                        "member=\"${escapeXmlAttr(formatSender(action.member))}\"/>"
 
             is ChatServiceAction.ChatRenamed ->
-                "<event type=\"chat_renamed\" t=\"$t\"$actor to=\"${escapeXml(action.newTitle)}\"/>"
+                "<event type=\"chat_renamed\" t=\"$t\"$actor to=\"${escapeXmlAttr(action.newTitle)}\"/>"
 
             ChatServiceAction.ChatPhotoChanged ->
                 "<event type=\"chat_photo_changed\" t=\"$t\"$actor/>"
@@ -186,7 +188,7 @@ class Renderer(
 
             is ChatServiceAction.MessagePinned -> {
                 val head = "<event type=\"message_pinned\" t=\"$t\"$actor " +
-                        "message_id=\"${escapeXml(action.messageId)}\""
+                        "message_id=\"${escapeXmlAttr(action.messageId)}\""
                 val preview = node.pinnedMessage?.let { message ->
                     val rendered = renderContent(message.content.filterNot { it is ChatContent.LinkPreview })
                     if (rendered.isEmpty()) null else ">$rendered</event>"
@@ -198,44 +200,54 @@ class Renderer(
 
     private fun renderUserRenamed(node: ContextNode.UserRenamed): String =
         "<event type=\"name_change\" t=\"${formatTimestamp(node.occurredAt)}\" " +
-                "from_name=\"${escapeXml(formatSender(node.previousUser))}\" " +
-                "to_name=\"${escapeXml(formatSender(node.currentUser))}\"/>"
+                "from_name=\"${escapeXmlAttr(formatSender(node.previousUser))}\" " +
+                "to_name=\"${escapeXmlAttr(formatSender(node.currentUser))}\"/>"
 
     // --- 正文 ---
 
     private fun renderContent(nodes: List<ChatContent>): String =
         nodes.joinToString("") { renderContentNode(it) }
 
+    /**
+     * 用 Markdown 标记包住渲染后的正文。
+     *
+     * 客户端编辑消息后可能留下长度为零或没有子节点的格式实体，正文为空时不再套标记，
+     * 否则模型会在正文里读到一个孤立的 `****`。
+     */
+    private fun wrapMarkdown(marker: String, inner: String): String =
+        if (inner.isEmpty()) "" else "$marker$inner$marker"
+
     private fun renderContentNode(node: ChatContent): String = when (node) {
-        is ChatContent.Text -> escapeMarkdownText(node.text)
+        is ChatContent.Text -> escapeXmlText(node.text)
         is ChatContent.Code -> inlineCode(node.text)
         is ChatContent.Pre -> fencedCode(node.text, node.language)
-        is ChatContent.Bold -> "**${renderContent(node.children)}**"
-        is ChatContent.Italic -> "*${renderContent(node.children)}*"
-        is ChatContent.Underline -> "__${renderContent(node.children)}__"
-        is ChatContent.Strikethrough -> "~~${renderContent(node.children)}~~"
-        is ChatContent.Spoiler -> "||${renderContent(node.children)}||"
-        is ChatContent.Blockquote -> renderContent(node.children)
-            .split("\n")
-            .joinToString("\n") { "> $it" }
+        is ChatContent.Bold -> wrapMarkdown("**", renderContent(node.children))
+        is ChatContent.Italic -> wrapMarkdown("*", renderContent(node.children))
+        is ChatContent.Underline -> wrapMarkdown("__", renderContent(node.children))
+        is ChatContent.Strikethrough -> wrapMarkdown("~~", renderContent(node.children))
+        is ChatContent.Spoiler -> wrapMarkdown("||", renderContent(node.children))
+        is ChatContent.Blockquote -> renderContent(node.children).takeIf { it.isNotEmpty() }
+            ?.split("\n")
+            ?.joinToString("\n") { "> $it" }
+            .orEmpty()
 
         is ChatContent.Link -> "[${renderContent(node.children)}]" +
-                "(${escapeXml(node.url.replace(Regex("([\\\\()])"), "\\\\$1"))})"
+                "(${escapeXmlAttr(node.url.replace(Regex("([\\\\()])"), "\\\\$1"))})"
 
         is ChatContent.LinkPreview -> renderLinkPreview(node)
         is ChatContent.Mention -> renderContent(node.children)
-        is ChatContent.Face -> escapeMarkdownText(node.text)
+        is ChatContent.Face -> escapeXmlText(node.text)
         is ChatContent.CustomEmoji ->
-            node.altText?.takeIf { it.isNotEmpty() }?.let(::escapeMarkdownText)
+            node.altText?.takeIf { it.isNotEmpty() }?.let(::escapeXmlText)
                 ?: renderContent(node.children)
 
         is ChatContent.Forward -> "<forwarded-messages>" + node.messages.joinToString("") { message ->
             val sender = message.senderId?.let { "${message.senderName} ($it)" } ?: message.senderName
-            "<forwarded-message sender=\"${escapeXml(sender)}\">" +
+            "<forwarded-message sender=\"${escapeXmlAttr(sender)}\">" +
                     "${renderContent(message.content)}</forwarded-message>"
         } + "</forwarded-messages>"
 
-        is ChatContent.Rich -> escapeMarkdownText(node.text)
+        is ChatContent.Rich -> escapeXmlText(node.text)
     }
 
     /**
@@ -245,15 +257,15 @@ class Renderer(
     private fun renderLinkPreview(node: ChatContent.LinkPreview): String {
         val description = node.description?.takeIf { it.isNotEmpty() }
         val attrs = buildList {
-            node.siteName?.takeIf { it.isNotEmpty() }?.let { add("site=\"${escapeXml(it)}\"") }
-            node.title?.takeIf { it.isNotEmpty() }?.let { add("title=\"${escapeXml(it)}\"") }
+            node.siteName?.takeIf { it.isNotEmpty() }?.let { add("site=\"${escapeXmlAttr(it)}\"") }
+            node.title?.takeIf { it.isNotEmpty() }?.let { add("title=\"${escapeXmlAttr(it)}\"") }
         }
         if (attrs.isEmpty() && description == null) return ""
         val open = if (attrs.isEmpty()) "<link-preview" else "<link-preview ${attrs.joinToString(" ")}"
         return if (description == null) {
             "$open/>"
         } else {
-            "$open>${escapeXml(description)}</link-preview>"
+            "$open>${escapeXmlText(description)}</link-preview>"
         }
     }
 
@@ -262,15 +274,15 @@ class Renderer(
     private fun renderAttachment(attachment: ChatAttachment, messageId: String, index: Int): String {
         val attrs = buildList {
             add("type=\"${attachment.type.xmlName}\"")
-            attachment.mimeType?.let { add("mime=\"${escapeXml(it)}\"") }
-            attachment.fileName?.let { add("name=\"${escapeXml(it)}\"") }
+            attachment.mimeType?.let { add("mime=\"${escapeXmlAttr(it)}\"") }
+            attachment.fileName?.let { add("name=\"${escapeXmlAttr(it)}\"") }
             val width = attachment.width
             val height = attachment.height
             if (width != null && height != null) add("size=\"${width}x$height\"")
             attachment.duration?.let { add("duration=\"${it.inWholeSeconds}\"") }
-            attachment.stickerSetName?.let { add("pack=\"${escapeXml(it)}\"") }
-            attachment.imageId?.let { add("image-id=\"${escapeXml(it)}\"") }
-            add("file-id=\"${escapeXml(attachment.fileRef ?: "$messageId:$index")}\"")
+            attachment.stickerSetName?.let { add("pack=\"${escapeXmlAttr(it)}\"") }
+            attachment.imageId?.let { add("image-id=\"${escapeXmlAttr(it)}\"") }
+            add("file-id=\"${escapeXmlAttr(attachment.fileRef ?: "$messageId:$index")}\"")
             if (attachment.hasSpoiler) add("spoiler=\"true\"")
         }
 
@@ -285,7 +297,7 @@ class Renderer(
 
                 else -> "image"
             }
-            return "<$tag ${attrs.joinToString(" ")}>${escapeXml(altText)}</$tag>"
+            return "<$tag ${attrs.joinToString(" ")}>${escapeXmlText(altText)}</$tag>"
         }
         return "<attachment ${attrs.joinToString(" ")}/>"
     }
@@ -333,44 +345,18 @@ private val ChatAttachmentType.xmlName: String
         ChatAttachmentType.DOCUMENT -> "document"
     }
 
-// --- XML / Markdown 转义 ---
-
-private fun escapeXml(text: String): String = buildString(text.length) {
-    for (char in text) {
-        when (char) {
-            '&' -> append("&amp;")
-            '<' -> append("&lt;")
-            '>' -> append("&gt;")
-            '"' -> append("&quot;")
-            else -> append(char)
-        }
-    }
-}
-
-/**
- * 平台正文按 Markdown 交给模型，因此普通文本里的 Markdown 语法要转义，
- * 否则用户发来的 `**文字**` 会被模型当成格式而不是原文。
- */
-private fun escapeMarkdownText(text: String): String {
-    val escaped = text
-        .replace(Regex("([\\\\`*_\\[\\]~|!])"), "\\\\$1")
-        .replace(Regex("^(\\s*)(#{1,6}|[>+\\-])(?=\\s)", RegexOption.MULTILINE), "$1\\\\$2")
-        .replace(Regex("^(\\s*)(\\d+)\\.(?=\\s)", RegexOption.MULTILINE), "$1$2\\\\.")
-    return escapeXml(escaped)
-}
-
 private fun inlineCode(text: String): String {
     val longestRun = Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0
     val delimiter = "`".repeat(longestRun + 1)
     val padding = if (text.startsWith('`') || text.endsWith('`')) " " else ""
-    return "$delimiter$padding${escapeXml(text)}$padding$delimiter"
+    return "$delimiter$padding${escapeXmlText(text)}$padding$delimiter"
 }
 
 private fun fencedCode(text: String, language: String?): String {
     val longestRun = Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0
     val fence = "`".repeat(maxOf(2, longestRun) + 1)
     val safeLanguage = language?.replace(Regex("[^\\w+.-]"), "").orEmpty()
-    return "$fence$safeLanguage\n${escapeXml(text)}\n$fence"
+    return "$fence$safeLanguage\n${escapeXmlText(text)}\n$fence"
 }
 
 private fun truncateRenderedContent(content: String, maxLength: Int): String {

@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.adapter.markdown
 
+import ink.chyk.edelweiss.util.escapeXmlAttr
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableBody
@@ -85,7 +86,7 @@ private class TelegramHtmlVisitor(
     val plainText: String get() = plain.toString()
 
     override fun visit(text: Text) {
-        out.append(escapeHtml(text.literal))
+        out.append(escapeXmlAttr(text.literal))
         plain.append(text.literal)
     }
 
@@ -118,7 +119,7 @@ private class TelegramHtmlVisitor(
     }
 
     override fun visit(code: Code) {
-        out.append("<code>").append(escapeHtml(code.literal)).append("</code>")
+        out.append("<code>").append(escapeXmlAttr(code.literal)).append("</code>")
         plain.append(code.literal)
     }
 
@@ -129,9 +130,9 @@ private class TelegramHtmlVisitor(
             ?.firstOrNull()
             ?.takeIf { it.isNotEmpty() }
         val body = fencedCodeBlock.literal.removeSuffix("\n")
-        val escaped = escapeHtml(body)
+        val escaped = escapeXmlAttr(body)
         if (lang != null) {
-            out.append("<pre><code class=\"language-").append(escapeHtml(lang)).append("\">")
+            out.append("<pre><code class=\"language-").append(escapeXmlAttr(lang)).append("\">")
                 .append(escaped)
                 .append("</code></pre>\n")
         } else {
@@ -142,12 +143,12 @@ private class TelegramHtmlVisitor(
 
     override fun visit(indentedCodeBlock: IndentedCodeBlock) {
         val body = indentedCodeBlock.literal.removeSuffix("\n")
-        out.append("<pre>").append(escapeHtml(body)).append("</pre>\n")
+        out.append("<pre>").append(escapeXmlAttr(body)).append("</pre>\n")
         plain.append(body).append('\n')
     }
 
     override fun visit(link: Link) {
-        out.append("<a href=\"").append(escapeHtml(link.destination)).append("\">")
+        out.append("<a href=\"").append(escapeXmlAttr(link.destination)).append("\">")
         visitChildren(link)
         out.append("</a>")
     }
@@ -156,12 +157,12 @@ private class TelegramHtmlVisitor(
         val src = image.destination.orEmpty()
         val alt = collectPlainText(image).trim()
         if (alt.isNotEmpty()) {
-            out.append("<a href=\"").append(escapeHtml(src)).append("\">")
-                .append(escapeHtml(alt))
+            out.append("<a href=\"").append(escapeXmlAttr(src)).append("\">")
+                .append(escapeXmlAttr(alt))
                 .append("</a>")
             plain.append(alt)
         } else {
-            out.append(escapeHtml(src))
+            out.append(escapeXmlAttr(src))
             plain.append(src)
         }
     }
@@ -236,13 +237,13 @@ private class TelegramHtmlVisitor(
     override fun visit(softLineBreak: SoftLineBreak) = appendNewline()
 
     override fun visit(htmlInline: HtmlInline) {
-        out.append(escapeHtml(htmlInline.literal))
+        out.append(escapeXmlAttr(htmlInline.literal))
         plain.append(htmlInline.literal)
     }
 
     override fun visit(htmlBlock: HtmlBlock) {
         val body = htmlBlock.literal.removeSuffix("\n")
-        out.append(escapeHtml(body)).append('\n')
+        out.append(escapeXmlAttr(body)).append('\n')
         plain.append(body).append('\n')
     }
 
@@ -299,17 +300,5 @@ private class TelegramHtmlVisitor(
 
     private companion object {
         val WHITESPACE_REGEX = Regex("\\s+")
-    }
-}
-
-private fun escapeHtml(text: String): String = buildString(text.length) {
-    for (ch in text) {
-        when (ch) {
-            '&' -> append("&amp;")
-            '<' -> append("&lt;")
-            '>' -> append("&gt;")
-            '"' -> append("&quot;")
-            else -> append(ch)
-        }
     }
 }

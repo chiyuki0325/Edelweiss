@@ -3,6 +3,8 @@ package ink.chyk.edelweiss.chat
 import ink.chyk.edelweiss.agent.ActiveBackgroundTask
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.prompt.PromptRenderer
+import ink.chyk.edelweiss.util.escapeXmlAttr
+import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
@@ -75,17 +77,6 @@ private fun formatTrailingTime(instant: Instant, zone: ZoneId): String {
     val javaInstant = java.time.Instant.ofEpochSecond(instant.epochSeconds, instant.nanosecondsOfSecond.toLong())
     return TRAILING_TIMESTAMP_FORMAT.format(javaInstant.atZone(zone))
 }
-
-private fun escapeXmlAttr(value: String): String = value
-    .replace("&", "&amp;")
-    .replace("\"", "&quot;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-
-private fun escapeXmlText(value: String): String = value
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
 
 private const val PRIMARY_TRAILING_TEMPLATE = "primary-trailing.peb.md"
 private val TRAILING_TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")

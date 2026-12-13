@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
 import ink.chyk.edelweiss.config.HumanLikenessConfig
+import ink.chyk.edelweiss.util.escapeXmlText
 
 /**
  * 可检测的「非人类聊天格式」启发式特征。
@@ -200,15 +201,4 @@ private fun countPersonaWords(text: String, words: Set<String>): Map<String, Int
         }
     }
     return counts
-}
-
-private fun escapeXmlText(text: String): String = buildString(text.length) {
-    for (ch in text) {
-        when (ch) {
-            '&' -> append("&amp;")
-            '<' -> append("&lt;")
-            '>' -> append("&gt;")
-            else -> append(ch)
-        }
-    }
 }
