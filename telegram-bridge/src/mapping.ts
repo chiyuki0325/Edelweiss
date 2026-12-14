@@ -20,7 +20,7 @@ export const fromBot = (message: Message): TelegramMessage => {
   const attachments: TelegramAttachment[] = [];
   const photo = message.photo?.at(-1);
   if (photo) attachments.push({
-    type: 'photo', fileId: photo.file_id, width: photo.width, height: photo.height,
+    type: 'photo', fileId: photo.file_id, fileSize: photo.file_size, width: photo.width, height: photo.height,
     hasSpoiler: message.has_media_spoiler,
   });
   for (const type of ['sticker', 'animation', 'video', 'video_note', 'audio', 'voice', 'document'] as const) {
@@ -28,6 +28,7 @@ export const fromBot = (message: Message): TelegramMessage => {
     if (!media) continue;
     attachments.push({
       type, fileId: media.file_id,
+      fileSize: 'file_size' in media ? media.file_size : undefined,
       fileName: 'file_name' in media ? media.file_name : undefined,
       mimeType: 'mime_type' in media ? media.mime_type : undefined,
       width: 'width' in media ? media.width : 'length' in media ? media.length : undefined,
@@ -119,7 +120,7 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
   if (media instanceof Api.MessageMediaPhoto && media.photo instanceof Api.Photo) {
     const sizes = media.photo.sizes.filter((size): size is Api.PhotoSize => size instanceof Api.PhotoSize);
     const largest = sizes.toSorted((left, right) => right.w * right.h - left.w * left.h)[0];
-    attachments.push({ type: 'photo', width: largest?.w, height: largest?.h, hasSpoiler: media.spoiler });
+    attachments.push({ type: 'photo', fileSize: largest?.size, width: largest?.w, height: largest?.h, hasSpoiler: media.spoiler });
   }
   if (media instanceof Api.MessageMediaDocument && media.document instanceof Api.Document) {
     const document = media.document;
@@ -135,6 +136,7 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
     attachments.push({
       type: sticker ? 'sticker' : video?.roundMessage ? 'video_note' : animated ? 'animation'
         : video ? 'video' : audio?.voice ? 'voice' : audio ? 'audio' : 'document',
+      fileSize: Number(document.size),
       mimeType: document.mimeType, fileName: filename?.fileName,
       width: video?.w, height: video?.h, duration: video?.duration ?? audio?.duration,
       stickerSetId: sticker?.stickerset instanceof Api.InputStickerSetShortName ? sticker.stickerset.shortName : undefined,

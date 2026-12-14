@@ -203,6 +203,7 @@ class AgentRegistry(
             outputLimiter = outputLimiter,
             backgroundTasks = backgroundTasks,
             backgroundThreshold = spec.backgroundThreshold,
+            maxConcurrentToolCalls = spec.maxConcurrentToolCalls,
         )
 
         // getting everything together... Bang!

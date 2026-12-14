@@ -109,7 +109,7 @@ class PersistentBackgroundTaskStore(
 class InMemoryBackgroundTaskStore(
     override val agentId: String,
 ) : BackgroundTaskStore {
-    // 同一 step 里 READONLY 泳道的工具是并发跑的，
+    // 同一 step 里 PARALLEL 组的工具是并发跑的，
     // 两个长时工具（如 bash 与将来的 web_fetch）可能同时升级，所以发号必须是原子的
     private val nextTaskId = AtomicLong(0L)
     private val mutex = Mutex()

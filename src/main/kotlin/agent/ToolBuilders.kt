@@ -20,7 +20,7 @@ val DefaultToolJson: Json = Json {
 /**
  * 用强类型入参构造 [AgentTool]，通过 `reified Args` 自动推导序列化器。
  *
- * 适用于绝大多数有结构化参数的工具，[validate]、[waitForWriters] 与 [execute] 均直接拿到解码后的 [Args]。
+ * 适用于绝大多数有结构化参数的工具，[validate] 与 [execute] 均直接拿到解码后的 [Args]。
  */
 inline fun <reified Args> typedTool(
     name: String,
@@ -31,7 +31,6 @@ inline fun <reified Args> typedTool(
     backgroundable: Boolean = false,
     noinline defaultIntention: (Args) -> String? = { null },
     json: Json = DefaultToolJson,
-    noinline waitForWriters: (Args) -> Boolean = { false },
     noinline validate: (Args) -> List<String> = { emptyList() },
     noinline execute: suspend (args: Args) -> ToolOutcome,
 ): AgentTool = typedTool(
@@ -44,7 +43,6 @@ inline fun <reified Args> typedTool(
     backgroundable = backgroundable,
     defaultIntention = defaultIntention,
     json = json,
-    waitForWriters = waitForWriters,
     validate = validate,
     execute = execute,
 )
@@ -59,7 +57,6 @@ fun <Args> typedTool(
     backgroundable: Boolean = false,
     defaultIntention: (Args) -> String? = { null },
     json: Json = DefaultToolJson,
-    waitForWriters: (Args) -> Boolean = { false },
     validate: (Args) -> List<String> = { emptyList() },
     execute: suspend (args: Args) -> ToolOutcome,
 ): AgentTool = TypedAgentTool(
@@ -72,7 +69,6 @@ fun <Args> typedTool(
     backgroundable = backgroundable,
     defaultIntentionProvider = defaultIntention,
     json = json,
-    waitForWritersPredicate = waitForWriters,
     validateArgs = validate,
     handler = execute,
 )
@@ -83,7 +79,6 @@ fun agentTool(
     description: String? = null,
     parameters: JsonObject = objectSchema(),
     lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
-    waitForWriters: (JsonElement) -> Boolean = { false },
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     backgroundPolicy: ToolBackgroundPolicy = ToolBackgroundPolicy.Disabled,
     validate: (JsonElement) -> List<String> = { emptyList() },
@@ -92,7 +87,7 @@ fun agentTool(
     override val name: String = name
     override val description: String? = description
     override val parameters: JsonObject = parameters
-    override val executionPolicy: ToolExecutionPolicy = ToolExecutionPolicy(lane, waitForWriters)
+    override val lane: ToolExecutionLane = lane
     override val recoveryPolicy: ToolRecoveryPolicy = recoveryPolicy
     override val backgroundPolicy: ToolBackgroundPolicy = backgroundPolicy
 
@@ -111,7 +106,6 @@ private class TypedAgentTool<Args>(
     backgroundable: Boolean,
     private val defaultIntentionProvider: (Args) -> String?,
     private val json: Json,
-    private val waitForWritersPredicate: (Args) -> Boolean,
     private val validateArgs: (Args) -> List<String>,
     private val handler: suspend (args: Args) -> ToolOutcome,
 ) : AgentTool {
@@ -127,15 +121,7 @@ private class TypedAgentTool<Args>(
     } else {
         ToolBackgroundPolicy.Disabled
     }
-    override val executionPolicy: ToolExecutionPolicy = ToolExecutionPolicy(
-        lane = lane,
-        waitForWriters = { raw ->
-            when (val decoded = decodeOrError(raw)) {
-                is DecodeResult.Success -> waitForWritersPredicate(decoded.value)
-                is DecodeResult.Failure -> false
-            }
-        },
-    )
+    override val lane: ToolExecutionLane = lane
 
     override fun validate(arguments: JsonElement): List<String> = when (val decoded = decodeOrError(arguments)) {
         is DecodeResult.Failure -> listOf(decoded.message)

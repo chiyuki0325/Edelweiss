@@ -72,6 +72,8 @@ chats:
       tools:
         # 单次工具调用返回文本的字节上限（默认 10_240）；超限时框架保留头尾各 50% 并将完整结果写入文件
         maxOutputBytes: 10_240
+        # 同一时间最多执行多少个工具调用（默认 8）；前台与后台任务都算，超出的调用排队等待
+        maxConcurrentCalls: 8
         staySilent:
           # true 时为 stay_silent 附带可选 reason 字段，方便观察加密思维链模型的沉默原因
           recordReason: true

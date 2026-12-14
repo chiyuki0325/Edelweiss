@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatUser
+import kotlinx.serialization.json.jsonPrimitive
 
 open class TelegramAdapter(
     override val chatId: String,
@@ -17,9 +18,13 @@ open class TelegramAdapter(
         client.sendMessage(chatId, message).messageId
 
     override suspend fun downloadMedia(attachment: ChatAttachment): ByteArray {
-        val fileRef = requireNotNull(attachment.fileRef) { "Missing Telegram file reference" }
-        require(fileRef.startsWith("$chatId/")) { "Telegram file reference belongs to another chat" }
-        return client.downloadMedia(fileRef)
+        val ref = requireNotNull(attachment.fileRef) { "Missing Telegram file reference" }
+        val refChatId = ref["chatId"]?.jsonPrimitive?.content
+        val messageId = ref["messageId"]?.jsonPrimitive?.content
+        require(refChatId == chatId.removePrefix("telegram:") && messageId != null) {
+            "Telegram file reference belongs to another chat"
+        }
+        return client.downloadMedia(refChatId, messageId)
     }
 
     override suspend fun sendReaction(messageId: String, emoji: String) =

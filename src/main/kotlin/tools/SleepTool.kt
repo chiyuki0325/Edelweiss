@@ -28,7 +28,7 @@ private data class SleepArgs(
  * 暂停当前运行指定秒数再继续的工具。
  *
  * 入参先夹到 1–300 秒再取整，结果里回填实际睡眠的秒数。
- * 位于 [ToolExecutionLane.READONLY]，与其他只读工具并发；不转后台，等待期间模型不会继续往下走。
+ * 位于 [ToolExecutionLane.SERIAL]，按模型写出的顺序逐个执行；不转后台，等待期间模型不会继续往下走。
  */
 object SleepTool : AgentTool by typedTool<SleepArgs>(
     name = SLEEP_TOOL_NAME,
@@ -45,7 +45,7 @@ object SleepTool : AgentTool by typedTool<SleepArgs>(
             description = "Brief note on why you are sleeping (not shown to anyone).",
         )
     },
-    lane = ToolExecutionLane.READONLY,
+    lane = ToolExecutionLane.SERIAL,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
     execute = { args ->
         val clamped = args.seconds

@@ -58,7 +58,7 @@ private data class WebFetchArgs(
 /**
  * 抓取网页并转成 markdown 的工具。
  *
- * 位于 [ToolExecutionLane.READONLY]，同一 step 内的多次抓取并发执行。抓取没有外部副作用，
+ * 位于 [ToolExecutionLane.PARALLEL]，同一 step 内的多次抓取并发执行。抓取没有外部副作用，
  * 因此声明 [ToolRecoveryPolicy.RETRYABLE]，并允许超过前台等待窗口后转后台。
  */
 fun webFetchTool(links: List<WebFetchLink>): AgentTool {
@@ -75,7 +75,7 @@ fun webFetchTool(links: List<WebFetchLink>): AgentTool {
                 minLength = 1,
             )
         },
-        lane = ToolExecutionLane.READONLY,
+        lane = ToolExecutionLane.PARALLEL,
         recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
         backgroundable = true,
         defaultIntention = { args -> args.url },

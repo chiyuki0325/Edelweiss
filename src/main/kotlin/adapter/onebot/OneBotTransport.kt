@@ -12,7 +12,9 @@ import io.ktor.websocket.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -25,8 +27,15 @@ internal class OneBotTransport(
     private val onEvent: suspend (JsonObject, Instant) -> Unit,
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
+
+    /** 一条待完成的请求。普通 action 只有最终响应；流式 action 还带着已经收到的分片包。 */
+    private class Exchange {
+        val response = CompletableDeferred<JsonElement>()
+        val stream = ArrayList<JsonObject>()
+    }
+
     private class Connection(val socket: DefaultWebSocketServerSession, val selfId: String) {
-        val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
+        val pending = ConcurrentHashMap<String, Exchange>()
     }
 
     private val connection = AtomicReference<Connection?>()
@@ -70,14 +79,13 @@ internal class OneBotTransport(
                         } else {
                             val echo = envelope.text("echo") ?: continue
                             val pending = current.pending.remove(echo) ?: continue
-                            val retcode = envelope.text("retcode")?.toIntOrNull()
-                            if (envelope.text("status") == "ok" && retcode == 0) {
-                                pending.complete(envelope["data"] ?: JsonNull)
-                            } else {
-                                pending.completeExceptionally(OneBotApiException(
-                                    "response", retcode, "OneBot API failed (retcode=$retcode)",
-                                ))
+                            val data = envelope["data"] ?: JsonNull
+                            if (data is JsonObject && data.text("type") == "stream") {
+                                pending.stream += data
+                                current.pending[echo] = pending
+                                continue
                             }
+                            complete(pending.response, data, envelope.text("status"), envelope.text("retcode")?.toIntOrNull())
                         }
                     }
                 } catch (error: CancellationException) {
@@ -104,17 +112,13 @@ internal class OneBotTransport(
     suspend fun call(action: String, params: JsonObject = JsonObject(emptyMap())): JsonElement {
         val current = connection.get() ?: throw OneBotApiException(action, null, "OneBot is disconnected")
         val echo = UUID.randomUUID().toString()
-        val response = CompletableDeferred<JsonElement>()
-        current.pending[echo] = response
+        val exchange = Exchange()
+        current.pending[echo] = exchange
         try {
             check(connection.get() === current) { "OneBot is disconnected" }
             return withTimeout(config.requestTimeoutSec * 1000) {
-                current.socket.send(buildJsonObject {
-                    put("action", action)
-                    put("params", params)
-                    put("echo", echo)
-                }.toString())
-                response.await()
+                send(current, action, params, echo)
+                exchange.response.await()
             }
         } catch (error: OneBotApiException) {
             throw OneBotApiException(action, error.retcode, error.message ?: "OneBot API failed")
@@ -122,13 +126,75 @@ internal class OneBotTransport(
             throw OneBotApiException(action, null, "OneBot request timed out; operation outcome may be unknown")
         } finally {
             current.pending.remove(echo)
-            response.cancel()
+            exchange.response.cancel()
+        }
+    }
+
+    /**
+     * 调用流式 action，把所有 `file_chunk` 分片按 `index` 拼成字节返回。
+     *
+     * NapCat 把文件下载到自己机器上后，用若干 `{"type":"stream","data_type":"file_chunk"}` 包把分块以 base64 推回来，
+     * 最后才发 `{"type":"response"}` 结案；分片包和最终响应带同一个 echo，也包在 `status: "ok"` 的信封里
+     * （scratchpad/NapCatQQ/packages/napcat-onebot/action/stream/BaseDownloadStream.ts:80-101、
+     * action/stream/DownloadFileStream.ts:46-62、network/websocket-server.ts:195-197）。
+     *
+     * 这里不设时限：入站归档由调用方包一层总时限，按需下载靠框架把慢调用转成后台任务。
+     */
+    suspend fun callStream(action: String, params: JsonObject = JsonObject(emptyMap())): ByteArray {
+        val current = connection.get() ?: throw OneBotApiException(action, null, "OneBot is disconnected")
+        val echo = UUID.randomUUID().toString()
+        val exchange = Exchange()
+        current.pending[echo] = exchange
+        try {
+            check(connection.get() === current) { "OneBot is disconnected" }
+            send(current, action, params, echo)
+            val completion = exchange.response.await() as? JsonObject
+            if (completion?.text("type") != "response") {
+                throw OneBotApiException(action, null, "OneBot stream ended without a completion packet")
+            }
+            val chunks = exchange.stream
+                .filter { it.text("data_type") == "file_chunk" }
+                .sortedBy { it.text("index")?.toIntOrNull() ?: Int.MAX_VALUE }
+            val output = ByteArrayOutputStream()
+            for (chunk in chunks) {
+                val encoded = chunk.text("data") ?: continue
+                output.write(Base64.getDecoder().decode(encoded))
+            }
+            val bytes = output.toByteArray()
+            val expected = completion.text("total_bytes")?.toLongOrNull()
+            if (expected != null && expected != bytes.size.toLong()) {
+                throw OneBotApiException(action, null, "OneBot stream delivered ${bytes.size} bytes, expected $expected")
+            }
+            return bytes
+        } catch (error: OneBotApiException) {
+            throw OneBotApiException(action, error.retcode, error.message ?: "OneBot API failed")
+        } finally {
+            current.pending.remove(echo)
+            exchange.response.cancel()
+        }
+    }
+
+    private suspend fun send(current: Connection, action: String, params: JsonObject, echo: String) {
+        current.socket.send(buildJsonObject {
+            put("action", action)
+            put("params", params)
+            put("echo", echo)
+        }.toString())
+    }
+
+    private fun complete(response: CompletableDeferred<JsonElement>, data: JsonElement, status: String?, retcode: Int?) {
+        if (status == "ok" && retcode == 0) {
+            response.complete(data)
+        } else {
+            response.completeExceptionally(OneBotApiException("response", retcode, "OneBot API failed (retcode=$retcode)"))
         }
     }
 
     private fun failPending(current: Connection) {
-        current.pending.values.forEach {
-            it.completeExceptionally(OneBotApiException("connection", null, "OneBot disconnected; operation outcome may be unknown"))
+        current.pending.values.forEach { exchange ->
+            exchange.response.completeExceptionally(
+                OneBotApiException("connection", null, "OneBot disconnected; operation outcome may be unknown"),
+            )
         }
         current.pending.clear()
     }

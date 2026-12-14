@@ -49,7 +49,7 @@ private data class WebSearchArgs(
 /**
  * 联网搜索工具。
  *
- * 位于 [ToolExecutionLane.READONLY]，同一 step 内的多次搜索并发执行。搜索没有外部副作用，
+ * 位于 [ToolExecutionLane.PARALLEL]，同一 step 内的多次搜索并发执行。搜索没有外部副作用，
  * 因此声明 [ToolRecoveryPolicy.RETRYABLE]，并允许超过前台等待窗口后转后台。
  */
 fun webSearchTool(provider: WebSearchProvider): AgentTool = typedTool<WebSearchArgs>(
@@ -64,7 +64,7 @@ fun webSearchTool(provider: WebSearchProvider): AgentTool = typedTool<WebSearchA
             minLength = 1,
         )
     },
-    lane = ToolExecutionLane.READONLY,
+    lane = ToolExecutionLane.PARALLEL,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
     backgroundable = true,
     defaultIntention = { args -> args.query },

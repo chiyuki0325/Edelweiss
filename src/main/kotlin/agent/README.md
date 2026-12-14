@@ -52,7 +52,7 @@ step 是一次**模型调用边界**，不是业务上的一轮对话：
 2. 组装上下文；
 3. 调用模型；
 4. 如果模型返回工具调用，先把 assistant 内容作为 `PENDING` step 落盘；
-5. 批量校验入参并按 `ToolExecutionLane` 并发调度执行工具（`PRELUDE` 先行，随后并行跑 `WRITER` / `READONLY` / `MESSAGE` / `SERIAL`，按需等待 `waitForWriters` 屏障），最终按原始顺序整理结果并按 `toolOutputMaxBytes` 统一做 50%/50% 头尾截断与完整结果落盘；
+5. 批量校验入参并按 `ToolExecutionLane` 调度执行工具（`SERIAL` 按模型写出的顺序逐个执行，`PARALLEL` 并发执行并受 `maxConcurrentToolCalls` 限制），最终按原始顺序整理结果并按 `toolOutputMaxBytes` 统一做 50%/50% 头尾截断与完整结果落盘；
 6. 把工具结果补进同一个 step，标成 `COMPLETED`；
 7. 如果任一工具返回 `stillWorking = true`，继续下一个 step，否则回到 `IDLE`。
 
@@ -184,8 +184,8 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 - PENDING 落盘，恢复逻辑暂缓；
 - 外部世界可多来源，只按 `TimedEntry` 拉链，来源不定义接口；
 - k 路归并任意多条时间线；
-- 工具按 `ToolExecutionLane` 并发调度（含 `waitForWriters` 屏障），结果顺序与 toolCall 顺序一致；
-- `AgentTool` 定义策略字段（`executionPolicy`、`recoveryPolicy`）、参数校验、`typedTool`/`agentTool` 工厂与 Schema DSL；工具输出上限由 per-chat `tools.maxOutputBytes`（经 `AgentSpec` -> `AgentLoop`）统一做 50%/50% 头尾截断并保存完整结果；
+- 工具按 `ToolExecutionLane` 调度：`SERIAL` 按模型写出的顺序逐个执行，`PARALLEL` 并发执行并受 `maxConcurrentToolCalls` 限制；两组之间不保证先后，结果顺序始终与 toolCall 顺序一致；
+- `AgentTool` 定义策略字段（`lane`、`recoveryPolicy`）、参数校验、`typedTool`/`agentTool` 工厂与 Schema DSL；工具输出上限由 per-chat `tools.maxOutputBytes`（经 `AgentSpec` -> `AgentLoop`）统一做 50%/50% 头尾截断并保存完整结果；
 - 历史 step 裁剪由 `trimStaleSteps` 开关控制，只作用于视图，压缩切片用同一个视图；
 - 其他模型留下的 reasoning 在进上下文前剥掉；
 - 只做 `maxSteps`。

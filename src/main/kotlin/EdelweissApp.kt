@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss
 
 import ink.chyk.edelweiss.adapter.Adapter
-import ink.chyk.edelweiss.adapter.InboundMediaEnricher
+import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.chatPlatform
 import ink.chyk.edelweiss.adapter.onebot.OneBotAdapter
@@ -69,7 +69,7 @@ class EdelweissApp(
     val mediaCache: MediaCache
     val agentRegistry: AgentRegistry
     val mediaDescriber: MediaDescriber
-    val inboundMediaEnricher: InboundMediaEnricher
+    val inboundMediaProcessor: InboundMediaProcessor
     val platformClients: List<PlatformClient>
     val adapters: Map<String, Adapter>
 
@@ -103,7 +103,7 @@ class EdelweissApp(
                 agentRegistry = agentRegistry,
                 descriptions = mediaDescriptions,
             )
-            inboundMediaEnricher = InboundMediaEnricher(
+            inboundMediaProcessor = InboundMediaProcessor(
                 chats = config.chats,
                 mediaCache = mediaCache,
                 mediaDescriptions = mediaDescriptions,
@@ -124,6 +124,7 @@ class EdelweissApp(
                 outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
+                mediaCache = mediaCache,
                 models = config.models,
             )
         } catch (error: Throwable) {
@@ -221,7 +222,7 @@ class EdelweissApp(
             when (platform) {
                 "telegram" -> {
                     val settings = requireNotNull(config.telegram) { "Telegram chats require telegram configuration" }
-                    val client = TelegramClient(settings, chatIds.toSet(), chatEvents, inboundMediaEnricher)
+                    val client = TelegramClient(settings, chatIds.toSet(), chatEvents, inboundMediaProcessor)
                     clients += client
                     for (chatId in chatIds) {
                         chatAdapters[chatId] = if (chatId.startsWith("telegram:-")) {
@@ -234,7 +235,7 @@ class EdelweissApp(
 
                 "onebot" -> {
                     val settings = requireNotNull(config.onebot) { "OneBot chats require onebot configuration" }
-                    val client = OneBotClient(settings, chatIds.toSet(), oneBotInbox, inboundMediaEnricher)
+                    val client = OneBotClient(settings, chatIds.toSet(), oneBotInbox, inboundMediaProcessor)
                     clients += client
                     for (chatId in chatIds) {
                         chatAdapters[chatId] = if (chatId.startsWith("onebot:private:")) {

@@ -99,9 +99,8 @@ fun sendMessageTool(
             }
         }
     },
-    lane = ToolExecutionLane.MESSAGE,
+    lane = ToolExecutionLane.SERIAL,
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
-    waitForWriters = { it.attachments.isNotEmpty() },
     validate = { args ->
         buildList {
             if (args.text.isBlank() && args.attachments.isEmpty()) {

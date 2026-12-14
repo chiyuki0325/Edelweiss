@@ -1,6 +1,8 @@
 package ink.chyk.edelweiss.adapter.telegram
 
 import ink.chyk.edelweiss.adapter.models.*
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -18,7 +20,12 @@ object TelegramEventMapper {
                 stickerSetId = attachment.stickerSetId,
                 fallbackEmoji = attachment.fallbackEmoji,
                 hasSpoiler = attachment.hasSpoiler,
-                fileRef = "telegram:${message.chatId}/${message.messageId}",
+                // 桥接端按消息取媒体：先试 Bot fileId，再回退 userbot。
+                fileRef = buildJsonObject {
+                    put("chatId", message.chatId)
+                    put("messageId", message.messageId)
+                    attachment.fileSize?.let { put("fileSize", it) }
+                },
             )
         }
         val payload = when {

@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss.demo
 
 import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.ToolExecutionPolicy
+import ink.chyk.edelweiss.agent.ToolExecutionLane
 import ink.chyk.edelweiss.agent.ToolOutcome
 import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
 import ink.chyk.edelweiss.llm.LlmApi
@@ -112,7 +112,7 @@ internal val weatherAgentTool: AgentTool = object : AgentTool {
     override val name: String get() = weatherTool.name
     override val description: String? get() = weatherTool.description
     override val parameters: JsonObject get() = weatherTool.parameters
-    override val executionPolicy: ToolExecutionPolicy get() = ToolExecutionPolicy.READONLY
+    override val lane: ToolExecutionLane get() = ToolExecutionLane.PARALLEL
     override val recoveryPolicy: ToolRecoveryPolicy get() = ToolRecoveryPolicy.RETRYABLE
 
     override suspend fun execute(arguments: JsonElement): ToolOutcome =

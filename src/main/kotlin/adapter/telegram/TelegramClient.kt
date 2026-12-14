@@ -1,13 +1,16 @@
 package ink.chyk.edelweiss.adapter.telegram
 
 import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundCustomEmoji
-import ink.chyk.edelweiss.adapter.InboundMediaEnricher
+import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.InstantViewPage
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.markdown.renderTelegramHtml
+import ink.chyk.edelweiss.adapter.models.ChatAttachment
+import ink.chyk.edelweiss.adapter.models.ChatAttachmentType
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
@@ -32,7 +35,7 @@ class TelegramClient(
     private val config: TelegramConfig,
     private val allowedChats: Set<String>,
     private val repository: ChatEventRepository,
-    private val mediaEnricher: InboundMediaEnricher? = null,
+    private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val json = Json { ignoreUnknownKeys = true }
@@ -199,12 +202,10 @@ class TelegramClient(
         return messages.map { TelegramEventMapper.message(it, receivedAt) }
     }
 
-    suspend fun downloadMedia(fileRef: String): ByteArray {
-        val match = Regex("""telegram:(-?\d+)/(\d+)""").matchEntire(fileRef)
-            ?: throw IllegalArgumentException("Invalid Telegram file reference")
+    suspend fun downloadMedia(rawChatId: String, messageId: String): ByteArray {
         val result = call("downloadMedia", buildJsonObject {
-            put("chatId", match.groupValues[1])
-            put("messageId", match.groupValues[2])
+            put("chatId", rawChatId)
+            put("messageId", messageId)
         })
         return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
     }
@@ -274,10 +275,15 @@ class TelegramClient(
 
     private suspend fun publish(event: ChatEvent) {
         if (event.chatId !in allowedChats) return
-        val enriched = mediaEnricher?.enrich(
+        val enriched = mediaProcessor?.process(
             event = event,
+            archive = ::archivesInboundMedia,
             download = { attachment ->
-                downloadMedia(requireNotNull(attachment.fileRef) { "Missing Telegram file reference" })
+                val ref = requireNotNull(attachment.fileRef) { "Missing Telegram file reference" }
+                downloadMedia(
+                    requireNotNull(ref["chatId"]?.jsonPrimitive?.content) { "Missing Telegram file reference" },
+                    requireNotNull(ref["messageId"]?.jsonPrimitive?.content) { "Missing Telegram file reference" },
+                )
             },
             resolveCustomEmojis = { emojiFallbacks ->
                 resolveCustomEmojiSources(emojiFallbacks)
@@ -285,6 +291,17 @@ class TelegramClient(
         ) ?: event
         val eventId = repository.append(enriched)
         mutableEvents.emit(StoredChatEvent(eventId, enriched))
+    }
+
+    /**
+     * 归档图片系，不超过 [INBOUND_ARCHIVE_SIZE_LIMIT]。
+     *
+     * 视频、语音和附件不归档：它们在 Telegram 服务端持久保存，事后按 `chatId + messageId` 回取即可，
+     * 入站不再下载一遍。更大的图片同样留到模型要的时候按需取。
+     */
+    private fun archivesInboundMedia(attachment: ChatAttachment): Boolean {
+        val size = (attachment.fileRef?.get("fileSize") as? JsonPrimitive)?.content?.toLongOrNull()
+        return attachment.type in ARCHIVED_ATTACHMENT_TYPES && (size == null || size <= INBOUND_ARCHIVE_SIZE_LIMIT)
     }
 
     private suspend fun resolveCustomEmojiSources(
@@ -307,6 +324,14 @@ class TelegramClient(
             }
         }
         return result
+    }
+
+    private companion object {
+        val ARCHIVED_ATTACHMENT_TYPES = setOf(
+            ChatAttachmentType.PHOTO,
+            ChatAttachmentType.STICKER,
+            ChatAttachmentType.ANIMATION,
+        )
     }
 
     @Serializable

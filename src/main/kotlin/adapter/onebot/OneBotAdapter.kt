@@ -17,7 +17,7 @@ open class OneBotAdapter(
         client.sendMessage(chatId, message)
 
     override suspend fun downloadMedia(attachment: ChatAttachment): ByteArray =
-        client.downloadMedia(chatId, attachment)
+        client.downloadMedia(attachment)
 }
 
 class OneBotGroupAdapter(chatId: String, client: OneBotClient) : OneBotAdapter(chatId, client), HistoryAdapter {

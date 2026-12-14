@@ -31,8 +31,8 @@ private data class BashArgs(
 /**
  * 在工作区执行 shell 命令的工具，支持超时自动转后台。
  *
- * 位于 [ToolExecutionLane.WRITER]，保证同 step 内依赖命令产物的其他工具（如带工作区附件的 `send_message`）
- * 会等命令完成后再执行；超过会话配置 `backgroundThresholdSec` 后由框架自动升级为后台任务。
+ * 位于 [ToolExecutionLane.PARALLEL]，同 step 内的多条命令并发执行；
+ * 超过会话配置 `backgroundThresholdSec` 后由框架自动升级为后台任务。
  *
  * 输出由 shell 直接重定向到工作区 `spillDir` 下的 `.txt` 文件，后台运行期间文件会持续增长。
  * 进程结束后只回读 2 MiB 预览，超限部分交给 [ToolOutputLimiter] 按头尾截断，并复用同一个文件路径提示全文位置。
@@ -55,7 +55,7 @@ fun bashTool(
             minLength = 1,
         )
     },
-    lane = ToolExecutionLane.WRITER,
+    lane = ToolExecutionLane.PARALLEL,
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     backgroundable = true,
     defaultIntention = { args -> summarizeCommand(args.command) },

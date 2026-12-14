@@ -299,8 +299,10 @@ class Renderer(
             if (width != null && height != null) add("size=\"${width}x$height\"")
             attachment.duration?.let { add("duration=\"${it.inWholeSeconds}\"") }
             attachment.stickerSetName?.let { add("pack=\"${escapeXmlAttr(it)}\"") }
-            attachment.imageId?.let { add("image-id=\"${escapeXmlAttr(it)}\"") }
-            add("file-id=\"${escapeXmlAttr(attachment.fileRef ?: "$messageId:$index")}\"")
+            // 两样都没有说明入站时既没归档成功、平台引用也没留下，这个附件没有可下载的句柄。
+            if (attachment.mediaId != null || attachment.fileRef != null) {
+                add("file-id=\"${escapeXmlAttr("$messageId:$index")}\"")
+            }
             if (attachment.hasSpoiler) add("spoiler=\"true\"")
         }
 
@@ -308,11 +310,7 @@ class Renderer(
         if (altText != null) {
             val tag = when {
                 attachment.type == ChatAttachmentType.STICKER -> "sticker"
-                attachment.type == ChatAttachmentType.ANIMATION ||
-                    attachment.type == ChatAttachmentType.VIDEO ||
-                    attachment.type == ChatAttachmentType.VIDEO_NOTE ||
-                    attachment.animationHash != null -> "animation"
-
+                attachment.type == ChatAttachmentType.ANIMATION -> "animation"
                 else -> "image"
             }
             return "<$tag ${attrs.joinToString(" ")}>${escapeXmlText(altText)}</$tag>"

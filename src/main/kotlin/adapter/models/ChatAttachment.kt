@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.adapter.models
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import kotlin.time.Duration
 
 /**
@@ -17,15 +18,14 @@ data class ChatAttachment(
     val width: Int? = null,
     val height: Int? = null,
     val duration: Duration? = null,
-    val thumbnailWebp: String? = null,
-    val animationHash: String? = null,
     val stickerSetId: String? = null,
     val stickerSetName: String? = null,
     val fallbackEmoji: String? = null,
     val altText: String? = null,
-    val imageId: String? = null,
-    // 平台下载引用；Telegram形如telegram:-100123/456，OneBot通常是消息段中的file或url。
-    val fileRef: String? = null,
+    // 归档后填入，为附件内容的sha256，即MediaCache的键；有值不代表字节仍在缓存里。
+    val mediaId: String? = null,
+    // 平台下载引用；结构由各平台的映射与适配器定义，其它层只透传。
+    val fileRef: JsonObject? = null,
     val hasSpoiler: Boolean = false,
 )
 

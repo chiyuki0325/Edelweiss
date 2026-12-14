@@ -144,10 +144,12 @@ data class ChatConfig(
  *
  * [maxOutputBytes] 控制单次工具返回文本的统一字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。
  * [backgroundThresholdSec] 控制允许转后台的工具在前台最多同步等待多久，超时仍未结束则自动升级为后台任务。
+ * [maxConcurrentCalls] 控制同一时间最多执行多少个工具调用，前台与后台任务都算，超出的调用排队等待。
  */
 data class ChatToolsConfig(
     val maxOutputBytes: Int = DEFAULT_MAX_OUTPUT_BYTES,
     val backgroundThresholdSec: Long = DEFAULT_BACKGROUND_THRESHOLD_SEC,
+    val maxConcurrentCalls: Int = DEFAULT_MAX_CONCURRENT_CALLS,
     val staySilent: StaySilentToolConfig = StaySilentToolConfig(),
     val sendMessage: SendMessageToolConfig = SendMessageToolConfig(),
     val reactMessage: ReactMessageToolConfig = ReactMessageToolConfig(),
@@ -157,6 +159,7 @@ data class ChatToolsConfig(
     init {
         require(maxOutputBytes > 0) { "chat.tools.maxOutputBytes必须为正数" }
         require(backgroundThresholdSec > 0) { "chat.tools.backgroundThresholdSec必须为正数" }
+        require(maxConcurrentCalls > 0) { "chat.tools.maxConcurrentCalls必须为正数" }
     }
 
     val backgroundThreshold: Duration get() = backgroundThresholdSec.seconds
@@ -164,6 +167,7 @@ data class ChatToolsConfig(
     companion object {
         const val DEFAULT_MAX_OUTPUT_BYTES = 10_240
         const val DEFAULT_BACKGROUND_THRESHOLD_SEC = 10L
+        const val DEFAULT_MAX_CONCURRENT_CALLS = 8
     }
 }
 
@@ -305,7 +309,7 @@ data class ImageToTextConfig(
 }
 
 /**
- * 单个chat的动图/视频描述配置。
+ * 单个chat的动图描述配置。
  *
  * [maxFrames] 是抽取帧数上限；[framePixelBudget] 控制每一帧送往视觉模型前的最大像素预算
  * （默认 512*512，设为 null 时不缩放）。

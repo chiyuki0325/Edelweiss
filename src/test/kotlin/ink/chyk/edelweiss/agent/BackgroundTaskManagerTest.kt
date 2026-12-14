@@ -612,7 +612,7 @@ class BackgroundTaskManagerTest {
             val summary1 = AtomicReference("phase-1")
             val summary2 = AtomicReference("step-a")
             try {
-                // 模拟 READONLY 泳道同时发起两个慢工具并并发升级
+                // 模拟 PARALLEL 组同时发起两个慢工具并并发升级
                 val firstCall = async(Dispatchers.Default) {
                     manager.runOrBackground(
                         toolName = "bash",

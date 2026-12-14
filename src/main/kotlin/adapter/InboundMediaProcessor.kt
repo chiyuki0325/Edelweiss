@@ -17,7 +17,7 @@ import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
 import org.slf4j.LoggerFactory
 
-/** 平台侧提供的单个自定义表情元数据与按需下载器，供 [InboundMediaEnricher] 生成描述。 */
+/** 平台侧提供的单个自定义表情元数据与按需下载器，供 [InboundMediaProcessor] 生成描述。 */
 data class InboundCustomEmoji(
     val customEmojiId: String,
     val fallbackEmoji: String? = null,
@@ -28,17 +28,26 @@ data class InboundCustomEmoji(
 )
 
 /**
+ * 入站归档的体积上限。
+ *
+ * 入站是同步等归档的，大文件留到模型真要的时候由 `download_attachment` 按需去取，入站不为它让路。
+ * 拿不到大小的附件照常归档。
+ */
+internal const val INBOUND_ARCHIVE_SIZE_LIMIT = 20L * 1024 * 1024
+
+/**
  * 入站事件的媒体预处理协调器。
  *
  * 在消息落盘和进入投影之前：
- * - 将图片、贴纸、动图原字节写入全局 [MediaCache]（带 TTL，供后续取回原文件）；
+ * - 下载带平台引用的附件，把原字节写入全局 [MediaCache]（带 TTL，供后续取回原文件），sha256 记到 `mediaId`；
  * - 按 chat 配置调用 [MediaDescriber] 补齐附件与正文 Custom Emoji 的文字描述，
  *   描述持久化在独立的 `media_descriptions` 表中，与原文件缓存分离；
  * - Custom Emoji 先批量查 `media_descriptions`，命中直接回填，未命中才向平台拉取元数据并按需下载。
  *
+ * 归档与识图解耦：归档不看 chat 的识图配置，归档范围由各平台 client 用 [process] 的 `archive` 参数声明。
  * 单个附件或自定义表情下载、描述失败时记录日志并保留原元数据，不阻断整条消息入站。
  */
-class InboundMediaEnricher(
+class InboundMediaProcessor(
     private val chats: Map<String, ChatConfig>,
     private val mediaCache: MediaCache,
     private val mediaDescriptions: MediaDescriptionRepository,
@@ -51,12 +60,114 @@ class InboundMediaEnricher(
         val stickerSetName: String? = null,
     )
 
-    suspend fun enrich(
+    /**
+     * 一次归档的结果：已替换好附件字段的事件，以及每个附件当场下载到的字节（没下载就是 null）。
+     *
+     * 字节留在这里是为了让识图直接复用，不必再从缓存或平台取一次；顺序与附件列表一致。
+     */
+    private class ArchivedEvent(val event: ChatEvent, val bytes: List<ByteArray?>)
+
+    /**
+     * @param archive 该附件是否需要入站归档；由各平台决定哪些附件事后还有可靠坐标。
+     */
+    suspend fun process(
         event: ChatEvent,
+        archive: (ChatAttachment) -> Boolean,
         resolveCustomEmojis: (suspend (Map<String, String>) -> Map<String, InboundCustomEmoji>)? = null,
         download: suspend (ChatAttachment) -> ByteArray,
     ): ChatEvent {
-        val chatConfig = chats[event.chatId] ?: return event
+        val archived = archive(event, archive, download)
+        val chatConfig = chats[event.chatId] ?: return archived.event
+        return describe(archived, chatConfig, resolveCustomEmojis)
+    }
+
+    //region 归档
+
+    /**
+     * 把带平台引用的附件字节存进 [MediaCache] 并记下 sha256。
+     *
+     * 归档本质上是临时的：字节按 TTL 清理，平台引用才是长期的坐标，所以归档成功后也保留它，
+     * 缓存被清理后还要靠它回平台再取一次。
+     */
+    private suspend fun archive(
+        event: ChatEvent,
+        policy: (ChatAttachment) -> Boolean,
+        download: suspend (ChatAttachment) -> ByteArray,
+    ): ArchivedEvent {
+        val payload = event.payload
+        val attachments = when (payload) {
+            is ChatEventPayload.Message -> {
+                if (payload.isSelfSent) return ArchivedEvent(event, emptyList())
+                payload.attachments
+            }
+
+            is ChatEventPayload.Edit -> payload.attachments
+            else -> return ArchivedEvent(event, emptyList())
+        }
+        val archived = archiveAll(event.chatId, attachments, policy, download)
+        val updated = archived.map { it.attachment }
+        val updatedPayload = when (payload) {
+            is ChatEventPayload.Message -> payload.copy(attachments = updated)
+            is ChatEventPayload.Edit -> payload.copy(attachments = updated)
+        }
+        return ArchivedEvent(event.copy(payload = updatedPayload), archived.map { it.bytes })
+    }
+
+    private suspend fun archiveAll(
+        chatId: String,
+        attachments: List<ChatAttachment>,
+        policy: (ChatAttachment) -> Boolean,
+        download: suspend (ChatAttachment) -> ByteArray,
+    ): List<Archived> = attachments.map { attachment ->
+        if (attachment.fileRef == null || !policy(attachment)) Archived(attachment, null)
+        else archiveSingle(chatId, attachment, download)
+    }
+
+    private class Archived(val attachment: ChatAttachment, val bytes: ByteArray?)
+
+    private suspend fun archiveSingle(
+        chatId: String,
+        attachment: ChatAttachment,
+        download: suspend (ChatAttachment) -> ByteArray,
+    ): Archived {
+        if (attachment.fileRef == null) return Archived(attachment, null)
+        val bytes = try {
+            download(attachment).takeIf { it.isNotEmpty() }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn(
+                "Inbound media download failed: chatId={} type={} error={}",
+                chatId, attachment.type, error.message ?: error::class.simpleName,
+            )
+            null
+        } ?: return Archived(attachment, null)
+
+        // 写缓存失败时内存里还有字节，识图照常进行，只是之后要回平台取。
+        try {
+            val id = mediaCache.put(bytes, attachment.mimeType)
+            return Archived(attachment.copy(mediaId = id.value), bytes)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn(
+                "MediaCache put failed during inbound archiving: chatId={} type={} error={}",
+                chatId, attachment.type, error.message ?: error::class.simpleName,
+            )
+            return Archived(attachment, bytes)
+        }
+    }
+
+    //endregion
+
+    //region 文字描述
+
+    private suspend fun describe(
+        archived: ArchivedEvent,
+        chatConfig: ChatConfig,
+        resolveCustomEmojis: (suspend (Map<String, String>) -> Map<String, InboundCustomEmoji>)?,
+    ): ChatEvent {
+        val event = archived.event
         if (
             chatConfig.imageToText == null &&
             chatConfig.animationToText == null &&
@@ -72,7 +183,7 @@ class InboundMediaEnricher(
                     payload.attachments.isNotEmpty() &&
                     (chatConfig.imageToText != null || chatConfig.animationToText != null)
                 ) {
-                    enrichAttachments(event.chatId, chatConfig, payload.attachments, download)
+                    describeAttachments(event.chatId, chatConfig, payload.attachments, archived.bytes)
                 } else {
                     payload.attachments
                 }
@@ -94,7 +205,7 @@ class InboundMediaEnricher(
                     payload.attachments.isNotEmpty() &&
                     (chatConfig.imageToText != null || chatConfig.animationToText != null)
                 ) {
-                    enrichAttachments(event.chatId, chatConfig, payload.attachments, download)
+                    describeAttachments(event.chatId, chatConfig, payload.attachments, archived.bytes)
                 } else {
                     payload.attachments
                 }
@@ -115,68 +226,43 @@ class InboundMediaEnricher(
         }
     }
 
-    private suspend fun enrichAttachments(
+    /**
+     * 给附件补文字描述。
+     *
+     * 字节一律来自归档那一步：没归档成功的附件没有字节，也就没有描述。
+     */
+    private suspend fun describeAttachments(
         chatId: String,
         chatConfig: ChatConfig,
         attachments: List<ChatAttachment>,
-        download: suspend (ChatAttachment) -> ByteArray,
-    ): List<ChatAttachment> = attachments.map { attachment ->
-        enrichSingle(chatId, chatConfig, attachment, download)
+        archivedBytes: List<ByteArray?>,
+    ): List<ChatAttachment> = attachments.mapIndexed { index, attachment ->
+        describeSingle(chatId, chatConfig, attachment, archivedBytes.getOrNull(index))
     }
 
-    private suspend fun enrichSingle(
+    private suspend fun describeSingle(
         chatId: String,
         chatConfig: ChatConfig,
         attachment: ChatAttachment,
-        download: suspend (ChatAttachment) -> ByteArray,
+        archivedBytes: ByteArray?,
     ): ChatAttachment {
-        if (!attachment.altText.isNullOrBlank() && !attachment.imageId.isNullOrBlank()) return attachment
-        if (attachment.fileRef.isNullOrBlank()) return attachment
+        if (!attachment.altText.isNullOrBlank()) return attachment
         if (attachment.type !in VISUAL_ATTACHMENT_TYPES) return attachment
 
-        // 元数据已经明确是动图/视频，但该 chat 未启用 animationToText 时直接跳过下载。
+        // 元数据已经明确是动图（类型或 mime），但该 chat 未启用 animationToText 时不取字节。
         if (isDefinitelyAnimatedByMetadata(attachment) && chatConfig.animationToText == null) {
             return attachment
         }
 
-        val bytes = try {
-            download(attachment)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            logger.warn(
-                "Inbound media download failed: chatId={} type={} error={}",
-                chatId, attachment.type, error.message ?: error::class.simpleName,
-            )
-            return attachment
-        }
+        val bytes = archivedBytes ?: return attachment
         if (bytes.isEmpty()) return attachment
 
-        val cachedId = try {
-            mediaCache.put(bytes, attachment.mimeType).value
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            logger.warn(
-                "MediaCache put failed during inbound enrichment: chatId={} type={} error={}",
-                chatId, attachment.type, error.message ?: error::class.simpleName,
-            )
-            null
-        }
-        val sha256 = cachedId ?: MediaCache.sha256(bytes)
-        val imageId = cachedId ?: attachment.imageId
+        // 描述缓存按内容 sha256 建键，与归档无关；这里不写 media_cache，归档范围只由平台的 archive 谓词决定。
+        val sha256 = attachment.mediaId ?: MediaCache.sha256(bytes)
         val animated = isAnimatedMedia(attachment, bytes)
-
-        if (!attachment.altText.isNullOrBlank()) {
-            return attachment.copy(
-                imageId = imageId,
-                animationHash = if (animated) sha256 else attachment.animationHash,
-            )
-        }
-
         val isSticker = attachment.type == ChatAttachmentType.STICKER
         return if (animated) {
-            val animConfig = chatConfig.animationToText ?: return attachment.copy(imageId = imageId)
+            val animConfig = chatConfig.animationToText ?: return attachment
             val scene = if (isSticker) MediaDescriber.AnimationScene.STICKER else MediaDescriber.AnimationScene.ANIMATION
             val description = try {
                 mediaDescriber.describeAnimation(
@@ -200,13 +286,11 @@ class InboundMediaEnricher(
                 null
             }
             attachment.copy(
-                imageId = imageId,
                 altText = description?.text ?: attachment.altText,
-                animationHash = sha256,
                 stickerSetName = attachment.stickerSetName ?: description?.stickerSetName,
             )
         } else {
-            val imageConfig = chatConfig.imageToText ?: return attachment.copy(imageId = imageId)
+            val imageConfig = chatConfig.imageToText ?: return attachment
             val scene = if (isSticker) MediaDescriber.ImageScene.STICKER else MediaDescriber.ImageScene.IMAGE
             val cacheKey = if (isSticker) "sticker_$sha256" else "img_$sha256"
             val description = try {
@@ -230,7 +314,6 @@ class InboundMediaEnricher(
                 null
             }
             attachment.copy(
-                imageId = imageId,
                 altText = description?.text ?: attachment.altText,
                 stickerSetName = attachment.stickerSetName ?: description?.stickerSetName,
             )
@@ -441,13 +524,9 @@ class InboundMediaEnricher(
             ChatAttachmentType.PHOTO,
             ChatAttachmentType.STICKER,
             ChatAttachmentType.ANIMATION,
-            ChatAttachmentType.VIDEO,
-            ChatAttachmentType.VIDEO_NOTE,
         )
         val ANIMATED_ATTACHMENT_TYPES = setOf(
             ChatAttachmentType.ANIMATION,
-            ChatAttachmentType.VIDEO,
-            ChatAttachmentType.VIDEO_NOTE,
         )
     }
 }

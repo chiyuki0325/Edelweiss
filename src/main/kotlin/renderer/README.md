@@ -20,7 +20,7 @@
 
 正文按 Markdown 交给模型，普通文本里的 Markdown 语法会转义，避免用户原文被当成格式。消息包在`<message>`里，系统事件、反应和改名事件包在`<event>`里；回复引用渲染成`<in-reply-to>`，预览截断到 100 个字符。
 
-附件输出携带类型、MIME、文件名、尺寸、`image-id`和平台引用；有 `altText` 的图片、贴纸、动图把描述放在 `<image>` / `<sticker>` / `<animation>` 标签正文里，未生成描述的附件只渲染 `<attachment .../>` 元数据，不再把缩略图直接交给主模型。
+附件输出携带类型、MIME、文件名、尺寸；有 `mediaId` 或平台引用的附件带 `file-id="messageId:index"` 供 `download_attachment` 取回原文件，两样都没有就不带；有 `altText` 的图片、贴纸、动图把描述放在 `<image>` / `<sticker>` / `<animation>` 标签正文里，未生成描述的附件只渲染 `<attachment .../>` 元数据，不再把缩略图直接交给主模型。
 
 两种投影模式的编辑和撤回形状不同：
 

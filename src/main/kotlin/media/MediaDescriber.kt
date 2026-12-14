@@ -33,7 +33,7 @@ data class MediaDescription(
 /**
  * 统一的媒体视觉转文字入口，覆盖普通静图/动图、静态/动态贴纸与静态/动态 Custom Emoji。
  *
- * 静图经 [ImagePreprocessor] 预处理，动图/视频/`.tgs` 经 [FrameExtractor] 抽帧，两者共用同一套
+ * 静图经 [ImagePreprocessor] 预处理，动图与 `.tgs` 经 [FrameExtractor] 抽帧，两者共用同一套
  * [MediaDescriptionRepository] 永久描述缓存、内存并发去重（`inflight`）与临时普通 [Agent] 调度。
  * 当静图以 [ImageDetail.HIGH] 精读时跳过描述缓存读写，始终重新生成详尽描述。
  */

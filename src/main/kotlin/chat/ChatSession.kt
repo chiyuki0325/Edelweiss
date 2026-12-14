@@ -29,6 +29,7 @@ import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
+import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
 import ink.chyk.edelweiss.projector.ContextNode
 import ink.chyk.edelweiss.projector.ContextUser
@@ -89,6 +90,7 @@ class ChatSession(
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
+    private val mediaCache: MediaCache,
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
     private val toolChoice: ToolChoice? = null,
     private val clock: Clock = Clock.System,
@@ -164,6 +166,7 @@ class ChatSession(
     val agent: Agent? get() = state?.agent
     val scheduler: ChatAgentScheduler? get() = state?.scheduler
     val tools: List<AgentTool> get() = state?.agent?.tools.orEmpty()
+    val events: ChatEventRepository get() = repository
 
     //region 生命周期
 
@@ -227,12 +230,14 @@ class ChatSession(
                             workspaceRuntime = workspaceRuntime,
                             outputLimiter = outputLimiter,
                             webHttpClient = webHttpClient,
+                            mediaCache = mediaCache,
                             systemOneClient = systemOneClient,
                         )
                     },
                     hooks = { listOf(lifecycle) },
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                     backgroundThreshold = chatConfig.tools.backgroundThreshold,
+                    maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
                     compaction = AgentCompactionSpec(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,

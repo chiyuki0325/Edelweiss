@@ -86,7 +86,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 
 Telegram DTO携带文本和entities，Kotlin转换为现有的`ChatContent`树，使用UTF-16偏移处理嵌套样式、链接、提及和自定义emoji。未知entity保留原文。
 
-附件保留类型、尺寸、时长、文件名、MIME、贴纸包标识及剧透标记。`fileRef`形如`telegram:-100123/456`，通过Adapter解析下载，不存带token的下载URL或Node本地路径。
+附件保留类型、尺寸、时长、文件名、MIME、贴纸包标识及剧透标记。`fileRef`是`{"chatId": …, "messageId": …}`，通过Adapter按消息回取，不存带token的下载URL或Node本地路径。
 
 发送附件通过同一端口的HTTP multipart接口上传。Kotlin从附件来源按需读取文件流，Node将上传内容写入临时文件，再交给grammY上传；请求成功或失败后清理临时文件。两端无需共享文件系统，不设置统一的文件大小上限，平台自身的媒体限制仍然适用。
 

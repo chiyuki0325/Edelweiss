@@ -44,11 +44,14 @@ object OneBotEventMapper {
         val content = mutableListOf<ChatContent>()
         val attachments = mutableListOf<ChatAttachment>()
         val segments = oneBotSegments(event.getValue("message"))
-        appendSegments(segments, content, attachments, 0)
+        // 转发段里的媒体也记外层消息的 message_id，fileRef 的形状因此统一。它们入站时的句柄照常能用；
+        // 重解析消息只认顶层段，所以回退的第二步对它们不成立。
+        val messageId = event.requiredText("message_id")
+        appendSegments(segments, content, attachments, 0, messageId)
         promoteLeadingCommand(content)
         val isMyself = senderId == event.text("self_id")
         return ChatEventPayload.Message(
-            messageId = event.requiredText("message_id"),
+            messageId = messageId,
             content = content,
             attachments = attachments,
             sender = user(senderData, senderId, event.text("self_id")),
@@ -72,6 +75,7 @@ object OneBotEventMapper {
         content: MutableList<ChatContent>,
         attachments: MutableList<ChatAttachment>,
         depth: Int,
+        messageId: String,
     ) {
         for (segment in segments) {
             val data = segment.data
@@ -93,6 +97,9 @@ object OneBotEventMapper {
                 "reply" -> Unit
                 "image", "record", "video", "file" -> {
                     val file = data.text("file")?.takeUnless { it.startsWith("base64://") }
+                    // 语音和视频段的 file 是 NapCat 的句柄 UUID，不是文件名；图片和文件段的 file 才是文件名。
+                    val fileName = data.text("name")
+                        ?: file?.takeUnless { segment.type == "record" || segment.type == "video" }
                     val type = when (segment.type) {
                         "record" -> ChatAttachmentType.VOICE
                         "video" -> ChatAttachmentType.VIDEO
@@ -103,8 +110,8 @@ object OneBotEventMapper {
                     }
                     attachments += ChatAttachment(
                         type = type,
-                        fileRef = data.text("file_id") ?: file ?: data.text("url"),
-                        fileName = data.text("name") ?: file,
+                        fileRef = fileRef(data, messageId),
+                        fileName = fileName,
                         mimeType = data.text("mime_type"),
                         width = data.text("width")?.toIntOrNull(),
                         height = data.text("height")?.toIntOrNull(),
@@ -137,7 +144,7 @@ object OneBotEventMapper {
                             val children = mutableListOf<ChatContent>()
                             appendSegments(
                                 oneBotSegments(forwarded["message"] ?: forwarded.getValue("content")),
-                                children, attachments, depth + 1,
+                                children, attachments, depth + 1, messageId,
                             )
                             ChatForwardedMessage(
                                 senderName = listOf(
@@ -152,6 +159,34 @@ object OneBotEventMapper {
                 }
                 else -> content += ChatContent.Rich(oneBotJson.encodeToString(segment))
             }
+        }
+    }
+
+    /**
+     * 媒体段的下载坐标，地址、句柄、消息、大小四样各有用处，取字节时按顺序回退。
+     *
+     * `file` 是句柄，图片段用 `fileName` 当键，文件段用 `fileUuid` 和 `fileName` 各存一个键；
+     * 语音和视频的段里 `file` 是每次解析新生成的随机 UUID。句柄表在 NapCat 进程内，5000 条、24 小时滑动过期、重启即失
+     * （scratchpad/NapCatQQ/packages/napcat-common/src/file-uuid.ts:84、101、21-33）。
+     * 重新解析同一条消息后，图片和文件的 `file` 不变，语音和视频会变（packages/napcat-onebot/api/msg.ts:130-141、174-175、504、521）。
+     *
+     * OneBot 的 `message_id` 是 `md5(msgId|chatType|peerUid)` 前 4 字节的哈希，反查表同样在进程内，5000 条、按插入顺序淘汰、
+     * 重启即失（packages/napcat-common/src/message-unique.ts:97-108、16-29）。所以单靠它只能捞回 NapCat 没重启时的消息。
+     *
+     * `url` 是入站解析消息时当场签的地址，NT v2 图片带 rkey（有效期由服务端 ttl 决定，get_rkey 的示例是 3600 秒），
+     * 非 NT v2 图片是按 md5 拼的不带令牌地址（packages/napcat-core/apis/file.ts:316-334、374-389）。
+     * `fileSize` 是消息段里的 `file_size`，入站归档的体积上限也看它。
+     */
+    private fun fileRef(data: JsonObject, messageId: String): JsonObject? {
+        val file = data.text("file")?.takeUnless { it.startsWith("base64://") }
+        val url = data.text("url")
+        val size = data.text("file_size")
+        if (file == null && url == null) return null
+        return buildJsonObject {
+            file?.let { put("file", it) }
+            url?.let { put("url", it) }
+            put("messageId", messageId)
+            size?.let { put("fileSize", it) }
         }
     }
 

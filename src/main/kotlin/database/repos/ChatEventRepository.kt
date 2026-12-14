@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.database.repos
 
+import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.StoredChatEvent
@@ -112,6 +113,34 @@ class ChatEventRepository(
         payloads.any { raw ->
             val decoded = json.decodeFromString<ChatEventPayload>(raw)
             decoded is ChatEventPayload.Message && decoded.isMyself
+        }
+    }
+
+    /**
+     * 取指定消息最后一次出现的附件列表，供 `download_attachment` 按 file-id 定位附件。
+     *
+     * 编辑事件会替换附件列表，所以按事件顺序取最后一个带附件的消息或编辑事件。
+     * 消息不存在时返回 null；同一 `messageId` 跨 chat 可能重复，查询必须带 [chatId]。
+     */
+    suspend fun loadMessageAttachments(
+        chatId: String,
+        messageId: String,
+    ): List<ChatAttachment>? = withContext(Dispatchers.IO) {
+        val payloads = transaction(database) {
+            ChatEventsTable.selectAll()
+                .where {
+                    (ChatEventsTable.chatId eq chatId) and
+                        (ChatEventsTable.messageId eq messageId)
+                }
+                .orderBy(ChatEventsTable.id to SortOrder.DESC)
+                .map { it[ChatEventsTable.payload] }
+        }
+        payloads.firstNotNullOfOrNull { raw ->
+            when (val decoded = json.decodeFromString<ChatEventPayload>(raw)) {
+                is ChatEventPayload.Message -> decoded.attachments
+                is ChatEventPayload.Edit -> decoded.attachments
+                else -> null
+            }
         }
     }
 }

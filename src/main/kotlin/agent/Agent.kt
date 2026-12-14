@@ -70,6 +70,9 @@ data class AgentSpec(
     /** 单次工具调用返回文本的字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。 */
     val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
 
+    /** 同一时间最多执行多少个工具调用，前台与后台任务都算，超出的调用排队等待。 */
+    val maxConcurrentToolCalls: Int = DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
+
     /**
      * 允许转后台的工具在前台最多同步等待多久；
      * 为 null 时：该 agent 不启用后台任务能力（如临时识图、上下文压缩等一次性 agent）。
@@ -96,6 +99,7 @@ data class AgentSpec(
         require(model.isNotBlank()) { "model must not be blank" }
         require(maxSteps > 0) { "maxSteps must be positive" }
         require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
+        require(maxConcurrentToolCalls > 0) { "maxConcurrentToolCalls must be positive" }
         require(backgroundThreshold == null || backgroundThreshold.isPositive()) {
             "backgroundThreshold must be positive"
         }
@@ -108,6 +112,10 @@ data class AgentSpec(
         require(contextWindowTokens == null || contextWindowTokens > 0) {
             "contextWindowTokens must be positive"
         }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_CONCURRENT_TOOL_CALLS = 8
     }
 }
 

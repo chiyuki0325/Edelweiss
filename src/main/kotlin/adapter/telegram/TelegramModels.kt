@@ -20,6 +20,7 @@ data class TelegramEntity(
 @Serializable
 data class TelegramAttachment(
     val type: ChatAttachmentType,
+    val fileSize: Long? = null,
     val fileName: String? = null,
     val mimeType: String? = null,
     val width: Int? = null,

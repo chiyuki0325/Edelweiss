@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.chat.ChatSession
 import ink.chyk.edelweiss.config.WebFetchBackendConfig
 import ink.chyk.edelweiss.config.WebSearchProviderConfig
 import ink.chyk.edelweiss.llm.SystemOneClient
+import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.sendmessage.ConcessionGuard
 import ink.chyk.edelweiss.tools.sendmessage.DefensiveWritingGuard
@@ -42,6 +43,7 @@ fun chatTools(
     workspaceRuntime: WorkspaceRuntime,
     outputLimiter: ToolOutputLimiter,
     webHttpClient: HttpClient,
+    mediaCache: MediaCache,
     systemOneClient: SystemOneClient? = null,
 ): List<AgentTool> = buildList {
     val toolsConfig = session.chatConfig.tools
@@ -51,6 +53,8 @@ fun chatTools(
     if (session.adapter is ReactionAdapter) {
         add(reactMessageTool(session, toolsConfig.reactMessage.disabledReactions))
     }
+
+    add(downloadAttachmentTool(session.chatId, session.adapter, session.events, mediaCache, workspaceRuntime))
 
     add(enterFocusTool(agent))
 

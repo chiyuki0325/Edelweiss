@@ -26,9 +26,9 @@ interface AgentTool {
 
     val parameters: JsonObject
 
-    /** 单 step 内的并发泳道与写入屏障策略，默认落到最安全的 [ToolExecutionLane.SERIAL]。 */
-    val executionPolicy: ToolExecutionPolicy
-        get() = ToolExecutionPolicy.SERIAL
+    /** 单 step 内的并发策略，默认落到 [ToolExecutionLane.SERIAL]。 */
+    val lane: ToolExecutionLane
+        get() = ToolExecutionLane.SERIAL
 
     /** 崩溃后恢复 PENDING step 时的处理策略，默认不自动重跑。 */
     val recoveryPolicy: ToolRecoveryPolicy
@@ -111,48 +111,19 @@ internal fun extractAndStripIntention(arguments: JsonElement): Pair<String?, Jso
 }
 
 /**
- * 同一个模型 step 内工具的并发泳道。
+ * 同一个模型 step 内工具的并发策略。
  *
- * 一个 step 里的多个工具调用会先跑完 [PRELUDE]，再并行启动其余四条泳道；
- * 最终写回 journal 的工具结果仍按模型输出的原始顺序排列。
+ * 同一个 step 里的多个工具调用互相独立，模型不假设它们的先后；需要顺序的调用由模型在下一个 step 发起。
+ * 最终写回 journal 的工具结果始终按模型输出的原始顺序排列。
  */
 enum class ToolExecutionLane {
-    /** 同 step 最先串行执行，全部结束后才放行其余泳道（如 enter_focus）。 */
-    PRELUDE,
-
-    /** 泳道内可并发执行的只读工具（如 web_search、web_fetch、read_image、stay_silent、sleep）。 */
-    READONLY,
-
-    /** 泳道内串行执行的写入类工具（如 bash、download_file），为其他泳道提供写入完成屏障。 */
-    WRITER,
-
-    /** 泳道内串行执行的发消息类工具（如 send_message、react_message），保持聊天消息顺序。 */
-    MESSAGE,
-
-    /** 默认安全泳道，泳道内串行执行。 */
+    /** 按模型写出的顺序逐个执行（如 send_message、react_message、sleep）。 */
     SERIAL,
+
+    /** 并发执行，同时在跑的数量受 agent 的并发上限约束（如 bash、web_search、web_fetch）。 */
+    PARALLEL,
 }
 
-/**
- * 单个工具在 step 内的调度策略。
- *
- * [waitForWriters] 为 true 时，该次调用会等待同 step 内所有 [ToolExecutionLane.WRITER] 全部结束后再开始，
- * 例如带工作区附件的发消息、或读取工作区本地图片的工具。
- *
- * TODO: 工具全部写完之后重设计
- */
-data class ToolExecutionPolicy(
-    val lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
-    val waitForWriters: (JsonElement) -> Boolean = { false },
-) {
-    companion object {
-        val PRELUDE = ToolExecutionPolicy(ToolExecutionLane.PRELUDE)
-        val READONLY = ToolExecutionPolicy(ToolExecutionLane.READONLY)
-        val WRITER = ToolExecutionPolicy(ToolExecutionLane.WRITER)
-        val MESSAGE = ToolExecutionPolicy(ToolExecutionLane.MESSAGE)
-        val SERIAL = ToolExecutionPolicy(ToolExecutionLane.SERIAL)
-    }
-}
 
 /**
  * 进程中断后恢复 PENDING step 时，单个工具的恢复策略。

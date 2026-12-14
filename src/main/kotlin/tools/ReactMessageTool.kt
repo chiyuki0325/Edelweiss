@@ -53,7 +53,7 @@ fun reactMessageTool(
             required = true,
         )
     },
-    lane = ToolExecutionLane.MESSAGE,
+    lane = ToolExecutionLane.SERIAL,
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     validate = { args ->
         buildList {

@@ -18,6 +18,7 @@ export interface TelegramEntity {
 export interface TelegramAttachment {
   type: 'photo' | 'sticker' | 'animation' | 'video' | 'video_note' | 'audio' | 'voice' | 'document';
   fileId?: string;
+  fileSize?: number;
   fileName?: string;
   mimeType?: string;
   width?: number;

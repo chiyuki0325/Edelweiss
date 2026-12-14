@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.time.Clock
@@ -28,6 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.slf4j.LoggerFactory
 
 /**
@@ -64,13 +67,18 @@ class AgentLoop(
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val backgroundTasks: BackgroundTaskManager? = null,
     private val backgroundThreshold: Duration? = null,
+    maxConcurrentToolCalls: Int = AgentSpec.DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
 ) : AutoCloseable {
+    private val toolCallLimiter: Semaphore
+
     init {
         require(context.agentId == id) {
             "Context belongs to ${context.agentId}, expected $id"
         }
         require(maxSteps > 0) { "maxSteps must be positive" }
         require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
+        require(maxConcurrentToolCalls > 0) { "maxConcurrentToolCalls must be positive" }
+        toolCallLimiter = Semaphore(maxConcurrentToolCalls)
     }
 
     //region 运行状态与对外属性
@@ -433,22 +441,19 @@ class AgentLoop(
     )
 
     /**
-     * 先批量校验本 step 的所有工具调用，再按 [ToolExecutionLane] 并发调度执行。
+     * 先批量校验本 step 的所有工具调用，再按 [ToolExecutionLane] 调度执行。
      *
-     * [ToolExecutionLane.PRELUDE] 先串行跑完，随后并行启动 WRITER、READONLY、MESSAGE 与 SERIAL 泳道；
-     * 声明了 `waitForWriters` 的调用会等待 WRITER 泳道完成后再开始。最终结果仍按模型输出的原始顺序写回，
-     * 保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
+     * [ToolExecutionLane.SERIAL] 按模型写出的顺序逐个执行，[ToolExecutionLane.PARALLEL] 并发执行；
+     * 两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
+     * 最终结果仍按模型输出的原始顺序写回，保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
     private suspend fun executeTools(
         calls: List<LlmOutputContent.ToolCall>,
         toolsByName: Map<String, AgentTool>,
     ): List<StepEntry.ToolResult> {
         val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
-        val prelude = ArrayList<PreparedToolCall>()
-        val writers = ArrayList<PreparedToolCall>()
-        val readonly = ArrayList<PreparedToolCall>()
-        val messages = ArrayList<PreparedToolCall>()
         val serial = ArrayList<PreparedToolCall>()
+        val parallel = ArrayList<PreparedToolCall>()
 
         // 逐个校验参数并按泳道分桶
         for ((index, call) in calls.withIndex()) {
@@ -512,66 +517,26 @@ class AgentLoop(
                 arguments = cleanArguments,
                 intention = intention,
             )
-            when (tool.executionPolicy.lane) {
-                ToolExecutionLane.PRELUDE -> prelude += prepared
-                ToolExecutionLane.WRITER -> writers += prepared
-                ToolExecutionLane.READONLY -> readonly += prepared
-                ToolExecutionLane.MESSAGE -> messages += prepared
+            when (tool.lane) {
                 ToolExecutionLane.SERIAL -> serial += prepared
+                ToolExecutionLane.PARALLEL -> parallel += prepared
             }
-        }
-
-        // PRELUDE 必须在其余任何泳道之前全部完成（如 enter_focus 先置位，后续发消息才能立即看到）
-        for (item in prelude) {
-            executePrepared(item, results)
         }
 
         coroutineScope {
-            // WRITER 内部的业务异常会被转成 ToolResult，正常情况下这个屏障总会释放
-            val writersJob = launch {
-                for (item in writers) {
-                    executePrepared(item, results)
-                }
-            }
-
-            for (item in readonly) {
-                launch {
-                    if (shouldWaitForWriters(item)) writersJob.join()
-                    executePrepared(item, results)
-                }
-            }
-
-            launch {
-                for (item in messages) {
-                    if (shouldWaitForWriters(item)) writersJob.join()
-                    executePrepared(item, results)
-                }
-            }
-
             launch {
                 for (item in serial) {
-                    if (shouldWaitForWriters(item)) writersJob.join()
+                    executePrepared(item, results)
+                }
+            }
+            for (item in parallel) {
+                launch {
                     executePrepared(item, results)
                 }
             }
         }
 
         return List(calls.size) { index -> checkNotNull(results.get(index)) }
-    }
-
-    private fun shouldWaitForWriters(item: PreparedToolCall): Boolean = try {
-        item.tool.executionPolicy.waitForWriters(item.arguments)
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: Exception) {
-        logger.warn(
-            "waitForWriters predicate failed, falling back to waiting: agentId={} tool={} callId={}",
-            id,
-            item.call.name,
-            item.call.callId,
-            error,
-        )
-        true
     }
 
     private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
@@ -593,30 +558,38 @@ class AgentLoop(
     ) {
         currentCoroutineContext().ensureActive()
         val call = item.call
-        val bgPolicy = item.tool.backgroundPolicy
         val bgManager = backgroundTasks
         val bgWait = backgroundThreshold
+        val limited = item.tool.lane == ToolExecutionLane.PARALLEL
 
-        val rawOutcome = if (bgManager != null && bgWait != null && bgPolicy is ToolBackgroundPolicy.Enabled) {
-            // 后台路径（可转后台的工具。跑一段时间后会被后台管理器接管，前台协程返回 stillWorking=true 的结果）
-            val resolvedIntention = item.intention
-                ?: runCatching { bgPolicy.defaultIntention(item.arguments) }.getOrNull()
-            when (
-                val runResult = bgManager.runOrBackground(
-                    toolName = call.name,
-                    intention = resolvedIntention,
-                    foregroundWait = bgWait,
-                    outputMaxBytes = toolOutputMaxBytes,
-                    // 异常交给后台管理器接住：它要据此把任务标成 FAILED 而不是 COMPLETED。
-                    // 前台同步路径由 invokeTool 兜底成工具错误结果。
-                    block = { item.tool.execute(item.arguments) },
-                )
-            ) {
-                is RunOrBackgroundResult.Completed -> runResult.outcome
-                is RunOrBackgroundResult.Backgrounded -> formatBackgroundedOutcome(runResult)
+        val rawOutcome = if (bgManager != null && bgWait != null && item.tool.backgroundPolicy is ToolBackgroundPolicy.Enabled) {
+            if (!limited) {
+                runOrBackground(item, bgManager, bgWait) { item.tool.execute(item.arguments) }
+            } else {
+                // 许可先于前台等待窗口拿到：排队等许可的时间不该算进前台窗口，否则一波并发调用会在还没开始跑时就被判定超时。
+                // 许可由工具协程结束时释放，所以转后台的任务继续占住名额，直到真正跑完。
+                toolCallLimiter.acquire()
+                val permitReleased = AtomicBoolean(false)
+                fun releasePermit() {
+                    if (permitReleased.compareAndSet(false, true)) toolCallLimiter.release()
+                }
+                try {
+                    runOrBackground(item, bgManager, bgWait) {
+                        try {
+                            item.tool.execute(item.arguments)
+                        } finally {
+                            releasePermit()
+                        }
+                    }
+                } catch (error: Throwable) {
+                    // 工具协程没能启动、或还没跑到 finally 就被取消时由这里归还许可；已经归还过则不会重复释放。
+                    releasePermit()
+                    throw error
+                }
             }
+        } else if (limited) {
+            toolCallLimiter.withPermit { invokeTool(item) }
         } else {
-            // 前台路径
             invokeTool(item)
         }
 
@@ -630,6 +603,37 @@ class AgentLoop(
                 stillWorking = finalOutcome.stillWorking,
             ),
         )
+    }
+
+    /**
+     * 可转后台的工具走 [BackgroundTaskManager]：前台窗口内跑完直接返回结果，
+     * 超时则登记为后台任务，返回 stillWorking 的结果让当前 step 结束。
+     */
+    private suspend fun runOrBackground(
+        item: PreparedToolCall,
+        manager: BackgroundTaskManager,
+        foregroundWait: Duration,
+        block: suspend () -> ToolOutcome,
+    ): ToolOutcome {
+        val policy = item.tool.backgroundPolicy
+        val resolvedIntention = item.intention
+            ?: (policy as? ToolBackgroundPolicy.Enabled)?.let { enabled ->
+                runCatching { enabled.defaultIntention(item.arguments) }.getOrNull()
+            }
+        return when (
+            val runResult = manager.runOrBackground(
+                toolName = item.call.name,
+                intention = resolvedIntention,
+                foregroundWait = foregroundWait,
+                outputMaxBytes = toolOutputMaxBytes,
+                // 异常交给后台管理器接住：它要据此把任务标成 FAILED 而不是 COMPLETED。
+                // 前台同步路径由 invokeTool 兜底成工具错误结果。
+                block = block,
+            )
+        ) {
+            is RunOrBackgroundResult.Completed -> runResult.outcome
+            is RunOrBackgroundResult.Backgrounded -> formatBackgroundedOutcome(runResult)
+        }
     }
 
     /** 执行单个工具并把业务异常兜底成工具错误结果；取消信号继续向上抛给结构化并发。 */

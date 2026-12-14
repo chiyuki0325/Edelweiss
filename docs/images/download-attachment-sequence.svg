@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 570" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.l{stroke:#8a8f98;stroke-width:1.2;stroke-dasharray:4 4}
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:6}
+.alt{fill:none;stroke:#8a8f98;stroke-width:1.2;stroke-dasharray:3 3;rx:6}
+.act{fill:#8a8f98;opacity:.25}
+.a{stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.h{stroke:#3b82c4;stroke-width:2;marker-end:url(#p)}
+.sep{stroke:#8a8f98;stroke-width:1;opacity:.5}
+.t{font-size:15px;font-weight:650;fill:#1f2328}
+.m{font-size:13px;fill:#1f2328}
+.s{font-size:12px;fill:#59636e}
+.k{font-size:13px;font-weight:650;fill:#2f6fb3}
+.mg{fill:#8a8f98}.mp{fill:#3b82c4}
+/* 文字压在生命线上时用同色描边垫底，避免虚线穿过字形 */
+.t,.m,.s,.k{paint-order:stroke;stroke:#ffffff;stroke-width:4px;stroke-linejoin:round}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.l,.sep,.b,.alt{stroke:#6e7681}
+.t,.m,.s,.k{stroke:#0d1117}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mp" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+<line class="sep" x1="0" y1="258" x2="1000" y2="258"/>
+<g class="l">
+<line x1="90" y1="46" x2="90" y2="545"/>
+<line x1="265" y1="46" x2="265" y2="545"/>
+<line x1="440" y1="46" x2="440" y2="545"/>
+<line x1="600" y1="46" x2="600" y2="545"/>
+<line x1="760" y1="46" x2="760" y2="545"/>
+<line x1="915" y1="46" x2="915" y2="545"/>
+</g>
+<g class="act">
+<rect x="260" y="108" width="10" height="124"/>
+<rect x="435" y="158" width="10" height="20"/>
+<rect x="595" y="312" width="10" height="20"/>
+<rect x="435" y="374" width="10" height="20"/>
+<rect x="260" y="416" width="10" height="56"/>
+<rect x="755" y="310" width="10" height="212"/>
+</g>
+<rect class="alt" x="236" y="350" width="548" height="128"/>
+<text class="s" x="244" y="365">alt</text>
+<g class="a">
+<line x1="96" y1="120" x2="259" y2="120"/>
+<line x1="271" y1="222" x2="594" y2="222"/>
+<line x1="754" y1="322" x2="606" y2="322"/>
+<line x1="754" y1="384" x2="446" y2="384"/>
+<line x1="754" y1="426" x2="271" y2="426"/>
+<line x1="259" y1="462" x2="96" y2="462"/>
+<line x1="766" y1="512" x2="909" y2="512"/>
+</g>
+<line class="h" x1="271" y1="168" x2="434" y2="168"/>
+<text class="t" x="177" y="80" text-anchor="middle">① 入站当下（归档）</text>
+<text class="t" x="177" y="292" text-anchor="middle">② 事后，模型要下载</text>
+<g text-anchor="middle">
+<text class="m" x="177" y="113">消息事件（image / file 段）</text>
+<text class="k" x="352" y="160">下载字节，put(sha256)</text>
+<text class="s" x="352" y="188">全部类型，含群文件；超过 20M 的不归档</text>
+<text class="m" x="432" y="215">append(event)：附件带 mediaId，fileRef 保留</text>
+<text class="m" x="680" y="315">按 (chatId, messageId) 查</text>
+<text class="s" x="680" y="339">取第 index 个附件</text>
+<text class="m" x="600" y="377">先按 mediaId：get(mediaId)</text>
+<text class="m" x="512" y="419">捞不回：按 fileRef 去平台现取</text>
+<text class="m" x="177" y="455">平台现取（各平台不同）</text>
+<text class="s" x="96" y="480" text-anchor="start">OneBot：句柄 → 重解析消息 → 重签 / url 直下</text>
+<text class="s" x="837" y="505">writeFile(path, bytes)</text>
+</g>
+<g class="b">
+<rect x="15" y="16" width="150" height="30"/>
+<rect x="190" y="16" width="150" height="30"/>
+<rect x="365" y="16" width="150" height="30"/>
+<rect x="525" y="16" width="150" height="30"/>
+<rect x="685" y="16" width="150" height="30"/>
+<rect x="840" y="16" width="150" height="30"/>
+</g>
+<g class="m" text-anchor="middle">
+<text x="90" y="36">QQ / NapCat</text>
+<text x="265" y="36">Adapter 层</text>
+<text x="440" y="36">MediaCache</text>
+<text x="600" y="36">事件库</text>
+<text x="760" y="36">download_attachment</text>
+<text x="915" y="36">WorkspaceRuntime</text>
+</g>
+</svg>

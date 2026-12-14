@@ -28,7 +28,7 @@ private data class StaySilentReasonArgs(
 object StaySilentTool : AgentTool by agentTool(
     name = STAY_SILENT_TOOL_NAME,
     description = STAY_SILENT_DESCRIPTION,
-    lane = ToolExecutionLane.READONLY,
+    lane = ToolExecutionLane.PARALLEL,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
     execute = { ToolOutcome.json(STAY_SILENT_OK, stillWorking = false) },
 )
@@ -46,7 +46,7 @@ object StaySilentWithReasonTool : AgentTool by typedTool<StaySilentReasonArgs>(
             description = "Brief internal note on why you are staying silent (not shown to anyone).",
         )
     },
-    lane = ToolExecutionLane.READONLY,
+    lane = ToolExecutionLane.PARALLEL,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
     execute = { ToolOutcome.json(STAY_SILENT_OK, stillWorking = false) },
 )
