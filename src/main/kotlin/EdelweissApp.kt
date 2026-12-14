@@ -31,6 +31,7 @@ import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.runBlocking
 import kotlin.time.Clock
@@ -60,6 +61,7 @@ class EdelweissApp(
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database)
 
     val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
+    val webHttpClient: HttpClient = webHttpClient()
     val llms: Map<String, LlmApi>
     val systemOneClient: SystemOneClient?
     val workspaceRuntime: WorkspaceRuntime
@@ -121,10 +123,12 @@ class EdelweissApp(
                 workspaceRuntime = workspaceRuntime,
                 outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
+                webHttpClient = webHttpClient,
                 models = config.models,
             )
         } catch (error: Throwable) {
             runCatching { llmHttpClient.close() }
+            runCatching { webHttpClient.close() }
             throw error
         }
     }
@@ -204,6 +208,9 @@ class EdelweissApp(
         // 4. 释放共享 HTTP 客户端资源
         runCatching { llmHttpClient.close() }.onFailure {
             logger.warn("Failed to close LLM HttpClient: {}", it.message)
+        }
+        runCatching { webHttpClient.close() }.onFailure {
+            logger.warn("Failed to close web HttpClient: {}", it.message)
         }
     }
 

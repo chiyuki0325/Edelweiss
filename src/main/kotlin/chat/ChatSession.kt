@@ -40,6 +40,7 @@ import ink.chyk.edelweiss.renderer.Renderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.chatTools
 import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
+import io.ktor.client.HttpClient
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
@@ -87,6 +88,7 @@ class ChatSession(
     private val workspaceRuntime: WorkspaceRuntime,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
+    private val webHttpClient: HttpClient,
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
     private val toolChoice: ToolChoice? = null,
     private val clock: Clock = Clock.System,
@@ -219,7 +221,14 @@ class ChatSession(
                     trailingPrompt = { agent -> buildTrailingPrompt(agent) },
                     externalTimelines = listOf(chatEventTimeline),
                     tools = { agent ->
-                        chatTools(agent, this, workspaceRuntime, outputLimiter, systemOneClient)
+                        chatTools(
+                            agent = agent,
+                            session = this,
+                            workspaceRuntime = workspaceRuntime,
+                            outputLimiter = outputLimiter,
+                            webHttpClient = webHttpClient,
+                            systemOneClient = systemOneClient,
+                        )
                     },
                     hooks = { listOf(lifecycle) },
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,

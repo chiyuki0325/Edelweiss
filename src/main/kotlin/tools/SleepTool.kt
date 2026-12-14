@@ -33,13 +33,11 @@ private data class SleepArgs(
 object SleepTool : AgentTool by typedTool<SleepArgs>(
     name = SLEEP_TOOL_NAME,
     description =
-        "Pause execution for a specified number of seconds before continuing. " +
-            "Use this to wait for an external process to finish, avoid busy-polling, " +
-            "or introduce a deliberate delay before the next action.",
+        "Pause execution for a specified number of seconds before continuing.",
     parameters = objectSchema {
         number(
             name = "seconds",
-            description = "Seconds to sleep. Must be between $SLEEP_MIN_SECONDS and $SLEEP_MAX_SECONDS.",
+            description = "Seconds to sleep.",
             required = true,
         )
         string(

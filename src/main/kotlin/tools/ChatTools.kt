@@ -1,11 +1,14 @@
 package ink.chyk.edelweiss.tools
 
 import ink.chyk.edelweiss.adapter.ReactionAdapter
+import ink.chyk.edelweiss.adapter.InstantViewAdapter
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSession
+import ink.chyk.edelweiss.config.WebFetchBackendConfig
+import ink.chyk.edelweiss.config.WebSearchProviderConfig
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.sendmessage.ConcessionGuard
@@ -15,6 +18,17 @@ import ink.chyk.edelweiss.tools.sendmessage.QueshiGuard
 import ink.chyk.edelweiss.tools.sendmessage.RigidContrastGuard
 import ink.chyk.edelweiss.tools.sendmessage.SendMessageHook
 import ink.chyk.edelweiss.tools.sendmessage.sendMessageTool
+import ink.chyk.edelweiss.tools.web.DeepSeekLink
+import ink.chyk.edelweiss.tools.web.DeepSeekSearchProvider
+import ink.chyk.edelweiss.tools.web.HostSubstitutionLink
+import ink.chyk.edelweiss.tools.web.InstantViewLink
+import ink.chyk.edelweiss.tools.web.JinaLink
+import ink.chyk.edelweiss.tools.web.TavilySearchProvider
+import ink.chyk.edelweiss.tools.web.WebFetchLink
+import ink.chyk.edelweiss.tools.web.WebSearchProvider
+import ink.chyk.edelweiss.tools.web.webFetchTool
+import ink.chyk.edelweiss.tools.web.webSearchTool
+import io.ktor.client.HttpClient
 
 /**
  * 按单个聊天会话的配置与适配器能力，装配该会话 agent 可用的工具列表。
@@ -27,6 +41,7 @@ fun chatTools(
     session: ChatSession,
     workspaceRuntime: WorkspaceRuntime,
     outputLimiter: ToolOutputLimiter,
+    webHttpClient: HttpClient,
     systemOneClient: SystemOneClient? = null,
 ): List<AgentTool> = buildList {
     val toolsConfig = session.chatConfig.tools
@@ -50,6 +65,35 @@ fun chatTools(
     add(SleepTool)
 
     add(bashTool(workspaceRuntime, outputLimiter, toolsConfig.maxOutputBytes))
+
+    toolsConfig.webSearch?.let { add(webSearchTool(buildWebSearchProvider(it, webHttpClient))) }
+
+    toolsConfig.webFetch?.let {
+        add(webFetchTool(buildWebFetchLinks(it, webHttpClient, session.adapter as? InstantViewAdapter)))
+    }
+}
+
+private fun buildWebSearchProvider(
+    config: WebSearchProviderConfig,
+    httpClient: HttpClient,
+): WebSearchProvider = when (config) {
+    is WebSearchProviderConfig.Tavily -> TavilySearchProvider(config.apiKey, httpClient)
+    is WebSearchProviderConfig.DeepSeek -> DeepSeekSearchProvider(config.apiKey, httpClient)
+}
+
+private fun buildWebFetchLinks(
+    config: WebFetchBackendConfig,
+    httpClient: HttpClient,
+    instantView: InstantViewAdapter?,
+): List<WebFetchLink> = buildList {
+    add(HostSubstitutionLink())
+    instantView?.let { add(InstantViewLink(it)) }
+    add(
+        when (config) {
+            is WebFetchBackendConfig.Jina -> JinaLink(config.apiKey, httpClient)
+            is WebFetchBackendConfig.DeepSeek -> DeepSeekLink(config.apiKey, httpClient)
+        },
+    )
 }
 
 private fun buildSendMessageHooks(

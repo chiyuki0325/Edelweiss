@@ -8,7 +8,7 @@ import ink.chyk.edelweiss.adapter.models.ChatUser
 open class TelegramAdapter(
     override val chatId: String,
     protected val client: TelegramClient,
-) : ReactionAdapter, TypingAdapter {
+) : ReactionAdapter, TypingAdapter, InstantViewAdapter {
     override suspend fun getMe(): ChatUser = client.getMe()
 
     override suspend fun getTitle(): String = client.getChatTitle(chatId)
@@ -29,6 +29,8 @@ open class TelegramAdapter(
         client.getAvailableReactions(chatId)
 
     override suspend fun sendTyping() = client.sendTyping(chatId)
+
+    override suspend fun fetchInstantView(url: String): InstantViewPage? = client.fetchInstantView(url)
 }
 
 class TelegramGroupAdapter(chatId: String, client: TelegramClient) : TelegramAdapter(chatId, client), HistoryAdapter {

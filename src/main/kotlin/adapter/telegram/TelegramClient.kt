@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.adapter.telegram
 import ink.chyk.edelweiss.adapter.AttachmentSource
 import ink.chyk.edelweiss.adapter.InboundCustomEmoji
 import ink.chyk.edelweiss.adapter.InboundMediaEnricher
+import ink.chyk.edelweiss.adapter.InstantViewPage
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.PlatformClient
@@ -218,6 +219,12 @@ class TelegramClient(
     suspend fun downloadFile(fileId: String): ByteArray {
         val result = call("downloadFile", buildJsonObject { put("fileId", fileId) })
         return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
+    }
+
+    suspend fun fetchInstantView(url: String): InstantViewPage? {
+        val result = call("getInstantView", buildJsonObject { put("url", url) })
+        if (result is JsonNull) return null
+        return decode(result)
     }
 
     private fun rawChatId(chatId: String): String {

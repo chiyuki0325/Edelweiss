@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.config
 
 import com.sksamuel.hoplite.ConfigLoaderBuilder
+import com.sksamuel.hoplite.ExperimentalHoplite
 import com.sksamuel.hoplite.addPathSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -58,6 +59,7 @@ data class AppConfig(
         /**
          * 从环境变量 `EDELWEISS_CONFIG`（必填）或工作目录 `config.yaml`（可选）加载应用配置。
          */
+        @OptIn(ExperimentalHoplite::class)
         fun load(): AppConfig {
             val envPath = System.getenv(CONFIG_ENVIRONMENT_VARIABLE)?.takeIf { it.isNotBlank() }
             val (path: Path, optional: Boolean) = if (envPath != null) {
@@ -71,6 +73,8 @@ data class AppConfig(
                 .addDecoder(JsonObjectDecoder)
                 .addDecoder(UnderscoreIntDecoder)
                 .addDecoder(UnderscoreLongDecoder)
+                // sealed 配置用 `type` 字段选具体子类，值是子类名，例如 chat.tools.webSearch 的 `type: Tavily`
+                .withExplicitSealedTypes("type")
                 .allowEmptyConfigFiles()
                 .strict()
                 .build()
@@ -147,6 +151,8 @@ data class ChatToolsConfig(
     val staySilent: StaySilentToolConfig = StaySilentToolConfig(),
     val sendMessage: SendMessageToolConfig = SendMessageToolConfig(),
     val reactMessage: ReactMessageToolConfig = ReactMessageToolConfig(),
+    val webSearch: WebSearchProviderConfig? = null,
+    val webFetch: WebFetchBackendConfig? = null,
 ) {
     init {
         require(maxOutputBytes > 0) { "chat.tools.maxOutputBytes必须为正数" }
@@ -158,6 +164,46 @@ data class ChatToolsConfig(
     companion object {
         const val DEFAULT_MAX_OUTPUT_BYTES = 10_240
         const val DEFAULT_BACKGROUND_THRESHOLD_SEC = 10L
+    }
+}
+
+/**
+ * `web_search` 的后端配置。配置对象存在即启用该工具，具体后端由 Hoplite 的 `type` 字段判别。
+ */
+sealed interface WebSearchProviderConfig {
+    data class Tavily(
+        val apiKey: String,
+    ) : WebSearchProviderConfig {
+        init {
+            require(apiKey.isNotBlank()) { "chat.tools.webSearch.apiKey不能为空" }
+        }
+    }
+
+    data class DeepSeek(
+        val apiKey: String,
+    ) : WebSearchProviderConfig {
+        init {
+            require(apiKey.isNotBlank()) { "chat.tools.webSearch.apiKey不能为空" }
+        }
+    }
+}
+
+/**
+ * `web_fetch` 的后端配置。配置对象存在即启用该工具，具体后端由 Hoplite 的 `type` 字段判别；
+ * 选中的后端是责任链的最后一环。
+ */
+sealed interface WebFetchBackendConfig {
+    data class Jina(
+        /** 留空时不带鉴权头，走 Jina Reader 的匿名限流。 */
+        val apiKey: String = "",
+    ) : WebFetchBackendConfig
+
+    data class DeepSeek(
+        val apiKey: String,
+    ) : WebFetchBackendConfig {
+        init {
+            require(apiKey.isNotBlank()) { "chat.tools.webFetch.apiKey不能为空" }
+        }
     }
 }
 

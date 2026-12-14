@@ -81,6 +81,15 @@ chats:
         reactMessage:
           # 在平台允许的 reaction 列表上再排除这些 emoji；默认配置排除 😁 和 🖕，不写时不做本地排除
           disabledReactions: ["😁", "🖕"]
+        # web_search 的后端（Tavily / DeepSeek）。不写 webSearch 时不启用 web_search 工具
+        # webSearch:
+        #   type: Tavily
+        #   apiKey: "tvly-..."
+        # web_fetch 的后端（Jina / DeepSeek）。不写 webFetch 时不启用 web_fetch 工具
+        # DeepSeek 后端位于墙内，拉不到 raw.githubusercontent.com 等被墙链接
+        # webFetch:
+        #   type: DeepSeek
+        #   apiKey: "sk-..."
 
       # 拟人化写作控制（滑动窗口软反馈出自 https://github.com/Menci/Cahciua，即旧 Edelweiss 上游）
       humanLikeness:

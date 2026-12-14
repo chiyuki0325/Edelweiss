@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatUser
 import java.io.InputStream
+import kotlinx.serialization.Serializable
 
 /**
  * Adapter接口定义了与不同IM平台交互的通用方法。
@@ -74,4 +75,16 @@ interface ReactionAdapter : Adapter {
 
 interface TypingAdapter : Adapter {
     suspend fun sendTyping()
+}
+
+/** 一页 Instant View 渲染出的内容，[title] 在平台没给出标题时为 null。 */
+@Serializable
+data class InstantViewPage(
+    val title: String? = null,
+    val content: String,
+)
+
+interface InstantViewAdapter : Adapter {
+    /** 取该地址的 Instant View 页面；平台没有这个地址的 Instant View 时返回 null。 */
+    suspend fun fetchInstantView(url: String): InstantViewPage?
 }

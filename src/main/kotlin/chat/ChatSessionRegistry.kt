@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -40,6 +41,7 @@ class ChatSessionRegistry(
     private val workspaceRuntime: WorkspaceRuntime,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
+    private val webHttpClient: HttpClient,
     private val models: Map<String, ModelConfig> = emptyMap(),
 ) {
     private val adapters: Map<String, Adapter> = adapters.toMap()
@@ -71,6 +73,7 @@ class ChatSessionRegistry(
                 workspaceRuntime = workspaceRuntime,
                 outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
+                webHttpClient = webHttpClient,
                 toolChoice = models[chatConfig.model]?.toolChoice,
             )
         }
