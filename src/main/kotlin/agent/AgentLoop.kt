@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicReferenceArray
@@ -51,8 +52,8 @@ import org.slf4j.LoggerFactory
  * 每个 step 落盘之后进入不可打断的 [AgentState.AFTER_STEP]，把这一步的结果交给装配进来的 [hooks]。
  * 上下文压缩、上下文用满判定都跑在这里，hook 要求停下时本次运行就此收尾。
  *
- * 每次从 IDLE 启动都会清空 [tempStates]，运行的生命周期切点也交给 [hooks]。
- * 运行结束时先把状态切回 IDLE、释放锁，再通知 [AgentHook.onRunEnd]。
+ * 每次从 IDLE 启动都会清空 [tempStates]，运行的拦截切点交给静态装配的 [hooks]，
+ * 只读运行事件（如 [AgentEvent.RunEnded]）交给动态注册的 [addEventListener]。
  */
 class AgentLoop(
     val id: String,
@@ -91,8 +92,12 @@ class AgentLoop(
 
     private val _state = MutableStateFlow<AgentState>(AgentState.IDLE)
 
-    /** 外部能看到的唯一执行状态。调度器订阅它，在回到 IDLE 时重新判断。 */
+    /** 外部能看到的唯一执行状态。只用来读，结算不要依赖它：StateFlow 会合并掉瞬时变化。 */
     val state: StateFlow<AgentState> = _state.asStateFlow()
+
+    // 动态只读事件监听。不用 StateFlow：一次运行可能瞬间完成，值合并会把状态变化吞掉。
+    // 复制后遍历，监听器里注销自己也不会改变本次通知的集合。
+    private val eventListeners = CopyOnWriteArrayList<(AgentEvent) -> Unit>()
 
     /** 最近一次创建、启动或结束运行的时刻。供自动回收。 */
     @Volatile
@@ -214,8 +219,8 @@ class AgentLoop(
                 job.isCancelled -> RunResult(null, RunEndReason.INTERRUPTED)
                 else -> RunResult(null, RunEndReason.FAILED)
             }
-            // 锁已经释放，hook 里可以直接调 start() / interrupt()。
-            notifyRunEnd(RunEndEvent(result.reason))
+            // 锁已经释放，监听器里可以直接调 start() / interrupt()。
+            emitEvent(AgentEvent.RunEnded(result.reason))
             completion.complete(result)
         }
         run = job
@@ -421,10 +426,21 @@ class AgentLoop(
         }
     }
 
-    private fun notifyRunEnd(event: RunEndEvent) {
-        for (hook in hooks) {
-            runCatching { hook.onRunEnd(event) }
-                .onFailure { logger.warn("onRunEnd failed: agentId={} hook={}", id, hook::class.java.simpleName, it) }
+    /**
+     * 登记一个只读运行事件监听，返回注销句柄。
+     *
+     * 收到 [AgentEvent.RunEnded] 时状态已切回 IDLE、生命周期锁已释放，监听器里可以直接调 [start] / [interrupt]。
+     * 监听器抛出的异常只记日志。
+     */
+    internal fun addEventListener(listener: (AgentEvent) -> Unit): () -> Unit {
+        eventListeners.add(listener)
+        return { eventListeners.remove(listener) }
+    }
+
+    private fun emitEvent(event: AgentEvent) {
+        for (listener in eventListeners) {
+            runCatching { listener(event) }
+                .onFailure { logger.warn("Agent event listener failed: agentId={} event={}", id, event::class.java.simpleName, it) }
         }
     }
 

@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 700" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:10}
+.n{fill:none;stroke:#3b82c4;stroke-width:1.6;stroke-dasharray:6 5;rx:10}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:14px;font-weight:600;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.old{fill:none;stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.new{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+.ext{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#inh)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.old{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+<marker id="inh" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M1 1L11 6L1 11z" fill="none" stroke="#3b82c4" stroke-width="1.6"/></marker>
+</defs>
+
+<text class="s" x="24" y="24">package agent（通用层，零聊天依赖；可直接驱动 codex-like 子代理）</text>
+<text class="s" x="584" y="24">package chat（聊天业务层，单向依赖 agent）</text>
+
+<rect class="b" x="20" y="38" width="500" height="412"/>
+<text class="t" x="36" y="64">Agent</text>
+<text class="s" x="102" y="64">被动执行实体，不持有调度器，不存触发原因</text>
+
+<rect class="b" x="36" y="78" width="468" height="58"/>
+<text class="m" x="50" y="102">tools / tempStates</text>
+<text class="s" x="50" y="122">tempStates 每次 start() 清空（例如 focus_mode）</text>
+
+<rect class="b" x="36" y="148" width="468" height="168"/>
+<text class="m" x="50" y="172">AgentLoop</text>
+<text class="s" x="136" y="172">状态机 IDLE / REASONING / ACTING / AFTER_STEP</text>
+<text class="s" x="50" y="194">提供 start() / interrupt() / runAndAwait() / addEventListener</text>
+
+<rect class="b" x="50" y="206" width="440" height="98"/>
+<text class="m" x="64" y="226">hooks</text>
+<rect class="b" x="64" y="236" width="216" height="58"/>
+<text class="s" x="76" y="258">ContextBudgetHook</text>
+<text class="s" x="76" y="278">内含 ContextCompactor</text>
+<rect class="b" x="292" y="236" width="184" height="58"/>
+<text class="s" x="304" y="258">LocalToolChoiceHook</text>
+<text class="s" x="304" y="278">本地工具选择约束</text>
+
+<rect class="b" x="36" y="328" width="228" height="108"/>
+<text class="m" x="50" y="352">AgentContext</text>
+<text class="s" x="50" y="374">externalTimelines（只读）</text>
+<text class="s" x="50" y="396">StepJournal, Checkpoint</text>
+<text class="s" x="50" y="418">systemPrompt, trailingPrompt</text>
+
+<rect class="b" x="276" y="328" width="228" height="108"/>
+<text class="m" x="290" y="352">BackgroundTaskManager</text>
+<text class="s" x="290" y="374">store, 活动任务</text>
+<text class="s" x="290" y="396">completedTimeline（只读）</text>
+<text class="s" x="290" y="418">backgroundTaskCompletions</text>
+
+<rect class="n" x="20" y="510" width="500" height="172"/>
+<text class="t" x="36" y="536">AgentScheduler</text>
+<text class="k" x="186" y="536">per-agent, open class, 无防抖和 typing</text>
+<text class="s" x="36" y="562">原因：pendingReasons / activeRunReasons / carriedOverReasons</text>
+<text class="s" x="36" y="584">控制：holds / interruptedBySelf（不进 Agent 实体）</text>
+<text class="s" x="36" y="608">入口：requestRun() / wake() / wakeOn(flow) / interrupt() / hold()</text>
+<text class="s" x="36" y="632">protected：canInterrupt / onRunStarted / onRunSettled / onHeld / onReleased</text>
+<text class="k" x="36" y="654">初始化自动 wakeOn(agent.backgroundTaskCompletions)</text>
+<text class="k" x="36" y="672">可单独驱动 codex-like 子代理（接信箱流或定时唤醒）</text>
+
+<rect class="b" x="580" y="38" width="460" height="412"/>
+<text class="t" x="596" y="64">ChatSession</text>
+<text class="s" x="714" y="64">持有本聊天的 Agent 与 ChatAgentScheduler</text>
+
+<rect class="b" x="596" y="78" width="428" height="92"/>
+<text class="m" x="610" y="102">ChatEventTimeline + Projector</text>
+<text class="s" x="610" y="124">纯只读数据面，写表和投影绝不唤起 Agent</text>
+<text class="s" x="610" y="146">作为 externalTimelines 之一装配进 AgentContext</text>
+
+<rect class="b" x="596" y="182" width="428" height="114"/>
+<text class="m" x="610" y="206">串行事件循环（runActorLoop）</text>
+<text class="s" x="610" y="228">事件入投影，拦截 /offline /online /compact</text>
+<text class="s" x="610" y="250">新消息 / @ / 回复发给调度器；reaction 和编辑不触发</text>
+<text class="s" x="610" y="272">不再手写后台任务订阅胶水（由 AgentScheduler 托管）</text>
+
+<rect class="b" x="596" y="308" width="428" height="128"/>
+<text class="m" x="610" y="332">尾部提示词与跨 run 状态</text>
+<text class="s" x="610" y="356">buildTrailingPrompt 直接读 scheduler.activeRunReasons</text>
+<text class="s" x="610" y="378">同时读 agent.activeBackgroundTasks 和 humanLikenessTracker</text>
+<text class="s" x="610" y="400">不再用 AgentHook.onRunStart() 搬运触发原因</text>
+<text class="s" x="610" y="422">不再维护重复的 pendingTriggers / activeRunTriggers</text>
+
+<rect class="n" x="580" y="510" width="460" height="172"/>
+<text class="t" x="596" y="536">ChatAgentScheduler</text>
+<text class="k" x="786" y="536">extends AgentScheduler</text>
+<text class="s" x="596" y="562">防抖：DebounceConfig / batchDeadlineMs / lastTypingAtMs / timer</text>
+<text class="s" x="596" y="584">入口：onMessage() / onTyping() / goOffline() / goOnline()</text>
+<text class="s" x="596" y="608">覆写 canInterrupt()：读 agent.tempStates["focus_mode"]</text>
+<text class="s" x="596" y="632">覆写 onRunStarted()：同锁内取消过时防抖定时器</text>
+<text class="s" x="596" y="656">覆写 onRunSettled()：被打断保留 deadline，正常结束清空</text>
+
+<path class="new" d="M160 510 L160 452"/>
+<text class="k" x="150" y="486" text-anchor="end">start() / interrupt()</text>
+
+<path class="old" d="M350 450 L350 508"/>
+<text class="s" x="360" y="480">AgentEvent.RunEnded</text>
+<text class="s" x="360" y="498">backgroundTaskCompletions</text>
+
+<path class="old" d="M580 118 L522 118"/>
+<text class="s" x="551" y="110" text-anchor="middle">持有</text>
+
+<path class="old" d="M810 450 L810 508"/>
+<text class="s" x="820" y="486">持有 / onMessage / onTyping</text>
+
+<path class="ext" d="M580 596 L522 596"/>
+<text class="k" x="551" y="586" text-anchor="middle">extends</text>
+</svg>

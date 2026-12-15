@@ -10,7 +10,6 @@ import ink.chyk.edelweiss.adapter.models.plainText
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.AgentContext
-import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentTool
@@ -20,8 +19,6 @@ import ink.chyk.edelweiss.agent.CompactionOutcome
 import ink.chyk.edelweiss.agent.CompactionSession
 import ink.chyk.edelweiss.agent.ForcedSummaryTool
 import ink.chyk.edelweiss.agent.PreparedTimelineSlice
-import ink.chyk.edelweiss.agent.RunEndEvent
-import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.TimedEntry
 import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.agent.TimelineSliceCandidate
@@ -118,27 +115,9 @@ class ChatSession(
         val consumerJob: Job,
     )
 
-    private data class TriggerSignals(
-        val isMentioned: Boolean = false,
-        val isReplied: Boolean = false,
-        val isAssociatedChannelPost: Boolean = false,
-    ) {
-        val shouldSkipDebounce: Boolean get() = isMentioned || isReplied || isAssociatedChannelPost
-
-        operator fun plus(other: TriggerSignals): TriggerSignals = TriggerSignals(
-            isMentioned = isMentioned || other.isMentioned,
-            isReplied = isReplied || other.isReplied,
-            isAssociatedChannelPost = isAssociatedChannelPost || other.isAssociatedChannelPost,
-        )
-    }
-
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val selfUserRefreshInFlight = AtomicBoolean(false)
-    private val triggerLock = Any()
-    private var pendingTriggers = TriggerSignals()
-    private var activeRunTriggers = TriggerSignals()
-    private var interruptedAfterStepId: Long? = null
 
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
     val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness)
@@ -188,39 +167,9 @@ class ChatSession(
         lifecycleMutex.withLock {
             if (state != null) return
             humanLikenessTracker.clear()
-            resetTriggerState()
             // 读不到模式就不注册 agent，免得留下一个没人驱动的实例
             val offline = modeRepository.load(chatId)
 
-            // hook 要随 agent 交给 AgentSpec，agent 的运行收尾又需要 RunningState，而两者的生命周期都属于会话。
-            // 收尾回调里读 state 而不是闭包捕获：会话已经 stop 时状态可能是新的 RunningState 或 null，都不能碰。
-            // 首次运行最早也要等调度器和消费者协程启动，那时 state 已经赋值。
-            val lifecycle = object : AgentHook {
-                // 把运行开始前累积的触发信号转到 activeRunTriggers，尾部提示词据此渲染「被@/被回复」等标记。
-                override fun onRunStart() {
-                    synchronized(triggerLock) {
-                        activeRunTriggers = pendingTriggers
-                        pendingTriggers = TriggerSignals()
-                    }
-                }
-
-                override fun onRunEnd(event: RunEndEvent) {
-                    val running = state ?: return
-                    synchronized(triggerLock) {
-                        if (event.reason == RunEndReason.INTERRUPTED) {
-                            // 被新消息打断：这一批触发信号还没兑现，连同新到达的信号一起留到下一次运行。
-                            pendingTriggers = activeRunTriggers + pendingTriggers
-                            activeRunTriggers = TriggerSignals()
-                            if (running.agent.hasUnfinishedToolLoop) {
-                                interruptedAfterStepId = running.agent.lastCompletedStepId
-                            }
-                        } else {
-                            activeRunTriggers = TriggerSignals()
-                            interruptedAfterStepId = null
-                        }
-                    }
-                }
-            }
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     model = chatConfig.model,
@@ -238,7 +187,6 @@ class ChatSession(
                             systemOneClient = systemOneClient,
                         )
                     },
-                    hooks = { listOf(lifecycle) },
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                     backgroundThreshold = chatConfig.tools.backgroundThreshold,
                     maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
@@ -319,12 +267,6 @@ class ChatSession(
             consumerJob = consumerJob,
         )
         consumerJob.start()
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            agent.backgroundTaskCompletions.collect {
-                // 后台任务完成时直接绕过防抖唤醒，让模型及时看到结果并决定是否回复
-                scheduler.wake()
-            }
-        }
         scope.launch {
             // 机械回复按入队顺序逐条发送，不占用串行事件循环
             for (text in notices) {
@@ -342,33 +284,36 @@ class ChatSession(
 
     private fun tearDown(running: RunningState) {
         humanLikenessTracker.clear()
-        resetTriggerState()
         cancelPendingCompactions(running)
         running.scope.cancel()
         running.scheduler.close()
         agentRegistry.remove(agentId)
     }
 
-    private fun resetTriggerState() {
-        synchronized(triggerLock) {
-            pendingTriggers = TriggerSignals()
-            activeRunTriggers = TriggerSignals()
-            interruptedAfterStepId = null
-        }
-    }
-
+    /**
+     * 本轮开头的尾部提示词。
+     *
+     * 「被 @ / 被回复 / 关联频道帖」这些标记来自调度器交割给本轮的原因：
+     * 后台任务拉起的运行里没有聊天原因，这些标记自然为 false。
+     *
+     * 只在运行中调用，此时 [state] 必然存在：调度器随 RunningState 建立，agent 一停运行也就结束了。
+     */
     private fun buildTrailingPrompt(agent: Agent): String {
-        val (triggers, isInterrupted) = synchronized(triggerLock) {
-            val combined = activeRunTriggers + pendingTriggers
-            val interrupted = interruptedAfterStepId != null &&
-                agent.lastCompletedStepId == interruptedAfterStepId
-            combined to interrupted
-        }
+        val scheduler = requireNotNull(state) { "Trailing prompt requested outside a running session: $chatId" }.scheduler
+        val triggers = scheduler.activeRunReasons
+            .filterIsInstance<ChatTrigger.Message>()
+            .fold(ChatTrigger.Message()) { acc, next ->
+                ChatTrigger.Message(
+                    isMentioned = acc.isMentioned || next.isMentioned,
+                    isReplied = acc.isReplied || next.isReplied,
+                    isAssociatedChannelPost = acc.isAssociatedChannelPost || next.isAssociatedChannelPost,
+                )
+            }
         return renderPrimaryTrailingPrompt(
             now = clock.now(),
             zone = zone,
             toolChoice = toolChoice,
-            isInterrupted = isInterrupted,
+            isInterrupted = scheduler.isInterruptedAfterStep(),
             isMentioned = triggers.isMentioned,
             isReplied = triggers.isReplied,
             isAssociatedChannelPost = triggers.isAssociatedChannelPost,
@@ -493,12 +438,7 @@ class ChatSession(
                 if (running.scheduler.isOffline && (triggers.isMentioned || triggers.isReplied)) {
                     setOffline(running, offline = false)
                 }
-                if (triggers.shouldSkipDebounce) {
-                    synchronized(triggerLock) {
-                        pendingTriggers += triggers
-                    }
-                }
-                running.scheduler.onContextUpdated(immediate = triggers.shouldSkipDebounce)
+                running.scheduler.onMessage(triggers)
             }
         }
     }
@@ -734,10 +674,10 @@ class ChatSession(
         running: RunningState,
         message: ChatEventPayload.Message,
         snapshot: IntermediateContext,
-    ): TriggerSignals {
+    ): ChatTrigger.Message {
         val isReplied = isReplyingToMe(message.replyToMessageId, snapshot)
         val isMentioned = isMentioningMe(running, message)
-        return TriggerSignals(
+        return ChatTrigger.Message(
             isMentioned = isMentioned,
             isReplied = isReplied,
             isAssociatedChannelPost = message.isAssociatedChannelPost,

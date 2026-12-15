@@ -23,10 +23,15 @@ enum class RunEndReason {
     FAILED,
 }
 
-/** [AgentHook.onRunEnd] 拿到的一次运行收尾信息。 */
-data class RunEndEvent(
-    val reason: RunEndReason,
-)
+/**
+ * [Agent] 对外发出的只读运行事件，供 [Agent.addEventListener] 动态监听。
+ *
+ * 所有事件都是不可变的事后事实，不干涉执行流；未来需要观测更多节点时直接在这里追加子类型即可。
+ */
+sealed interface AgentEvent {
+    /** 一次运行结束、状态已切回 [AgentState.IDLE] 且内部生命周期锁已释放。 */
+    data class RunEnded(val reason: RunEndReason) : AgentEvent
+}
 
 /** [AgentHook.onLlmEvent] 对流式事件的处置结果。 */
 sealed interface LlmEventDecision {
@@ -103,7 +108,4 @@ interface AgentHook {
      * 返回 [StepDecision.Stop] 时本次运行就此收尾。
      */
     suspend fun onStepComplete(completion: StepCompletion): StepDecision = StepDecision.Continue
-
-    /** 在 [AgentLoop] 回到 IDLE、释放生命周期锁之后同步调用；耗时操作需要自己派发到后台协程。 */
-    fun onRunEnd(event: RunEndEvent) {}
 }

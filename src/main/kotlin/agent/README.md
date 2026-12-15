@@ -29,18 +29,20 @@
 
 `AgentLoop` 自己持有协程作用域和当前 Job，对外通过 `Agent` 暴露 `state`、`start()`、`interrupt()`、`runAndAwait()` 和 `close()`。`runAndAwait()` 启动一次运行并等待结束，返回 `RunResult`：目前暂时取最后一轮的 assistant message 作为内容，出错或被打断时为 null，结束原因记在 `RunEndReason` 里。
 
-### 生命周期 hook
+### 静态切点与动态事件监听
 
-`AgentSpec.hooks` 工厂装配的 `AgentHook` 在运行协程里同步执行，抛出的异常只记日志、不中断运行（取消信号例外）。切点有六个：
+`AgentLoop` 将「改写执行流的拦截」和「只读的事后通知」拆成两套机制：
 
-- `onRunStart()`：运行启动后、第一个 step 之前；
-- `beforeLlmCall(call, attempt)`：每次发起模型请求前，可以改写请求；
-- `onLlmEvent(call, event, attempt)`：流式接收每个事件时，早于状态切到 `ACTING`，可以要求中断并重试；
-- `afterLlmCall(call, result, attempt)`：模型完整返回后、落 journal 和执行工具之前，可以丢弃本次输出在当前 step 内重试；
-- `onStepComplete(completion)`：每个 step 落盘后，状态处于 `AFTER_STEP`，返回 `Stop` 时本次运行就此收尾；
-- `onRunEnd(event)`：回到 `IDLE`、释放生命周期锁之后。
+1. **静态切点（`AgentHook`）**：通过 `AgentSpec.hooks` 在构造期静态装配，顺序固定、不热插拔，在运行协程里同步执行，抛出的异常只记日志、不中断运行（取消信号例外）。切点有五个：
+   - `onRunStart()`：运行启动后、第一个 step 之前；
+   - `beforeLlmCall(call, attempt)`：每次发起模型请求前，可以改写请求；
+   - `onLlmEvent(call, event, attempt)`：流式接收每个事件时，早于状态切到 `ACTING`，可以要求中断并重试；
+   - `afterLlmCall(call, result, attempt)`：模型完整返回后、落 journal 和执行工具之前，可以丢弃本次输出在当前 step 内重试；
+   - `onStepComplete(completion)`：每个 step 落盘后，状态处于 `AFTER_STEP`，返回 `Stop` 时本次运行就此收尾。
 
-`AgentRegistry` 会额外挂上两个 hook：`ContextBudgetHook` 负责上下文压缩和用满判定，`LocalToolChoiceHook` 负责 `LOCAL_FORCE` / `LOCAL_NONE` 的本地重试。
+   `AgentRegistry` 会额外挂上两个内部 hook：`ContextBudgetHook` 负责上下文压缩和用满判定，`LocalToolChoiceHook` 负责 `LOCAL_FORCE` / `LOCAL_NONE` 的本地重试。
+
+2. **动态事件监听（只读）**：面向 `Agent` 建好之后才挂载的外部组件（如 `AgentScheduler`），只读不干涉执行流，通过 `Agent.addEventListener(listener: (AgentEvent) -> Unit): () -> Unit` 注册并按调用方生命周期摘除。事件不经 `StateFlow` 合并，每次必达；当前事件为 `AgentEvent.RunEnded`（状态切回 `IDLE`、释放生命周期锁后同步回调），未来需要观测更多只读节点时直接往 `AgentEvent` 追加子类型即可。
 
 `Agent.tempStates` 是 run 级临时状态，`AgentLoop` 每次从 `IDLE` 启动时清空。`enter_focus` 设的 focus 模式、`send_message` 各 guard 的单次拦截标记都记在这里；工具在建出来时拿到 agent，执行时读写这个袋子。
 

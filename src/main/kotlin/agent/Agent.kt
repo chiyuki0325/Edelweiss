@@ -214,6 +214,15 @@ class Agent internal constructor(
     fun interrupt(): Boolean = loop.interrupt()
 
     /**
+     * 登记一个只读运行事件监听，返回注销句柄。
+     *
+     * 事件不经过 [StateFlow]，每次都会同步送达，不会被状态合并吞掉；
+     * 收到 [AgentEvent.RunEnded] 时 agent 已经回到 [AgentState.IDLE] 且内部生命周期锁已释放，
+     * 可以直接调 [start] / [interrupt]。
+     */
+    fun addEventListener(listener: (AgentEvent) -> Unit): () -> Unit = loop.addEventListener(listener)
+
+    /**
      * 启动一次运行并等待本次运行结束。
      *
      * 我们暂时取最后一轮的 assistant message 作为返回内容，以后有需求再设计专门的返回工具。
