@@ -48,6 +48,8 @@ dependencies {
     // YAML 配置
     implementation("com.sksamuel.hoplite:hoplite-core:3.0.5")
     implementation("com.sksamuel.hoplite:hoplite-yaml:3.0.5")
+    // skill 的 SKILL.md front matter 也用 SnakeYAML 解析；hoplite-yaml 已经传递引入，这里显式声明
+    implementation("org.yaml:snakeyaml:2.2")
 
     // Exposed ORM + SQLite
     implementation("org.jetbrains.exposed:exposed-core:1.6.1")

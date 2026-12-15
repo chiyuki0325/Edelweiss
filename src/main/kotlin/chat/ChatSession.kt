@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.OutgoingMessage
+import ink.chyk.edelweiss.adapter.chatPlatform
 import ink.chyk.edelweiss.adapter.models.ChatContent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
@@ -9,7 +10,6 @@ import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.adapter.models.plainText
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentCompactionSpec
-import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentTool
@@ -40,6 +40,7 @@ import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.renderer.Renderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.skills.scanSkills
 import ink.chyk.edelweiss.tools.chatTools
 import ink.chyk.edelweiss.tools.STAY_SILENT_REASON_ARGUMENT
 import ink.chyk.edelweiss.tools.STAY_SILENT_TOOL_NAME
@@ -77,9 +78,6 @@ private const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
  * 统一装配，并在 [stop] 时对称回收。运行期间由单条串行消费协程顺序处理入站 [StoredChatEvent] 与压缩重建，
  * 依靠数据库自增事件 ID 游标避免重复投喂投影器。
  *
- * TODO: 主聊天系统提示词模板与真实工具（如 `send_message` / `stay_silent` / `read_image`）尚未正式设计，
- * 当前先沿用默认系统提示词和空工具列表。
- *
  * TODO：此文件等效于旧花的driver层，目前过于庞大（700行），有token了再拆
  */
 class ChatSession(
@@ -95,7 +93,7 @@ class ChatSession(
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
     private val mediaDescriber: MediaDescriber? = null,
-    val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
+    private val modelName: String,
     private val toolChoice: ToolChoice? = null,
     private val mcpManager: McpClientManager,
     private val clock: Clock = Clock.System,
@@ -166,6 +164,8 @@ class ChatSession(
      * 历史恢复失败时直接抛错，不注册 [Agent] 也不启动任何后台协程；重复调用无副作用。
      *
      * 离线状态跨启动保留：启动时从 [modeRepository] 读出来，静默恢复，不发通知。
+     *
+     * 系统提示词需要的 skill 目录在这里扫描：每个聊天用自己的根目录，进程内固定，刷新需要重启。
      */
     suspend fun start() {
         lifecycleMutex.withLock {
@@ -173,11 +173,25 @@ class ChatSession(
             humanLikenessTracker.clear()
             // 读不到模式就不注册 agent，免得留下一个没人驱动的实例
             val offline = modeRepository.load(chatId)
+            val skillCatalog = scanSkills(workspaceRuntime, chatConfig.skills.root)
 
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     model = chatConfig.model,
-                    systemPrompt = { systemPrompt() },
+                    systemPrompt = { agent ->
+                        renderPrimarySystemPrompt(
+                            templateName = chatConfig.systemPrompt,
+                            chatId = chatId,
+                            chatName = current.chatTitle.orEmpty(),
+                            identityName = chatConfig.identityName,
+                            modelName = modelName,
+                            currentChannel = chatPlatform(chatId),
+                            toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
+                            projectionEnabled = projectionEnabled,
+                            tools = agent.tools.map { it.name },
+                            skillCatalog = skillCatalog,
+                        )
+                    },
                     trailingPrompt = { agent -> buildTrailingPrompt(agent) },
                     externalTimelines = listOf(chatEventTimeline),
                     tools = { agent ->

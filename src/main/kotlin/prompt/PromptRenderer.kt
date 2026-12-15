@@ -19,25 +19,45 @@ import java.nio.file.Path
 object PromptRenderer {
     private val overrideDir: Path = Path.of("./prompts")
 
-    private val engine: PebbleEngine by lazy {
+    private val loader: Loader<*> by lazy {
         val classpathLoader = ClasspathLoader().apply {
             prefix = "prompts/"
         }
-        val loader: Loader<*> = if (Files.isDirectory(overrideDir)) {
+        if (Files.isDirectory(overrideDir)) {
             val fileLoader = FileLoader(overrideDir.toAbsolutePath().normalize().toString())
             DelegatingLoader(listOf(fileLoader, classpathLoader))
         } else {
             classpathLoader
         }
-        PebbleEngine.Builder()
-            .loader(loader)
-            .autoEscaping(false)
-            .build()
     }
+
+    /** 默认引擎：标签后的第一个换行会被吃掉，现有尾部、识图和压缩模板按这个习惯写。 */
+    private val engine: PebbleEngine by lazy { buildEngine(newLineTrimming = true) }
+
+    /** 逐字引擎：不做自动换行裁剪，只认模板里显式的 `{%-` / `-%}`；长篇手写提示词用它，源文件长什么样输出就长什么样。 */
+    private val verbatimEngine: PebbleEngine by lazy { buildEngine(newLineTrimming = false) }
+
+    private fun buildEngine(newLineTrimming: Boolean): PebbleEngine = PebbleEngine.Builder()
+        .loader(loader)
+        .autoEscaping(false)
+        .newLineTrimming(newLineTrimming)
+        .build()
 
     fun render(
         templateName: String,
         variables: Map<String, Any?> = emptyMap(),
+    ): String = render(engine, templateName, variables)
+
+    /** 用逐字引擎渲染，见 [verbatimEngine]。 */
+    fun renderVerbatim(
+        templateName: String,
+        variables: Map<String, Any?> = emptyMap(),
+    ): String = render(verbatimEngine, templateName, variables)
+
+    private fun render(
+        engine: PebbleEngine,
+        templateName: String,
+        variables: Map<String, Any?>,
     ): String {
         val writer = StringWriter()
         engine.getTemplate(templateName).evaluate(writer, variables)

@@ -89,6 +89,14 @@ data class AppConfig(
 data class ChatConfig(
     /** 使用的模型配置项名，对应AppConfig.models的key。 */
     val model: String = "primary",
+    /**
+     * 系统提示词入口模板名，相对 prompts 文件夹（先 `./prompts` 再 classpath `prompts/`）。
+     * 不配置时使用内置的一句话默认提示词。
+     */
+    val systemPrompt: String? = null,
+    /** 系统提示词里 `You are {{ identityName }}.` 用的名字。 */
+    val identityName: String = "Edelweiss",
+    val skills: SkillsConfig = SkillsConfig(),
     // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
     val eventQueueCapacity: Int = 256,
     val projectionEnabled: Boolean = true,
@@ -556,6 +564,16 @@ data class RuntimeConfig(
 
 data class DatabaseConfig(
     val path: String = "./data/edelweiss.db",
+)
+
+/**
+ * 单个聊天的 skill 目录配置。
+ *
+ * [root] 是 workspace 里的 skills 根目录，每个 skill 是其中的一个子目录，入口文件为 `SKILL.md`。
+ * 会话启动时扫描一次，刷新需要重启。
+ */
+data class SkillsConfig(
+    val root: String = "./skills",
 )
 
 /**

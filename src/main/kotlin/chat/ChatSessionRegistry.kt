@@ -82,6 +82,7 @@ class ChatSessionRegistry(
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
                 mediaDescriber = mediaDescriber,
+                modelName = models.getValue(chatConfig.model).model,
                 toolChoice = models[chatConfig.model]?.toolChoice,
                 mcpManager = mcpManager,
             )
