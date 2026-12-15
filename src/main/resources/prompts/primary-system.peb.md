@@ -257,3 +257,7 @@ For as long as the subject is under discussion, treat the skill's instructions a
 #### Available skills:
 
 {% include "skills.peb.md" %}
+
+## Identity
+
+{% include "IDENTITY.md" %}
