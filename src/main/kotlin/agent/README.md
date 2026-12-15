@@ -196,6 +196,5 @@ TODO：
 
 - PENDING 恢复时按工具 `recoveryPolicy` 回填失败结果或重跑；
 - 混合恢复策略：一个 step 里同时有可重试和不可重试工具时如何处理；
-- `ToolChoice.LOCAL_FORCE` / `LOCAL_NONE` 的提示词约束与本地重试（协议层目前只处理 FORCE / NONE）；
 - token 预算；
 - 达到 `maxSteps` 且仍有 `stillWorking` 时如何重新拉起。

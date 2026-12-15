@@ -26,12 +26,8 @@
 - `chatTitle`：投影模式跟随最后一次`ChatRenamed`；append only只取第一次出现的值，后续改名只作为`Service`节点追加到`nodes`。
 - `replyTarget`和`pinnedMessage`：回复和置顶引用事件到达当时看到的正文，之后目标消息被编辑或撤回也不变。
 
-## 持久化
+## 持久化与压缩
 
-上下文不落盘。`chat_events`是事件历史，上下文是它的派生结果，`ChatSession.restore()`每次启动全量重放。写入均摊O(1)，`snapshot()`是O(节点数加用户数)。
+上下文不落盘。`chat_events`是事件历史，上下文是它的派生结果。冷启动时 `ChatSession.start()` 调用 `agent.restore()`：聊天时间线按压缩检查点重建投影器，先把 `chatTitle` 和 `users` 种子带入新实例，再从游标之后加载事件重放；没有检查点时从事件历史开头重放。写入均摊O(1)，`snapshot()`是O(节点数加用户数)。
 
-原始 ts 项目（菜花和雪绒花）会内存泄漏——它会在内存里存储完整的 IntermediateContext，compact 是渲染时截断
-
-我们本次重写需要改变这个设计，不然越漏越大。
-
-compact 暂时是 TODO。
+旧 TS 实现在内存里保存完整 IntermediateContext，压缩只是在渲染时截断游标之前的内容；Next 由 `ChatSession` 的聊天时间线维护压缩检查点，投影器本身不感知压缩。压缩完成后旧投影器被丢弃，切点之前的节点随它一起释放。

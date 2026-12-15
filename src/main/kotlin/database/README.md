@@ -27,7 +27,7 @@ WHERE chat_id = ? AND message_id = ?
 ORDER BY received_at_ms, id;
 ```
 
-结果可能有多行。要得到编辑后的内容和删除状态，可以重放相关事件；当前尚未实现状态重放或消息状态表。仓库现有接口提供按chat和起始接收时间加载，尚未封装上述精确查询。
+结果可能有多行。要得到编辑后的内容和删除状态，可以重放相关事件；当前尚未实现通用的消息状态重放或消息状态表。仓库已提供按 `(chat_id, message_id)` 的用途查询：`isMessageFromMyself` 判定消息是否由当前账号发出，`loadMessageAttachments` 取最后一次消息或编辑事件上的附件列表；它们都不是完整的消息状态重建。
 
 ## 初始化与任务
 

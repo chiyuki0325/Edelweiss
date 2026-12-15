@@ -16,6 +16,6 @@
 
 通过`execute`调用时，并发限制覆盖整个流消费周期。并发上限按模型实例隔离：同一个配置项被多个chat复用时共享一个信号量，两个指向相同端点的配置项则各自限流。
 
-模型配置中的本地强制工具调用及重试选项，尚不能视为完整的执行策略。
+`LOCAL_FORCE` / `LOCAL_NONE` 不写入协议请求，由 [agent](../agent/README.md) 的 `LocalToolChoiceHook` 在本地追加纠偏提示并重试；协议层只处理 `FORCE` / `NONE`。
 
 协议细节见[Chat Completions](chatcomp/README.md)、[Responses](responses/README.md)和[Anthropic Messages](messages/README.md)，HTTP分帧见[transport](transport/README.md)。独立的 System One 判别式打分客户端见 [SystemOneClient.kt](SystemOneClient.kt)。

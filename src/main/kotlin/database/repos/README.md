@@ -6,7 +6,7 @@
 
 `ChatEventRepository.append`保存统一事件并返回记录ID。Client在提交完成后发布事件。
 
-`load(chatId, since)`按接收时间、记录ID升序返回历史事件，`since`为包含边界的接收时间过滤。它没有把编辑、删除合并成当前消息，也尚未提供按消息ID查询的方法。
+`load(chatId, since)`按接收时间、记录ID升序返回历史事件，`since`为包含边界的接收时间过滤；`loadAfter(chatId, after)`按 `(receivedAt, id)` 复合游标加载之后的事件，供冷启动和压缩恢复使用。`load` 不把编辑、删除合并成当前消息。按消息ID的用途查询另有 `isMessageFromMyself`（回复自己判定）与 `loadMessageAttachments`（附件定位），都不是完整的消息状态重建。
 
 ## OneBot收件箱
 

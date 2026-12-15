@@ -14,7 +14,7 @@
 
 `Main.kt`通过`AppConfig.load()`加载`AppConfig`，交给`EdelweissApp`自底向上构造全部单例。`chats`的key是完整chat ID，同时决定启用哪些平台、创建哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在`AppConfig`初始化时失败。
 
-`EdelweissApp`按`config.models`通过`LlmApi.from(...)`构造模型实例映射，并按启用的平台构造`PlatformClient`与各chat的`Adapter`。模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如本地强制工具调用的重试策略尚未接入agent循环。
+`EdelweissApp`按`config.models`通过`LlmApi.from(...)`构造模型实例映射，并按启用的平台构造`PlatformClient`与各chat的`Adapter`。模型配置描述API格式、模型名称、鉴权、并发和请求参数；数据库配置指定SQLite路径。配置模型中存在的选项不一定都已经被执行层消费，例如`maxImagesAllowed`目前只保存在配置里，尚未接入发送前的图片数量限制。
 
 主聊天模型只处理文本。chat配置里的`imageToText.model`和`animationToText.model`分别引用识图和动图描述用的模型；配置对象存在即启用，不配置时附件只保留元数据。识图在入站阶段同步完成，消息进入投影前已经带上描述。
 
