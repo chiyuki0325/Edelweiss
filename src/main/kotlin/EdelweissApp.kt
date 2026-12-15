@@ -36,8 +36,17 @@ import ink.chyk.edelweiss.media.VisionAgentRunner
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
 
@@ -45,7 +54,7 @@ import org.slf4j.LoggerFactory
  * 应用的集中式手写装配与生命周期入口。
  *
  * 按依赖自底向上构造全部单例，并在 [start] / [close] 中显式控制启停顺序：
- * 启动时先清理过期媒体缓存，再恢复聊天历史并订阅事件流，最后建立平台连接；
+ * 启动时拉起媒体缓存的后台定时清理，再恢复聊天历史并订阅事件流，最后建立平台连接；
  * 关闭时严格按相反顺序停止平台连接、排空会话队列并释放 Agent 与 HTTP 资源。
  */
 class EdelweissApp(
@@ -86,6 +95,8 @@ class EdelweissApp(
 
     @Volatile
     private var closed = false
+
+    private var mediaCacheCleanupScope: CoroutineScope? = null
 
     val isRunning: Boolean get() = started && !closed
 
@@ -156,15 +167,7 @@ class EdelweissApp(
         check(!closed) { "EdelweissApp is closed" }
         if (started) return
 
-        // 1. 先按 TTL 清理历史过期媒体缓存（TODO: 未来连续长跑时可改为后台定时清理）
-        val removed = runBlocking { mediaCache.cleanup() }
-        if (removed > 0) {
-            logger.info("MediaCache startup cleanup removed {} expired entries", removed)
-        } else {
-            logger.debug("MediaCache startup cleanup found no expired entries")
-        }
-
-        // 2. 启动会话前先把上次进程遗留的未完成后台任务标为 INTERRUPTED，避免卡在 RUNNING 状态
+        // 1. 启动会话前先把上次进程遗留的未完成后台任务标为 INTERRUPTED，避免卡在 RUNNING 状态
         val interruptedTasks = runBlocking {
             backgroundTaskRepository.markRunningAsInterrupted(
                 completedAt = Clock.System.now(),
@@ -175,13 +178,13 @@ class EdelweissApp(
             logger.info("Marked {} unfinished background task(s) as interrupted on startup", interruptedTasks)
         }
 
-        // 3. 连接 MCP server；工具清单在启动时定下来，连不上的 server 只记日志
+        // 2. 连接 MCP server；工具清单在启动时定下来，连不上的 server 只记日志
         runBlocking { mcpManager.connect() }
 
-        // 4. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
+        // 3. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
         chatSessionRegistry.start()
 
-        // 5. 建立各启用平台的连接
+        // 4. 建立各启用平台的连接
         val startedClients = mutableListOf<PlatformClient>()
         try {
             for (client in platformClients) {
@@ -200,6 +203,25 @@ class EdelweissApp(
             throw error
         }
 
+        // 5. 平台连接全部就绪后，启动媒体缓存后台定时清理
+        mediaCacheCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope ->
+            scope.launch {
+                while (isActive) {
+                    try {
+                        val removed = mediaCache.cleanup()
+                        if (removed > 0) {
+                            logger.info("MediaCache periodic cleanup removed {} expired entries", removed)
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        logger.warn("MediaCache periodic cleanup failed", error)
+                    }
+                    delay(MediaCache.cleanupInterval)
+                }
+            }
+        }
+
         started = true
     }
 
@@ -209,29 +231,32 @@ class EdelweissApp(
         closed = true
         started = false
 
-        // 1. 先停平台客户端，停止产出新事件
+        // 1. 停止媒体缓存的定时清理
+        mediaCacheCleanupScope?.cancel()
+
+        // 2. 先停平台客户端，停止产出新事件
         platformClients.asReversed().forEach { client ->
             runCatching { client.stop() }.onFailure {
                 logger.warn("Failed to stop platform client {}: {}", client.javaClass.simpleName, it.message)
             }
         }
 
-        // 2. 取消订阅并排空各会话队列、关闭会话调度器
+        // 3. 取消订阅并排空各会话队列、关闭会话调度器
         runCatching { chatSessionRegistry.stop() }.onFailure {
             logger.warn("Failed to stop ChatSessionRegistry: {}", it.message)
         }
 
-        // 3. 关闭全部存活 Agent（含临时媒体 Agent）与后台任务（回收运行中的子进程树）
+        // 4. 关闭全部存活 Agent（含临时媒体 Agent）与后台任务（回收运行中的子进程树）
         runCatching { agentRegistry.close() }.onFailure {
             logger.warn("Failed to close AgentRegistry: {}", it.message)
         }
 
-        // 4. 断开 MCP 连接（回收 stdio 子进程）
+        // 5. 断开 MCP 连接（回收 stdio 子进程）
         runCatching { mcpManager.close() }.onFailure {
             logger.warn("Failed to close MCP connections: {}", it.message)
         }
 
-        // 5. 释放共享 HTTP 客户端资源
+        // 6. 释放共享 HTTP 客户端资源
         runCatching { llmHttpClient.close() }.onFailure {
             logger.warn("Failed to close LLM HttpClient: {}", it.message)
         }

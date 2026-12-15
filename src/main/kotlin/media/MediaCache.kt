@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.database.repos.MediaCacheRepository
 import java.security.MessageDigest
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 
 /**
  * 全局媒体原文件缓存。
@@ -42,6 +43,9 @@ class MediaCache(
     }
 
     companion object {
+        /** 后台定时清理的间隔。 */
+        val cleanupInterval: Duration = 1.days
+
         fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
