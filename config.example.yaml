@@ -11,7 +11,7 @@ mediaCache:
 #   shell: ["/bin/bash", "-c"]
 #   readFile: ["/usr/bin/cat"]
 #   writeFile: ["/bin/bash", "-c", "mkdir -p -- \"$(dirname -- \"$0\")\" && /usr/bin/cat > \"$0\""]
-#   spillDir: "/tmp/edelweiss-tool-output"
+#   scratchpad: "/tmp/edelweiss-tool-output"
 
 # 只有chats引用的平台才会启动；Bot和UserBot凭据仅配置在Node侧。
 # telegram:
@@ -28,6 +28,35 @@ mediaCache:
 
 # Telegram的chat还需要列入Node桥接端的白名单。
 # chats 同样支持 profiles / entries / use 复用公共配置；不需要复用时也可以直接写成平铺 map。
+# mcpServers 定义 MCP server，只有被 chats 引用的条目才会连接；同样支持 profiles / entries / use，
+# entry 可以覆盖 profile 里的任意字段（连接参数、tools 等）。
+mcpServers:
+  profiles:
+    filesystem:
+      # STDIO：客户端拉起子进程，经 stdin / stdout 收发；env 里的键值对追加到子进程环境变量
+      type: STDIO
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "/data"]
+      # env:
+      #   API_KEY: "${SOME_KEY}"
+      # 工具映射：写了就是白名单，值是暴露给模型的名字（字符串）、true（原名）或 false（不暴露）；
+      # 不写 tools 则该 server 的全部工具按原名暴露。
+      tools:
+        read_file: read_file
+        write_file: true
+    remote:
+      # STREAMABLE_HTTP：单个 HTTP 端点；SSE：旧版 HTTP+SSE 传输。headers 附在每个请求上
+      type: STREAMABLE_HTTP
+      url: "https://example.com/mcp"
+      headers:
+        Authorization: "Bearer ${MCP_TOKEN}"
+
+  entries:
+    filesystem_readonly:
+      use: [filesystem]
+      tools:
+        write_file: false
+
 chats:
   profiles:
     default:
@@ -92,6 +121,9 @@ chats:
         # webFetch:
         #   type: DeepSeek
         #   apiKey: "sk-..."
+
+      # 该聊天使用的 MCP server，对应 mcpServers 的 entries 名；不写则不装配任何 MCP 工具
+      # mcp_servers: [filesystem_readonly]
 
       # 拟人化写作控制（滑动窗口软反馈出自 https://github.com/Menci/Cahciua，即旧 Edelweiss 上游）
       humanLikeness:

@@ -34,7 +34,7 @@ private data class BashArgs(
  * 位于 [ToolExecutionLane.PARALLEL]，同 step 内的多条命令并发执行；
  * 超过会话配置 `backgroundThresholdSec` 后由框架自动升级为后台任务。
  *
- * 输出由 shell 直接重定向到工作区 `spillDir` 下的 `.txt` 文件，后台运行期间文件会持续增长。
+ * 输出由 shell 直接重定向到工作区 `scratchpad` 下的 `.txt` 文件，后台运行期间文件会持续增长。
  * 进程结束后只回读 2 MiB 预览，超限部分交给 [ToolOutputLimiter] 按头尾截断，并复用同一个文件路径提示全文位置。
  */
 fun bashTool(
@@ -73,7 +73,7 @@ fun bashTool(
         }
 
         val process = workspaceRuntime.startProcess(
-            redirectedCommand(args.command, workspaceRuntime.config.spillDir, outputPath),
+            redirectedCommand(args.command, workspaceRuntime.config.scratchpad, outputPath),
         )
         val currentJob = currentCoroutineContext()[Job]
         // Process.inputStream.read() 是阻塞管道读，单靠线程中断不一定立即返回；
@@ -123,9 +123,9 @@ fun bashTool(
  * `exec >... 2>&1` 之后的 stdout/stderr 直接写入文件，多行脚本、heredoc、管道和 `exit` 仍由同一个 bash 原样执行，
  * 真实退出码也直接作为进程退出码返回。`mkdir` 失败时立刻退出，避免后续命令在未重定向的情况下运行。
  */
-private fun redirectedCommand(command: String, spillDir: String, outputPath: String): String = buildString {
+private fun redirectedCommand(command: String, scratchpad: String, outputPath: String): String = buildString {
     append("mkdir -p -- ")
-    append(shellSingleQuote(spillDir))
+    append(shellSingleQuote(scratchpad))
     append(" || exit \$?\n")
     append("exec >")
     append(shellSingleQuote(outputPath))
@@ -135,7 +135,7 @@ private fun redirectedCommand(command: String, spillDir: String, outputPath: Str
 }
 
 private fun allocateOutputPath(workspaceRuntime: WorkspaceRuntime): String {
-    val directory = workspaceRuntime.config.spillDir.trimEnd('/')
+    val directory = workspaceRuntime.config.scratchpad.trimEnd('/')
     val fileName = "bash-${UUID.randomUUID().toString().take(8)}.txt"
     return if (directory.isEmpty()) "/$fileName" else "$directory/$fileName"
 }
@@ -188,7 +188,7 @@ private suspend fun renderFinalOutput(
         content = body,
         maxBytes = bodyBudget,
         // 仅在真正读到输出文件时复用路径；走 earlyOutput 兜底时文件可能尚未创建
-        existingSpillPath = outputPath.takeIf { outputBytes.isNotEmpty() },
+        existingScratchpadPath = outputPath.takeIf { outputBytes.isNotEmpty() },
     )
     return "$header\n$limited"
 }

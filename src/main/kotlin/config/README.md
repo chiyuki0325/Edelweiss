@@ -8,6 +8,8 @@
 
 `ProfileNodeTransformer`将`profiles`、`entries`和`use`展开成具名配置。`use`中的profile按顺序合并，后者覆盖前者，entry自身字段最后覆盖；对象递归合并，其他值整体替换。`JsonObjectDecoder`保留模型`extraBody`需要的原始JSON结构。
 
+`mcpServers`定义MCP server（`STDIO` / `STREAMABLE_HTTP` / `SSE`三种传输，连接字段按`type`平铺），`chats`通过`mcp_servers`按名引用；只有被引用的条目才会连接。条目的`tools`是工具映射：写了就是白名单，值是暴露给模型的名字、`true`（原名）或`false`（不暴露），不写则全部工具按原名暴露。
+
 ## 应用装配
 
 `Main.kt`通过`AppConfig.load()`加载`AppConfig`，交给`EdelweissApp`自底向上构造全部单例。`chats`的key是完整chat ID，同时决定启用哪些平台、创建哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在`AppConfig`初始化时失败。

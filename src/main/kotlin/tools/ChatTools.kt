@@ -12,6 +12,8 @@ import ink.chyk.edelweiss.config.WebSearchProviderConfig
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.integrations.mcp.McpClientManager
+import ink.chyk.edelweiss.integrations.mcp.mcpTools
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.sendmessage.ConcessionGuard
 import ink.chyk.edelweiss.tools.sendmessage.DefensiveWritingGuard
@@ -47,6 +49,7 @@ fun chatTools(
     mediaCache: MediaCache,
     mediaDescriber: MediaDescriber? = null,
     systemOneClient: SystemOneClient? = null,
+    mcpManager: McpClientManager,
 ): List<AgentTool> = buildList {
     val toolsConfig = session.chatConfig.tools
 
@@ -92,6 +95,13 @@ fun chatTools(
 
     toolsConfig.webFetch?.let {
         add(webFetchTool(buildWebFetchLinks(it, webHttpClient, session.adapter as? InstantViewAdapter)))
+    }
+
+    addAll(mcpTools(session.chatConfig.mcpServers, mcpManager, workspaceRuntime))
+}.also { tools ->
+    val duplicates = tools.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+    require(duplicates.isEmpty()) {
+        "Duplicate tool names in chat '${session.chatId}': ${duplicates.joinToString()}"
     }
 }
 

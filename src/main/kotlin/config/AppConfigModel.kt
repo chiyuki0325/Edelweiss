@@ -19,6 +19,8 @@ data class AppConfig(
     val runtime: RuntimeConfig = RuntimeConfig(),
     val database: DatabaseConfig = DatabaseConfig(),
     val mediaCache: MediaCacheConfig = MediaCacheConfig(),
+    // key为mcpServers里的条目名；只有被chats引用的条目才会连接。
+    val mcpServers: Map<String, McpServerConfig> = emptyMap(),
     val telegram: TelegramConfig? = null,
     val onebot: OneBotConfig? = null,
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456；同时决定要启动哪些平台。
@@ -42,6 +44,11 @@ data class AppConfig(
             chat.customEmojiToText?.let { customEmojiToText ->
                 require(customEmojiToText.model in models) {
                     "chat '$chatId' customEmojiToText references unknown model '${customEmojiToText.model}'"
+                }
+            }
+            for (server in chat.mcpServers) {
+                require(server in mcpServers) {
+                    "chat '$chatId' references unknown MCP server '$server'"
                 }
             }
         }
@@ -111,6 +118,12 @@ data class ChatConfig(
      * 该聊天的工具装配与输出限制配置。
      */
     val tools: ChatToolsConfig = ChatToolsConfig(),
+    /**
+     * 该聊天使用的 MCP server，对应 AppConfig.mcpServers 的 key。
+     *
+     * 每个 server 的工具按其 `tools` 映射暴露给这个 chat 的 agent；配置对象存在即启用，没有额外开关。
+     */
+    val mcpServers: List<String> = emptyList(),
     /**
      * 拟人化写作控制配置：收拢 `send_message` 发送前硬拦截守卫与发送后滑动窗口软反馈。
      */
@@ -520,13 +533,13 @@ data class RuntimeConfig(
     val shell: List<String> = DEFAULT_SHELL,
     val readFile: List<String> = DEFAULT_READ_FILE,
     val writeFile: List<String> = DEFAULT_WRITE_FILE,
-    val spillDir: String = DEFAULT_SPILL_DIR,
+    val scratchpad: String = DEFAULT_SCRATCHPAD,
 ) {
     init {
         require(shell.isNotEmpty() && shell.all { it.isNotBlank() }) { "runtime.shell不能为空" }
         require(readFile.isNotEmpty() && readFile.all { it.isNotBlank() }) { "runtime.readFile不能为空" }
         require(writeFile.isNotEmpty() && writeFile.all { it.isNotBlank() }) { "runtime.writeFile不能为空" }
-        require(spillDir.isNotBlank()) { "runtime.spillDir不能为空" }
+        require(scratchpad.isNotBlank()) { "runtime.scratchpad不能为空" }
     }
 
     companion object {
@@ -537,7 +550,7 @@ data class RuntimeConfig(
             "-c",
             """mkdir -p -- "$(dirname -- "$0")" && /usr/bin/cat > "$0"""",
         )
-        const val DEFAULT_SPILL_DIR = "/tmp/edelweiss-tool-output"
+        const val DEFAULT_SCRATCHPAD = "/tmp/edelweiss-tool-output"
     }
 }
 

@@ -38,6 +38,9 @@ dependencies {
     implementation("io.ktor:ktor-client-content-negotiation")
     implementation("io.ktor:ktor-serialization-kotlinx-json")
 
+    // MCP 客户端：只用它的协议层与 stdio / streamable-http / SSE 传输
+    implementation("io.modelcontextprotocol:kotlin-sdk-client:0.16.0")
+
     // 日志
     implementation("org.slf4j:slf4j-api:2.0.20")
     runtimeOnly("ch.qos.logback:logback-classic:1.6.8")

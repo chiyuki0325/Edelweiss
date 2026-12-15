@@ -8,7 +8,7 @@ import java.util.UUID
  * 统一限制工具的文本输出字节数，避免单次超长结果撑爆模型上下文。
  *
  * 聊天场景高频触发 web_fetch 等无法靠命令行重定向重跑的工具，因此超限时由框架把完整原文
- * 通过 [runtime] 落盘到工作区的 `spillDir`，并向模型返回「前 50% + 中间省略指标 + 后 50%」的纯文本视图。
+ * 通过 [runtime] 落盘到工作区的 `scratchpad`，并向模型返回「前 50% + 中间省略指标 + 后 50%」的纯文本视图。
  */
 class ToolOutputLimiter(
     private val runtime: WorkspaceRuntime? = null,
@@ -37,21 +37,21 @@ class ToolOutputLimiter(
     /**
      * 截断超过 [maxBytes] 的文本。
      *
-     * [existingSpillPath] 用于完整输出已经由调用方写入工作区文件的场景；此时超限只向模型返回该路径，
+     * [existingScratchpadPath] 用于完整输出已经由调用方写入工作区文件的场景；此时超限只向模型返回该路径，
      * 不再通过 [runtime] 保存第二份全文。
      */
     suspend fun limitText(
         toolName: String,
         content: String,
         maxBytes: Int,
-        existingSpillPath: String? = null,
+        existingScratchpadPath: String? = null,
     ): String {
         require(maxBytes > 0) { "maxBytes must be positive" }
         val totalBytes = content.toByteArray(Charsets.UTF_8).size
         if (totalBytes <= maxBytes) return content
 
         val totalLines = countLines(content)
-        var savedPath: String? = existingSpillPath
+        var savedPath: String? = existingScratchpadPath
         var saveError: String? = null
         if (savedPath == null && runtime != null) {
             try {
@@ -61,12 +61,12 @@ class ToolOutputLimiter(
             }
         }
 
-        val spillInfo = when {
+        val fullOutputInfo = when {
             savedPath != null -> ". Full output: $savedPath"
             saveError != null -> ". Failed to save full output: $saveError"
             else -> ""
         }
-        val header = "[Output truncated: $totalBytes bytes, $totalLines lines (limit: $maxBytes bytes)$spillInfo]\n"
+        val header = "[Output truncated: $totalBytes bytes, $totalLines lines (limit: $maxBytes bytes)$fullOutputInfo]\n"
         // 省略标记的长度随被截掉的字节数和行号变化，先用上界预留，再按剩余预算做 50%/50% 头尾截断。
         // 这样调用方在截断结果前再拼 `exit_code` 等头信息时，也不会把总字节数顶出预算。
         val markerUpperBound = "... [$totalBytes bytes omitted, lines 1-$totalLines] ..."
@@ -106,7 +106,7 @@ class ToolOutputLimiter(
     ): String {
         val safeName = toolName.replace(SAFE_NAME_REGEX, "_").take(48).ifEmpty { "tool" }
         val fileName = "$safeName-${UUID.randomUUID().toString().take(8)}.txt"
-        val baseDir = workspace.config.spillDir.trimEnd('/')
+        val baseDir = workspace.config.scratchpad.trimEnd('/')
         val path = if (baseDir.isEmpty()) "/$fileName" else "$baseDir/$fileName"
         workspace.writeFile(path, content.toByteArray(Charsets.UTF_8))
         return path

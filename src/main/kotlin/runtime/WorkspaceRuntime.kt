@@ -228,7 +228,7 @@ private fun captureOutput(process: Process, maxBytes: Int): Pair<ByteArray, Bool
     return buffer.toByteArray() to capped
 }
 
-private fun destroyProcessTree(process: Process) {
+internal fun destroyProcessTree(process: Process) {
     runCatching {
         process.descendants().forEach { child ->
             runCatching { child.destroyForcibly() }

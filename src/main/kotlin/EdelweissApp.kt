@@ -28,6 +28,8 @@ import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.llmHttpClient
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
+import ink.chyk.edelweiss.integrations.mcp.McpClientManager
+import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.VisionAgentRunner
@@ -63,9 +65,11 @@ class EdelweissApp(
 
     val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
     val webHttpClient: HttpClient = webHttpClient()
+    val mcpHttpClient: HttpClient = mcpHttpClient()
     val llms: Map<String, LlmApi>
     val systemOneClient: SystemOneClient?
     val workspaceRuntime: WorkspaceRuntime
+    val mcpManager: McpClientManager
 
     val mediaCache: MediaCache
     val agentRegistry: AgentRegistry
@@ -92,6 +96,13 @@ class EdelweissApp(
             systemOneClient = config.systemOne?.let { SystemOneClient(it, llmHttpClient, LlmJson) }
             workspaceRuntime = WorkspaceRuntime(config.runtime)
             val outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime)
+            mcpManager = McpClientManager(
+                servers = config.chats.values
+                    .flatMap { it.mcpServers }
+                    .distinct()
+                    .associateWith { config.mcpServers.getValue(it) },
+                httpClient = mcpHttpClient,
+            )
 
             mediaCache = MediaCache(mediaCacheRepository, config.mediaCache.ttl)
             agentRegistry = AgentRegistry(
@@ -130,10 +141,12 @@ class EdelweissApp(
                 mediaCache = mediaCache,
                 mediaDescriber = mediaDescriber,
                 models = config.models,
+                mcpManager = mcpManager,
             )
         } catch (error: Throwable) {
             runCatching { llmHttpClient.close() }
             runCatching { webHttpClient.close() }
+            runCatching { mcpHttpClient.close() }
             throw error
         }
     }
@@ -162,10 +175,13 @@ class EdelweissApp(
             logger.info("Marked {} unfinished background task(s) as interrupted on startup", interruptedTasks)
         }
 
-        // 3. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
+        // 3. 连接 MCP server；工具清单在启动时定下来，连不上的 server 只记日志
+        runBlocking { mcpManager.connect() }
+
+        // 4. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
         chatSessionRegistry.start()
 
-        // 4. 建立各启用平台的连接
+        // 5. 建立各启用平台的连接
         val startedClients = mutableListOf<PlatformClient>()
         try {
             for (client in platformClients) {
@@ -210,12 +226,20 @@ class EdelweissApp(
             logger.warn("Failed to close AgentRegistry: {}", it.message)
         }
 
-        // 4. 释放共享 HTTP 客户端资源
+        // 4. 断开 MCP 连接（回收 stdio 子进程）
+        runCatching { mcpManager.close() }.onFailure {
+            logger.warn("Failed to close MCP connections: {}", it.message)
+        }
+
+        // 5. 释放共享 HTTP 客户端资源
         runCatching { llmHttpClient.close() }.onFailure {
             logger.warn("Failed to close LLM HttpClient: {}", it.message)
         }
         runCatching { webHttpClient.close() }.onFailure {
             logger.warn("Failed to close web HttpClient: {}", it.message)
+        }
+        runCatching { mcpHttpClient.close() }.onFailure {
+            logger.warn("Failed to close MCP HttpClient: {}", it.message)
         }
     }
 

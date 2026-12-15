@@ -4,6 +4,7 @@ import com.sksamuel.hoplite.ArrayNode
 import com.sksamuel.hoplite.MapNode
 import com.sksamuel.hoplite.Node
 import com.sksamuel.hoplite.StringNode
+import com.sksamuel.hoplite.denormalize
 import com.sksamuel.hoplite.transformer.NodeTransformer
 import com.sksamuel.hoplite.transformer.PathNormalizer
 
@@ -27,29 +28,11 @@ object ProfileNodeTransformer : NodeTransformer {
 
         val profiles = node.map[PROFILES_KEY] as? MapNode ?: return node
         val entries = node.map[ENTRIES_KEY] as? MapNode ?: return node
-        val resolvedEntries = entries.map.map { (normalizedEntryName, entryNode) ->
-            val entryName = originalChildKey(entries, normalizedEntryName, entryNode)
+        val resolvedEntries = entries.denormalize().map.map { (entryName, entryNode) ->
             entryName to resolveEntry(node, profiles, entryName, entryNode)
         }.toMap()
 
         return node.copy(map = resolvedEntries)
-    }
-
-    private fun originalChildKey(
-        parent: MapNode,
-        normalizedKey: String,
-        child: Node,
-    ): String {
-        val childSourceKey = child.sourceKey ?: return normalizedKey
-        val parentSourceKey = parent.sourceKey
-        if (parentSourceKey != null) {
-            val prefix = "$parentSourceKey${parent.delimiter}"
-            if (childSourceKey.startsWith(prefix)) {
-                return childSourceKey.removePrefix(prefix)
-            }
-        }
-
-        return childSourceKey.takeUnless { parent.delimiter in it } ?: normalizedKey
     }
 
     private fun resolveEntry(
@@ -77,12 +60,7 @@ object ProfileNodeTransformer : NodeTransformer {
     }
 
     private fun findProfile(profiles: MapNode, profileName: String): Node? =
-        profiles.map.entries
-            .firstOrNull { (normalizedName, profile) ->
-                originalChildKey(profiles, normalizedName, profile) == profileName
-            }
-            ?.value
-            ?: profiles.map[profileName]
+        profiles.denormalize().map[profileName]
             ?: profiles.map[PathNormalizer.transformPathElement(profileName)]
 
     private fun readProfileNames(
