@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
+import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
@@ -44,6 +45,7 @@ class ChatSessionRegistry(
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
+    private val mediaDescriber: MediaDescriber? = null,
     private val models: Map<String, ModelConfig> = emptyMap(),
 ) {
     private val adapters: Map<String, Adapter> = adapters.toMap()
@@ -77,6 +79,7 @@ class ChatSessionRegistry(
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
+                mediaDescriber = mediaDescriber,
                 toolChoice = models[chatConfig.model]?.toolChoice,
             )
         }

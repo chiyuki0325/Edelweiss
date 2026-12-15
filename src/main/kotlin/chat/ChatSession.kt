@@ -29,6 +29,7 @@ import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
+import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
 import ink.chyk.edelweiss.projector.ContextNode
 import ink.chyk.edelweiss.projector.ContextUser
@@ -92,6 +93,7 @@ class ChatSession(
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
+    private val mediaDescriber: MediaDescriber? = null,
     val systemPrompt: suspend () -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
     private val toolChoice: ToolChoice? = null,
     private val clock: Clock = Clock.System,
@@ -184,6 +186,7 @@ class ChatSession(
                             outputLimiter = outputLimiter,
                             webHttpClient = webHttpClient,
                             mediaCache = mediaCache,
+                            mediaDescriber = mediaDescriber,
                             systemOneClient = systemOneClient,
                         )
                     },

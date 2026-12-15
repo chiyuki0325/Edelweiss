@@ -1,6 +1,6 @@
 # 附件机制与 download_attachment 工具设计
 
-模型要拿到聊天里的附件原文件时，调用 `download_attachment` 把附件写到工作区。附件字节有两条时间线：入站当下把字节拿到手，事后按 file-id 取回。本文按这两条时间线记录每一步的字段结构，以及各平台为什么不一样。
+模型要拿到聊天里的附件原文件时，调用 `download_attachment` 把附件写到工作区。图片要「看」而不是「拿」时走 `read_image`，见 [multi-turn-image-reading.md](multi-turn-image-reading.md)。附件字节有两条时间线：入站当下把字节拿到手，事后按 file-id 取回。本文按这两条时间线记录每一步的字段结构，以及各平台为什么不一样。
 
 ## 一次完整流转
 

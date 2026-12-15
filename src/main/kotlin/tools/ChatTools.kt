@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.config.WebFetchBackendConfig
 import ink.chyk.edelweiss.config.WebSearchProviderConfig
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
+import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.sendmessage.ConcessionGuard
 import ink.chyk.edelweiss.tools.sendmessage.DefensiveWritingGuard
@@ -44,6 +45,7 @@ fun chatTools(
     outputLimiter: ToolOutputLimiter,
     webHttpClient: HttpClient,
     mediaCache: MediaCache,
+    mediaDescriber: MediaDescriber? = null,
     systemOneClient: SystemOneClient? = null,
 ): List<AgentTool> = buildList {
     val toolsConfig = session.chatConfig.tools
@@ -55,6 +57,22 @@ fun chatTools(
     }
 
     add(downloadAttachmentTool(session.chatId, session.adapter, session.events, mediaCache, workspaceRuntime))
+
+    // 两个读图工具只在 chat 配置了 imageToText 时装配；视觉模型名与像素预算都取自同一份配置。
+    session.chatConfig.imageToText?.let { imageConfig ->
+        val describer = requireNotNull(mediaDescriber) {
+            "mediaDescriber is required when chat '${session.chatId}' configures imageToText"
+        }
+        val imageLoader = ChatImageLoader(
+            chatId = session.chatId,
+            adapter = session.adapter,
+            events = session.events,
+            mediaCache = mediaCache,
+            workspaceRuntime = workspaceRuntime,
+        )
+        add(readImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
+        add(askAboutImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
+    }
 
     add(enterFocusTool(agent))
 

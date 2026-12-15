@@ -1,21 +1,15 @@
 package ink.chyk.edelweiss.media
 
-import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.AgentSpec
-import ink.chyk.edelweiss.agent.ExternalTimeline
-import ink.chyk.edelweiss.agent.TimedEntry
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository.Companion.HIGH
+import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository.Companion.LOW
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
-import kotlin.time.Instant
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -30,66 +24,111 @@ data class MediaDescription(
     val fromCache: Boolean = false,
 )
 
+/** 一张静图交给视觉模型看的全部东西：系统提示词、预处理后的图片与首条用户消息内容。 */
+private class PreparedImagePrompt(
+    val systemPrompt: String,
+    val image: PreparedImage,
+    val content: List<LlmInputContent>,
+)
+
+/** 一次读图或追问的结果。 */
+data class ImageReadingResult(
+    val text: String,
+    val detail: ImageDetail,
+    /** 为 true 表示这条会话是刚用「原图 + 初次描述 + 当前问题」重建的，模型没见过此前的追问。 */
+    val historyReset: Boolean,
+)
+
 /**
- * 统一的媒体视觉转文字入口，覆盖普通静图/动图、静态/动态贴纸与静态/动态 Custom Emoji。
+ * 泛化的懒加载图片数据源，统一提供内容哈希与字节读取能力。
  *
- * 静图经 [ImagePreprocessor] 预处理，动图与 `.tgs` 经 [FrameExtractor] 抽帧，两者共用同一套
- * [MediaDescriptionRepository] 永久描述缓存、内存并发去重（`inflight`）与临时普通 [Agent] 调度。
- * 当静图以 [ImageDetail.HIGH] 精读时跳过描述缓存读写，始终重新生成详尽描述。
+ * 单个实例内对 [readBytes] 和 [sha256] 做结果复用：工作区文件只需读盘一次，
+ * 已知 `sha256`（如带 `mediaId` 的聊天附件）时无需读字节即可直接拿到 [sha256]，真正需要原图时才按需加载。
+ */
+class ImageSource(
+    knownSha256: String? = null,
+    private val loadBytes: suspend () -> ByteArray,
+) {
+    private var cachedBytes: ByteArray? = null
+    private var cachedSha256: String? = knownSha256
+
+    suspend fun sha256(): String =
+        cachedSha256 ?: MediaCache.sha256(readBytes()).also { cachedSha256 = it }
+
+    suspend fun readBytes(): ByteArray =
+        cachedBytes ?: loadBytes().also { cachedBytes = it }
+
+    companion object {
+        fun fromBytes(bytes: ByteArray): ImageSource =
+            ImageSource(knownSha256 = MediaCache.sha256(bytes)) { bytes }
+    }
+}
+
+/**
+ * 视觉转文字的唯一入口：决定视觉模型看到什么、把结果存进 `media_descriptions`，并决定会话留不留。
+ *
+ * 两个门面共用同一套描述缓存与 [VisionAgentRunner] 视觉会话：
+ *
+ * - 一次性识图（[describeImage] / [describeAnimation]）：入站的静图、贴纸、Custom Emoji 与动图。
+ *   调用方给出 agent id 与描述缓存键，`retain` 决定跑完的会话留不留给后续追问。
+ * - 多轮读图（[readImage] / [askAboutImage]）：`read_image` / `ask_about_image` 两个工具背后的策略。
+ *   同一张图在同一 chat 里只有一条会话，身份是 `(chatId, sha256)`；不同 chat 发了同一张图，
+ *   虽然共享底层的 `media_cache` 与 `media_descriptions`，读图会话彼此独立。
+ *
+ * 静图经 [ImagePreprocessor] 预处理，动图与 `.tgs` 经 [FrameExtractor] 抽帧。
+ * 静图的 `low` 与 `high` 描述分别落盘，精读结果不覆盖入站渲染用的 `low` 行。
  */
 class MediaDescriber(
-    private val agentRegistry: AgentRegistry,
+    private val visionAgentRunner: VisionAgentRunner,
     private val descriptions: MediaDescriptionRepository,
     private val clock: Clock = Clock.System,
 ) {
+    //region 场景
+
     enum class ImageScene(
         val templateName: String,
         internal val userPrompt: String,
-        internal val agentTag: String,
     ) {
         IMAGE(
             templateName = IMAGE_PROMPT_TEMPLATE,
             userPrompt = "请描述这张图片。",
-            agentTag = "image",
         ),
         STICKER(
             templateName = STATIC_STICKER_PROMPT_TEMPLATE,
             userPrompt = "请描述这张贴纸。",
-            agentTag = "sticker",
         ),
         CUSTOM_EMOJI(
             templateName = STATIC_EMOJI_PROMPT_TEMPLATE,
             userPrompt = "请描述这个表情。",
-            agentTag = "emoji",
         ),
     }
 
     enum class AnimationScene(
         val templateName: String,
         internal val userPrompt: String,
-        internal val agentTag: String,
     ) {
         ANIMATION(
             templateName = ANIMATION_PROMPT_TEMPLATE,
             userPrompt = "请描述这段动图。",
-            agentTag = "animation",
         ),
         STICKER(
             templateName = ANIMATED_STICKER_PROMPT_TEMPLATE,
             userPrompt = "请描述这张动态贴纸。",
-            agentTag = "animated-sticker",
         ),
         CUSTOM_EMOJI(
             templateName = ANIMATED_EMOJI_PROMPT_TEMPLATE,
             userPrompt = "请描述这个动态表情。",
-            agentTag = "animated-emoji",
         ),
     }
 
-    private val inflight = ConcurrentHashMap<String, CompletableDeferred<MediaDescription?>>()
+    //endregion
+
+    //region 入站识图
 
     suspend fun describeImage(
         model: String,
+        agentId: String,
+        retain: Boolean,
         detail: ImageDetail = ImageDetail.LOW,
         pixelBudget: Int? = ImagePreprocessor.DEFAULT_IMAGE_PIXEL_BUDGET,
         scene: ImageScene = ImageScene.IMAGE,
@@ -97,8 +136,10 @@ class MediaDescriber(
         stickerSetName: String? = null,
         fallbackEmoji: String? = null,
         bytes: ByteArray,
-    ): MediaDescription? = describeImage(
+    ): MediaDescription = describeImage(
         model = model,
+        agentId = agentId,
+        retain = retain,
         detail = detail,
         pixelBudget = pixelBudget,
         scene = scene,
@@ -110,6 +151,8 @@ class MediaDescriber(
 
     suspend fun describeImage(
         model: String,
+        agentId: String,
+        retain: Boolean,
         detail: ImageDetail = ImageDetail.LOW,
         pixelBudget: Int? = ImagePreprocessor.DEFAULT_IMAGE_PIXEL_BUDGET,
         scene: ImageScene = ImageScene.IMAGE,
@@ -117,53 +160,31 @@ class MediaDescriber(
         stickerSetName: String? = null,
         fallbackEmoji: String? = null,
         loadBytes: suspend () -> ByteArray,
-    ): MediaDescription? {
+    ): MediaDescription {
         val normalizedSetName = stickerSetName?.takeIf { it.isNotBlank() }
-        val normalizedFallbackEmoji = fallbackEmoji?.takeIf { it.isNotBlank() }
-        // 高细节精读每次直出详细结果，不读写持久化描述缓存。
-        val effectiveCacheKey = cacheKey?.takeIf { it.isNotBlank() && detail == ImageDetail.LOW }
 
-        return describeCached(effectiveCacheKey, normalizedSetName) {
-            val bytes = loadBytes()
-            require(bytes.isNotEmpty()) { "Image bytes must not be empty" }
-
-            val prepared = withContext(Dispatchers.Default) {
-                ImagePreprocessor.prepareForVision(bytes, pixelBudget)
-            }
-            val detailKey = when (detail) {
-                ImageDetail.HIGH -> "high"
-                ImageDetail.LOW -> "low"
-            }
-            val systemPrompt = PromptRenderer.render(
-                scene.templateName,
-                mapOf(
-                    "detail" to detailKey,
-                    "stickerSetName" to normalizedSetName,
-                    "fallbackEmoji" to normalizedFallbackEmoji,
-                ),
-            )
-            val text = runVisionAgent(
-                model = model,
-                agentTag = scene.agentTag,
-                systemPrompt = systemPrompt,
-                content = listOf(
-                    LlmInputContent.Text(scene.userPrompt),
-                    LlmInputContent.Image(url = prepared.toDataUrl(), detail = detail),
-                ),
-            ) ?: return@describeCached null
-
-            MediaDescription(
-                text = text,
+        return describeCached(cacheKey?.takeIf { it.isNotBlank() }, detail.dbValue, normalizedSetName) {
+            val prompt = prepareImagePrompt(
+                detail = detail,
+                pixelBudget = pixelBudget,
+                scene = scene,
                 stickerSetName = normalizedSetName,
-                width = prepared.width,
-                height = prepared.height,
-                fromCache = false,
+                fallbackEmoji = fallbackEmoji,
+                bytes = loadBytes(),
+            )
+            MediaDescription(
+                text = visionAgentRunner.describe(agentId, model, imageSeed(prompt), retain),
+                stickerSetName = normalizedSetName,
+                width = prompt.image.width,
+                height = prompt.image.height,
             )
         }
     }
 
     suspend fun describeAnimation(
         model: String,
+        agentId: String,
+        retain: Boolean,
         mimeType: String? = null,
         maxFrames: Int = FrameExtractor.DEFAULT_MAX_FRAMES,
         framePixelBudget: Int? = ImagePreprocessor.DEFAULT_FRAME_PIXEL_BUDGET,
@@ -172,8 +193,10 @@ class MediaDescriber(
         stickerSetName: String? = null,
         fallbackEmoji: String? = null,
         bytes: ByteArray,
-    ): MediaDescription? = describeAnimation(
+    ): MediaDescription = describeAnimation(
         model = model,
+        agentId = agentId,
+        retain = retain,
         mimeType = mimeType,
         maxFrames = maxFrames,
         framePixelBudget = framePixelBudget,
@@ -186,6 +209,8 @@ class MediaDescriber(
 
     suspend fun describeAnimation(
         model: String,
+        agentId: String,
+        retain: Boolean,
         mimeType: String? = null,
         maxFrames: Int = FrameExtractor.DEFAULT_MAX_FRAMES,
         framePixelBudget: Int? = ImagePreprocessor.DEFAULT_FRAME_PIXEL_BUDGET,
@@ -194,12 +219,11 @@ class MediaDescriber(
         stickerSetName: String? = null,
         fallbackEmoji: String? = null,
         loadBytes: suspend () -> ByteArray,
-    ): MediaDescription? {
+    ): MediaDescription {
         val normalizedSetName = stickerSetName?.takeIf { it.isNotBlank() }
         val normalizedFallbackEmoji = fallbackEmoji?.takeIf { it.isNotBlank() }
-        val effectiveCacheKey = cacheKey?.takeIf { it.isNotBlank() }
 
-        return describeCached(effectiveCacheKey, normalizedSetName) {
+        return describeCached(cacheKey?.takeIf { it.isNotBlank() }, LOW, normalizedSetName) {
             val bytes = loadBytes()
             val extracted = FrameExtractor.extract(
                 bytes = bytes,
@@ -228,63 +252,174 @@ class MediaDescriber(
                     add(LlmInputContent.Image(url = frame.toDataUrl(), detail = ImageDetail.LOW))
                 }
             }
-            val text = runVisionAgent(
-                model = model,
-                agentTag = scene.agentTag,
-                systemPrompt = systemPrompt,
-                content = content,
-            ) ?: return@describeCached null
-
             MediaDescription(
-                text = text,
+                text = visionAgentRunner.describe(
+                    agentId = agentId,
+                    model = model,
+                    seed = VisionSeed(systemPrompt, listOf(LlmMessage.User(content))),
+                    retain = retain,
+                ),
                 stickerSetName = normalizedSetName,
                 frameCount = extracted.frames.size,
                 durationSec = extracted.durationSec,
-                fromCache = false,
             )
         }
     }
 
+    //endregion
+
+    //region 读图工具与多轮读图
+
+    /**
+     * 让这张图以指定清晰度被读过，返回描述文字。
+     *
+     * 命中已有描述时直接返回，不再调模型；否则生成描述并落盘到对应详略的行。
+     * 已经升级过 `high` 的图再请求 `low` 不会降级，直接返回 `high` 描述。
+     * `high` 会把这条会话单向升级：旧会话被移除，新会话以精读结果作为种子。
+     */
+    suspend fun readImage(
+        chatId: String,
+        model: String,
+        pixelBudget: Int?,
+        source: ImageSource,
+        detail: ImageDetail,
+    ): ImageReadingResult {
+        val descriptionId = imageDescriptionId(source.sha256())
+        // 已升级过 high 的图不再降级，也不重建会话：精读结果就是它此后唯一的描述。
+        val high = descriptions.get(descriptionId, HIGH)?.altText?.trim()
+        if (!high.isNullOrEmpty()) return ImageReadingResult(high, ImageDetail.HIGH, false)
+
+        // 已有该详略的描述就直接复用：命中入站 low 描述时不预先建会话，追问发现会话不在时再按种子重建。
+        val description = describeCached(descriptionId, detail.dbValue, fallbackSetName = null) {
+            val prompt = prepareImagePrompt(detail = detail, pixelBudget = pixelBudget, bytes = source.readBytes())
+            MediaDescription(
+                text = visionAgentRunner.describe(
+                    agentId = visionAgentId(chatId, descriptionId),
+                    model = model,
+                    seed = imageSeed(prompt),
+                    retain = true,
+                ),
+            )
+        }
+        return ImageReadingResult(description.text, detail, false)
+    }
+
+    /**
+     * 围绕已读过的图片发起一次追问，清晰度完全继承这张图当前的会话状态。
+     *
+     * 这张图没有任何描述（既没入站识图，也没 `read_image` 过）时如实报错，不静默代跑一次读图。
+     */
+    suspend fun askAboutImage(
+        chatId: String,
+        model: String,
+        pixelBudget: Int?,
+        source: ImageSource,
+        question: String,
+    ): ImageReadingResult {
+        val descriptionId = imageDescriptionId(source.sha256())
+        val detail = currentDetail(descriptionId)
+        val answer = visionAgentRunner.ask(
+            agentId = visionAgentId(chatId, descriptionId),
+            model = model,
+            question = question,
+            rebuildSeed = { rebuildSeed(descriptionId, pixelBudget, source, detail) },
+        )
+        return ImageReadingResult(answer.text, detail, answer.historyReset)
+    }
+
+    /**
+     * 这张图当前该用的清晰度：持久化里已有 `high` 行即为 `high`，否则为 `low`。
+     *
+     * 以落盘为准而不是内存会话为准——会话可能刚被淘汰或随进程重启消失，而升级过的事实仍然在表里。
+     */
+    private suspend fun currentDetail(descriptionId: String): ImageDetail =
+        if (findCached(descriptionId, HIGH, fallbackSetName = null) != null) ImageDetail.HIGH else ImageDetail.LOW
+
+    /** 重建会话用的种子：原图 + 该清晰度下的初次描述；还没有任何描述就如实报错。 */
+    private suspend fun rebuildSeed(
+        descriptionId: String,
+        pixelBudget: Int?,
+        source: ImageSource,
+        detail: ImageDetail,
+    ): VisionSeed {
+        val description = findCached(descriptionId, detail.dbValue, fallbackSetName = null)?.text
+            ?: throw ImageReadingException(
+                "This image has not been described yet. Read it once before you ask about it.",
+            )
+        val prompt = prepareImagePrompt(detail = detail, pixelBudget = pixelBudget, bytes = source.readBytes())
+        return VisionSeed(
+            systemPrompt = prompt.systemPrompt,
+            messages = listOf(
+                LlmMessage.User(prompt.content),
+                LlmMessage.Assistant(listOf(LlmOutputContent.Text(description))),
+            ),
+        )
+    }
+
+    //endregion
+
+    //region 视觉输入与描述缓存
+
+    /** 按清晰度渲染静图的系统提示词与首条用户消息，不调用模型。 */
+    private suspend fun prepareImagePrompt(
+        detail: ImageDetail,
+        pixelBudget: Int? = ImagePreprocessor.DEFAULT_IMAGE_PIXEL_BUDGET,
+        scene: ImageScene = ImageScene.IMAGE,
+        stickerSetName: String? = null,
+        fallbackEmoji: String? = null,
+        bytes: ByteArray,
+    ): PreparedImagePrompt {
+        require(bytes.isNotEmpty()) { "Image bytes must not be empty" }
+        val normalizedSetName = stickerSetName?.takeIf { it.isNotBlank() }
+        val image = withContext(Dispatchers.Default) {
+            ImagePreprocessor.prepareForVision(bytes, pixelBudget)
+        }
+        val systemPrompt = PromptRenderer.render(
+            scene.templateName,
+            mapOf(
+                "detail" to detail.dbValue,
+                "stickerSetName" to normalizedSetName,
+                "fallbackEmoji" to fallbackEmoji?.takeIf { it.isNotBlank() },
+            ),
+        )
+        return PreparedImagePrompt(
+            systemPrompt = systemPrompt,
+            image = image,
+            content = listOf(
+                LlmInputContent.Text(scene.userPrompt),
+                LlmInputContent.Image(url = image.toDataUrl(), detail = detail),
+            ),
+        )
+    }
+
+    /** 查缓存 → 没有就生成 → 落盘。 */
     private suspend fun describeCached(
         cacheKey: String?,
+        detail: String,
         fallbackSetName: String?,
-        generate: suspend () -> MediaDescription?,
-    ): MediaDescription? {
+        generate: suspend () -> MediaDescription,
+    ): MediaDescription {
         if (cacheKey == null) return generate()
 
-        findCached(cacheKey, fallbackSetName)?.let { return it }
+        findCached(cacheKey, detail, fallbackSetName)?.let { return it }
 
-        val deferred = CompletableDeferred<MediaDescription?>()
-        val existing = inflight.putIfAbsent(cacheKey, deferred)
-        if (existing != null) return existing.await()
-
-        return try {
-            val cached = findCached(cacheKey, fallbackSetName)
-            val result = cached ?: generate()?.also { generated ->
-                descriptions.upsert(
-                    id = cacheKey,
-                    altText = generated.text,
-                    stickerSetName = generated.stickerSetName,
-                    updatedAtMs = clock.now().toEpochMilliseconds(),
-                )
-            }
-            inflight.remove(cacheKey, deferred)
-            deferred.complete(result)
-            result
-        } catch (error: Throwable) {
-            inflight.remove(cacheKey, deferred)
-            deferred.completeExceptionally(error)
-            throw error
-        } finally {
-            inflight.remove(cacheKey, deferred)
+        return generate().also { generated ->
+            descriptions.upsert(
+                id = cacheKey,
+                detail = detail,
+                altText = generated.text,
+                stickerSetName = generated.stickerSetName,
+                updatedAtMs = clock.now().toEpochMilliseconds(),
+            )
         }
     }
 
     private suspend fun findCached(
         cacheKey: String,
+        detail: String,
         fallbackSetName: String?,
     ): MediaDescription? {
-        val stored = descriptions.get(cacheKey) ?: return null
+        val stored = descriptions.get(cacheKey, detail) ?: return null
         val text = stored.altText.trim()
         if (text.isEmpty()) return null
         return MediaDescription(
@@ -294,47 +429,23 @@ class MediaDescriber(
         )
     }
 
-    private suspend fun runVisionAgent(
-        model: String,
-        agentTag: String,
-        systemPrompt: String,
-        content: List<LlmInputContent>,
-    ): String? {
-        val entry = VisionPromptEntry(at = clock.now(), content = content)
-        val agentId = "media:$agentTag:${UUID.randomUUID()}"
-        val agent = agentRegistry.getOrCreate(agentId) {
-            AgentSpec(
-                model = model,
-                systemPrompt = { systemPrompt },
-                externalTimelines = listOf(ExternalTimeline { listOf(entry) }),
-                tools = { emptyList() },
-                maxSteps = 1,
-                evictable = true,
-                persistJournal = false,
-            )
-        }
-        val assistant = try {
-            agent.runAndAwait().assistant
-        } finally {
-            agentRegistry.remove(agentId)
-        }
+    //endregion
 
-        return assistant?.content
-            ?.filterIsInstance<LlmOutputContent.Text>()
-            ?.joinToString("") { it.text }
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-    }
+    private fun imageSeed(prompt: PreparedImagePrompt): VisionSeed =
+        VisionSeed(prompt.systemPrompt, listOf(LlmMessage.User(prompt.content)))
+
+    /** 描述表里静图的缓存键；`low` 与 `high` 共用这一个 id，靠 `detail` 列分行。 */
+    private fun imageDescriptionId(sha256: String): String = "img_$sha256"
+
+    /** 描述表里详略那一列的取值。 */
+    private val ImageDetail.dbValue: String
+        get() = when (this) {
+            ImageDetail.HIGH -> HIGH
+            ImageDetail.LOW -> LOW
+        }
 
     private fun formatSeconds(seconds: Double): String =
         String.format(Locale.US, "%.1f", seconds)
-
-    private class VisionPromptEntry(
-        override val at: Instant,
-        private val content: List<LlmInputContent>,
-    ) : TimedEntry {
-        override fun toMessages(): List<LlmMessage> = listOf(LlmMessage.User(content))
-    }
 
     companion object {
         const val IMAGE_PROMPT_TEMPLATE = "image-to-text-system.peb.md"

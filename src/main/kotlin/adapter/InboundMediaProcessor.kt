@@ -12,6 +12,7 @@ import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.media.visionAgentId
 import kotlinx.coroutines.CancellationException
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.Data
@@ -267,6 +268,8 @@ class InboundMediaProcessor(
             val description = try {
                 mediaDescriber.describeAnimation(
                     model = animConfig.model,
+                    agentId = visionAgentId(chatId, "animation_$sha256"),
+                    retain = false,
                     mimeType = attachment.mimeType,
                     maxFrames = animConfig.maxFrames,
                     framePixelBudget = animConfig.framePixelBudget,
@@ -296,6 +299,9 @@ class InboundMediaProcessor(
             val description = try {
                 mediaDescriber.describeImage(
                     model = imageConfig.model,
+                    agentId = visionAgentId(chatId, cacheKey),
+                    // 普通静图留着会话供 read_image / ask_about_image 追问；贴纸跑完即扔。
+                    retain = !isSticker,
                     detail = ImageDetail.LOW,
                     pixelBudget = imageConfig.pixelBudget,
                     scene = scene,
@@ -371,6 +377,8 @@ class InboundMediaProcessor(
                         val mimeType = if (source.isAnimated) "application/x-tgsticker" else "video/webm"
                         mediaDescriber.describeAnimation(
                             model = config.model,
+                            agentId = visionAgentId(chatId, cacheKey),
+                            retain = false,
                             mimeType = mimeType,
                             maxFrames = config.maxFrames,
                             framePixelBudget = config.framePixelBudget,
@@ -383,6 +391,8 @@ class InboundMediaProcessor(
                     } else {
                         mediaDescriber.describeImage(
                             model = config.model,
+                            agentId = visionAgentId(chatId, cacheKey),
+                            retain = false,
                             detail = ImageDetail.LOW,
                             pixelBudget = config.framePixelBudget,
                             scene = MediaDescriber.ImageScene.CUSTOM_EMOJI,
@@ -392,12 +402,10 @@ class InboundMediaProcessor(
                             loadBytes = source.download,
                         )
                     }
-                    if (description != null) {
-                        resolved[emojiId] = ResolvedCustomEmoji(
-                            altText = description.text,
-                            stickerSetName = description.stickerSetName ?: setName,
-                        )
-                    }
+                    resolved[emojiId] = ResolvedCustomEmoji(
+                        altText = description.text,
+                        stickerSetName = description.stickerSetName ?: setName,
+                    )
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {

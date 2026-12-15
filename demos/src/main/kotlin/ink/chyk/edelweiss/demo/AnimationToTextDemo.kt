@@ -13,6 +13,8 @@ import ink.chyk.edelweiss.media.FrameExtractor
 import ink.chyk.edelweiss.media.ImagePreprocessor
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.media.VisionAgentRunner
+import ink.chyk.edelweiss.media.visionAgentId
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.runBlocking
@@ -63,7 +65,7 @@ fun main(args: Array<String>) = runBlocking {
             compactionRepository = AgentCompactionRepository(database),
         ).use { agentRegistry ->
             val describer = MediaDescriber(
-                agentRegistry = agentRegistry,
+                visionAgentRunner = VisionAgentRunner(agentRegistry),
                 descriptions = MediaDescriptionRepository(database),
             )
             println("animation: $filePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
@@ -71,22 +73,20 @@ fun main(args: Array<String>) = runBlocking {
 
             val result = describer.describeAnimation(
                 model = modelName,
+                agentId = visionAgentId("demo", "animation_$sha256"),
+                retain = false,
                 mimeType = mimeType,
                 maxFrames = maxFrames,
                 framePixelBudget = framePixelBudget,
                 cacheKey = "animation_$sha256",
                 bytes = bytes,
             )
-            if (result == null) {
-                println("未生成描述（详见日志）")
-            } else {
-                println("sha256: $sha256, fromCache: ${result.fromCache}")
-                if (result.frameCount != null) {
-                    println("frames: ${result.frameCount}, durationSec: ${result.durationSec}")
-                }
-                println("--- description ---")
-                println(result.text)
+            println("sha256: $sha256, fromCache: ${result.fromCache}")
+            if (result.frameCount != null) {
+                println("frames: ${result.frameCount}, durationSec: ${result.durationSec}")
             }
+            println("--- description ---")
+            println(result.text)
         }
     }
 }

@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 500" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:10}
+.bh{fill:none;stroke:#3b82c4;stroke-width:1.8;rx:10}
+.dash{fill:none;stroke:#8a8f98;stroke-width:1.3;stroke-dasharray:5 4;rx:8}
+.a{fill:none;stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.h{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+.t{font-size:15px;font-weight:650;fill:#1f2328}
+.m{font-size:13px;font-weight:600;fill:#1f2328}
+.s{font-size:12px;fill:#59636e}
+.k{font-size:12.5px;font-weight:600;fill:#2f6fb3}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.dash,.a{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Column headers -->
+<text class="s" x="24" y="24">① 两个工具入口（file_id / path）</text>
+<text class="s" x="350" y="24">② 全局内容存储（按 sha256 跨 chat 共享）</text>
+<text class="s" x="710" y="24">③ 多轮读图会话（按 chatId 隔离）</text>
+
+<!-- Left: file_id entry -->
+<rect class="b" x="20" y="42" width="260" height="150"/>
+<text class="t" x="36" y="68">聊天附件入口：file_id</text>
+<text class="s" x="36" y="90">例：file_id = "1024:0"</text>
+<text class="s" x="36" y="114">1. 查 chat_events 得 ChatAttachment</text>
+<text class="s" x="36" y="134">2. 有 mediaId → 直接得 sha256</text>
+<text class="s" x="36" y="154">3. 需字节时先查 media_cache，</text>
+<text class="s" x="48" y="172">过期则按 fileRef 回平台下载</text>
+
+<!-- Left: path entry -->
+<rect class="b" x="20" y="232" width="260" height="122"/>
+<text class="t" x="36" y="258">工作区入口：path</text>
+<text class="s" x="36" y="280">例：path = "out/plot.png"</text>
+<text class="s" x="36" y="304">1. WorkspaceRuntime.readFile(path)</text>
+<text class="s" x="36" y="324">2. 计算字节 sha256（防覆盖串台）</text>
+
+<!-- Convergence badge -->
+<rect class="bh" x="65" y="394" width="170" height="58"/>
+<text class="k" x="150" y="418" text-anchor="middle">统一归一为 sha256</text>
+<text class="s" x="150" y="438" text-anchor="middle">例：a1b2c3...（同字节即同图）</text>
+
+<!-- Arrows from entries to convergence -->
+<path class="h" d="M 280 118 L 306 118 L 306 423 L 235 423"/>
+<path class="h" d="M 150 354 L 150 394"/>
+
+<!-- Middle: Global storage -->
+<rect class="b" x="346" y="42" width="310" height="126"/>
+<text class="t" x="362" y="68">media_cache（原图字节）</text>
+<text class="s" x="362" y="92">主键：&lt;sha256&gt;（全局共享）</text>
+<text class="s" x="362" y="114">存原始字节，按 mediaCache.ttlDays 清理</text>
+<text class="s" x="362" y="136">送视觉模型前再按 pixelBudget 缩放</text>
+
+<rect class="bh" x="346" y="198" width="310" height="196"/>
+<text class="t" x="362" y="224">media_descriptions（描述缓存）</text>
+<text class="s" x="362" y="246">永久保存，跨 chat 共享，low / high 分行：</text>
+
+<rect class="dash" x="362" y="260" width="278" height="52"/>
+<text class="m" x="374" y="280">low 行：img_&lt;sha256&gt;</text>
+<text class="s" x="374" y="300">入站自动描述 / read_image(low) 写入</text>
+
+<rect class="dash" x="362" y="324" width="278" height="54"/>
+<text class="k" x="374" y="344">high 行：单独一行持久化</text>
+<text class="s" x="374" y="364">read_image(high) 写入，不覆盖 low 行</text>
+
+<!-- Note under middle -->
+<text class="s" x="346" y="422">任一行有描述（或事件自带 altText）</text>
+<text class="s" x="346" y="440">即视为「已 read 过」，允许 ask_about_image</text>
+
+<!-- Arrows from convergence to middle and right -->
+<path class="a" d="M 235 423 L 328 423 L 328 105 L 346 105"/>
+<path class="a" d="M 328 296 L 346 296"/>
+
+<!-- Right: Per-chat sessions in AgentRegistry -->
+<rect class="b" x="706" y="42" width="314" height="410"/>
+<text class="t" x="722" y="68">AgentRegistry（evictable, 纯内存）</text>
+<text class="s" x="722" y="90">单图单会话，按 (chatId, sha256) 隔离</text>
+
+<!-- Session Chat A -->
+<rect class="bh" x="722" y="108" width="282" height="162"/>
+<text class="k" x="736" y="130">media:chatA:a1b2c3...</text>
+<text class="s" x="736" y="150">清晰度：low → high（单向升级）</text>
+<text class="s" x="736" y="170">Mutex：同图并发调用按序串行</text>
+<text class="s" x="736" y="192">ExternalTimeline（种子 + 追问列表）</text>
+<text class="s" x="736" y="212">TemporaryStepJournal（视觉模型回答）</text>
+<text class="s" x="736" y="234">ContextBudgetHook：超窗自动摘除</text>
+<text class="s" x="736" y="254">淘汰/重启后按「原图 + 初次描述」重建</text>
+
+<!-- Session Chat B -->
+<rect class="b" x="722" y="294" width="282" height="138"/>
+<text class="m" x="736" y="318">media:chatB:a1b2c3...</text>
+<text class="s" x="736" y="340">另一群里的同一张图：独立会话</text>
+<text class="s" x="736" y="362">可复用全局 media_cache 与</text>
+<text class="s" x="736" y="380">media_descriptions，</text>
+<text class="s" x="736" y="400">但绝不共享 chatA 的追问历史</text>
+
+<!-- Arrows middle to right -->
+<path class="h" d="M 656 105 L 682 105 L 682 188 L 722 188"/>
+<path class="h" d="M 656 296 L 682 296 L 682 188"/>
+<path class="a" d="M 682 296 L 682 362 L 722 362"/>
+</svg>

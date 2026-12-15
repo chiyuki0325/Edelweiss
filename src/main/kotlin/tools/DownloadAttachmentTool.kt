@@ -166,7 +166,7 @@ private suspend fun fetchBytes(
 }
 
 /** 校验并拆分 `messageId:index`；`index` 取最后一个冒号之后的部分。 */
-private fun parseFileId(fileId: String): Pair<String, Int>? {
+internal fun parseFileId(fileId: String): Pair<String, Int>? {
     val separator = fileId.lastIndexOf(':')
     if (separator <= 0) return null
     val index = fileId.substring(separator + 1).toIntOrNull() ?: return null

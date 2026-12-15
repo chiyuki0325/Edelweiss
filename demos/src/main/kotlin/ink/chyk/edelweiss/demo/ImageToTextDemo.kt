@@ -13,6 +13,8 @@ import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.ImagePreprocessor
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.media.VisionAgentRunner
+import ink.chyk.edelweiss.media.visionAgentId
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.runBlocking
@@ -60,7 +62,7 @@ fun main(args: Array<String>) = runBlocking {
             compactionRepository = AgentCompactionRepository(database),
         ).use { agentRegistry ->
             val describer = MediaDescriber(
-                agentRegistry = agentRegistry,
+                visionAgentRunner = VisionAgentRunner(agentRegistry),
                 descriptions = MediaDescriptionRepository(database),
             )
             println("image: $imagePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
@@ -68,21 +70,19 @@ fun main(args: Array<String>) = runBlocking {
 
             val result = describer.describeImage(
                 model = modelName,
+                agentId = visionAgentId("demo", "img_$sha256"),
+                retain = false,
                 detail = detail,
                 pixelBudget = pixelBudget,
                 cacheKey = "img_$sha256",
                 bytes = bytes,
             )
-            if (result == null) {
-                println("未生成描述（详见日志）")
-            } else {
-                println("sha256: $sha256, fromCache: ${result.fromCache}")
-                if (result.width != null && result.height != null) {
-                    println("preparedSize: ${result.width}x${result.height}")
-                }
-                println("--- description ---")
-                println(result.text)
+            println("sha256: $sha256, fromCache: ${result.fromCache}")
+            if (result.width != null && result.height != null) {
+                println("preparedSize: ${result.width}x${result.height}")
             }
+            println("--- description ---")
+            println(result.text)
         }
     }
 }

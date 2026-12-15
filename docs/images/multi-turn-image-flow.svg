@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 760" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.l{stroke:#8a8f98;stroke-width:1.2;stroke-dasharray:4 4}
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:6}
+.bh{fill:none;stroke:#3b82c4;stroke-width:1.8;rx:6}
+.act{fill:#8a8f98;opacity:.22}
+.a{stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.h{stroke:#3b82c4;stroke-width:2;marker-end:url(#p)}
+.sep{stroke:#8a8f98;stroke-width:1;opacity:.45}
+.t{font-size:14.5px;font-weight:650;fill:#1f2328}
+.m{font-size:13px;fill:#1f2328}
+.s{font-size:12px;fill:#59636e}
+.k{font-size:13px;font-weight:650;fill:#2f6fb3}
+.mg{fill:#8a8f98}.mp{fill:#3b82c4}
+.t,.m,.s,.k{paint-order:stroke;stroke:#ffffff;stroke-width:4px;stroke-linejoin:round}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.l,.sep,.b{stroke:#6e7681}
+.t,.m,.s,.k{stroke:#0d1117}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mg" d="M0 0L10 5L0 10z"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mp" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+
+<!-- Lifelines -->
+<g class="l">
+<line x1="95" y1="48" x2="95" y2="740"/>
+<line x1="315" y1="48" x2="315" y2="740"/>
+<line x1="565" y1="48" x2="565" y2="740"/>
+<line x1="785" y1="48" x2="785" y2="740"/>
+<line x1="955" y1="48" x2="955" y2="740"/>
+</g>
+
+<!-- Participant headers -->
+<g text-anchor="middle">
+<rect class="b" x="25" y="10" width="140" height="36"/><text class="t" x="95" y="33">主 Agent</text>
+<rect class="b" x="235" y="10" width="160" height="36"/><text class="t" x="315" y="33">读图工具 / 入站</text>
+<rect class="b" x="485" y="10" width="160" height="36"/><text class="t" x="565" y="33">media 缓存与描述</text>
+<rect class="bh" x="705" y="10" width="160" height="36"/><text class="k" x="785" y="33">读图会话 Agent</text>
+<rect class="b" x="890" y="10" width="130" height="36"/><text class="t" x="955" y="33">视觉模型</text>
+</g>
+
+<!-- Phase separators -->
+<line class="sep" x1="16" y1="184" x2="1024" y2="184"/>
+<line class="sep" x1="16" y1="362" x2="1024" y2="362"/>
+<line class="sep" x1="16" y1="576" x2="1024" y2="576"/>
+
+<!-- Phase 1: Inbound -->
+<text class="t" x="24" y="76">① 入站自动描述（例：群友发终端截图 1024:0，sha256 = a1b2…）</text>
+<rect class="act" x="310" y="88" width="10" height="86"/>
+<rect class="act" x="780" y="114" width="10" height="30"/>
+<line class="a" x1="321" y1="100" x2="559" y2="100"/>
+<text class="m" x="440" y="94" text-anchor="middle">归档字节 → media_cache[a1b2…]</text>
+<line class="h" x1="321" y1="124" x2="779" y2="124"/>
+<text class="k" x="550" y="118" text-anchor="middle">创建 media:&lt;chat&gt;:a1b2…（detail=low），跑完留在 AgentRegistry</text>
+<line class="a" x1="791" y1="136" x2="949" y2="136"/>
+<text class="s" x="870" y="130" text-anchor="middle">初次描述</text>
+<line class="a" x1="321" y1="156" x2="559" y2="156"/>
+<text class="m" x="440" y="150" text-anchor="middle">写 low 行 img_a1b2…，事件带 altText 与 file-id="1024:0"</text>
+<line class="a" x1="309" y1="170" x2="101" y2="170"/>
+<text class="s" x="205" y="164" text-anchor="middle">上下文出现 &lt;image file-id="1024:0"&gt;一张终端截图…&lt;/image&gt;</text>
+
+<!-- Phase 2: First follow-up -->
+<text class="t" x="24" y="210">② 初次追问（直接命中内存里待命的读图会话，无需重建）</text>
+<rect class="act" x="310" y="222" width="10" height="122"/>
+<rect class="act" x="780" y="256" width="10" height="72"/>
+<line class="h" x1="101" y1="234" x2="309" y2="234"/>
+<text class="k" x="205" y="228" text-anchor="middle">ask_about_image(file_id="1024:0", q="第一行报错是啥")</text>
+<line class="h" x1="321" y1="276" x2="779" y2="276"/>
+<text class="k" x="550" y="270" text-anchor="middle">命中存活的 media:&lt;chat&gt;:a1b2…，追加 User(q)</text>
+<text class="s" x="550" y="290" text-anchor="middle">（若未存活则按「原图 low + 入站描述」重建）</text>
+<line class="a" x1="791" y1="304" x2="949" y2="304"/>
+<text class="m" x="870" y="298" text-anchor="middle">推理并写入 journal</text>
+<line class="a" x1="309" y1="336" x2="101" y2="336"/>
+<text class="m" x="205" y="330" text-anchor="middle">{ answer: "字太小有点糊…", detail: "low", history_reset: false }</text>
+
+<!-- Phase 3: Upgrade to high & continue -->
+<text class="t" x="24" y="388">③ 单向升级到 high 精读，后续追问自动继承 high</text>
+<rect class="act" x="310" y="400" width="10" height="160"/>
+<rect class="act" x="780" y="424" width="10" height="124"/>
+<line class="h" x1="101" y1="412" x2="309" y2="412"/>
+<text class="k" x="205" y="406" text-anchor="middle">read_image(file_id="1024:0", detail="high")</text>
+<line class="h" x1="321" y1="436" x2="779" y2="436"/>
+<text class="k" x="550" y="430" text-anchor="middle">移除旧 low 会话，以原图 high 重建并精读</text>
+<line class="a" x1="791" y1="454" x2="949" y2="454"/>
+<text class="s" x="870" y="448" text-anchor="middle">逐字抄录</text>
+<line class="a" x1="321" y1="472" x2="559" y2="472"/>
+<text class="m" x="440" y="466" text-anchor="middle">写 high 持久化行（不覆盖 low 行 img_a1b2…）</text>
+<line class="a" x1="309" y1="490" x2="101" y2="490"/>
+<text class="m" x="205" y="484" text-anchor="middle">{ description: "完整抄录…", detail: "high" }</text>
+
+<line class="h" x1="101" y1="522" x2="309" y2="522"/>
+<text class="k" x="205" y="516" text-anchor="middle">ask_about_image(file_id="1024:0", q="第 3 行文件名？")</text>
+<line class="h" x1="321" y1="538" x2="779" y2="538"/>
+<text class="s" x="550" y="532" text-anchor="middle">复用存活的 high 会话，追加 User(q) 并推理</text>
+<line class="a" x1="309" y1="556" x2="101" y2="556"/>
+<text class="m" x="205" y="550" text-anchor="middle">{ answer: "WorkerPool.kt:142", detail: "high", history_reset: false }</text>
+
+<!-- Phase 4: Eviction / overflow reset -->
+<text class="t" x="24" y="602">④ 淘汰、重启或上下文超限：丢弃追问历史，按干净种子重建</text>
+<rect class="act" x="310" y="614" width="10" height="114"/>
+<rect class="act" x="780" y="652" width="10" height="62"/>
+<line class="h" x1="101" y1="628" x2="309" y2="628"/>
+<text class="k" x="205" y="622" text-anchor="middle">ask_about_image(file_id="1024:0", q="最下面状态栏写的啥")</text>
+<line class="a" x1="321" y1="664" x2="779" y2="664"/>
+<text class="m" x="550" y="658" text-anchor="middle">会话已被摘除 → 用「原图(high) + 初次描述 + 当前问题」重建</text>
+<line class="a" x1="791" y1="686" x2="949" y2="686"/>
+<text class="m" x="870" y="680" text-anchor="middle">干净上下文推理</text>
+<line class="a" x1="309" y1="718" x2="101" y2="718"/>
+<text class="k" x="205" y="712" text-anchor="middle">{ answer: "UTF-8 | LF", detail: "high", history_reset: true }</text>
+</svg>

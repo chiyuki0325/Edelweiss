@@ -28,7 +28,7 @@ InboundMediaEnricher（入站协调）
 #### 表 2：`media_descriptions`（永久描述表，不随 TTL 过期）
 - 列：`id` (PK)、`alt_text`、`sticker_set_name` (nullable)、`updated_at_ms`
 - 主键 `id` 按媒体类型分前缀：
-  - `img_<sha256>`：普通静图（`PHOTO`，仅 `ImageDetail.LOW` 读写缓存；`ImageDetail.HIGH` 精读跳过缓存）
+  - `img_<sha256>`：普通静图（`PHOTO`）；同一 id 下 `low` / `high` 各占一行，互不覆盖，见 [multi-turn-image-reading.md](multi-turn-image-reading.md)
   - `sticker_<sha256>`：静态贴纸（`STICKER`）
   - `animation_<sha256>`：动图 / 视频 / 动态贴纸（`ANIMATION` / `VIDEO` / `VIDEO_NOTE` / `.tgs` / `.webm` / GIF）
   - `emoji_<customEmojiId>`：Telegram Custom Emoji（无需下载文件即可先查表命中，省掉 `getCustomEmojiStickers` + `downloadFile`；未命中再下载并走描述后写入）
@@ -88,4 +88,4 @@ InboundMediaEnricher（入站协调）
 4. 新增 4 份提示词模板（`static-sticker` / `animated-sticker` / `static-emoji` / `animated-emoji`），与现有 `image` / `animation` 组成 6 份
 5. 改造 `ImageDescriber` / `AnimationDescriber`（移除 `MediaCache` 依赖，接入 `MediaDescriptionRepository` 缓存 + 并发去重，支持场景枚举选择对应提示词模板与 `stickerSetName`/`fallbackEmoji`），并同步更新 `MediaConfiguration`、`ImageToTextDemo`、`AnimationToTextDemo`
 6. 重写 `InboundMediaEnricher`、`AdapterConfiguration`、`TelegramClient`，统一附件与 Custom Emoji 的描述与缓存协调
-7. 跑 `cd telegram-bridge && npm run typecheck`、完整 Gradle 验证测试（静图/贴纸/动图/TGS Custom Emoji、两张表隔离与命中、`HIGH` 跳过缓存、Spring 全量装配）后清理临时测试文件
+7. 跑 `cd telegram-bridge && npm run typecheck`、完整 Gradle 验证测试（静图/贴纸/动图/TGS Custom Emoji、两张表隔离与命中、`low`/`high` 分行、Spring 全量装配）后清理临时测试文件

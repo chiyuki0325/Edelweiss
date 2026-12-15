@@ -30,6 +30,7 @@ import ink.chyk.edelweiss.llm.llmHttpClient
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.media.VisionAgentRunner
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
@@ -68,6 +69,7 @@ class EdelweissApp(
 
     val mediaCache: MediaCache
     val agentRegistry: AgentRegistry
+    val visionAgentRunner: VisionAgentRunner
     val mediaDescriber: MediaDescriber
     val inboundMediaProcessor: InboundMediaProcessor
     val platformClients: List<PlatformClient>
@@ -99,8 +101,9 @@ class EdelweissApp(
                 backgroundTaskRepository = backgroundTaskRepository,
                 outputLimiter = outputLimiter,
             )
+            visionAgentRunner = VisionAgentRunner(agentRegistry)
             mediaDescriber = MediaDescriber(
-                agentRegistry = agentRegistry,
+                visionAgentRunner = visionAgentRunner,
                 descriptions = mediaDescriptions,
             )
             inboundMediaProcessor = InboundMediaProcessor(
@@ -125,6 +128,7 @@ class EdelweissApp(
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
+                mediaDescriber = mediaDescriber,
                 models = config.models,
             )
         } catch (error: Throwable) {
