@@ -40,6 +40,8 @@ class TelegramClient(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // 启停请求必须按调用顺序到达桥接端：同一次防抖里的 start / stop 乱序会让轮询停不下来。
+    private val typingPollScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val mutableEvents = MutableSharedFlow<StoredChatEvent>(extraBufferCapacity = 64)
     private val mutableTyping = MutableSharedFlow<TelegramTyping>(extraBufferCapacity = 64)
     override val events = mutableEvents.asSharedFlow()
@@ -175,6 +177,22 @@ class TelegramClient(
 
     suspend fun sendTyping(chatId: String) {
         call("sendTyping", buildJsonObject { put("chatId", rawChatId(chatId)) })
+    }
+
+    /** 开关某个 chat 的主动 typing 轮询；桥接端负责轮询本身和在线心跳，失败只记录。 */
+    fun setTypingPoll(chatId: String, enabled: Boolean) {
+        typingPollScope.launch {
+            try {
+                call(
+                    if (enabled) "startTypingPoll" else "stopTypingPoll",
+                    buildJsonObject { put("chatId", rawChatId(chatId)) },
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logger.warn("Telegram typing poll request failed: chatId={} enabled={}", chatId, enabled, error)
+            }
+        }
     }
 
     suspend fun getChatTitle(chatId: String): String =

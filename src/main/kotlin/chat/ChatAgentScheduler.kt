@@ -50,6 +50,8 @@ class ChatAgentScheduler(
     agent: Agent,
     private val debounce: DebounceConfig = DebounceConfig(),
     private val interruptInFlight: Boolean = true,
+    /** 防抖等待状态变化时回调；调用方持有调度器锁，回调必须立即返回。 */
+    private val onDebounceStateChange: (Boolean) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
 ) : AgentScheduler(agent) {
     // 以下字段只在 withLock 内读写。
@@ -172,7 +174,7 @@ class ChatAgentScheduler(
     override fun onHeld(reason: HoldReason) {
         // 只要进入任一阻断就撤掉待命中的防抖定时器；批次状态留着，解除后再续上。
         cancelTimer()
-        debounceWaiting = false
+        setDebounceWaiting(false)
     }
 
     override fun onReleased(reason: HoldReason) {
@@ -183,7 +185,10 @@ class ChatAgentScheduler(
     }
 
     override fun close() {
-        withLock { cancelTimer() }
+        withLock {
+            cancelTimer()
+            setDebounceWaiting(false)
+        }
         timerScope.cancel()
         super.close()
     }
@@ -195,7 +200,7 @@ class ChatAgentScheduler(
     /** 排下一次判断，调用方持有锁。 */
     private fun scheduleWaitLocked(extend: Boolean) {
         if (isClosed || hasAnyHold || agent.state.value > AgentState.IDLE) {
-            debounceWaiting = false
+            setDebounceWaiting(false)
             return
         }
         val nowMs = now()
@@ -203,7 +208,7 @@ class ChatAgentScheduler(
         val preferred = if (extend || debounceWaiting) debounce.typingExtendMs else debounce.initialDelayMs
         val delayMs = minOf(preferred, maxOf(0, deadlineMs - nowMs))
         batchDeadlineMs = deadlineMs
-        debounceWaiting = true
+        setDebounceWaiting(true)
         extendNextWait = false
         cancelTimer()
         val generation = ++timerGeneration
@@ -232,8 +237,14 @@ class ChatAgentScheduler(
 
     private fun clearBatch() {
         batchDeadlineMs = null
-        debounceWaiting = false
+        setDebounceWaiting(false)
         extendNextWait = false
+    }
+
+    private fun setDebounceWaiting(waiting: Boolean) {
+        if (debounceWaiting == waiting) return
+        debounceWaiting = waiting
+        onDebounceStateChange(waiting)
     }
 
     private fun cancelTimer() {

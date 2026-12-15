@@ -84,7 +84,7 @@ export const peerId = (peer: Api.TypePeer): string => {
   return peer.userId.toString();
 };
 
-const gramUser = (entity: unknown): TelegramUser | undefined => {
+export const gramUser = (entity: unknown): TelegramUser | undefined => {
   if (entity instanceof Api.User) return {
     id: entity.id.toString(),
     displayName: [entity.firstName, entity.lastName].filter(Boolean).join(' ') || entity.id.toString(),
@@ -107,7 +107,7 @@ const entityTypes: Record<string, string> = {
   MessageEntityBlockquote: 'blockquote',
 };
 
-export const fromGram = async (message: Api.Message): Promise<TelegramMessage> => {
+const gramSender = async (message: Api.Message | Api.MessageService): Promise<TelegramUser | undefined> => {
   let sender = gramUser(message.sender);
   if (!sender) {
     try { sender = gramUser(await message.getSender()); } catch {}
@@ -115,6 +115,11 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
   if (!sender && message.fromId) sender = {
     id: peerId(message.fromId), displayName: peerId(message.fromId), isBot: false,
   };
+  return sender;
+};
+
+export const fromGram = async (message: Api.Message): Promise<TelegramMessage> => {
+  const sender = await gramSender(message);
   const attachments: TelegramAttachment[] = [];
   const media = message.media;
   if (media instanceof Api.MessageMediaPhoto && media.photo instanceof Api.Photo) {
@@ -171,4 +176,43 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
       title: webpage.title, description: webpage.description, kind: webpage.type,
     } : undefined,
   };
+};
+
+/**
+ * UserBot 独有的服务消息。Bot API 的服务消息由 [fromBot] 覆盖，这里处理 MTProto 的 `MessageService`：
+ * 只映射统一模型已有的动作，其余动作返回 null，由调用方丢弃。
+ */
+export const fromGramService = async (message: Api.MessageService): Promise<TelegramMessage | null> => {
+  const action = message.action;
+  const actionEntities: unknown[] = message.actionEntities ?? [];
+  const actionUser = (id: { toString(): string }, index: number): TelegramUser =>
+    gramUser(actionEntities[index]) ?? { id: id.toString(), displayName: id.toString(), isBot: false };
+  const base = {
+    chatId: peerId(message.peerId), messageId: String(message.id), dateMs: message.date * 1000,
+    text: '', sender: await gramSender(message), entities: [], attachments: [],
+  };
+
+  if (action instanceof Api.MessageActionChatAddUser
+    || action instanceof Api.MessageActionChatJoinedByLink
+    || action instanceof Api.MessageActionChatJoinedByRequest) {
+    const members = action instanceof Api.MessageActionChatAddUser
+      ? action.users.map((userId, index) => actionUser(userId, index))
+      : base.sender ? [base.sender] : [];
+    return members.length > 0 ? { ...base, service: { type: 'members_joined', members } } : null;
+  }
+  if (action instanceof Api.MessageActionChatDeleteUser)
+    return { ...base, service: { type: 'member_left', member: actionUser(action.userId, 0) } };
+  if (action instanceof Api.MessageActionChatEditTitle)
+    return { ...base, service: { type: 'chat_renamed', newTitle: action.title } };
+  if (action instanceof Api.MessageActionChatEditPhoto)
+    return { ...base, service: { type: 'chat_photo_changed' } };
+  if (action instanceof Api.MessageActionChatDeletePhoto)
+    return { ...base, service: { type: 'chat_photo_deleted' } };
+  if (action instanceof Api.MessageActionPinMessage) {
+    const replyTo = message.replyTo instanceof Api.MessageReplyHeader ? message.replyTo : undefined;
+    return replyTo?.replyToMsgId
+      ? { ...base, service: { type: 'message_pinned', messageId: String(replyTo.replyToMsgId) } }
+      : null;
+  }
+  return null;
 };

@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonPrimitive
 open class TelegramAdapter(
     override val chatId: String,
     protected val client: TelegramClient,
-) : ReactionAdapter, TypingAdapter, InstantViewAdapter {
+) : ReactionAdapter, TypingAdapter, TypingPollAdapter, InstantViewAdapter {
     override suspend fun getMe(): ChatUser = client.getMe()
 
     override suspend fun getTitle(): String = client.getChatTitle(chatId)
@@ -34,6 +34,8 @@ open class TelegramAdapter(
         client.getAvailableReactions(chatId)
 
     override suspend fun sendTyping() = client.sendTyping(chatId)
+
+    override fun setTypingPoll(enabled: Boolean) = client.setTypingPoll(chatId, enabled)
 
     override suspend fun fetchInstantView(url: String): InstantViewPage? = client.fetchInstantView(url)
 }

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Bot, GrammyError, InputFile } from 'grammy';
-import type { ReactionTypeEmoji } from 'grammy/types';
+import type { ReactionType, ReactionTypeEmoji } from 'grammy/types';
 import { Api, TelegramClient } from 'telegram';
 import { NewMessage, Raw } from 'telegram/events/index.js';
 import { EditedMessage } from 'telegram/events/EditedMessage.js';
@@ -10,7 +10,10 @@ import { createBridge, RpcError } from './bridge.js';
 import { chatIdsFromEnv, requiredEnv, userbotConfig } from './config.js';
 import { fetchInstantView } from './instant-view.js';
 import { TelegramIngress } from './ingress.js';
-import { botChat, botUser, fromBot, fromGram, peerId } from './mapping.js';
+import { botChat, botUser, fromBot, fromGram, fromGramService, gramUser, peerId } from './mapping.js';
+import { TelegramReactions, type ReactionActor } from './reactions.js';
+import { createTypingPollManager } from './typing-poll.js';
+import type { TelegramUser } from './types.js';
 
 const chats = chatIdsFromEnv();
 const bot = new Bot(requiredEnv('TELEGRAM_BOT_TOKEN'));
@@ -99,6 +102,30 @@ const getAvailableReactionEmojis = async (chatId: string): Promise<string[]> => 
 };
 
 const stickerSetTitleCache = new Map<string, string>();
+// 匿名反应拿不到 actor，用 UserBot 分页拉取反应者名单；只保留普通 emoji。
+const fetchReactionActors = async (chatId: string, messageId: string): Promise<ReactionActor[]> => {
+  const peer = await userbot.getInputEntity(chatId);
+  const actors: ReactionActor[] = [];
+  let offset: string | undefined;
+  do {
+    const result = await userbot.invoke(new Api.messages.GetMessageReactionsList({
+      peer, id: Number(messageId), limit: 100, offset,
+    }));
+    const senders = new Map<string, TelegramUser>();
+    for (const entity of [...result.users, ...result.chats]) {
+      const sender = gramUser(entity);
+      if (sender) senders.set(sender.id, sender);
+    }
+    for (const reaction of result.reactions) {
+      if (!(reaction.reaction instanceof Api.ReactionEmoji)) continue;
+      const id = peerId(reaction.peerId);
+      actors.push({ emoji: reaction.reaction.emoticon, sender: senders.get(id) ?? { id, displayName: id, isBot: false } });
+    }
+    offset = result.nextOffset;
+  } while (offset);
+  return actors;
+};
+
 const resolveStickerSetTitle = async (setName: string): Promise<string | undefined> => {
   const cached = stickerSetTitleCache.get(setName);
   if (cached !== undefined) return cached;
@@ -202,6 +229,13 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
       case 'sendTyping':
         await bot.api.sendChatAction(chatId, 'typing');
         return null;
+      case 'startTypingPoll':
+        requireSharedChat(chatId);
+        await typingPoll.startPolling(chatId);
+        return null;
+      case 'stopTypingPoll':
+        typingPoll.stopPolling(chatId);
+        return null;
       case 'getHistory': {
         requireSharedChat(chatId);
         const limit = params.limit ?? 50;
@@ -246,8 +280,13 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
       throw new RpcError(`BOT_${error.error_code}`, error.description);
     throw error;
   }
+}, () => {
+  // 轮询只为等待对方输入的客户端服务；客户端断开后没人消费 typing，直接停掉。
+  void typingPoll.stopAll();
 });
 const ingress = new TelegramIngress(event => bridge.publish(event), chats, String(bot.botInfo.id));
+const reactions = new TelegramReactions(event => bridge.publish(event), fetchReactionActors);
+const typingPoll = createTypingPollManager(userbot, event => bridge.publish({ type: 'event', name: 'typing', data: event }));
 
 bot.on(['message', 'channel_post'], async context => {
   const message = context.message ?? context.channelPost;
@@ -262,25 +301,36 @@ bot.on(['edited_message', 'edited_channel_post'], async context => {
 bot.on('message_reaction', async context => {
   const update = context.messageReaction;
   const chatId = String(update.chat.id);
+  const plainEmojis = (types: ReactionType[]) =>
+    types.flatMap(reaction => reaction.type === 'emoji' ? [reaction.emoji] : []);
   await ingress.enqueue(chatId, async () => {
-    const oldEmojis = new Set(update.old_reaction.flatMap(reaction => reaction.type === 'emoji' ? [reaction.emoji] : []));
-    const newEmojis = new Set(update.new_reaction.flatMap(reaction => reaction.type === 'emoji' ? [reaction.emoji] : []));
-    for (const emoji of new Set([...oldEmojis, ...newEmojis])) {
-      if (oldEmojis.has(emoji) === newEmojis.has(emoji)) continue;
-      bridge.publish({ type: 'event', name: 'reaction', data: {
-        chatId, messageId: String(update.message_id), dateMs: update.date * 1000,
-        emoji, count: newEmojis.has(emoji) ? 1 : -1,
-        sender: update.user ? botUser(update.user) : update.actor_chat ? botChat(update.actor_chat) : undefined,
-      } });
-    }
+    reactions.named({
+      chatId, messageId: String(update.message_id), dateMs: update.date * 1000,
+      sender: update.user ? botUser(update.user) : update.actor_chat ? botChat(update.actor_chat) : undefined,
+    }, plainEmojis(update.old_reaction), plainEmojis(update.new_reaction));
+  });
+});
+bot.on('message_reaction_count', async context => {
+  const update = context.messageReactionCount;
+  const chatId = String(update.chat.id);
+  await ingress.enqueue(chatId, async () => {
+    await reactions.counted(chatId, String(update.message_id), update.date * 1000);
   });
 });
 bot.catch(() => { process.stderr.write('Bot update processing failed\n'); });
 
 userbot.addEventHandler(event => {
-  if (!(event.message instanceof Api.Message)) return;
-  const message = event.message;
+  // NewMessage 的类型只声明了 Api.Message，运行时也会投递 Api.MessageService。
+  const message = event.message as Api.Message | Api.MessageService;
   if (message.peerId instanceof Api.PeerUser) return;
+  if (message instanceof Api.MessageService) {
+    void ingress.enqueue(peerId(message.peerId), async () => {
+      const service = await fromGramService(message);
+      if (service) ingress.message(service, 'userbot');
+    }).catch(() => {});
+    return;
+  }
+  if (!(message instanceof Api.Message)) return;
   void ingress.enqueue(peerId(message.peerId), async () => {
     ingress.message(await fromGram(message), 'userbot');
   }).catch(() => {});
@@ -319,6 +369,7 @@ const stop = () => shutdown ??= (async () => {
   try {
     if (bot.isRunning()) await bot.stop();
   } finally {
+    await typingPoll.stopAll();
     await userbot.destroy();
   }
 })();
@@ -340,7 +391,9 @@ try {
   });
   process.stdout.write(`Telegram bridge listening on port ${port}\n`);
   await bot.start({
-    allowed_updates: ['message', 'channel_post', 'edited_message', 'edited_channel_post', 'message_reaction'],
+    allowed_updates: [
+      'message', 'channel_post', 'edited_message', 'edited_channel_post', 'message_reaction', 'message_reaction_count',
+    ],
   });
 } finally {
   await stop();

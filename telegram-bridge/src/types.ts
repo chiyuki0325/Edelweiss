@@ -71,3 +71,8 @@ export interface BridgeEvent {
   name: string;
   data: unknown;
 }
+
+export interface TelegramTyping {
+  chatId: string;
+  userId: string;
+}

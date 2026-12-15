@@ -100,11 +100,13 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 
 - 处理Bot和UserBot编辑，过滤无编辑时间的MTProto元数据更新和已缓存的相同内容。
 - 接收能明确定位频道／超级群的UserBot删除。没有明确chat ID的删除记录诊断并跳过，不猜测聊天。
-- Bot服务消息转换为现有加入、退出、改名、改头像、置顶等`ChatServiceAction`。尚未映射UserBot独有的服务消息。
+- Bot和UserBot的服务消息都转换为现有加入、退出、改名、改头像、置顶等`ChatServiceAction`，其余服务动作丢弃。
 - 普通emoji的实名反应更新按用户旧／新集合生成增减事件。`Reaction.count`在此Adapter中表示增量：添加`+1`、撤销`-1`，不是总量。
+- 所有反应事件经过500ms防抖：同一聊天、消息、emoji、发送者在窗口内的添加和撤销互相抵消，都不发布。
+- 频道匿名反应通过`message_reaction_count`收到计数更新，Node用UserBot分页拉取反应者名单，与上一份快照做差集后按同样的增减事件发布。快照只存在Node内存，没有上一份快照时只记录不出事件，名单拉取失败时跳过本次更新。
 - `getAvailableReactions`通过UserBot查询全局及群／频道当前允许的普通emoji reaction，供`react_message`在发送前校验；自定义和付费reaction不暴露。
-- 反应更新需要Bot具备管理员权限。尚未实现匿名反应计数快照、反应防抖、自定义emoji反应、反应参与者查询。
-- 普通typing、录音、录像状态从UserBot推送。尚未迁移旧版主动typing polling。
+- 反应更新需要Bot具备管理员权限。
+- 普通typing、录音、录像状态从UserBot推送。Kotlin在防抖等待期间调用`startTypingPoll`，结束后调用`stopTypingPoll`；Node用UserBot按pts轮询频道差集补上推送未到的typing，轮询期间保持账号在线，全部停止后恢复离线。基础群没有pts差集，只做在线心跳和已读标记。Kotlin客户端断开时Node停止全部轮询。
 
 ## WS接口
 
@@ -140,6 +142,8 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 | `sendReaction` | 设置普通emoji反应；空字符串表示移除 |
 | `getAvailableReactions` | 查询群／频道当前允许的普通emoji reaction |
 | `sendTyping` | Bot发送typing状态 |
+| `startTypingPoll` | 开始主动轮询该聊天的typing；仅群／频道 |
+| `stopTypingPoll` | 停止主动轮询该聊天的typing |
 | `getHistory` | 最多100条；可用`beforeMessageId`分页 |
 | `getMessages` | 按最多100个消息ID查询 |
 | `downloadMedia` | 按chat ID和消息ID下载媒体 |
@@ -163,13 +167,13 @@ RPC和HTTP发送没有自动重试。发送超时、取消或断线，都可能�
 - WS心跳检测失效连接。Kotlin事件队列积压时断开。
 - **没有离线消息队列、ACK、持久化游标或断线自动补拉。**Node没有客户端时仍接收Telegram更新，但不保留待投递事件；这种情况下消息可能缺失。
 - 需要历史恢复时显式调用`getHistory`。它无法还原期间的所有编辑、删除和反应变化。
-- Node的去重索引不跨进程重启保存，不承诺exactly-once。
+- Node的去重索引和反应快照不跨进程重启保存，不承诺exactly-once。
 - Kotlin持久化或事件转换失败时停止TelegramClient接收任务并记录错误，不静默跳过继续消费。`TelegramClient.isConnected`表示WS状态，`ChatEventDispatcher.isRunning`表示分发器已启动，不表示平台在线。
 - 不支持自动切换为UserBot身份发送。Bot对目标消息的可操作性与UserBot可见性分别处理。
 
 ## 后续再做
 
-需要旧版完整功能时，沿当前边界补充匿名反应快照、typing polling、媒体组、Instant View、贴纸包名称查询。图片描述、动画抽帧、Driver调度不应放进Node桥接。
+需要旧版完整功能时，沿当前边界补充媒体组、Instant View、贴纸包名称查询。图片描述、动画抽帧、Driver调度不应放进Node桥接。
 
 当前按要求使用`telegram`（GramJS）；安装时该npm包已标记弃用。未自动迁移到其他实现，后续替换应单独评估。
 

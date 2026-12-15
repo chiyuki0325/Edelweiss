@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.OutgoingMessage
+import ink.chyk.edelweiss.adapter.TypingPollAdapter
 import ink.chyk.edelweiss.adapter.chatPlatform
 import ink.chyk.edelweiss.adapter.models.ChatContent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
@@ -267,6 +268,7 @@ class ChatSession(
             agent = agent,
             debounce = chatConfig.debounce,
             interruptInFlight = chatConfig.interruptInFlight,
+            onDebounceStateChange = { waiting -> (adapter as? TypingPollAdapter)?.setTypingPoll(waiting) },
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)

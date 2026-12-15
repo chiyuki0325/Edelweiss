@@ -77,6 +77,15 @@ interface TypingAdapter : Adapter {
     suspend fun sendTyping()
 }
 
+/**
+ * 平台只在特定条件下推送输入状态（例如要求账号在线且已读）时，
+ * 调用方在等待对方把话说完期间显式开启轮询，其余时间关闭。
+ */
+interface TypingPollAdapter : Adapter {
+    /** 非阻塞：平台侧自行管理轮询生命周期，启停失败不影响聊天调度。 */
+    fun setTypingPoll(enabled: Boolean)
+}
+
 /** 一页 Instant View 渲染出的内容，[title] 在平台没给出标题时为 null。 */
 @Serializable
 data class InstantViewPage(

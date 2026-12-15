@@ -66,6 +66,7 @@ const withMediaUpload = async <T>(
 export const createBridge = (
   key: string,
   dispatch: (method: string, params: Record<string, unknown>, file?: string) => Promise<unknown>,
+  onClientClosed: () => void = () => {},
 ) => {
   if (!key) throw new Error('Bridge key must not be empty');
   const authorized = (authorization: string | undefined) => {
@@ -110,7 +111,9 @@ export const createBridge = (
       connection.on('pong', () => { alive = true; });
       connection.on('error', () => connection.terminate());
       connection.on('close', () => {
-        if (client === connection) client = undefined;
+        if (client !== connection) return;
+        client = undefined;
+        onClientClosed();
       });
       connection.on('message', async (bytes, binary) => {
         let id: string | undefined;
