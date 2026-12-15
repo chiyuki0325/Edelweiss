@@ -44,11 +44,6 @@ data class AppConfig(
                     "chat '$chatId' customEmojiToText references unknown model '${customEmojiToText.model}'"
                 }
             }
-            chat.compaction.model?.let { compactionModel ->
-                require(compactionModel in models) {
-                    "chat '$chatId' compaction references unknown model '$compactionModel'"
-                }
-            }
         }
     }
 
@@ -123,7 +118,7 @@ data class ChatConfig(
     /**
      * 上下文自动压缩配置；当输入 token 超过阈值时异步压缩旧消息并推进游标。
      *
-     * 不配置时使用默认阈值并复用主模型。
+     * 不配置时使用默认阈值。摘要始终由 chat 的主模型来写。
      */
     val compaction: CompactionConfig = CompactionConfig(),
 
@@ -376,12 +371,11 @@ data class DebounceConfig(
  * 单个 chat 的上下文压缩配置。
  *
  * [maxContextTokens] 为触发自动压缩的输入 token 阈值；[workingWindowTokens] 为压缩时保留在尾部的
- * 近期原始上下文预算；[model] 为 null 时复用当前 chat 的主模型。
+ * 近期原始上下文预算。摘要始终用当前 chat 的主模型来写。
  */
 data class CompactionConfig(
     val maxContextTokens: Long = 200_000,
     val workingWindowTokens: Long = 8_000,
-    val model: String? = null,
 ) {
     init {
         require(maxContextTokens > 0) { "chat.compaction.maxContextTokens必须为正数" }
@@ -389,7 +383,6 @@ data class CompactionConfig(
         require(workingWindowTokens < maxContextTokens) {
             "chat.compaction.workingWindowTokens必须小于maxContextTokens"
         }
-        require(model == null || model.isNotBlank()) { "chat.compaction.model不能为空白" }
     }
 }
 

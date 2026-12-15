@@ -226,7 +226,7 @@ class AgentContext(
     /** 当前生效的检查点，纯内存读取，不触碰数据库。 */
     internal suspend fun currentCheckpoint(): CompactionCheckpoint? = restoreMutex.withLock { checkpoint }
 
-    /** 系统提示词，供压缩请求在复用主模型时保持前缀一致。 */
+    /** 系统提示词，供压缩请求保持与主对话的前缀一致。 */
     internal suspend fun systemPrompt(): String = systemPromptProvider()
 
     /**

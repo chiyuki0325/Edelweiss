@@ -174,11 +174,9 @@ class AgentRegistry(
             val repository = requireNotNull(compactionRepository) {
                 "Compaction requires AgentRegistry.compactionRepository"
             }
-            val compactionModel = compactionSpec.model ?: spec.model
             ContextCompactor(
                 context = context,
-                compactionLlm = requireNotNull(llms[compactionModel]) { "Unknown model: $compactionModel" },
-                reuseMainModel = compactionModel == spec.model,
+                compactionLlm = llm,
                 tools = tools.map { it.toLlmTool() },
                 spec = compactionSpec,
                 instructionPrompt = { compactionSpec.instructionPrompt(agent) },

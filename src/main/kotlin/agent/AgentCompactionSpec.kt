@@ -16,13 +16,6 @@ data class AgentCompactionSpec(
     /** 压缩后保留在末尾、不写进摘要的近期条目 token 预算。 */
     val workingWindowTokens: Long,
     /**
-     * 负责写摘要的模型。
-     *
-     * 为 null 时直接用主模型（[AgentSpec.model]），同时原样带上主对话的 tools 和 system prompt，
-     * 尽量复用上一步的 KV 缓存；单独指定模型时则改用压缩专用的 system prompt，也不带 tools。
-     */
-    val model: String? = null,
-    /**
      * 附在待压缩记录后面的提示词，用来告诉模型怎么写摘要。
      *
      * 默认要一份「交接摘要」：让下一个接手这份上下文的模型知道进度、约束和下一步该做什么。
@@ -40,7 +33,6 @@ data class AgentCompactionSpec(
         require(workingWindowTokens < maxContextTokens) {
             "workingWindowTokens must be less than maxContextTokens"
         }
-        require(model == null || model.isNotBlank()) { "compaction model must not be blank" }
         require(maxAttempts > 0) { "maxAttempts must be positive" }
         require(!retryDelay.isNegative()) { "retryDelay must not be negative" }
     }

@@ -47,7 +47,7 @@ enum class CompactionOutcome {
  * 压缩由 [ContextBudgetHook] 在 step 边界触发，或由 [Agent.compact] 手动触发，都经 [compactionJob] 在后台执行：
  * 先从各 [CompactableTimeline] 切出前缀，直接发一次内部 [LlmCall] 生成摘要，落盘后交给 [AgentContext.applyCompaction] 推进游标。
  *
- * 复用主模型时保持 `tools -> system -> messages` 和 `tool_choice` 与刚才的 step 一致，以命中前缀 KV 缓存。
+ * 摘要始终由主模型（`[AgentSpec.model]`）来写：保持 `tools -> system -> messages` 和 `tool_choice` 与刚才的 step 一致，以命中前缀 KV 缓存。
  * `tool_choice` 来自模型配置，压缩请求走同一个 [LlmApi] 实例，所以自然一致。
  *
  * 摘要默认从纯文本里提取，模型输出 ToolCall 会被判为无效并重试。主模型配置了 [ToolChoice.FORCE] 时这条路走不通：
@@ -59,7 +59,6 @@ enum class CompactionOutcome {
 class ContextCompactor(
     private val context: AgentContext,
     private val compactionLlm: LlmApi,
-    private val reuseMainModel: Boolean,
     private val tools: List<LlmTool>,
     private val spec: AgentCompactionSpec,
     /** 附在待压缩记录后面的提示词；由 [AgentRegistry] 从配方里取出来、包成不带参数的闭包。 */
@@ -75,15 +74,14 @@ class ContextCompactor(
      * 需要工具列表里确实有带 `reason` 参数的 `stay_silent`（聊天按 `staySilent.recordReason` 装配）；
      * 没有的话只能走纯文本，而 FORCE 下纯文本永远出不来，压缩会一直失败。
      */
-    private val summaryViaStaySilent = reuseMainModel &&
-        compactionLlm.config.toolChoice == ToolChoice.FORCE &&
+    private val summaryViaStaySilent = compactionLlm.config.toolChoice == ToolChoice.FORCE &&
         tools.any { tool ->
             tool.name == STAY_SILENT_TOOL_NAME &&
                 tool.parameters["properties"]?.jsonObject?.containsKey(REASON_ARGUMENT) == true
         }
 
     init {
-        if (reuseMainModel && compactionLlm.config.toolChoice == ToolChoice.FORCE && !summaryViaStaySilent) {
+        if (compactionLlm.config.toolChoice == ToolChoice.FORCE && !summaryViaStaySilent) {
             logger.error(
                 "Compaction cannot succeed under tool choice FORCE without a reason-capable stay_silent tool: agentId={}",
                 context.agentId,
@@ -253,10 +251,8 @@ class ContextCompactor(
         val messages = context.buildCompactionPrefix(entriesByTimeline, previous)
         val instruction = instructionPrompt().trim() + if (summaryViaStaySilent) STAY_SILENT_INSTRUCTION else ""
         val fullMessages = messages + LlmMessage.User(listOf(LlmInputContent.Text(instruction)))
-        val system = if (reuseMainModel) context.systemPrompt() else COMPRESSOR_SYSTEM_PROMPT
-        val callTools = if (reuseMainModel) tools else emptyList()
 
-        val assistant = execute(LlmCall(messages = fullMessages, system = system, tools = callTools))
+        val assistant = execute(LlmCall(messages = fullMessages, system = context.systemPrompt(), tools = tools))
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
         val summary = if (summaryViaStaySilent) extractFromStaySilent(assistant) else extractPlainText(assistant)
 
@@ -313,8 +309,6 @@ class ContextCompactor(
     private class CompactionInvalidOutputException(message: String) : Exception(message)
 
     private companion object {
-        const val COMPRESSOR_SYSTEM_PROMPT = "You are a conversation context compressor."
-
         /** 与 `tools` 包的 `STAY_SILENT_TOOL_NAME` 同值；这里不反向依赖 `tools` 包。 */
         const val STAY_SILENT_TOOL_NAME = "stay_silent"
         const val REASON_ARGUMENT = "reason"

@@ -241,7 +241,6 @@ class ChatSession(
                     compaction = AgentCompactionSpec(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
-                        model = chatConfig.compaction.model,
                         instructionPrompt = { PromptRenderer.render(COMPACTION_PROMPT_TEMPLATE) },
                     ),
                     evictable = false,

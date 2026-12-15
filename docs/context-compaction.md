@@ -113,9 +113,7 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 
 `ContextCompactor` 把上一轮摘要和各来源切出的前缀按归并顺序渲染成消息，在末尾单独追加一条压缩提示词，然后直接发一次 `LlmCall`。这次调用不经过工具执行循环，也不往 journal 里写 step。
 
-**复用主模型**（压缩没指定模型，或者指定的和主模型是同一个）时，`tools`、`system` 和 `tool_choice` 与几秒前刚跑完的那个 step 完全一致。`tool_choice` 不在 `LlmCall` 里，是三个协议适配器各自从模型配置写进请求的，压缩请求走同一个 `LlmApi` 实例，所以自然一致。模型可能刚把这段前缀的 KV 缓存算热，压缩请求直接命中，省一次全量预填充。
-
-**指定了独立压缩模型**时，用压缩器专用的 system 提示词，不带 tools。
+摘要始终由主模型来写，`tools`、`system` 和 `tool_choice` 与几秒前刚跑完的那个 step 完全一致。`tool_choice` 不在 `LlmCall` 里，是三个协议适配器各自从模型配置写进请求的，压缩请求走同一个 `LlmApi` 实例，所以自然一致。模型可能刚把这段前缀的 KV 缓存算热，压缩请求直接命中，省一次全量预填充。
 
 提示词单独成一条 `User` 消息，不并进前一条消息的内容里。合并会改写最后一条前缀消息的结构，缓存就匹配不上了。保留窗口也不喂进这次请求，否则它会被提前写进摘要，压完之后上下文里出现两份。
 
@@ -174,7 +172,7 @@ data class CompactionCheckpoint(
 | 部件 | 拿到什么 |
 | --- | --- |
 | `ContextBudgetHook` | `ContextCompactor?`、模型窗口、`Agent.backgroundScope`、用满时的回调 |
-| `ContextCompactor` | `AgentContext`、压缩模型、工具 schema、`AgentCompactionSpec`、不带参数的提示词闭包、repository |
+| `ContextCompactor` | `AgentContext`、主模型的 `LlmApi`、工具 schema、`AgentCompactionSpec`、不带参数的提示词闭包、repository |
 | `AgentContext` | 外部时间线、journal、提示词 provider、repository |
 
 配方里和压缩有关的字段：
@@ -185,7 +183,6 @@ val compaction: AgentCompactionSpec? = null
 data class AgentCompactionSpec(
     val maxContextTokens: Long,        // 触发压缩的水位，按整次请求的输入算
     val workingWindowTokens: Long,     // 压完后保留多少近期原件
-    val model: String? = null,         // null 表示复用主模型
     val instructionPrompt: suspend (Agent) -> String = { HANDOFF_INSTRUCTION_PROMPT },
     val maxAttempts: Int = 3,
     val retryDelay: Duration = 10.seconds,

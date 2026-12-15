@@ -137,7 +137,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 ## 上下文压缩
 
-压缩是 `agent` 层的通用能力，不再绑定聊天。`AgentSpec.compaction` 非 null 时，`AgentRegistry` 为这个 agent 装配一个 `ContextCompactor`（持有同一个 `AgentContext`、压缩模型、工具 schema 与 `AgentCompactionRepository`），由 `ContextBudgetHook` 在每个 step 落盘之后的 `AFTER_STEP` 阶段调用它。
+压缩是 `agent` 层的通用能力，不再绑定聊天。`AgentSpec.compaction` 非 null 时，`AgentRegistry` 为这个 agent 装配一个 `ContextCompactor`（持有同一个 `AgentContext`、主模型的 `LlmApi`、工具 schema 与 `AgentCompactionRepository`），由 `ContextBudgetHook` 在每个 step 落盘之后的 `AFTER_STEP` 阶段调用它。
 
 每个 step 落盘后由 `decideContextBudget` 给出结论：有压缩策略的只有 `WithinBudget` / `Compact` 两档，没有的只有 `WithinBudget` / `Overflow` 两档。占用按本步增量算——`usage.inputTokens`（提供商未返回时用本地估算）加上刚落盘 step 的 `TokenEstimator.estimateEntry`。
 
@@ -153,7 +153,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 4. 用与 `snapshot()` 相同的归并/渲染组装前缀，末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
 5. 摘要落盘到 `agent_compactions` 后调 `AgentContext.applyCompaction`，只推进 `(cursor, state)` 变化了的源。
 
-复用主模型时 `system`、`tools` 与 `tool_choice` 保持与刚才的 step 一致以命中前缀 KV 缓存；配置独立压缩模型时改用压缩器专用 system 且不传 tools。主模型配了 `ToolChoice.FORCE` 时提供商不允许纯文本，压缩器改为让模型调用 `stay_silent` 并把摘要写进 `reason` 参数。两种情况下都不经过工具执行循环，工具调用没有副作用。
+摘要始终由主模型写，`system`、`tools` 与 `tool_choice` 保持与刚才的 step 一致以命中前缀 KV 缓存。主模型配了 `ToolChoice.FORCE` 时提供商不允许纯文本，压缩器改为让模型调用 `stay_silent` 并把摘要写进 `reason` 参数。两种情况下都不经过工具执行循环，工具调用没有副作用。
 
 时间线适配：
 
