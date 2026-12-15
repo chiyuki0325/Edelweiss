@@ -17,6 +17,7 @@ import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.CompactableTimeline
 import ink.chyk.edelweiss.agent.CompactionOutcome
+import ink.chyk.edelweiss.agent.ForcedSummaryTool
 import ink.chyk.edelweiss.agent.PreparedTimelineSlice
 import ink.chyk.edelweiss.agent.RunEndEvent
 import ink.chyk.edelweiss.agent.RunEndReason
@@ -40,6 +41,8 @@ import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.renderer.Renderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.chatTools
+import ink.chyk.edelweiss.tools.STAY_SILENT_REASON_ARGUMENT
+import ink.chyk.edelweiss.tools.STAY_SILENT_TOOL_NAME
 import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
 import io.ktor.client.HttpClient
 import java.time.ZoneId
@@ -242,6 +245,11 @@ class ChatSession(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
                         instructionPrompt = { PromptRenderer.render(COMPACTION_PROMPT_TEMPLATE) },
+                        forcedSummaryTool = if (chatConfig.tools.staySilent.recordReason) {
+                            ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT)
+                        } else {
+                            null
+                        },
                     ),
                     evictable = false,
                     persistJournal = true,

@@ -119,13 +119,13 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 
 ### 主模型强制工具调用时
 
-主模型配了 `ToolChoice.FORCE` 时，提供商强制工具调用、不允许纯文本，而摘要默认从纯文本里提取，所以这条路走不通。压缩请求既不能改 `tool_choice`，也不能换 tools 列表：Anthropic 把 tools、system、messages 和 `tool_choice` 一起算作缓存键，改了其中任何一项，前面已经算热的缓存就失效了。所以只能让模型调用工具列表里现成的 `stay_silent`，把完整摘要写进它的 `reason` 参数，再从 `ToolCall` 的参数里取出来。提示词末尾会追加一段说明告诉模型这么做。这个调用不经过工具执行循环，没有副作用。
+主模型配了 `ToolChoice.FORCE` 时，提供商强制工具调用、不允许纯文本，而摘要默认从纯文本里提取，所以这条路走不通。压缩请求既不能改 `tool_choice`，也不能换 tools 列表：Anthropic 把 tools、system、messages 和 `tool_choice` 一起算作缓存键，改了其中任何一项，前面已经算热的缓存就失效了。所以只能借用工具列表里现成的某个工具，把完整摘要写进它的某个字符串参数，再从 `ToolCall` 的参数里取出来。提示词末尾会追加一段说明告诉模型这么做。这个调用不经过工具执行循环，没有副作用。
 
-前提是工具列表里有带 `reason` 参数的 `stay_silent`，聊天按 `tools.staySilent.recordReason` 装配。没有的话压缩会一直失败，装配时会打一条 error。
+借哪个工具由调用方在 `AgentCompactionSpec.forcedSummaryTool` 里声明，`agent` 层不认识任何具体工具名。聊天声明成 `stay_silent` 的 `reason` 参数，前提是它按 `tools.staySilent.recordReason` 装配出了这个参数，否则不声明。声明了工具但工具列表里没有它、或者它没有这个参数，`ContextCompactor` 在装配时会打一条 error；FORCE 下没有可用的声明，压缩会一直失败。
 
 ### 结果校验与重试
 
-默认从纯文本提取：模型返回的内容里有工具调用，或者提取出来的文本是空的，这次尝试就算无效。走 `stay_silent` 时则是：工具调用不止一个、调用的不是 `stay_silent`、或者 `reason` 是空的，算无效。无效的尝试按 `maxAttempts`（默认 3 次）和 `retryDelay`（默认 10 秒）重试。重试只覆盖「切片、生成摘要、保存检查点」这一段；检查点已经写盘、只是应用到内存失败时不重试，因为盘上已经是新检查点，重启恢复会以它为准。
+默认从纯文本提取：模型返回的内容里有工具调用，或者提取出来的文本是空的，这次尝试就算无效。借工具承载时则是：工具调用不止一个、调用的不是声明的那个工具、或者承载参数是空的，算无效。无效的尝试按 `maxAttempts`（默认 3 次）和 `retryDelay`（默认 10 秒）重试。重试只覆盖「切片、生成摘要、保存检查点」这一段；检查点已经写盘、只是应用到内存失败时不重试，因为盘上已经是新检查点，重启恢复会以它为准。
 
 某一步压缩用完重试次数之后，hook 记下「本次运行已失败」，剩下的 step 不再发起压缩。否则还剩十几步时每一步都连续重试，容易触发某些提供商的风控。下一次运行开始时重新判断。同一时间只有一个压缩任务：上一个还没跑完时再触发就直接跳过。
 
@@ -184,6 +184,7 @@ data class AgentCompactionSpec(
     val maxContextTokens: Long,        // 触发压缩的水位，按整次请求的输入算
     val workingWindowTokens: Long,     // 压完后保留多少近期原件
     val instructionPrompt: suspend (Agent) -> String = { HANDOFF_INSTRUCTION_PROMPT },
+    val forcedSummaryTool: ForcedSummaryTool? = null,  // FORCE 下借来承载摘要的工具与参数名
     val maxAttempts: Int = 3,
     val retryDelay: Duration = 10.seconds,
 )

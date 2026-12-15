@@ -153,7 +153,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 4. 用与 `snapshot()` 相同的归并/渲染组装前缀，末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
 5. 摘要落盘到 `agent_compactions` 后调 `AgentContext.applyCompaction`，只推进 `(cursor, state)` 变化了的源。
 
-摘要始终由主模型写，`system`、`tools` 与 `tool_choice` 保持与刚才的 step 一致以命中前缀 KV 缓存。主模型配了 `ToolChoice.FORCE` 时提供商不允许纯文本，压缩器改为让模型调用 `stay_silent` 并把摘要写进 `reason` 参数。两种情况下都不经过工具执行循环，工具调用没有副作用。
+摘要始终由主模型写，`system`、`tools` 与 `tool_choice` 保持与刚才的 step 一致以命中前缀 KV 缓存。主模型配了 `ToolChoice.FORCE` 时提供商不允许纯文本，压缩器改为借用调用方在 `AgentCompactionSpec.forcedSummaryTool` 里指定的工具与参数承载摘要（聊天指定 `stay_silent` 的 `reason`）。两种情况下都不经过工具执行循环，工具调用没有副作用。
 
 时间线适配：
 

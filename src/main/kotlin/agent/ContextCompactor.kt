@@ -53,8 +53,8 @@ enum class CompactionOutcome {
  * 摘要默认从纯文本里提取，模型输出 ToolCall 会被判为无效并重试。主模型配置了 [ToolChoice.FORCE] 时这条路走不通：
  * 提供商强制工具调用、不允许纯文本。压缩请求不能改 `tool_choice`，也不能换 tools 列表：Anthropic 把 tools、system、
  * messages 和 tool_choice 一起算作缓存键，改了其中任何一项，前面已经算热的缓存就失效了。
- * 所以只能让模型调用工具列表里现成的 `stay_silent`，把摘要写进它的 `reason` 参数，再从 ToolCall 参数里取出来。
- * 因为不经过工具执行循环，这个调用没有副作用。
+ * 所以只能借调用方在 [AgentCompactionSpec.forcedSummaryTool] 里声明的工具，把摘要写进它的某个字符串参数，
+ * 再从 ToolCall 参数里取出来。因为不经过工具执行循环，这个调用没有副作用。
  */
 class ContextCompactor(
     private val context: AgentContext,
@@ -69,21 +69,24 @@ class ContextCompactor(
     private val logger = LoggerFactory.getLogger(javaClass)
 
     /**
-     * 摘要改从 `stay_silent` 的 `reason` 参数里取。
+     * FORCE 下借来承载摘要的工具；工具列表里没有它，或者它没有声明携载参数时为 null。
      *
-     * 需要工具列表里确实有带 `reason` 参数的 `stay_silent`（聊天按 `staySilent.recordReason` 装配）；
-     * 没有的话只能走纯文本，而 FORCE 下纯文本永远出不来，压缩会一直失败。
+     * 为 null 时只能走纯文本，而 FORCE 下纯文本永远出不来，压缩会一直失败。
      */
-    private val summaryViaStaySilent = compactionLlm.config.toolChoice == ToolChoice.FORCE &&
+    private val summaryTool: ForcedSummaryTool? = spec.forcedSummaryTool?.takeIf { candidate ->
         tools.any { tool ->
-            tool.name == STAY_SILENT_TOOL_NAME &&
-                tool.parameters["properties"]?.jsonObject?.containsKey(REASON_ARGUMENT) == true
+            tool.name == candidate.name &&
+                tool.parameters["properties"]?.jsonObject?.containsKey(candidate.argument) == true
         }
+    }
 
     init {
-        if (compactionLlm.config.toolChoice == ToolChoice.FORCE && !summaryViaStaySilent) {
+        if (compactionLlm.config.toolChoice == ToolChoice.FORCE && summaryTool == null) {
             logger.error(
-                "Compaction cannot succeed under tool choice FORCE without a reason-capable stay_silent tool: agentId={}",
+                "Compaction cannot succeed under tool choice FORCE: no usable forcedSummaryTool " +
+                    "(declared={}, tools={}): agentId={}",
+                spec.forcedSummaryTool,
+                tools.map { it.name },
                 context.agentId,
             )
         }
@@ -249,12 +252,12 @@ class ContextCompactor(
         if (!advanced) throw NothingToCompactException("no timeline cursor advanced")
 
         val messages = context.buildCompactionPrefix(entriesByTimeline, previous)
-        val instruction = instructionPrompt().trim() + if (summaryViaStaySilent) STAY_SILENT_INSTRUCTION else ""
+        val instruction = instructionPrompt().trim() + summaryTool?.let(::forcedSummaryInstruction).orEmpty()
         val fullMessages = messages + LlmMessage.User(listOf(LlmInputContent.Text(instruction)))
 
         val assistant = execute(LlmCall(messages = fullMessages, system = context.systemPrompt(), tools = tools))
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
-        val summary = if (summaryViaStaySilent) extractFromStaySilent(assistant) else extractPlainText(assistant)
+        val summary = summaryTool?.let { extractFromToolCall(assistant, it) } ?: extractPlainText(assistant)
 
         return CompactionCheckpoint(
             agentId = context.agentId,
@@ -278,20 +281,22 @@ class ContextCompactor(
         return text
     }
 
-    private fun extractFromStaySilent(assistant: LlmMessage.Assistant): String {
+    private fun extractFromToolCall(assistant: LlmMessage.Assistant, carrier: ForcedSummaryTool): String {
         val calls = assistant.content.filterIsInstance<LlmOutputContent.ToolCall>()
         val call = calls.singleOrNull()
             ?: throw CompactionInvalidOutputException("compaction model returned ${calls.size} tool calls")
-        if (call.name != STAY_SILENT_TOOL_NAME) {
-            throw CompactionInvalidOutputException("compaction model called ${call.name} instead of stay_silent")
+        if (call.name != carrier.name) {
+            throw CompactionInvalidOutputException(
+                "compaction model called ${call.name} instead of ${carrier.name}",
+            )
         }
-        val reason = ((call.arguments as? JsonObject)?.get(REASON_ARGUMENT) as? JsonPrimitive)
+        val summary = ((call.arguments as? JsonObject)?.get(carrier.argument) as? JsonPrimitive)
             ?.contentOrNull
             ?.trim()
-        if (reason.isNullOrEmpty()) {
-            throw CompactionInvalidOutputException("stay_silent call carried no reason")
+        if (summary.isNullOrEmpty()) {
+            throw CompactionInvalidOutputException("${carrier.name} call carried no ${carrier.argument}")
         }
-        return reason
+        return summary
     }
 
     private suspend fun execute(call: LlmCall): LlmMessage.Assistant? {
@@ -308,12 +313,7 @@ class ContextCompactor(
 
     private class CompactionInvalidOutputException(message: String) : Exception(message)
 
-    private companion object {
-        /** 与 `tools` 包的 `STAY_SILENT_TOOL_NAME` 同值；这里不反向依赖 `tools` 包。 */
-        const val STAY_SILENT_TOOL_NAME = "stay_silent"
-        const val REASON_ARGUMENT = "reason"
-        const val STAY_SILENT_INSTRUCTION =
-            "\n\nThis request requires a tool call. Call stay_silent once and put the complete summary in " +
-                "its reason argument. Do not write the summary as plain text."
-    }
+    private fun forcedSummaryInstruction(carrier: ForcedSummaryTool): String =
+        "\n\nThis request requires a tool call. Call ${carrier.name} once and put the complete summary in " +
+            "its ${carrier.argument} argument. DO NOT WRITE THE SUMMARY AS PLAIN TEXT."
 }

@@ -8,10 +8,13 @@ import ink.chyk.edelweiss.agent.agentTool
 import ink.chyk.edelweiss.agent.objectSchema
 import ink.chyk.edelweiss.agent.typedTool
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val STAY_SILENT_TOOL_NAME = "stay_silent"
+
+const val STAY_SILENT_REASON_ARGUMENT = "reason"
 
 private const val STAY_SILENT_DESCRIPTION =
     "Mark this evaluation as a deliberate choice to stay silent. " +
@@ -21,7 +24,7 @@ private val STAY_SILENT_OK = buildJsonObject { put("ok", true) }
 
 @Serializable
 private data class StaySilentReasonArgs(
-    val reason: String? = null,
+    @SerialName(STAY_SILENT_REASON_ARGUMENT) val reason: String? = null,
 )
 
 /** 让模型显式表达「已读但决定不发言」的终结工具（无参数版本，适用于思维链可见的模型）。 */
@@ -42,7 +45,7 @@ object StaySilentWithReasonTool : AgentTool by typedTool<StaySilentReasonArgs>(
     description = STAY_SILENT_DESCRIPTION,
     parameters = objectSchema {
         string(
-            name = "reason",
+            name = STAY_SILENT_REASON_ARGUMENT,
             description = "Brief internal note on why you are staying silent (not shown to anyone).",
         )
     },
