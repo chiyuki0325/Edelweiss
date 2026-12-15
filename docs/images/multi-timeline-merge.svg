@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 412" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:8}
+.n{fill:none;stroke:#3b82c4;stroke-width:1.6;stroke-dasharray:6 5;rx:8}
+.f{fill:none;stroke:#8a8f98;stroke-width:1.3;stroke-dasharray:4 4;rx:8;opacity:0.75}
+.lane{stroke:#d0d7de;stroke-width:1.2}
+.cut{stroke:#3b82c4;stroke-width:1.8;stroke-dasharray:6 5}
+.t{font-size:16px;font-weight:650;fill:#1f2328}
+.m{font-size:13.5px;font-weight:600;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3;font-weight:600}
+.new{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.f{stroke:#6e7681}.lane{stroke:#30363d}
+}
+</style>
+<defs>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- 顶部时间刻度 -->
+<text class="s" x="295" y="24" text-anchor="middle">10:00</text>
+<text class="s" x="462" y="24" text-anchor="middle">10:01</text>
+<text class="k" x="642" y="24" text-anchor="middle">10:03（同时间戳）</text>
+<text class="s" x="820" y="24" text-anchor="middle">10:05</text>
+<text class="s" x="1002" y="24" text-anchor="middle">10:06</text>
+
+<!-- 三条时间线标签与底轨 -->
+<text class="m" x="20" y="68">来源 0 · 聊天事件</text>
+<text class="s" x="20" y="88">ExternalTimeline</text>
+<line class="lane" x1="210" y1="104" x2="1080" y2="104"/>
+
+<text class="m" x="20" y="142">来源 1 · 后台任务</text>
+<text class="s" x="20" y="162">ExternalTimeline</text>
+<line class="lane" x1="210" y1="178" x2="1080" y2="178"/>
+
+<text class="m" x="20" y="216">来源 2 · stepJournal</text>
+<text class="s" x="20" y="236">内部时间线（排最后）</text>
+<line class="lane" x1="210" y1="252" x2="1080" y2="252"/>
+
+<!-- 来源 0 条目 -->
+<rect class="b" x="220" y="44" width="150" height="52"/>
+<text class="m" x="295" y="66" text-anchor="middle">群友消息</text>
+<text class="s" x="295" y="85" text-anchor="middle">「帮跑下测试」</text>
+
+<rect class="n" x="560" y="44" width="164" height="52"/>
+<text class="m" x="642" y="66" text-anchor="middle">群友追问</text>
+<text class="s" x="642" y="85" text-anchor="middle">「顺便看看日志」</text>
+
+<rect class="f" x="928" y="44" width="148" height="52"/>
+<text class="s" x="1002" y="66" text-anchor="middle">群友新消息</text>
+<text class="s" x="1002" y="85" text-anchor="middle">下次快照再见</text>
+
+<!-- 来源 1 条目 -->
+<rect class="b" x="740" y="118" width="160" height="52"/>
+<text class="m" x="820" y="140" text-anchor="middle">后台任务完成</text>
+<text class="s" x="820" y="159" text-anchor="middle">bash 测试结果</text>
+
+<!-- 来源 2 条目 -->
+<rect class="b" x="384" y="192" width="156" height="52"/>
+<text class="m" x="462" y="214" text-anchor="middle">Step 1</text>
+<text class="s" x="462" y="233" text-anchor="middle">调 bash（转后台）</text>
+
+<rect class="n" x="560" y="192" width="164" height="52"/>
+<text class="m" x="642" y="214" text-anchor="middle">Step 2</text>
+<text class="s" x="642" y="233" text-anchor="middle">回复「好，等它完」</text>
+
+<!-- startedAt 截断线 -->
+<line class="cut" x1="914" y1="32" x2="914" y2="264"/>
+<text class="k" x="922" y="278">startedAt = 10:05</text>
+
+<!-- 向下归并箭头 -->
+<path class="new" d="M350 260 L350 294"/>
+<text class="s" x="364" y="282">mergeTimelines 按 (at, 来源下标) 归并，render 渲染并折叠连续 User</text>
+
+<!-- 下方归并结果 -->
+<text class="t" x="20" y="336">messages</text>
+
+<rect class="b" x="115" y="304" width="182" height="56"/>
+<text class="k" x="206" y="325" text-anchor="middle">User · 10:00</text>
+<text class="s" x="206" y="346" text-anchor="middle">「帮跑下测试」</text>
+
+<rect class="b" x="309" y="304" width="182" height="56"/>
+<text class="m" x="400" y="325" text-anchor="middle">Assistant + Tool · 10:01</text>
+<text class="s" x="400" y="346" text-anchor="middle">Step 1（bash 转后台）</text>
+
+<rect class="n" x="503" y="304" width="182" height="56"/>
+<text class="k" x="594" y="325" text-anchor="middle">User · 10:03（源 0）</text>
+<text class="s" x="594" y="346" text-anchor="middle">「顺便看看日志」</text>
+
+<rect class="n" x="697" y="304" width="182" height="56"/>
+<text class="m" x="788" y="325" text-anchor="middle">Assistant · 10:03（源 2）</text>
+<text class="s" x="788" y="346" text-anchor="middle">Step 2（排在源 0 后）</text>
+
+<rect class="b" x="891" y="304" width="182" height="56"/>
+<text class="k" x="982" y="325" text-anchor="middle">User · 10:05</text>
+<text class="s" x="982" y="346" text-anchor="middle">后台 bash 完成通知</text>
+
+<!-- 底部注脚 -->
+<text class="s" x="115" y="390">若归并后出现相邻的外部 User 条目（例如多条聊天消息连着后台通知），render() 会把它们折叠成同一条 LlmMessage.User</text>
+</svg>

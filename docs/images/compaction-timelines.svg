@@ -33,14 +33,13 @@
 <text class="s" x="48" y="300">AppendOnlyTimeline 包装，切点直接截取</text>
 <rect class="b" x="680" y="20" width="304" height="330"/>
 <text class="m" x="696" y="48">CompactableTimeline</text>
-<text class="k" x="696" y="84">listCandidates</text>
-<text class="s" x="696" y="104">列出游标之后还没压的条目和 token 估算</text>
-<text class="k" x="696" y="144">prepareSlice</text>
-<text class="s" x="696" y="164">切点定好后，切出前缀和当时的状态</text>
-<text class="k" x="696" y="204">applyCheckpoint</text>
-<text class="s" x="696" y="224">检查点落盘或冷启动时推进游标</text>
-<text class="s" x="696" y="270">三个方法都只读数据，</text>
-<text class="s" x="696" y="292">真正改内存状态只在 applyCheckpoint</text>
+<text class="k" x="696" y="84">prepareCompaction</text>
+<text class="s" x="696" y="104">打开只读会话，数据只加载一次</text>
+<text class="s" x="696" y="124">会话持有 candidates 和 slice(upTo)</text>
+<text class="k" x="696" y="164">applyCheckpoint</text>
+<text class="s" x="696" y="184">检查点落盘或冷启动时推进游标</text>
+<text class="s" x="696" y="230">会话只读数据，</text>
+<text class="s" x="696" y="252">真正改内存状态只在 applyCheckpoint</text>
 <path class="old" d="M640 106 L678 106"/>
 <path class="old" d="M640 198 L678 198"/>
 <path class="old" d="M640 290 L678 290"/>

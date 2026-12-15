@@ -298,11 +298,20 @@ class BackgroundTaskManager(
             )
         }
 
-    /** 返回当前压缩游标之后的已完成任务时间线，直接接入 [AgentContext] 的外部时间线。 */
+    /** 返回当前压缩游标之后的已完成任务时间线。 */
     suspend fun completedTimeline(): List<BackgroundTaskRecord> = store.completedTimeline()
 
     /** 压缩检查点落盘后推进游标，丢弃已经折进 summary 的旧任务。 */
     suspend fun advanceCursor(cutoff: TimelineCursor) = store.advanceCursor(cutoff)
+
+    /** 已完成后台任务的可压缩时间线，由 [AgentRegistry] 接入 [AgentContext] 的外部时间线。 */
+    val timeline: CompactableTimeline = AppendOnlyTimeline(
+        key = BACKGROUND_TASKS_TIMELINE_KEY,
+        read = {
+            store.completedTimeline().map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
+        },
+        advance = store::advanceCursor,
+    )
 
     //endregion
 

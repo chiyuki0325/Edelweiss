@@ -178,74 +178,67 @@ class ContextCompactor(
 
     //region 切片与请求组装
 
-    private data class SliceCandidate(
-        val timelineIndex: Int,
-        val cursor: TimelineCursor,
-        val estimatedTokens: Long,
-    )
-
     /**
      * 按全局保留窗口切片并生成压缩摘要；无需压缩时抛 [NothingToCompactException]。
      *
-     * 候选先按 `(atMs, timelineIndex, id)` 排序，与 [AgentContext] 的归并顺序同序；
-     * 再从最新往前累计 `workingWindowTokens`，至少保留最新一条，最后把全局前缀
-     * 映射回每条时间线各自的 `upTo` 游标。
+     * 每条时间线的候选各自有序，所以保留窗口不必归并成一条全局序列：各线末尾各放一个游标，
+     * 每轮取时间戳最新的一条划进窗口，直到累计 token 超过 `workingWindowTokens`。
+     * 游标停在哪儿，就说明这条线压到哪儿；游标之前的部分就是拿去写摘要的前缀。
      */
     private suspend fun buildCheckpoint(): CompactionCheckpoint {
         val previous = context.currentCheckpoint()
         val timelines = context.compactableTimelines
 
-        val candidates = ArrayList<SliceCandidate>()
-        for ((index, timeline) in timelines.withIndex()) {
+        // 每条时间线只加载一次数据；候选估算和之后的切片都从同一个会话里出。
+        val sessions = timelines.map { timeline ->
             val after = previous?.cursors?.get(timeline.key)
             val state = previous?.states?.get(timeline.key)
-            for (candidate in timeline.listCandidates(after, state)) {
-                candidates += SliceCandidate(index, candidate.cursor, candidate.estimatedTokens)
-            }
+            timeline.prepareCompaction(after, state)
         }
-        if (candidates.isEmpty()) throw NothingToCompactException("no uncompacted entries")
+        val candidates = sessions.map { it.candidates }
+        if (candidates.all { it.isEmpty() }) {
+            throw NothingToCompactException("no uncompacted entries")
+        }
 
-        candidates.sortWith(
-            compareBy({ it.cursor.atMs }, { it.timelineIndex }, { it.cursor.id }),
-        )
-
-        // 保留窗口：从最新往前数，至少留最新一条；budget 只算条目自身，不含 system / 摘要 / trailing。
+        // cut[i] 是第 i 条时间线保留窗口的起点（含）；初值等于长度，表示这条线全都进前缀。
+        val cut = IntArray(candidates.size) { candidates[it].size }
+        // 只按时间比，同一毫秒的不同来源之间 id 互不相干；并列时取来源下标大的。
+        val newest = compareBy<Int>({ candidates[it][cut[it] - 1].cursor.atMs }, { it })
         var retainedTokens = 0L
-        var splitIndex = candidates.size
-        for (i in candidates.indices.reversed()) {
-            val tokens = candidates[i].estimatedTokens
-            retainedTokens += tokens
-            splitIndex = i
+        // 保留窗口：每轮挑全局最新的一条划进窗口，累计 token 超过预算就停，让累计超标的这条也留在窗口里。
+        while (true) {
+            val best = cut.indices.filter { cut[it] > 0 }.maxWithOrNull(newest) ?: break
+            retainedTokens += candidates[best][cut[best] - 1].estimatedTokens
+            cut[best]--
             if (retainedTokens > spec.workingWindowTokens) break
         }
-        if (splitIndex <= 0) throw NothingToCompactException("working window covers all entries")
+        if (cut.all { it == 0 }) throw NothingToCompactException("working window covers all entries")
 
-        val toCompact = candidates.subList(0, splitIndex)
-        val cutoffAt = toCompact.last().cursor.at
+        // 全局最后一条被压走的候选：时间戳取各线切点里最晚的那个。
+        val cutoffAt = cut.indices
+            .filter { cut[it] > 0 }
+            .maxOf { i -> candidates[i][cut[i] - 1].cursor }
+            .at
 
         val cursors = LinkedHashMap(previous?.cursors.orEmpty())
         val states = LinkedHashMap(previous?.states.orEmpty())
         val entriesByTimeline = ArrayList<List<TimedEntry>>(timelines.size)
         var advanced = false
-        for ((index, timeline) in timelines.withIndex()) {
-            val upTo = toCompact
-                .filter { it.timelineIndex == index }
-                .maxOfOrNull { it.cursor }
-            if (upTo == null) {
+        for ((index, session) in sessions.withIndex()) {
+            val key = timelines[index].key
+            val cursor = cut[index].takeIf { position -> position > 0 }
+                ?.let { position -> candidates[index][position - 1].cursor }
+            if (cursor == null) {
                 entriesByTimeline.add(emptyList())
                 continue
             }
-            val slice = timeline.prepareSlice(
-                after = previous?.cursors?.get(timeline.key),
-                upTo = upTo,
-                previousState = previous?.states?.get(timeline.key),
-            )
-            if (slice.newCursor != cursors[timeline.key]) advanced = true
-            cursors[timeline.key] = slice.newCursor
+            val slice = session.slice(cursor)
+            if (slice.newCursor != cursors[key]) advanced = true
+            cursors[key] = slice.newCursor
             if (slice.state != null) {
-                states[timeline.key] = slice.state
+                states[key] = slice.state
             } else {
-                states.remove(timeline.key)
+                states.remove(key)
             }
             entriesByTimeline.add(slice.entries)
         }

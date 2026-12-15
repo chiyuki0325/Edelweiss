@@ -11,8 +11,8 @@ data class CursorEntry(
 /**
  * 追加式无状态时间线的通用适配器。
  *
- * 候选与条目一一对应，`state` 恒为 null；[StepJournal] 和 [BackgroundTaskManager] 不需要知道
- * 压缩的存在，只需提供“读当前条目”和“推进游标”两个动作。
+ * 候选与条目一一对应，`state` 恒为 null；[StepJournal] 和 [BackgroundTaskManager] 不需要知道压缩的存在，
+ * 只需提供“读当前条目”和“推进游标”两个动作。压缩会话把 [read] 的结果留在内存里，切片直接在这份列表上截取。
  */
 class AppendOnlyTimeline(
     override val key: String,
@@ -21,20 +21,20 @@ class AppendOnlyTimeline(
 ) : CompactableTimeline {
     override suspend fun currentEntries(): List<TimedEntry> = read().map { it.entry }
 
-    override suspend fun listCandidates(
+    override suspend fun prepareCompaction(
         after: TimelineCursor?,
         previousState: JsonElement?,
-    ): List<TimelineSliceCandidate> = read()
-        .filter { it.cursor.isAfter(after) }
-        .map { TimelineSliceCandidate(it.cursor, TokenEstimator.estimateEntry(it.entry)) }
+    ): CompactionSession {
+        val entries = read().filter { it.cursor.isAfter(after) }
+        return object : CompactionSession {
+            override val candidates: List<TimelineSliceCandidate> =
+                entries.map { TimelineSliceCandidate(it.cursor, TokenEstimator.estimateEntry(it.entry)) }
 
-    override suspend fun prepareSlice(
-        after: TimelineCursor?,
-        upTo: TimelineCursor,
-        previousState: JsonElement?,
-    ): PreparedTimelineSlice {
-        val slice = read().filter { it.cursor.isAfter(after) && it.cursor <= upTo }
-        return PreparedTimelineSlice(newCursor = upTo, entries = slice.map { it.entry })
+            override fun slice(upTo: TimelineCursor): PreparedTimelineSlice = PreparedTimelineSlice(
+                newCursor = upTo,
+                entries = entries.takeWhile { it.cursor <= upTo }.map { it.entry },
+            )
+        }
     }
 
     override suspend fun applyCheckpoint(cursor: TimelineCursor?, state: JsonElement?) {

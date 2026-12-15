@@ -5,7 +5,6 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmUsage
-import java.util.PriorityQueue
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
@@ -42,8 +41,6 @@ class AgentContext(
     private val systemPromptProvider: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
     private val trailingPrompt: suspend () -> String? = { null },
     private val compactionRepository: AgentCompactionRepository? = null,
-    /** 本 Agent 的后台任务管理器；启用后台任务时，已完成任务作为一条外部时间线接入。 */
-    private val backgroundTasks: BackgroundTaskManager? = null,
     /** 为 true 时，journal 交给上下文和压缩切片的 step 先经过 [StepHistoryTrimmer] 裁剪。 */
     private val trimStaleSteps: Boolean = false,
     /** 当前模型的 id（`llm.config.model`）；其他模型留下的 reasoning 不会回放给模型。 */
@@ -59,24 +56,12 @@ class AgentContext(
         advance = journal::advanceCursor,
     )
 
-    /** 后台任务完成记录的追加式压缩适配器；未启用后台任务时为 null。 */
-    private val backgroundTaskTimeline = backgroundTasks?.let { manager ->
-        AppendOnlyTimeline(
-            key = BACKGROUND_TASKS_TIMELINE_KEY,
-            read = {
-                manager.completedTimeline().map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
-            },
-            advance = manager::advanceCursor,
-        )
-    }
-
     /**
      * 参与压缩的时间线，顺序与 [snapshot] 的归并顺序一致：
-     * 外部时间线在前，后台任务次之，step journal 最后。
+     * 外部时间线在前，step journal 最后。
      */
     internal val compactableTimelines: List<CompactableTimeline> = buildList {
         addAll(externalTimelines.filterIsInstance<CompactableTimeline>())
-        backgroundTaskTimeline?.let(::add)
         add(stepJournalTimeline)
     }
 
@@ -140,9 +125,6 @@ class AgentContext(
         for (timeline in externalTimelines) {
             timelines += timeline.currentEntries().filter { it.at <= startedAt }
         }
-        backgroundTaskTimeline?.let { timeline ->
-            timelines += timeline.currentEntries().filter { it.at <= startedAt }
-        }
         val completedSteps = journal.completedSteps()
         lastCompletedStep = completedSteps.lastOrNull()
         timelines += visibleSteps(completedSteps)
@@ -200,8 +182,8 @@ class AgentContext(
     /**
      * 幂等的冷启动恢复。
      *
-     * 先把检查点里的 `(cursor, state)` 分发给所有 [compactableTimelines]（外部时间线 + 后台任务 +
-     * step journal），再让 journal 从已推进的游标之后加载。外层显式调用过时直接返回；
+     * 先把检查点里的 `(cursor, state)` 分发给所有 [compactableTimelines]（外部时间线 + step journal），
+     * 再让 journal 从已推进的游标之后加载。外层显式调用过时直接返回；
      * 未显式调用的持久化 agent 在首次 [snapshot] 时也走这里，自动完成懒恢复。
      */
     suspend fun restore(): CompactionCheckpoint? = restoreMutex.withLock {
@@ -302,41 +284,6 @@ class AgentContext(
     /** 中断或放弃当前 step；已有记录会标成 ABORTED。 */
     suspend fun abortStep(step: AgentStep) {
         journal.abort(step, clock.now())
-    }
-
-    /**
-     * 任意多条有序时间线的一次归并，复杂度 O(总条目数 × log 来源数)。
-     *
-     * 用一个小根堆保存每条时间线当前的游标，每次取 `at` 最小的条目。
-     * 同 Instant 时来源下标小的排在前面，所以调用方把外部时间线放在前面、
-     * journal 放在最后，就能保证用户消息出现在它触发的 assistant 回复之前。
-     */
-    private fun mergeTimelines(timelines: List<List<TimedEntry>>): List<TimedEntry> {
-        val total = timelines.sumOf { it.size }
-        if (total == 0) return emptyList()
-
-        class Cursor(val timeline: Int, val index: Int, val entry: TimedEntry)
-
-        val queue = PriorityQueue(
-            compareBy<Cursor> { it.entry.at }.thenBy { it.timeline },
-        )
-        for ((timelineIndex, entries) in timelines.withIndex()) {
-            if (entries.isNotEmpty()) {
-                queue += Cursor(timelineIndex, 0, entries[0])
-            }
-        }
-
-        val merged = ArrayList<TimedEntry>(total)
-        while (queue.isNotEmpty()) {
-            val cursor = queue.remove()
-            merged += cursor.entry
-            val nextIndex = cursor.index + 1
-            val entries = timelines[cursor.timeline]
-            if (nextIndex < entries.size) {
-                queue += Cursor(cursor.timeline, nextIndex, entries[nextIndex])
-            }
-        }
-        return merged
     }
 
     /**

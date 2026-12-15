@@ -147,9 +147,9 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 切片规则不在 hook 里，而在 `ContextCompactor`：
 
-1. 收集所有 `CompactableTimeline.listCandidates`，按 `(atMs, timelineIndex, id)` 排序，与 `AgentContext` 的归并顺序同序；
-2. 从最新往前累计 `workingWindowTokens` 划一刀，至少保留最新一条；覆盖住全部条目时按 `NothingToCompact` 跳过；
-3. 把全局前缀映射回每条时间线的 `upTo`，调 `prepareSlice` 拿到待摘要条目与切点状态种子；
+1. 对每条 `CompactableTimeline` 调 `prepareCompaction` 打开只读会话（数据只加载一次），各会话的 `candidates` 各自按游标有序；
+2. 各线末尾各放一个指针，每轮取时间戳最新的一条划进保留窗口（并列时取来源下标大的，与 `AgentContext` 的归并顺序同序），累计超过 `workingWindowTokens` 就停，至少保留最新一条；覆盖住全部条目时按 `NothingToCompact` 跳过；
+3. 指针停在哪儿，这条线就压到哪儿；在同一个会话上调 `slice(upTo)` 拿到待摘要条目与切点状态种子；
 4. 用与 `snapshot()` 相同的归并/渲染组装前缀，末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
 5. 摘要落盘到 `agent_compactions` 后调 `AgentContext.applyCompaction`，只推进 `(cursor, state)` 变化了的源。
 

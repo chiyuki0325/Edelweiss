@@ -17,6 +17,7 @@ import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.CompactableTimeline
 import ink.chyk.edelweiss.agent.CompactionOutcome
+import ink.chyk.edelweiss.agent.CompactionSession
 import ink.chyk.edelweiss.agent.ForcedSummaryTool
 import ink.chyk.edelweiss.agent.PreparedTimelineSlice
 import ink.chyk.edelweiss.agent.RunEndEvent
@@ -638,7 +639,7 @@ class ChatSession(
      * 实时投影器留在 [ChatSession]；这里只负责把事件游标映射成压缩候选、切出待摘要条目
      * 和切点时刻的投影状态。候选估算依赖两种 Projector「只追加或原地替换节点」的
      * 结构不变式：逐条 accept 前后读 [Projector.nodeCount] 记下新增节点区间，全部喂完后
-     * 只拍一次 snapshot，从而保持 O(N)。
+     * 只拍一次 snapshot，从而保持 O(N)。压缩会话把事件一次性读进内存，切片时在内存里重放，不再查库。
      *
      * 已知边界：状态里只有 `{ chatTitle, users }`，临时投影器的 `messagePositions` 为空，
      * 因此回复/置顶切点之前旧消息的预览不会重放；这与压缩后 `rebuildProjector` 的行为一致。
@@ -648,13 +649,41 @@ class ChatSession(
 
         override suspend fun currentEntries(): List<TimedEntry> = renderer.render(current).nodes
 
-        override suspend fun listCandidates(
+        override suspend fun prepareCompaction(
             after: TimelineCursor?,
             previousState: JsonElement?,
-        ): List<TimelineSliceCandidate> {
+        ): CompactionSession {
             val stored = repository.loadAfter(chatId, after)
-            if (stored.isEmpty()) return emptyList()
             val projectionState = projectionStateOf(previousState)
+            return object : CompactionSession {
+                override val candidates: List<TimelineSliceCandidate> =
+                    estimateCandidates(stored, projectionState)
+
+                override fun slice(upTo: TimelineCursor): PreparedTimelineSlice {
+                    val projector = newProjector(projectionState.chatTitle, projectionState.users)
+                    for (event in stored) {
+                        if (TimelineCursor.of(event.event.receivedAt, event.id) > upTo) break
+                        projector.accept(event.event)
+                    }
+                    val snapshot = projector.snapshot()
+                    return PreparedTimelineSlice(
+                        newCursor = upTo,
+                        entries = renderer.render(snapshot).nodes,
+                        state = projectionJson.encodeToJsonElement(
+                            ChatProjectionState.serializer(),
+                            ChatProjectionState(chatTitle = snapshot.chatTitle, users = snapshot.users),
+                        ),
+                    )
+                }
+            }
+        }
+
+        /** 用一次临时投影把每条事件新增的节点区间记下来，全部喂完后只拍一次 snapshot 再逐节点估算。 */
+        private fun estimateCandidates(
+            stored: List<StoredChatEvent>,
+            projectionState: ChatProjectionState,
+        ): List<TimelineSliceCandidate> {
+            if (stored.isEmpty()) return emptyList()
             val projector = newProjector(projectionState.chatTitle, projectionState.users)
             val ranges = ArrayList<IntRange>(stored.size)
             for (event in stored) {
@@ -672,28 +701,6 @@ class ChatSession(
                     estimatedTokens = tokens,
                 )
             }
-        }
-
-        override suspend fun prepareSlice(
-            after: TimelineCursor?,
-            upTo: TimelineCursor,
-            previousState: JsonElement?,
-        ): PreparedTimelineSlice {
-            val projectionState = projectionStateOf(previousState)
-            val projector = newProjector(projectionState.chatTitle, projectionState.users)
-            for (stored in repository.loadAfter(chatId, after)) {
-                if (TimelineCursor.of(stored.event.receivedAt, stored.id) > upTo) break
-                projector.accept(stored.event)
-            }
-            val snapshot = projector.snapshot()
-            return PreparedTimelineSlice(
-                newCursor = upTo,
-                entries = renderer.render(snapshot).nodes,
-                state = projectionJson.encodeToJsonElement(
-                    ChatProjectionState.serializer(),
-                    ChatProjectionState(chatTitle = snapshot.chatTitle, users = snapshot.users),
-                ),
-            )
         }
 
         /**

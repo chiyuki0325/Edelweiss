@@ -159,14 +159,20 @@ class AgentRegistry(
             specTools
         }
 
+        // 后台任务完成记录在外部世界里就是一条普通时间线，只比别处多一点压缩时推进游标的动作。
+        val externalTimelines = if (backgroundTasks != null) {
+            spec.externalTimelines + backgroundTasks.timeline
+        } else {
+            spec.externalTimelines
+        }
+
         val context = AgentContext(
             agentId = id,
-            externalTimelines = spec.externalTimelines,
+            externalTimelines = externalTimelines,
             journal = journal,
             systemPromptProvider = { spec.systemPrompt(agent) },
             trailingPrompt = { spec.trailingPrompt(agent) },
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
-            backgroundTasks = backgroundTasks,
             trimStaleSteps = spec.trimStaleSteps,
             currentModelName = llm.config.model,
         )
