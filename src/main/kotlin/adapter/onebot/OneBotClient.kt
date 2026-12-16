@@ -25,6 +25,9 @@ import java.util.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
+/** 合并转发内容取不到时写进消息的占位文本；历史回放和降级入站共用。 */
+private const val FORWARD_UNAVAILABLE_TEXT = "[合并转发内容不可用]"
+
 private val IMAGE_ATTACHMENT_TYPES = setOf(
     ChatAttachmentType.PHOTO,
     ChatAttachmentType.STICKER,
@@ -82,6 +85,9 @@ class OneBotClient(
                             ?: error("OneBot inbound archiving timed out")
                     } ?: event
                 }
+            },
+            transformDegraded = { raw, receivedAt ->
+                OneBotEventMapper.map(hydrateMessage(raw, Hydration.NONE), receivedAt)
             },
             publish = { mutableEvents.emit(it) },
         )
@@ -280,7 +286,7 @@ class OneBotClient(
                 put("group_id", chatId.removePrefix("onebot:"))
                 client?.selfId?.let { put("self_id", it) }
             })
-            OneBotEventMapper.map(hydrateMessage(raw, replay = true), now)
+            OneBotEventMapper.map(hydrateMessage(raw, Hydration.TOLERANT), now)
         }.sortedBy { it.occurredAt }.takeLast(limit)
     }
 
@@ -468,12 +474,22 @@ class OneBotClient(
 
     private fun decodeMedia(value: String): ByteArray = Base64.getDecoder().decode(value)
 
-    private suspend fun hydrateMessage(raw: JsonObject, replay: Boolean = false): JsonObject {
+    /** 事件补全的程度：补全失败怎么处理，以及要不要发起平台查询。 */
+    private enum class Hydration {
+        /** 实时入站：查询平台，失败就抛给入站重试。 */
+        FULL,
+        /** 历史回放：查询平台，失败就按事件自带的字段回放。 */
+        TOLERANT,
+        /** 降级入站：不发起任何平台查询，只用事件自带的字段；纯本地处理，耗时有界。 */
+        NONE,
+    }
+
+    private suspend fun hydrateMessage(raw: JsonObject, hydration: Hydration = Hydration.FULL): JsonObject {
         if (raw.text("post_type") !in setOf("message", "message_sent")) return raw
         val sender = raw["sender"] as? JsonObject ?: JsonObject(emptyMap())
         val senderId = raw.text("user_id") ?: sender.text("user_id")
         val source = raw["raw"] as? JsonObject
-        val remark = if (senderId == null || senderId == raw.text("self_id")) null else try {
+        val remark = if (hydration == Hydration.NONE || senderId == null || senderId == raw.text("self_id")) null else try {
             contacts?.getFriendRemark(senderId)
         } catch (error: CancellationException) {
             throw error
@@ -491,6 +507,7 @@ class OneBotClient(
         val segments = oneBotSegments(raw.getValue("message")).map { segment ->
             if (segment.type == "at" && segment.data.text("qq") != "all" && raw.text("message_type") == "group") {
                 // NapCat提及通常只有QQ号，需要查群成员才能显示名字；all代表全体成员，不查询个人信息。
+                if (hydration == Hydration.NONE) return@map segment
                 try {
                     val member = getGroupMember("onebot:${raw.requiredText("group_id")}", segment.data.requiredText("qq"))
                     segment.copy(data = JsonObject(segment.data + ("name" to JsonPrimitive(member.displayName))))
@@ -498,10 +515,11 @@ class OneBotClient(
                     throw error
                 } catch (error: Exception) {
                     // 历史消息可能提及已退群的人，保留QQ号即可回放；实时消息仍交给入站重试处理。
-                    if (!replay) throw error
+                    if (hydration == Hydration.FULL) throw error
                     segment
                 }
             } else if (segment.type != "forward" || segment.data["content"] is JsonArray) segment
+            else if (hydration == Hydration.NONE) oneBotSegment("text", "text" to FORWARD_UNAVAILABLE_TEXT)
             else {
                 val id = segment.data.requiredText("id")
                 try {
@@ -516,8 +534,8 @@ class OneBotClient(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (!replay) throw error
-                    oneBotSegment("text", "text" to "[合并转发内容不可用]")
+                    if (hydration == Hydration.FULL) throw error
+                    oneBotSegment("text", "text" to FORWARD_UNAVAILABLE_TEXT)
                 }
             }
         }

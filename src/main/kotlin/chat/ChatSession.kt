@@ -76,7 +76,7 @@ private const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
  * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
  *
  * 构造函数零副作用，所有运行期资源（[Agent]、[ChatAgentScheduler]、协程与队列）都在 [start] 完成历史恢复后
- * 统一装配，并在 [stop] 时对称回收。运行期间由单条串行消费协程顺序处理入站 [StoredChatEvent] 与压缩重建，
+ * 统一装配，并在 [stop] 时对称回收。运行期间由单条串行消费协程顺序处理入站 [StoredChatEvent] 与压缩检查点的投影切换，
  * 依靠数据库自增事件 ID 游标避免重复投喂投影器。
  *
  * TODO：此文件等效于旧花的driver层，目前过于庞大（700行），有token了再拆
@@ -100,9 +100,11 @@ class ChatSession(
     private val clock: Clock = Clock.System,
     private val zone: ZoneId = ZoneId.systemDefault(),
 ) : AutoCloseable {
+    /** 按压缩游标从事件历史重放出来的新投影器，以及它已经覆盖到的最大数据库事件 ID。 */
+    private data class RebuiltProjection(val projector: Projector, val lastEventId: Long)
+
     private data class CompactionCommand(
-        val cursor: TimelineCursor?,
-        val projectionState: ChatProjectionState?,
+        val projection: RebuiltProjection,
         val done: CompletableDeferred<Unit>,
     )
 
@@ -401,12 +403,14 @@ class ChatSession(
         command: CompactionCommand,
     ) {
         try {
-            // 先消费掉已在队列里排队的事件，避免它们留到重建后再触发不必要的重叠判断。
+            // 重建已在循环外完成，这里只换指针。读库之后才提交的事件 ID 一定更大，换完照常喂进新投影器；
+            // 读库之前提交的已经包含在新投影器里，由 lastAppliedEventId 挡掉，不会重复。
+            projector = command.projection.projector
+            lastAppliedEventId = command.projection.lastEventId
             while (true) {
                 val queued = running.eventQueue.tryReceive().getOrNull() ?: break
                 handleEventSafely(running, queued)
             }
-            rebuildProjector(command.cursor, command.projectionState)
             command.done.complete(Unit)
         } catch (error: CancellationException) {
             command.done.cancel(error)
@@ -569,7 +573,11 @@ class ChatSession(
         lastAppliedEventId = stored.id
     }
 
-    private suspend fun rebuildProjector(cursor: TimelineCursor?, projectionState: ChatProjectionState?) {
+    /** 读库并重放，不碰当前投影器；调用方决定什么时候换上。 */
+    private suspend fun buildProjection(
+        cursor: TimelineCursor?,
+        projectionState: ChatProjectionState?,
+    ): RebuiltProjection {
         val restored = newProjector(
             initialTitle = projectionState?.chatTitle,
             initialUsers = projectionState?.users.orEmpty(),
@@ -578,8 +586,7 @@ class ChatSession(
         for (stored in loaded) {
             restored.accept(stored.event)
         }
-        lastAppliedEventId = maxOf(loaded.maxOfOrNull { it.id } ?: 0L, cursor?.id ?: 0L)
-        projector = restored
+        return RebuiltProjection(restored, maxOf(loaded.maxOfOrNull { it.id } ?: 0L, cursor?.id ?: 0L))
     }
 
     private fun newProjector(
@@ -604,7 +611,7 @@ class ChatSession(
      * 只拍一次 snapshot，从而保持 O(N)。压缩会话把事件一次性读进内存，切片时在内存里重放，不再查库。
      *
      * 已知边界：状态里只有 `{ chatTitle, users }`，临时投影器的 `messagePositions` 为空，
-     * 因此回复/置顶切点之前旧消息的预览不会重放；这与压缩后 `rebuildProjector` 的行为一致。
+     * 因此回复/置顶切点之前旧消息的预览不会重放；这与压缩后重建投影的行为一致。
      */
     private inner class ChatEventTimeline : CompactableTimeline {
         override val key: String get() = CHAT_EVENTS_TIMELINE_KEY
@@ -666,20 +673,22 @@ class ChatSession(
         }
 
         /**
-         * 冷启动（尚未进入运行态）直接在当前协程重建投影；运行期投递到串行队列，
-         * 先排空已入队事件再重建，避免与实时写入并发。
+         * 读库重放在当前协程完成；冷启动（尚未进入运行态）直接换上，运行期只把换投影器这件事投给串行队列，
+         * 避免读库和重放占住事件消费。
          */
         override suspend fun applyCheckpoint(cursor: TimelineCursor?, state: JsonElement?) {
             val projectionState = state?.let {
                 projectionJson.decodeFromJsonElement(ChatProjectionState.serializer(), it)
             }
+            val rebuilt = buildProjection(cursor, projectionState)
             val running = this@ChatSession.state
             if (running == null) {
-                rebuildProjector(cursor, projectionState)
+                projector = rebuilt.projector
+                lastAppliedEventId = rebuilt.lastEventId
                 return
             }
             val done = CompletableDeferred<Unit>()
-            if (running.compactionCommands.trySend(CompactionCommand(cursor, projectionState, done)).isFailure) return
+            if (running.compactionCommands.trySend(CompactionCommand(rebuilt, done)).isFailure) return
             done.await()
         }
 

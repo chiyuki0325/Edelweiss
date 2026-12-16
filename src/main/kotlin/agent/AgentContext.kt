@@ -237,8 +237,8 @@ class AgentContext(
      * 只对 `(cursor, state)` 相对上一轮发生变化的源调 [CompactableTimeline.applyCheckpoint]，
      * 避免无谓重建未推进的源（例如本次只压了 step、聊天事件全在保留窗口）。
      *
-     * 压缩在后台完成时这里会和正在进行的 [snapshot] 抢同一把锁；聊天投影的重建要等会话的串行队列，
-     * 所以锁可能多持有几十毫秒。
+     * 压缩在后台完成时这里会和正在进行的 [snapshot] 抢同一把锁；聊天投影的读库重放在锁内完成，
+     * 之后还要等会话的串行队列换上，所以锁可能多持有几十毫秒。
      */
     suspend fun applyCompaction(checkpoint: CompactionCheckpoint) = swapMutex.withLock {
         require(checkpoint.agentId == agentId) {

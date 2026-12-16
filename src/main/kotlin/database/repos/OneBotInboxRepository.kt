@@ -8,9 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.core.SortOrder
-import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -30,6 +28,7 @@ class OneBotInboxRepository(
         val raw: JsonObject,
         val receivedAt: Instant,
         val failures: Int,
+        val retryAtMs: Long,
     )
 
     suspend fun append(chatId: String, raw: JsonObject, receivedAt: Instant): Long =
@@ -43,17 +42,18 @@ class OneBotInboxRepository(
             }
         }
 
-    suspend fun next(chatId: String): Pending? = withContext(Dispatchers.IO) {
+    /** 队头：按接收顺序最早的一条原始事件，不管它是否到了重试时间。 */
+    suspend fun head(chatId: String): Pending? = withContext(Dispatchers.IO) {
         transaction(database) {
             OneBotInboxTable.selectAll().where {
-                (OneBotInboxTable.chatId eq chatId) and
-                    (OneBotInboxTable.retryAtMs lessEq Clock.System.now().toEpochMilliseconds())
+                OneBotInboxTable.chatId eq chatId
             }.orderBy(OneBotInboxTable.id to SortOrder.ASC).limit(1).singleOrNull()?.let {
                 Pending(
                     it[OneBotInboxTable.id],
                     Json.parseToJsonElement(it[OneBotInboxTable.raw]).jsonObject,
                     Instant.fromEpochMilliseconds(it[OneBotInboxTable.receivedAtMs]),
                     it[OneBotInboxTable.failures],
+                    it[OneBotInboxTable.retryAtMs],
                 )
             }
         }

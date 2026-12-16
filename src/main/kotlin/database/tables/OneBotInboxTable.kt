@@ -14,6 +14,6 @@ object OneBotInboxTable : Table("onebot_inbox") {
     override val primaryKey = PrimaryKey(id)
 
     init {
-        index(false, chatId, retryAtMs, id)
+        index(false, chatId, id)
     }
 }
