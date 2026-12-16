@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
 //region 触发原因
@@ -78,6 +79,8 @@ class ChatAgentScheduler(
     /** 计时器自己跑在父类作用域里，[close] 时先取消计时器再取消作用域。 */
     private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val logger = LoggerFactory.getLogger(javaClass)
+
     /**
      * 防抖里已经攒着、但还没交给调度器的消息。
      *
@@ -96,6 +99,11 @@ class ChatAgentScheduler(
      */
     fun onMessage(trigger: ChatTrigger.Message = ChatTrigger.Message()): Unit = withLock {
         if (isClosed) return@withLock
+        logger.info(
+            "Scheduler message: agentId={} mentioned={} replied={} associatedChannelPost={} state={} offline={}",
+            agent.id, trigger.isMentioned, trigger.isReplied, trigger.isAssociatedChannelPost,
+            agent.state.value, isHeld(HoldReason.OFFLINE),
+        )
         val immediate = trigger.isMentioned || trigger.isReplied || trigger.isAssociatedChannelPost
         cancelTimer()
         if (immediate) {
@@ -200,6 +208,10 @@ class ChatAgentScheduler(
     /** 排下一次判断，调用方持有锁。 */
     private fun scheduleWaitLocked(extend: Boolean) {
         if (isClosed || hasAnyHold || agent.state.value > AgentState.IDLE) {
+            logger.info(
+                "Debounce wait skipped: agentId={} closed={} held={} state={}",
+                agent.id, isClosed, hasAnyHold, agent.state.value,
+            )
             setDebounceWaiting(false)
             return
         }
@@ -207,6 +219,10 @@ class ChatAgentScheduler(
         val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs)
         val preferred = if (extend || debounceWaiting) debounce.typingExtendMs else debounce.initialDelayMs
         val delayMs = minOf(preferred, maxOf(0, deadlineMs - nowMs))
+        logger.info(
+            "Debounce wait scheduled: agentId={} delayMs={} deadlineInMs={} extend={}",
+            agent.id, delayMs, deadlineMs - nowMs, extend || debounceWaiting,
+        )
         batchDeadlineMs = deadlineMs
         setDebounceWaiting(true)
         extendNextWait = false
@@ -226,9 +242,11 @@ class ChatAgentScheduler(
         val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs)
         val typingIsRecent = nowMs - lastTypingAtMs < TYPING_VALIDITY_MS
         if (typingIsRecent && nowMs < deadlineMs) {
+            logger.info("Debounce timer extended by typing: agentId={} deadlineInMs={}", agent.id, deadlineMs - nowMs)
             scheduleWaitLocked(extend = true)
             return@withLock
         }
+        logger.info("Debounce timer fired: agentId={} requesting run", agent.id)
         val batched = ChatTrigger.Message()
         clearBatch()
         drainOnStart = false

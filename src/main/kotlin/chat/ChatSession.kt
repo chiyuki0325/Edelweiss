@@ -450,22 +450,43 @@ class ChatSession(
             if (logger.isInfoEnabled) {
                 val text = payload.content.plainText()
                 val preview = if (text.length > 100) text.take(100) + "..." else text
+                val sender = payload.sender
                 logger.info(
-                    "New chat message: chatId={} messageId={} senderId={} isMyself={} isSelfSent={} text={} length={}",
-                    chatId, payload.messageId, payload.sender?.id, payload.isMyself, payload.isSelfSent,
+                    "New chat message: chatId={} messageId={} senderId={} senderName={} senderUsername={} senderIsBot={} isMyself={} isSelfSent={} text={} length={}",
+                    chatId, payload.messageId, sender?.id, sender?.displayName, sender?.username, sender?.isBot,
+                    payload.isMyself, payload.isSelfSent,
                     Json.encodeToString(preview), text.length,
                 )
             }
-            if (!payload.isSelfSent && !payload.isMyself) {
-                val command = payload.content.firstOrNull() as? ChatContent.Command
-                if (command != null && isAddressedToMe(command) && handleCommand(running, command)) return
-                val triggers = classifyTriggers(running, payload, current)
-                // 离线时只有被 @ 或被回复才唤醒：先回到在线，再照常拉起这一轮
-                if (running.scheduler.isOffline && (triggers.isMentioned || triggers.isReplied)) {
-                    setOffline(running, offline = false)
-                }
-                running.scheduler.onMessage(triggers)
+            if (payload.isSelfSent || payload.isMyself) {
+                logger.info(
+                    "Ignoring own message: chatId={} messageId={} isMyself={} isSelfSent={}",
+                    chatId, payload.messageId, payload.isMyself, payload.isSelfSent,
+                )
+                return
             }
+            val command = payload.content.firstOrNull() as? ChatContent.Command
+            if (command != null) {
+                if (!isAddressedToMe(command)) {
+                    logger.info(
+                        "Ignoring command addressed to another bot: chatId={} messageId={} command=/{} target={}",
+                        chatId, payload.messageId, command.name, command.target,
+                    )
+                } else if (handleCommand(running, command)) {
+                    return
+                }
+            }
+            val triggers = classifyTriggers(running, payload, current)
+            logger.info(
+                "Chat message triggers: chatId={} messageId={} mentioned={} replied={} associatedChannelPost={} offline={}",
+                chatId, payload.messageId, triggers.isMentioned, triggers.isReplied,
+                triggers.isAssociatedChannelPost, running.scheduler.isOffline,
+            )
+            // 离线时只有被 @ 或被回复才唤醒：先回到在线，再照常拉起这一轮
+            if (running.scheduler.isOffline && (triggers.isMentioned || triggers.isReplied)) {
+                setOffline(running, offline = false)
+            }
+            running.scheduler.onMessage(triggers)
         }
     }
 

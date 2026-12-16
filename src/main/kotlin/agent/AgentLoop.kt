@@ -189,6 +189,7 @@ class AgentLoop(
     private fun startInternal(): ActiveRun? = synchronized(lifecycleLock) {
         if (closed) return null
         if (!_state.compareAndSet(AgentState.IDLE, AgentState.REASONING)) return null
+        logger.info("Agent state: agentId={} {} -> {}", id, AgentState.IDLE, AgentState.REASONING)
         tempStates.clear()
         lastActiveAt = clock.now()
         val completion = CompletableDeferred<RunResult>()
@@ -211,7 +212,11 @@ class AgentLoop(
             synchronized(lifecycleLock) {
                 if (run === job) run = null
                 lastActiveAt = clock.now()
+                val previous = _state.value
                 _state.value = AgentState.IDLE
+                if (previous != AgentState.IDLE) {
+                    logger.info("Agent state: agentId={} {} -> {}", id, previous, AgentState.IDLE)
+                }
             }
             val loopResult = lastResult.get()
             val result = when {
@@ -231,8 +236,12 @@ class AgentLoop(
 
     private fun enterReasoning() {
         synchronized(lifecycleLock) {
-            if (run?.isActive == true && _state.value != AgentState.IDLE) {
+            val previous = _state.value
+            if (run?.isActive == true && previous != AgentState.IDLE) {
                 _state.value = AgentState.REASONING
+                if (previous != AgentState.REASONING) {
+                    logger.info("Agent state: agentId={} {} -> {}", id, previous, AgentState.REASONING)
+                }
             }
         }
     }
@@ -241,14 +250,19 @@ class AgentLoop(
         synchronized(lifecycleLock) {
             if (run?.isActive == true && _state.value == AgentState.REASONING) {
                 _state.value = AgentState.ACTING
+                logger.info("Agent state: agentId={} {} -> {}", id, AgentState.REASONING, AgentState.ACTING)
             }
         }
     }
 
     private fun enterAfterStep() {
         synchronized(lifecycleLock) {
-            if (run?.isActive == true && _state.value != AgentState.IDLE) {
+            val previous = _state.value
+            if (run?.isActive == true && previous != AgentState.IDLE) {
                 _state.value = AgentState.AFTER_STEP
+                if (previous != AgentState.AFTER_STEP) {
+                    logger.info("Agent state: agentId={} {} -> {}", id, previous, AgentState.AFTER_STEP)
+                }
             }
         }
     }

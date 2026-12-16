@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import org.slf4j.LoggerFactory
 
 //region 触发原因
 
@@ -78,6 +79,8 @@ open class AgentScheduler(
         if (event is AgentEvent.RunEnded) onRunEnd(event)
     }
 
+    private val logger = LoggerFactory.getLogger(javaClass)
+
     init {
         // 后台任务结束不需要掐断正在推理的那一轮，只要空闲下来后跑一次。
         wakeOn(agent.backgroundTaskCompletions) { record -> BackgroundTaskCompleted(record.id) }
@@ -92,8 +95,15 @@ open class AgentScheduler(
      */
     fun requestRun(reason: RunTrigger, interrupt: Boolean = false) {
         withLock {
-            if (closed) return
+            if (closed) {
+                logger.info("Run request ignored: agentId={} reason={} state=closed", agent.id, reason)
+                return
+            }
             pendingReasons = pendingReasons + reason
+            logger.info(
+                "Run requested: agentId={} reason={} interrupt={} state={} held={} pending={}",
+                agent.id, reason, interrupt, agent.state.value, holds, pendingReasons.size,
+            )
             evaluateLocked(interrupt)
         }
     }
@@ -127,10 +137,23 @@ open class AgentScheduler(
      * 原因留在待跑队列里，由调用方决定什么时候再提交。
      */
     fun interrupt(): Boolean = withLock {
-        if (closed || holds.isNotEmpty()) return false
-        if (agent.state.value != AgentState.REASONING || !canInterrupt()) return false
-        if (!agent.interrupt()) return false
+        if (closed || holds.isNotEmpty()) {
+            logger.info("Interrupt rejected: agentId={} closed={} held={}", agent.id, closed, holds)
+            return false
+        }
+        if (agent.state.value != AgentState.REASONING || !canInterrupt()) {
+            logger.info(
+                "Interrupt rejected: agentId={} state={} canInterrupt={}",
+                agent.id, agent.state.value, canInterrupt(),
+            )
+            return false
+        }
+        if (!agent.interrupt()) {
+            logger.info("Interrupt rejected: agentId={} agent refused", agent.id)
+            return false
+        }
         interruptedBySelf = true
+        logger.info("Run interrupted: agentId={}", agent.id)
         true
     }
 
@@ -138,6 +161,7 @@ open class AgentScheduler(
     fun hold(reason: HoldReason) {
         withLock {
             if (closed || !holds.add(reason)) return
+            logger.info("Scheduler held: agentId={} reason={} pending={}", agent.id, reason, pendingReasons.size)
             onHeld(reason)
             evaluateLocked()
         }
@@ -147,6 +171,7 @@ open class AgentScheduler(
     fun release(reason: HoldReason) {
         withLock {
             if (closed || !holds.remove(reason)) return
+            logger.info("Scheduler released: agentId={} reason={} pending={}", agent.id, reason, pendingReasons.size)
             onReleased(reason)
             evaluateLocked()
         }
@@ -221,9 +246,11 @@ open class AgentScheduler(
         val previous = activeRunReasons
         activeRunReasons = reasons
         if (!agent.start()) {
+            logger.info("Run start rejected: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
             activeRunReasons = previous
             return
         }
+        logger.info("Run started: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
         pendingReasons = emptyList()
         carriedOverReasons = emptyList()
         runInFlight = true
@@ -253,6 +280,10 @@ open class AgentScheduler(
             interruptedBySelf = false
             carriedOverReasons = if (bySelf) activeRunReasons else emptyList()
             activeRunReasons = emptyList()
+            logger.info(
+                "Run ended: agentId={} interruptedBySelf={} pending={} carriedOver={}",
+                agent.id, bySelf, pendingReasons.size, carriedOverReasons.size,
+            )
             // 结算清理与能否拉起下一轮是两件事：就算此刻被 hold 住，子类也必须收到这次结算。
             onRunSettled(bySelf)
             evaluateLocked()

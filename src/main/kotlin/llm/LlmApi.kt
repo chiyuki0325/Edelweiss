@@ -10,9 +10,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.java.Java
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.SerialName
@@ -20,6 +22,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import org.slf4j.LoggerFactory
 
 /**
  * 绑定单个模型配置的协议实现。
@@ -39,13 +42,44 @@ abstract class LlmApi(
     val format: ModelApiFormat get() = config.apiFormat
 
     private val semaphore = config.maxConcurrency?.let(::Semaphore)
+    private val logger = LoggerFactory.getLogger(javaClass)
 
     fun execute(call: LlmCall): Flow<LlmEvent> = flow {
-        val permits = semaphore
-        if (permits == null) {
-            emitAll(stream(call))
-        } else {
-            permits.withPermit { emitAll(stream(call)) }
+        val startedAt = System.nanoTime()
+        fun elapsedMs() = (System.nanoTime() - startedAt) / 1_000_000
+        logger.info(
+            "LLM request: model={} apiFormat={} apiBaseUrl={} messages={} tools={} timeoutSec={}",
+            config.model, format, config.apiBaseUrl, call.messages.size, call.tools.size, config.timeoutSec,
+        )
+        var completed = false
+        val logged = stream(call).onEach { event ->
+            if (event is LlmEvent.Completed) {
+                completed = true
+                val usage = event.result.usage
+                logger.info(
+                    "LLM response: model={} elapsedMs={} finishReason={} content={} inputTokens={} outputTokens={} cacheReadTokens={} cacheCreationTokens={}",
+                    config.model, elapsedMs(), event.result.finishReason,
+                    event.result.content.joinToString(",") { it::class.simpleName.orEmpty() },
+                    usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheCreationTokens,
+                )
+            }
+        }
+        try {
+            val permits = semaphore
+            if (permits == null) {
+                emitAll(logged)
+            } else {
+                permits.withPermit { emitAll(logged) }
+            }
+            if (!completed) {
+                logger.warn("LLM stream ended without Completed: model={} elapsedMs={}", config.model, elapsedMs())
+            }
+        } catch (error: CancellationException) {
+            logger.info("LLM request cancelled: model={} elapsedMs={}", config.model, elapsedMs())
+            throw error
+        } catch (error: Exception) {
+            logger.warn("LLM request failed: model={} elapsedMs={}", config.model, elapsedMs(), error)
+            throw error
         }
     }
 
