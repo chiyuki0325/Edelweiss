@@ -72,13 +72,14 @@
    - 定时器到期时若最近 6 秒（`TYPING_VALIDITY_MS`）内有 `typing` 且未到上限，继续顺延；否则调用父类 `requestRun(ChatTrigger.Message())`；
    - 使用自增 `timerGeneration` 校验定时器代际，防止已取消但在途的旧协程拿锁后误触发。
 2. **即时消息（`@mention` / 回复自己 / 关联频道帖）**：
-   - 取消防抖定时器、清掉批次状态，直接调用父类 `requestRun(trigger, interrupt = interruptInFlight)`。
+   - 取消防抖定时器、停止等待，直接调用父类 `requestRun(trigger, interrupt = interruptInFlight)`；`batchDeadlineMs` 保留到这一轮结算，和普通消息属于同一批。
 3. **运行中到达普通消息**：
    - **不调用 `requestRun()`**（避免结算时立刻重跑而跳过防抖）；仅在 `interruptInFlight && now < batchDeadlineMs` 时调用父类 `interrupt()`；
    - `canInterrupt()` 覆写为 `agent.tempStates[FOCUS_MODE] != true`，focus 模式下不打断；
    - 若成功打断，结算时 `onRunSettled(true)` 保留 `batchDeadlineMs` 并按 `typingExtendMs` 重排防抖定时器，同时记录 `interruptedAfterStepId`（供尾部提示词通过 `isInterruptedAfterStep()` 提示未完成工具循环）；正常结束则清空 `batchDeadlineMs` 与 `interruptedAfterStepId`。
 4. **防抖期间被其他源（如后台任务）提前拉起**：
-   - `onRunStarted()` 在同锁内取消未到期的防抖定时器并清理旧普通消息批次（这些消息已随 `snapshot()` 进入本轮），且**不**把聊天原因混进该轮的 `activeRunReasons`。
+   - `onRunStarted()` 在同锁内取消未到期的防抖定时器并停止等待（这些消息已随 `snapshot()` 进入本轮），且**不**把聊天原因混进该轮的 `activeRunReasons`；
+   - 批次上限 `batchDeadlineMs` 不在运行启动时清空：一整批消息可能经历多轮被掐断的运行，上限只在一次未被掐断的结算后清零。
 5. **阻断与离线**：
    - `goOffline()` / `goOnline()` 纯粹委托 `hold(HoldReason.OFFLINE)` / `release(HoldReason.OFFLINE)`；
    - 覆写 `onHeld()` 撤掉待命防抖定时器、覆写 `onReleased()` 在全部阻断解除后把攒下的普通消息重新接回防抖；`scheduleWaitLocked()` 与 `onTimer()` 均受 `hasAnyHold` 守卫，无论从 `goOffline()` 还是直接调父类 `hold()` 行为都一致。

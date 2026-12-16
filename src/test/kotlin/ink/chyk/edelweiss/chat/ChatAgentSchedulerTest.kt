@@ -33,6 +33,33 @@ class ChatAgentSchedulerTest {
     private val debounce = DebounceConfig(initialDelayMs = 120, typingExtendMs = 120, maxDelayMs = 5_000)
 
     @Test
+    fun `interrupting a run does not restart the max debounce deadline`() = runBlocking {
+        val llm = GatedLlm()
+        val agent = newTestAgent("chat-agent", llm).also { agents += it }
+        var nowMs = 100_000L
+        val scheduler = ChatAgentScheduler(agent, debounce, now = { nowMs }).also { schedulers += it }
+        val ends = CopyOnWriteArrayList<Unit>()
+        agent.addEventListener { if (it is AgentEvent.RunEnded) ends += Unit }
+
+        // 第一条消息定下 105000 的批次上限，防抖到期后拉起第一轮。
+        scheduler.onMessage()
+        withTimeout(5_000) { while (agent.state.value != AgentState.REASONING) delay(5.milliseconds) }
+
+        // 推理期间（未到上限）来消息：掐断第一轮，但上限仍是最初的 105000。
+        nowMs = 101_000
+        scheduler.onMessage()
+        withTimeout(5_000) { while (ends.isEmpty()) delay(5.milliseconds) }
+
+        // 第二轮在防抖到期后启动；越过原上限后，新消息不该再掐断它。
+        withTimeout(5_000) { while (agent.state.value != AgentState.REASONING) delay(5.milliseconds) }
+        nowMs = 106_000
+        scheduler.onMessage()
+        delay(200.milliseconds)
+        assertEquals(1, ends.size)
+        assertEquals(AgentState.REASONING, agent.state.value)
+    }
+
+    @Test
     fun `message during reasoning interrupts but waits for the debounce`() = runBlocking {
         val llm = GatedLlm()
         val agent = newTestAgent("chat-agent", llm).also { agents += it }

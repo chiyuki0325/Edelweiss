@@ -45,7 +45,8 @@ sealed interface ChatTrigger : RunTrigger {
  * - 被 @、被回复、关联频道帖绕过防抖；
  * - 正在推理时来了普通消息，可以掐断这一轮，但掐断后先继续防抖，等人类说完再重跑。
  *
- * 无论这一轮是谁拉起的，[onRunStarted] 都会把已经随 `snapshot()` 进入本轮的消息所对应的防抖态收掉。
+ * 无论这一轮是谁拉起的，[onRunStarted] 都会把已经随 `snapshot()` 进入本轮的消息所对应的防抖等待收掉；
+ * 整批的 `maxDelayMs` 上限会跨过被掐断的运行，只在未被掐断的结算后清空。
  */
 class ChatAgentScheduler(
     agent: Agent,
@@ -107,8 +108,8 @@ class ChatAgentScheduler(
         val immediate = trigger.isMentioned || trigger.isReplied || trigger.isAssociatedChannelPost
         cancelTimer()
         if (immediate) {
-            clearBatch()
             drainOnStart = false
+            stopWaitingLocked()
             requestRun(trigger, interrupt = interruptInFlight)
             return@withLock
         }
@@ -150,9 +151,8 @@ class ChatAgentScheduler(
      */
     override fun onRunStarted() {
         if (drainOnStart) {
-            cancelTimer()
-            clearBatch()
             drainOnStart = false
+            stopWaitingLocked()
         }
     }
 
@@ -248,9 +248,20 @@ class ChatAgentScheduler(
         }
         logger.info("Debounce timer fired: agentId={} requesting run", agent.id)
         val batched = ChatTrigger.Message()
-        clearBatch()
         drainOnStart = false
+        stopWaitingLocked()
         requestRun(batched)
+    }
+
+    /**
+     * 收掉当前等待，但保留 `batchDeadlineMs`。
+     *
+     * 批次上限只在整批正常结算后清空；等待被运行启动或强制提交打断时，
+     * 这批消息还没结束，后续再被打断要沿用最初的上限。
+     */
+    private fun stopWaitingLocked() {
+        cancelTimer()
+        setDebounceWaiting(false)
     }
 
     private fun clearBatch() {
