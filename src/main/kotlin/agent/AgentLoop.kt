@@ -47,7 +47,7 @@ import org.slf4j.LoggerFactory
  * 直到模型不再要求继续，或达到 [maxSteps] 后回到 [AgentState.IDLE]；期间外部消息随时可以进入下一次 snapshot。
  *
  * step 是模型调用边界。每个 step 结束时，assistant 消息和工具调用/工具结果会作为一个原子单位
- * 写进 [AgentContext]；工具执行期间到达的外部消息时间戳更晚，会排在这个 step 之后。
+ * 写进 [AgentContext]；工具执行期间落盘的外部消息序号更大，会排在这个 step 之后。
  *
  * 每个 step 落盘之后进入不可打断的 [AgentState.AFTER_STEP]，把这一步的结果交给装配进来的 [hooks]。
  * 上下文压缩、上下文用满判定都跑在这里，hook 要求停下时本次运行就此收尾。

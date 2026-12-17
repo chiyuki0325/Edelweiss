@@ -33,28 +33,30 @@ internal class AppendOnlyProjector(
     override val nodeCount: Int get() = nodes.size
 
     @Synchronized
-    override fun accept(event: ChatEvent) {
+    override fun accept(event: ChatEvent, seq: Long) {
         require(event.chatId == chatId) { "Event belongs to ${event.chatId}, expected $chatId" }
         when (val payload = event.payload) {
-            is ChatEventPayload.Message -> addMessage(event, payload)
+            is ChatEventPayload.Message -> addMessage(event, seq, payload)
             is ChatEventPayload.BlockedMessage -> {
                 if (payload.messageId !in messagePositions) {
                     messagePositions[payload.messageId] = nodes.size
-                    nodes += ContextNode.BlockedMessage(event.receivedAt, event.occurredAt, payload.messageId)
+                    nodes += ContextNode.BlockedMessage(seq, event.receivedAt, event.occurredAt, payload.messageId)
                 }
             }
             is ChatEventPayload.Edit -> nodes += ContextNode.MessageEdited(
-                event.receivedAt, event.occurredAt, payload.messageId, payload.content, payload.attachments, payload.sender,
+                seq, event.receivedAt, event.occurredAt,
+                payload.messageId, payload.content, payload.attachments, payload.sender,
             )
             is ChatEventPayload.Delete -> nodes += ContextNode.MessageDeleted(
-                event.receivedAt, event.occurredAt, payload.messageId,
+                seq, event.receivedAt, event.occurredAt, payload.messageId,
             )
-            is ChatEventPayload.Reaction -> nodes += ContextNode.Reaction(event.receivedAt, event.occurredAt, payload)
-            is ChatEventPayload.Service -> addService(event, payload)
+            is ChatEventPayload.Reaction ->
+                nodes += ContextNode.Reaction(seq, event.receivedAt, event.occurredAt, payload)
+            is ChatEventPayload.Service -> addService(event, seq, payload)
         }
     }
 
-    private fun addMessage(event: ChatEvent, message: ChatEventPayload.Message) {
+    private fun addMessage(event: ChatEvent, seq: Long, message: ChatEventPayload.Message) {
         val existing = messagePositions[message.messageId]
         if (existing != null) {
             val node = nodes[existing] as? ContextNode.Message ?: return
@@ -72,7 +74,7 @@ internal class AppendOnlyProjector(
                 (previous.user.displayName != sender.displayName || previous.user.username != sender.username)
             ) {
                 nodes += ContextNode.UserRenamed(
-                    event.receivedAt, event.occurredAt, previous.user, sender, message.isMyself,
+                    seq, event.receivedAt, event.occurredAt, previous.user, sender, message.isMyself,
                 )
             }
             users[sender.id] = ContextUser(
@@ -82,12 +84,13 @@ internal class AppendOnlyProjector(
 
         val replyTarget = message.replyToMessageId?.let(::messageSnapshot)
         messagePositions[message.messageId] = nodes.size
-        nodes += ContextNode.Message(event.receivedAt, event.occurredAt, message, replyTarget)
+        nodes += ContextNode.Message(seq, event.receivedAt, event.occurredAt, message, replyTarget)
     }
 
-    private fun addService(event: ChatEvent, service: ChatEventPayload.Service) {
+    private fun addService(event: ChatEvent, seq: Long, service: ChatEventPayload.Service) {
         val action = service.action
         nodes += ContextNode.Service(
+            seq,
             event.receivedAt,
             event.occurredAt,
             service,

@@ -12,7 +12,7 @@ data class TimelineSliceCandidate(
 data class PreparedTimelineSlice(
     val newCursor: TimelineCursor,
     /** 切点（含）之前要拿去压缩的条目，保持时间线原本顺序。 */
-    val entries: List<TimedEntry>,
+    val entries: List<TimelineEntry>,
     /**
      * 截断到 [newCursor] 时需要顺手保存下来的累计状态。
      *

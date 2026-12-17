@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.database.repos
 
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import ink.chyk.edelweiss.adapter.models.ChatEvent
+import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -81,12 +82,12 @@ class OneBotInboxRepository(
      *
      * 移除收件箱记录与保存转换结果共用事务，写入失败时仍能从原始数据恢复。
      */
-    suspend fun commit(id: Long, event: ChatEvent): Long =
+    suspend fun commit(id: Long, event: ChatEvent): StoredChatEvent =
         withContext(Dispatchers.IO) {
             transaction(database) {
-                val eventId = events.insert(event)
+                val stored = events.insert(event)
                 OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id }
-                eventId
+                stored
             }
         }
 

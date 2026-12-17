@@ -9,7 +9,7 @@ import ink.chyk.edelweiss.adapter.models.ChatEvent
  * 两种实现产出的节点类型相同，下游只按 ContextNode 分派，不需要知道当前是哪种实现。
  */
 internal interface Projector {
-    fun accept(event: ChatEvent)
+    fun accept(event: ChatEvent, seq: Long)
     fun snapshot(): IntermediateContext
 
     /**

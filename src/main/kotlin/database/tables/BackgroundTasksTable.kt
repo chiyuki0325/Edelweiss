@@ -11,6 +11,7 @@ import org.jetbrains.exposed.v1.core.Table
  */
 object BackgroundTasksTable : Table("background_tasks") {
     val id = long("id").autoIncrement()
+    val completedSeq = long("completed_seq").nullable()
     val agentId = text("agent_id")
     val toolName = text("tool_name")
     val intention = text("intention").nullable()
@@ -24,6 +25,6 @@ object BackgroundTasksTable : Table("background_tasks") {
 
     init {
         index(false, agentId, status, id)
-        index(false, agentId, completedAtMs, id)
+        index(false, agentId, completedSeq)
     }
 }

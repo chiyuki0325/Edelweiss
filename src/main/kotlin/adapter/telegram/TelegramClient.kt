@@ -307,8 +307,7 @@ class TelegramClient(
                 resolveCustomEmojiSources(emojiFallbacks)
             },
         ) ?: event
-        val eventId = repository.append(enriched)
-        mutableEvents.emit(StoredChatEvent(eventId, enriched))
+        mutableEvents.emit(repository.append(enriched))
     }
 
     /**

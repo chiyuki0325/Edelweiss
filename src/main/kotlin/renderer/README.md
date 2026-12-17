@@ -2,7 +2,7 @@
 
 把投影器快照`IntermediateContext`渲染成外部世界时间线`RenderedContext`，供 AgentContext 和 step journal 归并。
 
-渲染只读快照，不保存状态。`RenderedContextNode`实现`TimedEntry`：`at`取事件接收时间，`toMessages()`把内容包成一条 user message。连续的外部节点由 AgentContext 折叠成一条 user 消息。
+渲染只读快照，不保存状态。`RenderedContextNode`实现`TimelineEntry`：`seq`取产生它的聊天事件的序号，`toMessages()`把内容包成一条 user message。连续的外部节点由 AgentContext 折叠成一条 user 消息。
 
 ## 输入和输出
 
@@ -35,4 +35,4 @@
 
 压缩后的起点由 `ChatSession` 在恢复压缩检查点时重建投影器处理，渲染器只渲染收到的快照，不维护压缩游标，也不按游标截断节点。
 
-`RenderedContextNode` 只承载渲染内容和接收时间，不再携带 `mentionsMe`、`repliesToMe`、`isPassiveEvent` 这类调度标记；触发判定由 `ChatSession` 在消费原始事件时完成。
+`RenderedContextNode` 只承载渲染内容和来源事件的序号，不再携带 `mentionsMe`、`repliesToMe`、`isPassiveEvent` 这类调度标记；触发判定由 `ChatSession` 在消费原始事件时完成。

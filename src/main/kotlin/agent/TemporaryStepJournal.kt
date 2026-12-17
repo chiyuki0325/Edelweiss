@@ -28,6 +28,7 @@ class TemporaryStepJournal(
     override suspend fun pendingSteps(): List<AgentStep> = mutex.withLock { pending.toList() }
 
     override suspend fun begin(
+        seq: Long,
         stepStartedAt: Instant,
         modelName: String,
         assistant: List<LlmOutputContent>,
@@ -35,6 +36,7 @@ class TemporaryStepJournal(
     ): AgentStep = mutex.withLock {
         val stored = AgentStep(
             id = nextId++,
+            seq = seq,
             agentId = agentId,
             stepStartedAt = stepStartedAt,
             committedAt = null,
@@ -76,7 +78,7 @@ class TemporaryStepJournal(
             val next = TimelineCursor.advance(cursor, cutoff)
             if (next == cursor) return@withLock
             cursor = next
-            completed.removeAll { !TimelineCursor.of(it.at, it.id).isAfter(cursor) }
+            completed.removeAll { !TimelineCursor.of(it.seq).isAfter(cursor) }
         }
     }
 }

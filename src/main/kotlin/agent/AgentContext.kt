@@ -18,12 +18,12 @@ import kotlin.time.Instant
  *   每个来源直接交出自己**最新**的时间线，没有 `until` 参数；来源可以有很多个，彼此没有主次。
  * - 内部世界：当前 AgentLoop 已经完成的 step journal。
  *
- * 拉链只认 [TimedEntry]：外部时间线和 journal 都是 `List<TimedEntry>`，归并算法不识别任何具体来源类型。
- * 渲染由 [TimedEntry.toMessages] 完成。同一平台消息的重复投递、以及当前 loop 自己发送产生的回声，
+ * 拉链只认 [TimelineEntry]：外部时间线和 journal 都是 `List<TimelineEntry>`，归并算法不识别任何具体来源类型。
+ * 渲染由 [TimelineEntry.toMessages] 完成。同一平台消息的重复投递、以及当前 loop 自己发送产生的回声，
  * 由产出 RenderedContextNode 的渲染/投影层按消息 ID 处理，AgentContext 不按具体类型分派。
  *
- * 每次 [snapshot] 先取 step 开始时间，再读时间线，只取 [Snapshot.startedAt] 及之前的条目。
- * 读时间线期间到达的外部消息会落在 [Snapshot.startedAt] 之后，自然进入下一次 snapshot。
+ * 每次 [snapshot] 先从全局时钟占一个序号，再读时间线，只取序号小于 [Snapshot.seq] 的条目。
+ * 占号之后落盘的外部消息会拿到更大的序号，自然进入下一次 snapshot。
  *
  * 不引入「turn」概念：AgentLoop 只决定什么时候从 IDLE 进入运行态（REASONING / ACTING / AFTER_STEP）；
  * step 是模型调用边界，一次运行期间可以连续跑多个 step，每个 step 结束都可能看到新的外部消息。
@@ -33,11 +33,13 @@ class AgentContext(
     /**
      * 外部世界各自提供的时间线。
      *
-     * 每次 snapshot 调用一次拿一次最新结果；实现方必须保证返回的列表按 [TimedEntry.at] 非降序，
+     * 每次 snapshot 调用一次拿一次最新结果；实现方必须保证返回的列表按 [TimelineEntry.seq] 非降序，
      * 并且在交出之前已经完成自身去重和回声过滤。
      */
     private val externalTimelines: List<ExternalTimeline>,
     private val journal: StepJournal,
+    /** 所有外部时间线和本 agent 的 step 共用的序号来源。 */
+    private val sequencer: Sequencer,
     private val systemPromptProvider: suspend () -> String = { DEFAULT_SYSTEM_PROMPT },
     private val trailingPrompt: suspend () -> String? = { null },
     private val compactionRepository: AgentCompactionRepository? = null,
@@ -51,7 +53,7 @@ class AgentContext(
     private val stepJournalTimeline = AppendOnlyTimeline(
         key = AGENT_STEPS_TIMELINE_KEY,
         read = {
-            visibleSteps(journal.completedSteps()).map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
+            visibleSteps(journal.completedSteps()).map { CursorEntry(TimelineCursor.of(it.seq), it) }
         },
         advance = journal::advanceCursor,
     )
@@ -94,10 +96,12 @@ class AgentContext(
     /**
      * 一次 step 开始时的上下文快照。
      *
-     * [startedAt] 会作为这次 step 的排序键；[messages] 已经按时间把外部世界和 journal 拉在一起。
+     * [seq] 会作为这次 step 的排序键，也是读取外部时间线的上界；[startedAt] 只用于审计。
+     * [messages] 已经按序号把外部世界和 journal 拉在一起。
      * [estimatedTokens] 是这份快照交给模型时的输入体积估算，调用方据此判断模型窗口够不够。
      */
     data class Snapshot(
+        val seq: Long,
         val startedAt: Instant,
         val system: String,
         val messages: List<LlmMessage>,
@@ -107,9 +111,9 @@ class AgentContext(
     /**
      * 组装当前上下文。
      *
-     * 取时间戳和读取时间线必须按这个顺序：先确定 step 开始时间，再读最新时间线。
-     * 这样快照里只可能包含开始时间之前的外部消息；模型调用和工具执行期间到达的消息
-     * 时间戳更晚，会排在这个 step 之后。
+     * 占号和读取时间线必须按这个顺序：先占一个序号，再读最新时间线。
+     * 这样快照里只可能包含占号之前进入时间线的条目；模型调用和工具执行期间落盘的消息
+     * 序号更大，会排在这个 step 之后。
      *
      * 若存在已落盘的 [CompactionCheckpoint]，冷启动时先按其游标恢复各时间线，
      * 并把压缩摘要固定放在时间线最开头。
@@ -120,10 +124,11 @@ class AgentContext(
      */
     suspend fun snapshot(): Snapshot = swapMutex.withLock {
         val activeCheckpoint = restore()
+        val snapshotSeq = sequencer.next()
         val startedAt = clock.now()
-        val timelines = ArrayList<List<TimedEntry>>(externalTimelines.size + 2)
+        val timelines = ArrayList<List<TimelineEntry>>(externalTimelines.size + 2)
         for (timeline in externalTimelines) {
-            timelines += timeline.currentEntries().filter { it.at <= startedAt }
+            timelines += timeline.currentEntries().filter { it.seq < snapshotSeq }
         }
         val completedSteps = journal.completedSteps()
         lastCompletedStep = completedSteps.lastOrNull()
@@ -131,7 +136,7 @@ class AgentContext(
         val merged = buildList {
             val summary = activeCheckpoint?.summary?.takeIf { it.isNotBlank() }
             if (summary != null) {
-                add(SummaryTimelineEntry(activeCheckpoint.cutoffAt, summary))
+                add(SummaryTimelineEntry(activeCheckpoint.cutoffSeq, summary))
             }
             addAll(mergeTimelines(timelines))
         }
@@ -145,6 +150,7 @@ class AgentContext(
         }
         val system = systemPromptProvider()
         return Snapshot(
+            seq = snapshotSeq,
             startedAt = startedAt,
             system = system,
             messages = messages,
@@ -218,13 +224,13 @@ class AgentContext(
      * 上一轮摘要固定置顶，与 [snapshot] 的组装方式一致。
      */
     internal fun buildCompactionPrefix(
-        entriesByTimeline: List<List<TimedEntry>>,
+        entriesByTimeline: List<List<TimelineEntry>>,
         previous: CompactionCheckpoint?,
     ): List<LlmMessage> {
         val merged = buildList {
             val summary = previous?.summary?.takeIf { it.isNotBlank() }
             if (summary != null) {
-                add(SummaryTimelineEntry(previous.cutoffAt, summary))
+                add(SummaryTimelineEntry(previous.cutoffSeq, summary))
             }
             addAll(mergeTimelines(entriesByTimeline))
         }
@@ -267,6 +273,7 @@ class AgentContext(
         assistant: List<LlmOutputContent>,
         usage: LlmUsage,
     ): AgentStep = journal.begin(
+        seq = snapshot.seq,
         stepStartedAt = snapshot.startedAt,
         modelName = modelName,
         assistant = assistant,
@@ -289,10 +296,9 @@ class AgentContext(
     /**
      * 把拉好的时间线渲染成模型消息。
      *
-     * 同一 Instant 时外部条目排在 step 前面，因为 snapshot 把外部时间线放在 journal 之前。
      * 连续的外部条目折叠成一条 user message。
      */
-    private fun render(entries: List<TimedEntry>): List<LlmMessage> {
+    private fun render(entries: List<TimelineEntry>): List<LlmMessage> {
         val messages = ArrayList<LlmMessage>()
         val userContent = ArrayList<LlmInputContent>()
 
@@ -324,9 +330,9 @@ class AgentContext(
     }
 
     private class SummaryTimelineEntry(
-        override val at: Instant,
+        override val seq: Long,
         private val summary: String,
-    ) : TimedEntry {
+    ) : TimelineEntry {
         override fun toMessages(): List<LlmMessage> = listOf(
             LlmMessage.User(
                 listOf(LlmInputContent.Text("<conversation-summary>\n$summary\n</conversation-summary>")),

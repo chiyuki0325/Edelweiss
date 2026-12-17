@@ -24,19 +24,23 @@ import kotlin.time.Instant
 
 class ChatEventRepository(
     private val database: Database,
+    private val sequences: SequenceRepository = SequenceRepository(database),
 ) {
     private val json = Json {
         encodeDefaults = true
         ignoreUnknownKeys = true
     }
 
-    suspend fun append(event: ChatEvent): Long = withContext(Dispatchers.IO) {
+    suspend fun append(event: ChatEvent): StoredChatEvent = withContext(Dispatchers.IO) {
         transaction(database) { insert(event) }
     }
 
     /** 由持有当前事务的仓库调用，使入站任务与转换结果能够在同一事务中交接。 */
-    internal fun insert(event: ChatEvent): Long =
-        ChatEventsTable.insert {
+    internal fun insert(event: ChatEvent): StoredChatEvent {
+        // 序号跟着 INSERT 的发号事务走：识图等异步处理期间消息还没进入时间线，不该提前占号。
+        val seq = sequences.nextInTransaction()
+        val id = ChatEventsTable.insert {
+            it[ChatEventsTable.seq] = seq
             it[chatId] = event.chatId
             it[messageId] = event.payload.messageIdOrNull()
             it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
@@ -44,6 +48,8 @@ class ChatEventRepository(
             it[text] = event.payload.searchableText()
             it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
         }[ChatEventsTable.id]
+        return StoredChatEvent(id = id, seq = seq, event = event)
+    }
 
     suspend fun load(
         chatId: String,
@@ -56,8 +62,7 @@ class ChatEventRepository(
                 query.andWhere { ChatEventsTable.receivedAtMs greaterEq since.toEpochMilliseconds() }
             }
             query.orderBy(
-                ChatEventsTable.receivedAtMs to SortOrder.ASC,
-                ChatEventsTable.id to SortOrder.ASC,
+                ChatEventsTable.seq to SortOrder.ASC,
             ).toList()
         }
         rows.map { row ->
@@ -70,7 +75,7 @@ class ChatEventRepository(
         }
     }
 
-    /** 按 `(receivedAt, id)` 复合游标加载之后的事件，避免冷启动或压缩后全量回放历史。 */
+    /** 按序号游标加载之后的事件，避免冷启动或压缩后全量回放历史。 */
     suspend fun loadAfter(
         chatId: String,
         after: TimelineCursor? = null,
@@ -78,15 +83,14 @@ class ChatEventRepository(
         val rows = transaction(database) {
             ChatEventsTable.selectAll()
                 .where { ChatEventsTable.chatId eq chatId }
-                .andAfterCursor(ChatEventsTable.receivedAtMs, ChatEventsTable.id, after)
-                .orderBy(
-                    ChatEventsTable.receivedAtMs to SortOrder.ASC,
-                    ChatEventsTable.id to SortOrder.ASC,
-                ).toList()
+                .andAfterCursor(ChatEventsTable.seq, after)
+                .orderBy(ChatEventsTable.seq to SortOrder.ASC)
+                .toList()
         }
         rows.map { row ->
             StoredChatEvent(
                 id = row[ChatEventsTable.id],
+                seq = row[ChatEventsTable.seq],
                 event = ChatEvent(
                     chatId = row[ChatEventsTable.chatId],
                     receivedAt = Instant.fromEpochMilliseconds(row[ChatEventsTable.receivedAtMs]),
@@ -132,7 +136,7 @@ class ChatEventRepository(
                     (ChatEventsTable.chatId eq chatId) and
                         (ChatEventsTable.messageId eq messageId)
                 }
-                .orderBy(ChatEventsTable.id to SortOrder.DESC)
+                .orderBy(ChatEventsTable.seq to SortOrder.DESC)
                 .map { it[ChatEventsTable.payload] }
         }
         payloads.firstNotNullOfOrNull { raw ->

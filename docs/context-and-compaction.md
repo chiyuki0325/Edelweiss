@@ -11,34 +11,42 @@
 早期雪绒花是菜花（Cahciua）的 fork，多路时间线是在菜花设计基础上的延续与扩展，围绕三条原则展开：
 
 - **不维护上下文，而是维护上下文的构造过程。** 这条原则继承自菜花：聊天时间线本身不持久化最终渲染好的文本，而是从事件流确定性回放出来的；冷启动重放与实时运行产生完全一致的上下文序列，每一段都能独立测试与评测。它天然和 agent 内部的工具调用记录形态不同。
-- **一类事件、一条时间线、一张表。** 菜花原本是聊天事件与内部 turn 记录的 2 路归并，后台任务只能通过 hack 伪装成聊天事件塞进同一套渲染里（拿聊天当总线用）。底层既然是关系型数据库，干脆扩展成「一类事件一条时间线一张表」：各自建表维护，送给模型前按时间顺序「编织」成一份上下文——能被编织的自然是线，这就是叫时间线（Timeline）而不是收件箱（Inbox）的由来（同时「信箱」一词已用于 agent 间通信）。
+- **一类事件、一条时间线、一张表。** 菜花原本是聊天事件与内部 turn 记录的 2 路归并，后台任务只能通过 hack 伪装成聊天事件塞进同一套渲染里（拿聊天当总线用）。底层既然是关系型数据库，干脆扩展成「一类事件一条时间线一张表」：各自建表维护，送给模型前按序号顺序「编织」成一份上下文——能被编织的自然是线，这就是叫时间线（Timeline）而不是收件箱（Inbox）的由来（同时「信箱」一词已用于 agent 间通信）。
 - **时间线是只读的，与触发运行的调度器彻底解耦。** 早期基于菜花时，agent 会被时间线的写入副作用自动唤起；现在外部时间线只管变化，只有外部调度器决定调度时，agent 才启动并读取所有外部时间线编织成输入。这样每一次 LLM 请求都有明确原因，能自然支持两个群聊里的现实需求：
   - **防抖**：群聊不同于单人对话框，需要等人类把话说完；
   - **弱事件不触发**：例如消息被点了 reaction，它照常进入外部时间线，但不应该触发一次 LLM 请求。
 
 ![多路时间线归并示例](images/multi-timeline-merge.svg)
 
-### 统一条目：`TimedEntry`
+### 统一条目与统一序号
 
-不管是群聊里的消息、后台命令的完成通知，还是 agent 自己刚跑完的一个 step，进到 `AgentContext` 时都统一成 `TimedEntry`：
+不管是群聊里的消息、后台命令的完成通知，还是 agent 自己刚跑完的一个 step，进到 `AgentContext` 时都统一成 `TimelineEntry`，并带一个全局序号：
 
 ```kotlin
-interface TimedEntry {
-    val at: Instant
+interface TimelineEntry {
+    val seq: Long
     fun toMessages(): List<LlmMessage>
 }
 ```
 
-`AgentContext` 只认 `List<TimedEntry>`，不识别任何具体来源类型。同一平台消息的重复投递、当前 loop 自己发送产生的回声，都由产出时间线的具体层（例如聊天渲染/投影层）在交出条目之前处理干净，不进归并逻辑。
+`seq` 由数据库里的 `clock` 表发放。表只有一行，`last_seq` 是全系统唯一的计数器；`Sequencer.next()` 在一个事务里把它加一并返回新值。每个来源在条目进入自己的时间线的那一刻取号：
+
+- 聊天事件在 `INSERT INTO chat_events` 的同一事务里取号。识图、补全成员信息这类异步处理期间消息还没有进入时间线，也就不占号。
+- 后台任务的完成通知在更新终态的同一事务里取号；任务启动时只分配任务 ID。
+- agent step 是唯一的例外：它在 `snapshot()` 时先占一个号，等 `beginStep` 落盘时直接用这个号，因为 step 的逻辑位置是开始这次 step 的那一刻。
+
+序号允许有空洞，比如快照占号后模型调用失败、最终没有 step 落盘；空洞不影响先后关系。墙上时间 `receivedAt`、`occurredAt`、`stepStartedAt`、`completedAt` 继续保留，只用于展示和审计。
+
+`AgentContext` 只认 `List<TimelineEntry>`，不识别任何具体来源类型。同一平台消息的重复投递、当前 loop 自己发送产生的回声，都由产出时间线的具体层（例如聊天渲染/投影层）在交出条目之前处理干净，不进归并逻辑。
 
 ### 外部时间线与内部时间线
 
 时间线按来源分成两侧：
 
-- **外部时间线（`ExternalTimeline`）。** 定义为一个函数式接口 `ExternalTimeline { suspend fun currentEntries(): List<TimedEntry> }`。每个来源直接交出自己**最新**的、按 `at` 非降序排好的条目：
+- **外部时间线（`ExternalTimeline`）。** 定义为一个函数式接口 `ExternalTimeline { suspend fun currentEntries(): List<TimelineEntry> }`。每个来源直接交出自己**最新**的、按 `seq` 升序排好的条目：
   - 长期来源：例如 `ChatSession` 提供的聊天事件时间线、`AgentRegistry` 为启用后台任务的 agent 装配的已完成任务时间线；
   - 一次性临时来源：例如媒体识图这类临时 agent，直接传一个 `ExternalTimeline { listOf(entry) }` 即可。
-- **内部时间线（`StepJournal`）。** 记录当前 agent 自己跑过的 step。`AgentStep` 本身实现 `TimedEntry`：以 `stepStartedAt` 作为 `at`，`toMessages()` 按原始顺序输出这一步的 assistant 内容和工具结果，因此同一个 step 的 tool call 和 tool result 始终绑定在一起。
+- **内部时间线（`StepJournal`）。** 记录当前 agent 自己跑过的 step。`AgentStep` 本身实现 `TimelineEntry`：`seq` 取开始这次 step 时快照预先占的号，`stepStartedAt` 只用于审计；`toMessages()` 按原始顺序输出这一步的 assistant 内容和工具结果，因此同一个 step 的 tool call 和 tool result 始终绑定在一起。
   - 由 `AgentSpec.persistJournal` 决定用持久化实现（`PersistentStepJournal`）还是纯内存实现（`TemporaryStepJournal`）；只有状态为 `COMPLETED` 的 step 才会进入上下文。
   - 进入上下文前会经过 `visibleSteps`：始终剥离其他模型留下的 reasoning（避免换模型后回放不兼容的签名），并按 `trimStaleSteps` 决定是否裁剪过旧的 step 内容。
 
@@ -47,18 +55,22 @@ interface TimedEntry {
 每次 step 开始前，`AgentContext.snapshot()` 按固定顺序把多路时间线组装成发给模型的 `messages`：
 
 1. **恢复检查点。** 调用幂等的 `restore()`，确保冷启动时各时间线已同步到上次落盘的游标，并拿到当前生效的 `CompactionCheckpoint`。
-2. **先记时间，再读外部时间线。** 先取 `startedAt = clock.now()`，再依次读取每条 `externalTimelines`，过滤掉 `at > startedAt` 的条目。这样模型调用和工具执行期间到达的新外部消息会自然落入下一次快照，不会夹进当前 step。
+2. **先占号，再读外部时间线。** 先取 `snapshotSeq = sequencer.next()`，再记 `startedAt = clock.now()` 供审计，然后依次读取每条 `externalTimelines`，只保留 `seq < snapshotSeq` 的条目。模型调用和工具执行期间落盘的新外部消息会拿到更大的序号，自然落入下一次快照，不会夹进当前 step。
 3. **读内部 journal。** 取 `journal.completedSteps()` 并经过 `visibleSteps` 处理。
 4. **多路归并（`mergeTimelines`）。** 把所有外部时间线排在前面、`stepJournal` 放在最后，用小根堆做一次 K 路归并（复杂度 $O(N \log K)$）：
-   - 排序键为 `(at, 来源下标)`。
-   - **同时间戳时来源下标小的排在前面。** 因为外部时间线排在 `journal` 之前，当一条外部消息和触发出来的 `AgentStep` 落在同一时刻时，外部消息一定排在回复之前，保住因果顺序；多条外部时间线之间也借此获得确定的先后顺序。
+   - 排序键为 `(seq, 来源下标)`；跨时间线的序号全局唯一，来源下标只用于保证比较器全序。
+   - **快照占号保住因果顺序。** 这次 step 用 `snapshotSeq`，它看到的外部条目都更小，之后落盘的条目都更大；所以一条消息触发的 assistant 回复一定排在它后面。
+   - 同一条聊天事件渲染出的多个节点共用该事件的 `seq`，由同一条时间线保持原来的节点顺序。
    - 如果存在上一轮压缩摘要，以 `SummaryTimelineEntry` 固定置顶。
 5. **渲染与折叠。** 对归并后的条目逐条调用 `toMessages()`，把连续的 `User` 消息内容折叠成一条 `LlmMessage.User`。如果配置了 `trailingPrompt`，单独追加在末尾成为一条独立 `User` 消息，避免改写前一条 `User` 消息的结构而破坏前缀 KV 缓存。
 
 ### 时间模型与前提
 
-- **按到达 / 观察时间排序，不按消息自带时间。** 外部条目按收到时间排序，step 内所有内容统一按 `stepStartedAt` 排序；记 `stepStartedAt` 和取上下文快照绑定在一起，因此推理或工具执行期间新到的消息时间戳更晚，天然排在这个 step 后面，不会插进历史中间破坏前缀稳定性。
-- **宿主机时钟可靠。** 不引入复杂的分布式逻辑时钟，时间线的先后顺序建立在部署机器时钟准确这一前提之上。
+- **顺序由序号决定。** 墙上时间只用于展示和审计；模型看到的 XML 里的 `t` 仍按系统时钟渲染，系统时钟不准时显示的时间仍可能错。排序、快照边界和压缩游标都不再读取墙上时间。
+- **取号时刻是条目进入时间线的时刻。** 聊天事件在 `INSERT` 事务里取号，后台任务完成通知在写成终态的同一事务里取号。异步处理拖得再久，消息也只是晚一点进入时间线并拿到更靠后的号，不会带着旧序号插到已经发生过的 step 中间。
+- **快照先占号。** `snapshot()` 占到的号同时是这次 step 的排序键；快照只收序号更小的外部条目，推理期间落盘的消息序号更大。占号后没有落盘 step 时序号留下空洞，不影响语义。
+- **序号保证顺序，不保证何时可见。** 条目已经落盘并拿到较小的号，不代表它已经进入某个内存投影；例如 `ChatSession` 的串行事件队列还没消费它时，这份快照会暂时看不到，下一份快照才会带上它。当前接受这段队列延迟。
+- **压缩游标就是一个序号。** `TimelineCursor` 只有 `seq` 一个值；数据库按 `seq > cursor ORDER BY seq` 读取，判断游标过期和单调推进都只比较这个数。
 - **不做归并缓存。** 因为有上下文压缩原子掐头，各条时间线的未压缩长度被窗口封顶（通常几十到几百条），来源数 $K$ 又是很小的常数（目前 3～4 条），每次直接做 $O(N \log K)$ 归并足够快，不必为了不存在的瓶颈引入缓存与增量解析复杂度。
 
 ## 上下文压缩
@@ -117,9 +129,9 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 
 ### 跨来源的统一切点
 
-聊天消息、`AgentStep`、后台任务完成通知在上下文里按时间交错咬合。每个来源各自算预算会出问题：用户的一句提问被压进了摘要，回复它的那个 step 却裸留在保留窗口里，模型看到的就是一段没有前因的回复。
+聊天消息、`AgentStep`、后台任务完成通知在上下文里按序号交错咬合。每个来源各自算预算会出问题：用户的一句提问被压进了摘要，回复它的那个 step 却裸留在保留窗口里，模型看到的就是一段没有前因的回复。
 
-所以所有来源共用一个保留预算。因为每条时间线自己的候选已经按游标排好序，实现上不必归并成一条全局序列：各来源末尾各放一个指针，从新往旧数，每轮在各来源当前的末尾候选里取时间戳最新的一条划进保留窗口（时间戳相同时取来源下标大的，与正向 `mergeTimelines` 里靠后的来源排在后面严格对应），直到累计超过预算。每个来源的指针停在哪儿，它前面的那一段就是要压掉的前缀。
+所以所有来源共用一个保留预算。因为每条时间线自己的候选已经按游标排好序，实现上不必归并成一条全局序列：各来源末尾各放一个指针，从新往旧数，每轮在各来源当前的末尾候选里取序号最大的一条划进保留窗口，直到累计超过预算。每个来源的指针停在哪儿，它前面的那一段就是要压掉的前缀。
 
 举个例子。假设 `workingWindowTokens` 是 8k，未压缩的条目从旧到新是：
 
@@ -197,7 +209,7 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 ```kotlin
 data class CompactionCheckpoint(
     val agentId: String,
-    val cutoffAt: Instant,
+    val cutoffSeq: Long,
     val cursors: Map<String, TimelineCursor>,
     val states: Map<String, JsonElement>,
     val summary: String,

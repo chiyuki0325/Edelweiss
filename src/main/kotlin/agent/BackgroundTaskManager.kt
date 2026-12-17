@@ -308,7 +308,7 @@ class BackgroundTaskManager(
     val timeline: CompactableTimeline = AppendOnlyTimeline(
         key = BACKGROUND_TASKS_TIMELINE_KEY,
         read = {
-            store.completedTimeline().map { CursorEntry(TimelineCursor.of(it.at, it.id), it) }
+            store.completedTimeline().map { CursorEntry(TimelineCursor.of(it.seq), it) }
         },
         advance = store::advanceCursor,
     )

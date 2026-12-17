@@ -81,24 +81,24 @@ t = 30.0s [协程 B: 子进程退出 → 协程 C: 收尾落盘]
           ├─ BashTool 回读 bash-a1b2c3d4.txt，返回 ToolOutcome("exit_code: 0\ndone")，execution 完成
           └─ [协程 C] 从 execution.await() 醒来，进入 finalizeBackgroundTask（NonCancellable）：
                 ├─ 用 outputLimiter 截断摘要
-                ├─ 更新 DB 第 42 行为 COMPLETED + completedAt + finalSummary + outputPath
+                ├─ 更新 DB 第 42 行为 COMPLETED + completedAt + finalSummary + outputPath，并在同一事务里领取完成序号
                 ├─ 从本 Agent 的 activeTasks 移除 #42
                 └─ 向 agent.backgroundTaskCompletions 发出完成记录
 
 t = 30.0s [ChatSession → 调度器 → AgentLoop]
           ├─ ChatSession 收到 agent.backgroundTaskCompletions，调 scheduler.wake()（绕过防抖、不打断推理）
           ├─ AgentLoop 启动新 run → AgentContext.snapshot() 拉取 backgroundTasks.completedTimeline()
-          ├─ #42 作为 <runtime-event type="task_completed" task-id="42" ...> 按 completedAt 插入时间线
+          ├─ #42 作为 <runtime-event type="task_completed" task-id="42" ...> 按完成序号插入时间线
           └─ 模型看到结果，回复用户
 ```
 
 落盘的粒度是整个 step：`executeTools` 要收齐本 step 所有泳道的 `ToolResult` 才调 `context.completeStep`，所以上图中 `t = 10.0s` 到 `10.1s` 之间不会为单独的 bash 调用插一次落盘。
 
-完成通知在时间线上要等到下一次 `snapshot()` 才可见：`AgentContext` 只取 `at <= startedAt` 的条目。
+完成通知在时间线上要等到下一次 `snapshot()` 才可见：`AgentContext` 只取 `seq < snapshotSeq` 的条目。
 
 ## 压缩游标
 
-后台任务的完成顺序和启动 ID 顺序无关（任务 1 可能比任务 2 跑得久），所以压缩用 `(completedAt, id)` 复合游标而不是单列 ID。
+后台任务的完成顺序和启动 ID 顺序无关（任务 1 可能比任务 2 跑得久）。完成通知在进入终态的同一事务里从全局时钟领取 `seq`，写入 `background_tasks.completed_seq`；压缩游标就是这个完成序号。
 
 `BackgroundTaskManager` 自己维护这个游标，对外的接口与 `StepJournal` 对称：`advanceCursor(...)` 单调推进，`completedTimeline()` 按当前游标取数据。`AgentContext` 用 `AppendOnlyTimeline` 把它适配成 `CompactableTimeline`（key 为 `background_tasks`），冷启动 `restore()` 与压缩完成后的 `applyCompaction` 都通过 `applyCheckpoint` 推进这个游标，`snapshot()` 把这条时间线并入归并列表。
 

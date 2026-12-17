@@ -37,6 +37,7 @@ class AgentStepRepository(
     suspend fun insertPending(step: AgentStep): Long = withContext(Dispatchers.IO) {
         transaction(database) {
             AgentStepsTable.insert {
+                it[seq] = step.seq
                 it[agentId] = step.agentId
                 it[stepStartedAtMs] = step.stepStartedAt.toEpochMilliseconds()
                 it[committedAtMs] = step.committedAt?.toEpochMilliseconds()
@@ -76,7 +77,7 @@ class AgentStepRepository(
         }
     }
 
-    /** 按 `(stepStartedAt, id)` 升序加载指定游标之后的 journal；[after] 为 null 时加载全部。 */
+    /** 按 `seq` 升序加载指定游标之后的 journal；[after] 为 null 时加载全部。 */
     suspend fun load(
         agentId: String,
         after: TimelineCursor? = null,
@@ -84,15 +85,14 @@ class AgentStepRepository(
         val rows = transaction(database) {
             AgentStepsTable.selectAll()
                 .where { AgentStepsTable.agentId eq agentId }
-                .andAfterCursor(AgentStepsTable.stepStartedAtMs, AgentStepsTable.id, after)
-                .orderBy(
-                    AgentStepsTable.stepStartedAtMs to SortOrder.ASC,
-                    AgentStepsTable.id to SortOrder.ASC,
-                ).toList()
+                .andAfterCursor(AgentStepsTable.seq, after)
+                .orderBy(AgentStepsTable.seq to SortOrder.ASC)
+                .toList()
         }
         rows.map { row ->
             AgentStep(
                 id = row[AgentStepsTable.id],
+                seq = row[AgentStepsTable.seq],
                 agentId = row[AgentStepsTable.agentId],
                 stepStartedAt = Instant.fromEpochMilliseconds(row[AgentStepsTable.stepStartedAtMs]),
                 committedAt = row[AgentStepsTable.committedAtMs]?.let(Instant::fromEpochMilliseconds),

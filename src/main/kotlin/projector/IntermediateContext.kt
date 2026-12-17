@@ -33,10 +33,12 @@ data class MessageSnapshot(
 )
 
 sealed interface ContextNode {
+    val seq: Long
     val receivedAt: Instant
     val occurredAt: Instant
 
     data class Message(
+        override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val message: ChatEventPayload.Message,
@@ -51,6 +53,7 @@ sealed interface ContextNode {
      * 原消息节点保持不动，编辑后的正文作为独立节点追加在它后面。投影模式的编辑直接更新原 Message 节点，不产生这个节点。
      */
     data class MessageEdited(
+        override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
@@ -65,24 +68,28 @@ sealed interface ContextNode {
      * 原消息节点保持不动，撤回作为独立节点追加在它后面。投影模式的撤回只给原 Message 节点记 deletedAt，不产生这个节点。
      */
     data class MessageDeleted(
+        override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
     ) : ContextNode
 
     data class BlockedMessage(
+        override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
     ) : ContextNode
 
     data class Reaction(
+        override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val reaction: ChatEventPayload.Reaction,
     ) : ContextNode
 
     data class Service(
+        override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val service: ChatEventPayload.Service,
@@ -90,6 +97,7 @@ sealed interface ContextNode {
     ) : ContextNode
 
     data class UserRenamed(
+        override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val previousUser: ChatUser,

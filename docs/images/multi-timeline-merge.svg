@@ -21,7 +21,7 @@
 <!-- 顶部时间刻度 -->
 <text class="s" x="295" y="24" text-anchor="middle">10:00</text>
 <text class="s" x="462" y="24" text-anchor="middle">10:01</text>
-<text class="k" x="642" y="24" text-anchor="middle">10:03（同时间戳）</text>
+<text class="k" x="642" y="24" text-anchor="middle">10:03（同显示时间）</text>
 <text class="s" x="820" y="24" text-anchor="middle">10:05</text>
 <text class="s" x="1002" y="24" text-anchor="middle">10:06</text>
 
@@ -71,7 +71,7 @@
 
 <!-- 向下归并箭头 -->
 <path class="new" d="M350 260 L350 294"/>
-<text class="s" x="364" y="282">mergeTimelines 按 (at, 来源下标) 归并，render 渲染并折叠连续 User</text>
+<text class="s" x="364" y="282">mergeTimelines 按 (seq, 来源下标) 归并，render 渲染并折叠连续 User</text>
 
 <!-- 下方归并结果 -->
 <text class="t" x="20" y="336">messages</text>

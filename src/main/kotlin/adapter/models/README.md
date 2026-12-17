@@ -8,6 +8,8 @@
 
 chat ID包含平台前缀，例如`telegram:-100123`、`onebot:123`和`onebot:private:456`。消息ID保留平台原始字符串，结合chat ID定位消息。`receivedAt`在平台数据到达时记录，`occurredAt`表达平台事件时间，二者可能不同。
 
+`ChatEvent`本身不带时间线序号；持久化后包成带数据库`id`和`seq`的`StoredChatEvent`。`seq`在插入`chat_events`的事务里领取，与接收时间无关。
+
 ## 正文和附件
 
 `ChatContent`是有序内容树，样式可以嵌套，例如粗体中的链接。合并转发包含子消息；它与整条消息的转发来源`ChatForwardInfo`含义不同。

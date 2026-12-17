@@ -20,7 +20,7 @@ import ink.chyk.edelweiss.agent.CompactionOutcome
 import ink.chyk.edelweiss.agent.CompactionSession
 import ink.chyk.edelweiss.agent.ForcedSummaryTool
 import ink.chyk.edelweiss.agent.PreparedTimelineSlice
-import ink.chyk.edelweiss.agent.TimedEntry
+import ink.chyk.edelweiss.agent.TimelineEntry
 import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.agent.TimelineSliceCandidate
 import ink.chyk.edelweiss.agent.TokenEstimator
@@ -77,7 +77,7 @@ private const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
  *
  * 构造函数零副作用，所有运行期资源（[Agent]、[ChatAgentScheduler]、协程与队列）都在 [start] 完成历史恢复后
  * 统一装配，并在 [stop] 时对称回收。运行期间由单条串行消费协程顺序处理入站 [StoredChatEvent] 与压缩检查点的投影切换，
- * 依靠数据库自增事件 ID 游标避免重复投喂投影器。
+ * 依靠事件序号游标避免重复投喂投影器。
  *
  * TODO：此文件等效于旧花的driver层，目前过于庞大（700行），有token了再拆
  */
@@ -100,8 +100,8 @@ class ChatSession(
     private val clock: Clock = Clock.System,
     private val zone: ZoneId = ZoneId.systemDefault(),
 ) : AutoCloseable {
-    /** 按压缩游标从事件历史重放出来的新投影器，以及它已经覆盖到的最大数据库事件 ID。 */
-    private data class RebuiltProjection(val projector: Projector, val lastEventId: Long)
+    /** 按压缩游标从事件历史重放出来的新投影器，以及它已经覆盖到的最大事件序号。 */
+    private data class RebuiltProjection(val projector: Projector, val lastSeq: Long)
 
     private data class CompactionCommand(
         val projection: RebuiltProjection,
@@ -127,8 +127,8 @@ class ChatSession(
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
     val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness)
 
-    // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大数据库事件 ID。
-    private var lastAppliedEventId: Long = 0L
+    // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大事件序号。
+    private var lastAppliedSeq: Long = 0L
 
     private val projectionJson = Json {
         encodeDefaults = true
@@ -404,9 +404,9 @@ class ChatSession(
     ) {
         try {
             // 重建已在循环外完成，这里只换指针。读库之后才提交的事件 ID 一定更大，换完照常喂进新投影器；
-            // 读库之前提交的已经包含在新投影器里，由 lastAppliedEventId 挡掉，不会重复。
+            // 读库之前提交的已经包含在新投影器里，由 lastAppliedSeq 挡掉，不会重复。
             projector = command.projection.projector
-            lastAppliedEventId = command.projection.lastEventId
+            lastAppliedSeq = command.projection.lastSeq
             while (true) {
                 val queued = running.eventQueue.tryReceive().getOrNull() ?: break
                 handleEventSafely(running, queued)
@@ -589,9 +589,9 @@ class ChatSession(
     //region 外部世界投影
 
     private fun applyToProjection(stored: StoredChatEvent) {
-        if (stored.id <= lastAppliedEventId) return
-        projector.accept(stored.event)
-        lastAppliedEventId = stored.id
+        if (stored.seq <= lastAppliedSeq) return
+        projector.accept(stored.event, stored.seq)
+        lastAppliedSeq = stored.seq
     }
 
     /** 读库并重放，不碰当前投影器；调用方决定什么时候换上。 */
@@ -605,9 +605,9 @@ class ChatSession(
         )
         val loaded = repository.loadAfter(chatId, cursor)
         for (stored in loaded) {
-            restored.accept(stored.event)
+            restored.accept(stored.event, stored.seq)
         }
-        return RebuiltProjection(restored, maxOf(loaded.maxOfOrNull { it.id } ?: 0L, cursor?.id ?: 0L))
+        return RebuiltProjection(restored, maxOf(loaded.maxOfOrNull { it.seq } ?: 0L, cursor?.seq ?: 0L))
     }
 
     private fun newProjector(
@@ -637,7 +637,7 @@ class ChatSession(
     private inner class ChatEventTimeline : CompactableTimeline {
         override val key: String get() = CHAT_EVENTS_TIMELINE_KEY
 
-        override suspend fun currentEntries(): List<TimedEntry> = renderer.render(current).nodes
+        override suspend fun currentEntries(): List<TimelineEntry> = renderer.render(current).nodes
 
         override suspend fun prepareCompaction(
             after: TimelineCursor?,
@@ -652,8 +652,8 @@ class ChatSession(
                 override fun slice(upTo: TimelineCursor): PreparedTimelineSlice {
                     val projector = newProjector(projectionState.chatTitle, projectionState.users)
                     for (event in stored) {
-                        if (TimelineCursor.of(event.event.receivedAt, event.id) > upTo) break
-                        projector.accept(event.event)
+                        if (event.seq > upTo.seq) break
+                        projector.accept(event.event, event.seq)
                     }
                     val snapshot = projector.snapshot()
                     return PreparedTimelineSlice(
@@ -678,7 +678,7 @@ class ChatSession(
             val ranges = ArrayList<IntRange>(stored.size)
             for (event in stored) {
                 val start = projector.nodeCount
-                projector.accept(event.event)
+                projector.accept(event.event, event.seq)
                 ranges += start until projector.nodeCount
             }
             val nodes = projector.snapshot().nodes
@@ -687,7 +687,7 @@ class ChatSession(
                     renderer.renderNode(nodes[nodeIndex])?.let(TokenEstimator::estimateEntry) ?: 0L
                 }
                 TimelineSliceCandidate(
-                    cursor = TimelineCursor.of(storedEvent.event.receivedAt, storedEvent.id),
+                    cursor = TimelineCursor.of(storedEvent.seq),
                     estimatedTokens = tokens,
                 )
             }
@@ -705,7 +705,7 @@ class ChatSession(
             val running = this@ChatSession.state
             if (running == null) {
                 projector = rebuilt.projector
-                lastAppliedEventId = rebuilt.lastEventId
+                lastAppliedSeq = rebuilt.lastSeq
                 return
             }
             val done = CompletableDeferred<Unit>()

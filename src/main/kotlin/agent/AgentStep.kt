@@ -16,8 +16,10 @@ import kotlin.time.Instant
 data class AgentStep(
     /** 数据库记录 ID；为空表示还没有落盘。 */
     val id: Long = 0,
+    /** 时间线排序键，取开始这次 step 时快照预先占好的序号。 */
+    override val seq: Long,
     val agentId: String,
-    /** 取快照、开始调用模型的时刻；也是时间线排序键。 */
+    /** 取快照、开始调用模型的时刻；只用于审计。 */
     val stepStartedAt: Instant,
     /** 真正写完盘的时刻；只用于审计和恢复，不参与排序。 */
     val committedAt: Instant? = null,
@@ -26,8 +28,7 @@ data class AgentStep(
     val inputTokens: Long = 0,
     val outputTokens: Long = 0,
     val modelName: String = "",
-) : TimedEntry {
-    override val at: Instant get() = stepStartedAt
+) : TimelineEntry {
 
     /** assistant 和工具结果按 journal 里的原始顺序进入模型上下文。 */
     override fun toMessages(): List<LlmMessage> {
@@ -63,7 +64,7 @@ enum class StepStatus {
 /**
  * step journal 里的一条记录。
  *
- * 内部顺序就是模型输出和工具结果的原始顺序。整个 step 共用 [AgentStep.stepStartedAt] 作为排序键，
+ * 内部顺序就是模型输出和工具结果的原始顺序。整个 step 共用 [AgentStep.seq] 作为排序键，
  * 所以工具调用和工具结果不会被中途到达的外部消息劈开。
  *
  * 子类型用 `@SerialName` 固定为短名称：entries 会作为 JSON 落盘，不能把类名或包名写进持久化格式，

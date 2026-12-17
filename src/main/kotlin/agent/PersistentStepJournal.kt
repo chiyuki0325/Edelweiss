@@ -57,6 +57,7 @@ class PersistentStepJournal(
      * 写盘成功后才放进内存，保证内存视图不会领先于盘。
      */
     override suspend fun begin(
+        seq: Long,
         stepStartedAt: Instant,
         modelName: String,
         assistant: List<LlmOutputContent>,
@@ -64,6 +65,7 @@ class PersistentStepJournal(
     ): AgentStep {
         restore()
         val step = AgentStep(
+            seq = seq,
             agentId = agentId,
             stepStartedAt = stepStartedAt,
             committedAt = null,
@@ -114,7 +116,7 @@ class PersistentStepJournal(
             val next = TimelineCursor.advance(cursor, cutoff)
             if (next == cursor) return@withLock
             cursor = next
-            completed.removeAll { !TimelineCursor.of(it.at, it.id).isAfter(cursor) }
+            completed.removeAll { !TimelineCursor.of(it.seq).isAfter(cursor) }
         }
     }
 }

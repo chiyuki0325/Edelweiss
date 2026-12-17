@@ -19,9 +19,10 @@ data class ChatEvent(
     val payload: ChatEventPayload,
 )
 
-/** 携带数据库自增 ID 的已持久化事件，供事件流、投影去重与压缩游标推进共用。 */
+/** 携带数据库自增 ID 和时间线序号的已持久化事件，供事件流、投影去重与压缩游标推进共用。 */
 data class StoredChatEvent(
     val id: Long,
+    val seq: Long,
     val event: ChatEvent,
 )
 

@@ -23,6 +23,7 @@ import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.database.repos.MediaCacheRepository
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
+import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.SystemOneClient
@@ -63,14 +64,15 @@ class EdelweissApp(
     private val logger = LoggerFactory.getLogger(javaClass)
 
     val database: Database = openDatabase(config.database)
-    val chatEvents: ChatEventRepository = ChatEventRepository(database)
+    val sequences: SequenceRepository = SequenceRepository(database)
+    val chatEvents: ChatEventRepository = ChatEventRepository(database, sequences)
     val chatModes: ChatModeRepository = ChatModeRepository(database)
     val agentSteps: AgentStepRepository = AgentStepRepository(database)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, chatEvents)
     val mediaCacheRepository: MediaCacheRepository = MediaCacheRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
-    val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database)
+    val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
 
     val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
     val webHttpClient: HttpClient = webHttpClient()
@@ -121,9 +123,10 @@ class EdelweissApp(
                 stepRepository = agentSteps,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
+                sequencer = sequences,
                 outputLimiter = outputLimiter,
             )
-            visionAgentRunner = VisionAgentRunner(agentRegistry)
+            visionAgentRunner = VisionAgentRunner(agentRegistry, sequences)
             mediaDescriber = MediaDescriber(
                 visionAgentRunner = visionAgentRunner,
                 descriptions = mediaDescriptions,

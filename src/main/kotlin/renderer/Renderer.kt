@@ -22,7 +22,7 @@ import kotlin.time.Instant
  * 把 [IntermediateContext] 渲染成外部世界时间线。
  *
  * 渲染只读投影器快照，不保存状态；相同输入和相同配置总是得到相同输出。
- * 节点顺序沿用投影器，[RenderedContextNode.at] 取事件接收时间；XML 里的 `t` 显示事件发生时间。
+ * 节点顺序沿用投影器，[RenderedContextNode.seq] 取事件序号；XML 里的 `t` 仍显示事件发生时间。
  *
  * 当前系统自己发送的 [ChatEventPayload.Message.isSelfSent] 消息会被丢弃。这类消息已经作为
  * send_message 工具结果进入 step journal，再按外部消息出现会让模型看到重复内容。
@@ -63,7 +63,7 @@ class Renderer(
             is ContextNode.UserRenamed -> listOf(LlmInputContent.Text(renderUserRenamed(node)))
         }
         if (content.isNullOrEmpty()) return null
-        return RenderedContextNode(node.receivedAt, content)
+        return RenderedContextNode(node.seq, content)
     }
 
     //region 消息

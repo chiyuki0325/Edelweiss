@@ -138,7 +138,7 @@ question  string  必填    "A focused follow-up question about the image."
 - `evictable = true`：受 `AgentRegistry.maxEvictable` LRU 上限管理，长时间不用的图片会话自动淘汰，不常驻占用内存；
 - `persistJournal = false`：使用 `TemporaryStepJournal`，追问轮次不落盘；
 - `maxSteps = 1`、`tools = { emptyList() }`、无 `compaction`；
-- 外部时间线为极薄的内存 `ExternalTimeline`：首条放入种子（`[User(描述指令 + Image(dataUrl, detail)), Assistant(初次描述)]`），每次 `ask_about_image` 追加一条 `User(question)`，模型的回答自动记入 `TemporaryStepJournal`，下一次追问时由 `AgentContext` 按时间戳归并成完整多轮对话。
+- 外部时间线为极薄的内存 `ExternalTimeline`：首条放入种子（`[User(描述指令 + Image(dataUrl, detail)), Assistant(初次描述)]`），每次 `ask_about_image` 追加一条 `User(question)`，模型的回答自动记入 `TemporaryStepJournal`。种子、追问和 step 都从同一个全局 `Sequencer` 领取序号，下一次追问时由 `AgentContext` 按序号归并成完整多轮对话。
 
 ### 为什么不压缩，而是直接退化重建
 

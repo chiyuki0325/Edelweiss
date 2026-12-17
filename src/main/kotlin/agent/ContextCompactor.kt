@@ -182,7 +182,7 @@ class ContextCompactor(
      * 按全局保留窗口切片并生成压缩摘要；无需压缩时抛 [NothingToCompactException]。
      *
      * 每条时间线的候选各自有序，所以保留窗口不必归并成一条全局序列：各线末尾各放一个游标，
-     * 每轮取时间戳最新的一条划进窗口，直到累计 token 超过 `workingWindowTokens`。
+     * 每轮取序号最大的一条划进窗口，直到累计 token 超过 `workingWindowTokens`。
      * 游标停在哪儿，就说明这条线压到哪儿；游标之前的部分就是拿去写摘要的前缀。
      */
     private suspend fun buildCheckpoint(): CompactionCheckpoint {
@@ -202,8 +202,8 @@ class ContextCompactor(
 
         // cut[i] 是第 i 条时间线保留窗口的起点（含）；初值等于长度，表示这条线全都进前缀。
         val cut = IntArray(candidates.size) { candidates[it].size }
-        // 只按时间比，同一毫秒的不同来源之间 id 互不相干；并列时取来源下标大的。
-        val newest = compareBy<Int>({ candidates[it][cut[it] - 1].cursor.atMs }, { it })
+        // 序号全局唯一；仍以来源下标兜底，保证比较器是全序。
+        val newest = compareBy<Int>({ candidates[it][cut[it] - 1].cursor.seq }, { it })
         var retainedTokens = 0L
         // 保留窗口：每轮挑全局最新的一条划进窗口，累计 token 超过预算就停，让累计超标的这条也留在窗口里。
         while (true) {
@@ -214,15 +214,14 @@ class ContextCompactor(
         }
         if (cut.all { it == 0 }) throw NothingToCompactException("working window covers all entries")
 
-        // 全局最后一条被压走的候选：时间戳取各线切点里最晚的那个。
-        val cutoffAt = cut.indices
+        // 全局最后一条被压走的候选的序号。
+        val cutoffSeq = cut.indices
             .filter { cut[it] > 0 }
-            .maxOf { i -> candidates[i][cut[i] - 1].cursor }
-            .at
+            .maxOf { i -> candidates[i][cut[i] - 1].cursor.seq }
 
         val cursors = LinkedHashMap(previous?.cursors.orEmpty())
         val states = LinkedHashMap(previous?.states.orEmpty())
-        val entriesByTimeline = ArrayList<List<TimedEntry>>(timelines.size)
+        val entriesByTimeline = ArrayList<List<TimelineEntry>>(timelines.size)
         var advanced = false
         for ((index, session) in sessions.withIndex()) {
             val key = timelines[index].key
@@ -254,7 +253,7 @@ class ContextCompactor(
 
         return CompactionCheckpoint(
             agentId = context.agentId,
-            cutoffAt = cutoffAt,
+            cutoffSeq = cutoffSeq,
             cursors = cursors,
             states = states,
             summary = summary,

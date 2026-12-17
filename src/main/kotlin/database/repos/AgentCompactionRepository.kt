@@ -41,7 +41,7 @@ class AgentCompactionRepository(
 
         CompactionCheckpoint(
             agentId = row[AgentCompactionsTable.agentId],
-            cutoffAt = Instant.fromEpochMilliseconds(row[AgentCompactionsTable.cutoffAtMs]),
+            cutoffSeq = row[AgentCompactionsTable.cutoffSeq],
             cursors = json.decodeFromString(cursorsSerializer, row[AgentCompactionsTable.cursorsJson]),
             states = json.decodeFromString(statesSerializer, row[AgentCompactionsTable.statesJson]),
             summary = row[AgentCompactionsTable.summary],
@@ -56,14 +56,14 @@ class AgentCompactionRepository(
             transaction(database) {
                 AgentCompactionsTable.insertIgnore {
                     it[agentId] = checkpoint.agentId
-                    it[cutoffAtMs] = checkpoint.cutoffAt.toEpochMilliseconds()
+                    it[cutoffSeq] = checkpoint.cutoffSeq
                     it[cursorsJson] = encodedCursors
                     it[statesJson] = encodedStates
                     it[summary] = checkpoint.summary
                     it[updatedAtMs] = checkpoint.updatedAt.toEpochMilliseconds()
                 }
                 AgentCompactionsTable.update({ AgentCompactionsTable.agentId eq checkpoint.agentId }) {
-                    it[cutoffAtMs] = checkpoint.cutoffAt.toEpochMilliseconds()
+                    it[cutoffSeq] = checkpoint.cutoffSeq
                     it[cursorsJson] = encodedCursors
                     it[statesJson] = encodedStates
                     it[summary] = checkpoint.summary

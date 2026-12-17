@@ -6,11 +6,13 @@ import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatModesTable
+import ink.chyk.edelweiss.database.tables.ClockTable
 import ink.chyk.edelweiss.database.tables.MediaCacheTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
@@ -28,6 +30,7 @@ fun openDatabase(path: String): Database {
     )
     transaction(database) {
         SchemaUtils.create(
+            ClockTable,
             ChatEventsTable,
             ChatModesTable,
             OneBotInboxTable,
@@ -37,6 +40,10 @@ fun openDatabase(path: String): Database {
             AgentCompactionsTable,
             BackgroundTasksTable,
         )
+        ClockTable.insertIgnore {
+            it[id] = 1
+            it[lastSeq] = 0
+        }
     }
     return database
 }

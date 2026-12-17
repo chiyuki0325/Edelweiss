@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.renderer
 
-import ink.chyk.edelweiss.agent.TimedEntry
+import ink.chyk.edelweiss.agent.TimelineEntry
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import kotlin.time.Instant
@@ -8,7 +8,7 @@ import kotlin.time.Instant
 /**
  * 一个聊天在渲染层交出的外部世界时间线。
  *
- * 节点保持投影器快照里的原始顺序；[RenderedContextNode.at] 取事件接收时间，AgentContext 按它
+ * 节点保持投影器快照里的原始顺序；[RenderedContextNode.seq] 取产生它的事件的序号，AgentContext 按它
  * 和 step journal 归并。chatTitle 暂时只随结果传下去，留给系统提示词合成时使用。
  */
 data class RenderedContext(
@@ -23,8 +23,8 @@ data class RenderedContext(
  * [toMessages] 把它包成一条 user message，连续的外部节点由 AgentContext 折叠成一条。
  */
 data class RenderedContextNode(
-    override val at: Instant,
+    override val seq: Long,
     val content: List<LlmInputContent>,
-) : TimedEntry {
+) : TimelineEntry {
     override fun toMessages(): List<LlmMessage> = listOf(LlmMessage.User(content))
 }

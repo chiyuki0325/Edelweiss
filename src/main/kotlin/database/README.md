@@ -4,11 +4,15 @@
 
 ## 存储边界
 
-`chat_events`是追加式事件历史，原消息、编辑、删除和反应分别保存。事件载荷以JSON保留完整结构，同时独立保存`chat_id`、`message_id`、接收时间、发生时间和可搜索的`text`。
+`clock`是全局逻辑时钟，只有 `id = 1` 一行，`last_seq` 是下一个序号的前一个值。所有进入上下文的时间线条目都从它领号，排序、快照边界和压缩游标只看序号。
+
+`chat_events`是追加式事件历史，原消息、编辑、删除和反应分别保存。事件载荷以JSON保留完整结构，同时独立保存`chat_id`、`message_id`、时间线序号、接收时间、发生时间和可搜索的`text`。序号在插入事件的同一事务里领取。
 
 `chat_modes`是每个 chat 一行的运行模式表，保存离线开关，跨启动保留。
 
-`agent_steps`是 agent step journal。每个 step 一行，保存 `agent_id`、step 开始时间、提交时间、状态、assistant/toolResult 的 JSON、token 用量和模型名。`PENDING` 行在工具执行前写入，工具结果补齐后更新为 `COMPLETED`；不参与上下文组装的状态由 `StepJournal` 过滤。
+`agent_steps`是 agent step journal。每个 step 一行，保存 `agent_id`、开始这次 step 时快照预先占好的序号、step 开始时间、提交时间、状态、assistant/toolResult 的 JSON、token 用量和模型名。`PENDING` 行在工具执行前写入，工具结果补齐后更新为 `COMPLETED`；不参与上下文组装的状态由 `StepJournal` 过滤。
+
+`background_tasks`保存转后台的任务及终态摘要；`completed_seq` 是任务进入终态时在同一事务里领取的排名序号，只对已完成任务有值。
 
 `media_cache`是全局媒体原文件缓存。主键`sha256`是媒体内容的 64 位小写十六进制 SHA-256，保存原始字节、MIME 类型和最近访问时间。最近访问时间既在读取命中时刷新，也用于按 TTL 清理。
 
@@ -24,14 +28,14 @@
 SELECT *
 FROM chat_events
 WHERE chat_id = ? AND message_id = ?
-ORDER BY received_at_ms, id;
+ORDER BY seq;
 ```
 
 结果可能有多行。要得到编辑后的内容和删除状态，可以重放相关事件；当前尚未实现通用的消息状态重放或消息状态表。仓库已提供按 `(chat_id, message_id)` 的用途查询：`isMessageFromMyself` 判定消息是否由当前账号发出，`loadMessageAttachments` 取最后一次消息或编辑事件上的附件列表；它们都不是完整的消息状态重建。
 
 ## 初始化与任务
 
-`openDatabase`（位于`Database.kt`）打开SQLite连接并用`SchemaUtils.create(...)`初始化全部业务表，各仓库由`EdelweissApp`或调用方直接构造。当前开发阶段不维护旧表结构迁移和历史数据回填。
+`openDatabase`（位于`Database.kt`）打开SQLite连接、用`SchemaUtils.create(...)`初始化全部业务表，并保证 `clock` 表存在那行初始记录（`id = 1, last_seq = 0`）。各仓库由`EdelweissApp`或调用方直接构造。当前开发阶段不维护旧表结构迁移和历史数据回填。
 
 默认数据库路径为`./data/edelweiss.db`，可通过配置修改。OneBot待转换原始事件也保存在数据库中，转换完成后移除。
 

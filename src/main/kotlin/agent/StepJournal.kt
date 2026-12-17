@@ -16,7 +16,7 @@ interface StepJournal {
     /** 冷启动时恢复历史记录；纯内存实现为空操作，重复调用幂等。 */
     suspend fun restore()
 
-    /** 当前可参与上下文组装的 step，按 stepStartedAt、ID 升序。 */
+    /** 当前可参与上下文组装的 step，按 seq 升序。 */
     suspend fun completedSteps(): List<AgentStep>
 
     /** 供后续恢复逻辑使用；当前不参与上下文组装。 */
@@ -24,6 +24,7 @@ interface StepJournal {
 
     /** 工具执行前记录一条 PENDING step，返回带 ID 的记录。 */
     suspend fun begin(
+        seq: Long,
         stepStartedAt: Instant,
         modelName: String,
         assistant: List<LlmOutputContent>,
@@ -45,4 +46,4 @@ interface StepJournal {
 }
 
 internal val STEP_ORDER: Comparator<AgentStep> =
-    compareBy { TimelineCursor.of(it.at, it.id) }
+    compareBy { it.seq }

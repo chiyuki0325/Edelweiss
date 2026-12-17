@@ -18,9 +18,10 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import kotlin.time.Instant
 
-/** 后台任务表的 DB 访问层，负责任务落库、终态更新、崩溃恢复与按压缩游标加载完成时间线。 */
+/** 后台任务表的 DB 访问层，负责任务落库、终态更新、崩溃恢复与按完成序号加载时间线。 */
 class BackgroundTaskRepository(
     private val database: Database,
+    private val sequences: SequenceRepository = SequenceRepository(database),
 ) {
     /** 任务升级为后台时插入一条 RUNNING 记录，返回数据库自增 ID。 */
     suspend fun insertRunning(
@@ -32,6 +33,7 @@ class BackgroundTaskRepository(
         transaction(database) {
             BackgroundTasksTable.insert {
                 it[BackgroundTasksTable.agentId] = agentId
+                it[completedSeq] = null
                 it[BackgroundTasksTable.toolName] = toolName
                 it[BackgroundTasksTable.intention] = intention
                 it[status] = BackgroundTaskStatus.RUNNING.name
@@ -50,18 +52,22 @@ class BackgroundTaskRepository(
         completedAt: Instant,
         finalSummary: String,
         outputPath: String?,
-    ) {
+    ): Long {
         require(status != BackgroundTaskStatus.RUNNING) { "Terminal status must not be RUNNING" }
-        withContext(Dispatchers.IO) {
-            val updated = transaction(database) {
-                BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
+        return withContext(Dispatchers.IO) {
+            transaction(database) {
+                // 完成通知在进入终态这一刻才进入时间线，序号与终态更新同事务提交。
+                val seq = sequences.nextInTransaction()
+                val updated = BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
+                    it[completedSeq] = seq
                     it[BackgroundTasksTable.status] = status.name
                     it[completedAtMs] = completedAt.toEpochMilliseconds()
                     it[BackgroundTasksTable.finalSummary] = finalSummary
                     it[BackgroundTasksTable.outputPath] = outputPath
                 }
+                check(updated == 1) { "Cannot finish missing background task: id=$taskId" }
+                seq
             }
-            check(updated == 1) { "Cannot finish missing background task: id=$taskId" }
         }
     }
 
@@ -71,19 +77,28 @@ class BackgroundTaskRepository(
         summary: String,
     ): Int = withContext(Dispatchers.IO) {
         transaction(database) {
-            BackgroundTasksTable.update({ BackgroundTasksTable.status eq BackgroundTaskStatus.RUNNING.name }) {
-                it[status] = BackgroundTaskStatus.INTERRUPTED.name
-                it[completedAtMs] = completedAt.toEpochMilliseconds()
-                it[finalSummary] = summary
+            val runningIds = BackgroundTasksTable.selectAll()
+                .where { BackgroundTasksTable.status eq BackgroundTaskStatus.RUNNING.name }
+                .orderBy(BackgroundTasksTable.id to SortOrder.ASC)
+                .map { it[BackgroundTasksTable.id] }
+            for (taskId in runningIds) {
+                val seq = sequences.nextInTransaction()
+                BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
+                    it[status] = BackgroundTaskStatus.INTERRUPTED.name
+                    it[completedSeq] = seq
+                    it[completedAtMs] = completedAt.toEpochMilliseconds()
+                    it[finalSummary] = summary
+                }
             }
+            runningIds.size
         }
     }
 
     /**
-     * 按 `(completedAt, id)` 升序加载指定压缩游标之后的已完成后台任务。
+     * 按完成序号升序加载指定压缩游标之后的已完成后台任务。
      *
-     * 任务 ID 在启动时分配，但完成顺序可以倒挂（如任务 1 跑得比任务 2 久），
-     * 因此必须按 `(completed_at_ms, id)` 复合游标过滤，避免先启动、后完成的任务被漏掉。
+     * 任务 ID 在启动时分配，完成顺序可以倒挂；完成通知在进入终态时领取自己的序号，
+     * 时间线和游标都只看这个序号。
      */
     suspend fun loadCompletedAfter(
         agentId: String,
@@ -93,17 +108,18 @@ class BackgroundTaskRepository(
             BackgroundTasksTable.selectAll()
                 .where { BackgroundTasksTable.agentId eq agentId }
                 .andWhere { BackgroundTasksTable.status neq BackgroundTaskStatus.RUNNING.name }
-                .andAfterCursor(BackgroundTasksTable.completedAtMs, BackgroundTasksTable.id, after)
-                .orderBy(
-                    BackgroundTasksTable.completedAtMs to SortOrder.ASC,
-                    BackgroundTasksTable.id to SortOrder.ASC,
-                ).toList()
+                .andAfterCursor(BackgroundTasksTable.completedSeq, after)
+                .orderBy(BackgroundTasksTable.completedSeq to SortOrder.ASC)
+                .toList()
         }
         rows.map(::toRecord)
     }
 
     private fun toRecord(row: ResultRow): BackgroundTaskRecord = BackgroundTaskRecord(
         id = row[BackgroundTasksTable.id],
+        seq = checkNotNull(row[BackgroundTasksTable.completedSeq]) {
+            "Completed background task ${row[BackgroundTasksTable.id]} has no completed_seq"
+        },
         agentId = row[BackgroundTasksTable.agentId],
         toolName = row[BackgroundTasksTable.toolName],
         intention = row[BackgroundTasksTable.intention],

@@ -76,7 +76,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 - 首个到达的入口决定已发布消息的内容，不人为等待另一路。迟到的链接预览等元数据不回写已持久化的事件；`getMessages`可以重新查询完整的UserBot视图。
 - Bot发送成功后，由Node发布带`isMyself`、`isSelfSent`的消息事件，再返回RPC结果。UserBot看到自身Bot的消息时不再次发布。调用方不要根据RPC结果再次写入消息事件。
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
-- Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换完成后先持久化，再发布`events`；订阅者应利用`isMyself/isSelfSent`避免自我触发。
+- Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换（包括异步媒体处理）完成后先持久化，在 `INSERT INTO chat_events` 的同一事务里从全局时钟领取时间线序号，再发布带该序号的`events`；订阅者应利用`isMyself/isSelfSent`避免自我触发。
 - `events`是实时Flow，不是历史回放接口。历史从事件仓库读取。
 - 分发器按chat顺序更新会话，不同chat独立处理。队列默认容量为256，可通过chat配置的`eventQueueCapacity`调整。队列满或更新失败时，事件仍保存在数据库，下次启动会重放；运行期间不会自动补投。
 - typing是实时临时信号，经`typing` Flow提供，不写事件表。

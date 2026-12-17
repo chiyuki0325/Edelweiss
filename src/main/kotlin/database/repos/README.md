@@ -4,17 +4,23 @@
 
 ## 统一事件
 
-`ChatEventRepository.append`保存统一事件并返回记录ID。Client在提交完成后发布事件。
+`SequenceRepository`是 `clock` 表的发号器，`next()` 在独立事务里取号，`nextInTransaction()` 供已经持有事务的仓库使用。序号和业务写入同事务提交时，提交顺序与序号顺序一致。
 
-`load(chatId, since)`按接收时间、记录ID升序返回历史事件，`since`为包含边界的接收时间过滤；`loadAfter(chatId, after)`按 `(receivedAt, id)` 复合游标加载之后的事件，供冷启动和压缩恢复使用。`load` 不把编辑、删除合并成当前消息。按消息ID的用途查询另有 `isMessageFromMyself`（回复自己判定）与 `loadMessageAttachments`（附件定位），都不是完整的消息状态重建。
+`ChatEventRepository.append`保存统一事件并返回带 `id` 和 `seq` 的 `StoredChatEvent`。`seq` 与 `INSERT INTO chat_events` 在同一个事务里领取，Client在提交完成后发布事件。
+
+`load(chatId, since)`按 `seq` 升序返回历史事件，`since`为包含边界的接收时间过滤（只用于按时间筛选，不参与排序）；`loadAfter(chatId, after)`按单值序号游标加载之后的事件，供冷启动和压缩恢复使用。`load` 不把编辑、删除合并成当前消息。按消息ID的用途查询另有 `isMessageFromMyself`（回复自己判定）与 `loadMessageAttachments`（附件定位），都不是完整的消息状态重建。
 
 ## OneBot收件箱
 
-`OneBotInboxRepository`保存原始JSON、接收时间和重试状态。转换成功后，它在同一事务中保存统一事件并删除原始记录。转换或提交失败时，原始记录仍可用于恢复。
+`OneBotInboxRepository`保存原始JSON、接收时间和重试状态。转换成功后，它在同一事务中为统一事件领取序号、保存事件并删除原始记录，返回带序号的 `StoredChatEvent`。转换或提交失败时，原始记录仍可用于恢复。
 
 ## Agent step journal
 
-`AgentStepRepository`按行读写 `agent_steps`，不缓存、不决定可见性。`insertPending`返回数据库自增 ID，`complete`补齐工具结果，`abort`标记放弃；`load(agentId)`按 step 开始时间和记录 ID 升序返回。`StepJournal`负责“先写盘、再写内存”的顺序。
+`AgentStepRepository`按行读写 `agent_steps`，不缓存、不决定可见性。`insertPending`保存快照预先占好的序号并返回数据库自增 ID，`complete`补齐工具结果，`abort`标记放弃；`load(agentId, after)`按序号游标加载。`StepJournal`负责“先写盘、再写内存”的顺序。
+
+`BackgroundTaskRepository`在任务进入终态的同一事务里领取完成序号并写入 `background_tasks.completed_seq`，`loadCompletedAfter`按这个序号读取完成时间线。
+
+`AgentCompactionRepository`保存每个 agent 一条压缩检查点；检查点里的 `cutoffSeq` 和各时间线游标都是序号。
 
 ## 媒体缓存与描述
 

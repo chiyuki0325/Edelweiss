@@ -6,7 +6,8 @@ import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.ExternalTimeline
 import ink.chyk.edelweiss.agent.PersistentStepJournal
 import ink.chyk.edelweiss.agent.TemporaryStates
-import ink.chyk.edelweiss.agent.TimedEntry
+import ink.chyk.edelweiss.agent.TimelineEntry
+import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
@@ -43,9 +44,11 @@ fun main() = runBlocking {
             json = LlmJson,
         )
         println("demo database: $DEMO_DATABASE_PATH")
+        val sequences = SequenceRepository(database)
         runAgentWeatherDemo(
             api = api,
             repository = AgentStepRepository(database),
+            sequences = sequences,
             modelName = model.model,
         )
     }
@@ -57,16 +60,17 @@ private const val DEMO_DATABASE_PATH = "./data/agent-weather-demo.db"
 private suspend fun runAgentWeatherDemo(
     api: LlmApi,
     repository: AgentStepRepository,
+    sequences: SequenceRepository,
     modelName: String,
 ) {
     val agentId = "demo:agent-weather:${UUID.randomUUID()}"
     val journal = PersistentStepJournal(agentId, repository)
 
-    val promptAt = Clock.System.now()
-    val timeline: suspend () -> List<TimedEntry> = {
+    val promptSeq = sequences.next()
+    val timeline: suspend () -> List<TimelineEntry> = {
         listOf(
             DemoUserMessage(
-                at = promptAt,
+                seq = promptSeq,
                 content = listOf(
                     LlmInputContent.Text("请调用天气工具查询沈阳现在的天气，再根据工具结果回答。"),
                 ),
@@ -77,6 +81,7 @@ private suspend fun runAgentWeatherDemo(
         agentId = agentId,
         externalTimelines = listOf(ExternalTimeline { timeline() }),
         journal = journal,
+        sequencer = sequences,
         currentModelName = api.config.model,
     )
     val loop = AgentLoop(
@@ -109,9 +114,9 @@ private suspend fun runAgentWeatherDemo(
 
 /** 外部时间线里的一条用户消息；只用于这个 demo。 */
 private data class DemoUserMessage(
-    override val at: Instant,
+    override val seq: Long,
     val content: List<LlmInputContent>,
-) : TimedEntry {
+) : TimelineEntry {
     override fun toMessages(): List<LlmMessage> = listOf(LlmMessage.User(content))
 }
 

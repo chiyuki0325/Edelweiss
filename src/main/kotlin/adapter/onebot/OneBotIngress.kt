@@ -84,13 +84,14 @@ internal class OneBotIngress(
                     inbox.discard(item.id)
                     continue
                 }
-                val eventId = inbox.commit(item.id, event)
+                val stored = inbox.commit(item.id, event)
                 // 发送API只返回消息ID，主动补入的消息与NapCat自报消息会在这里相遇。
-                if (event.payload is ChatEventPayload.Message) {
-                    seen += event.payload.messageId
+                val persisted = stored.event
+                if (persisted.payload is ChatEventPayload.Message) {
+                    seen += persisted.payload.messageId
                     if (seen.size > 10_000) seen.remove(seen.first())
                 }
-                StoredChatEvent(eventId, event)
+                stored
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

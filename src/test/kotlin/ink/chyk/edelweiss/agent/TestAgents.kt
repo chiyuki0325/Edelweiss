@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 调度器测试用的假模型：每次运行都卡在 [gate] 上，直到测试放行才结束。
@@ -34,10 +35,12 @@ internal class GatedLlm : LlmApi(
 /** 手工装配一个只带 journal 的 agent，不经过注册表与数据库。 */
 internal fun newTestAgent(id: String, llm: LlmApi): Agent {
     val agent = Agent(id)
+    val nextSeq = AtomicLong(0L)
     val context = AgentContext(
         agentId = agent.id,
         externalTimelines = emptyList(),
         journal = TemporaryStepJournal(agent.id),
+        sequencer = { nextSeq.incrementAndGet() },
         currentModelName = llm.config.model,
     )
     val loop = AgentLoop(

@@ -23,7 +23,7 @@ object TokenEstimator {
         return total
     }
 
-    fun estimateEntry(entry: TimedEntry): Long {
+    fun estimateEntry(entry: TimelineEntry): Long {
         var total = 0L
         for (message in entry.toMessages()) {
             total += estimateMessage(message)

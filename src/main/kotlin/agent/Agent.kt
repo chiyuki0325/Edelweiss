@@ -34,7 +34,7 @@ data class AgentSpec(
      */
     val trailingPrompt: suspend (Agent) -> String? = { null },
 
-    /** 外部世界提供的时间线来源；每条时间线需自行按时间非降序排列。 */
+    /** 外部世界提供的时间线来源；每条时间线需自行按 seq 升序排列。 */
     val externalTimelines: List<ExternalTimeline> = emptyList(),
 
     /**

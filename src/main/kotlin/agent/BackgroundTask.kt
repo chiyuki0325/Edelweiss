@@ -21,11 +21,12 @@ enum class BackgroundTaskStatus {
 /**
  * 一条已落库的后台任务记录。
  *
- * 进入终态后同时作为 [TimedEntry] 参与 [AgentContext] 时间线归并，以 [completedAt] 为排序键，
- * 让任务完成通知按真实完成时刻插入聊天与 step 之间。
+ * 进入终态后同时作为 [TimelineEntry] 参与 [AgentContext] 时间线归并，以进入终态时领取的 [seq] 为排序键，
+ * 让任务完成通知按进入时间线的顺序插入聊天与 step 之间。
  */
 data class BackgroundTaskRecord(
     val id: Long,
+    override val seq: Long,
     val agentId: String,
     val toolName: String,
     val intention: String?,
@@ -34,15 +35,14 @@ data class BackgroundTaskRecord(
     val completedAt: Instant? = null,
     val finalSummary: String? = null,
     val outputPath: String? = null,
-) : TimedEntry {
-    override val at: Instant get() = completedAt ?: startedAt
+) : TimelineEntry {
 
     override fun toMessages(): List<LlmMessage> = listOf(
         LlmMessage.User(listOf(LlmInputContent.Text(renderCompletionXml()))),
     )
 
     private fun renderCompletionXml(zone: ZoneId = ZoneId.systemDefault()): String {
-        val timestamp = formatTimestamp(at, zone)
+        val timestamp = formatTimestamp(completedAt ?: startedAt, zone)
         val eventType = when (status) {
             BackgroundTaskStatus.COMPLETED -> "task_completed"
             BackgroundTaskStatus.FAILED -> "task_failed"

@@ -30,6 +30,7 @@ class AgentRegistry(
     private val stepRepository: AgentStepRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
     private val backgroundTaskRepository: BackgroundTaskRepository? = null,
+    private val sequencer: Sequencer,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
 ) : AutoCloseable {
@@ -142,7 +143,7 @@ class AgentRegistry(
             val taskStore: BackgroundTaskStore = if (spec.persistJournal && backgroundTaskRepository != null) {
                 PersistentBackgroundTaskStore(agentId = id, repository = backgroundTaskRepository)
             } else {
-                InMemoryBackgroundTaskStore(agentId = id)
+                InMemoryBackgroundTaskStore(agentId = id, sequencer = sequencer)
             }
             BackgroundTaskManager(
                 store = taskStore,
@@ -170,6 +171,7 @@ class AgentRegistry(
             agentId = id,
             externalTimelines = externalTimelines,
             journal = journal,
+            sequencer = sequencer,
             systemPromptProvider = { spec.systemPrompt(agent) },
             trailingPrompt = { spec.trailingPrompt(agent) },
             compactionRepository = if (spec.persistJournal) compactionRepository else null,

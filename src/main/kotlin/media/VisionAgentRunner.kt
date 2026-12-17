@@ -5,13 +5,12 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.ExternalTimeline
 import ink.chyk.edelweiss.agent.RunEndReason
-import ink.chyk.edelweiss.agent.TimedEntry
+import ink.chyk.edelweiss.agent.Sequencer
+import ink.chyk.edelweiss.agent.TimelineEntry
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Clock
-import kotlin.time.Instant
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -35,7 +34,7 @@ class VisionAnswer(
  *
  * 会话是 [AgentRegistry] 里的普通可淘汰 [Agent]：`maxSteps = 1`、无工具、不落盘、不压缩。
  * 外部时间线有两条——种子（建会话时定下）与追问（每轮追加），模型的回答由 step journal 记在对应
- * 时间戳上，下次追问时由 [ink.chyk.edelweiss.agent.AgentContext] 按时间戳归并成完整的多轮对话。
+ * 序号上，下次追问时由 [ink.chyk.edelweiss.agent.AgentContext] 按序号归并成完整的多轮对话。
  *
  * 留会话是为了让后续追问接着原图和前面的问答继续；不留的就是一次性识图（动图、贴纸、表情），
  * 跑完即从注册表摘除。留着的会话会被 LRU 淘汰、超窗时由 `ContextBudgetHook` 摘除，重启也会消失，
@@ -45,7 +44,7 @@ class VisionAnswer(
  */
 class VisionAgentRunner(
     private val agentRegistry: AgentRegistry,
-    private val clock: Clock = Clock.System,
+    private val sequencer: Sequencer,
 ) {
     /** 按会话 id 分片的锁；定长，不随图片数量增长。 */
     private val locks = Array(LOCK_STRIPES) { Mutex() }
@@ -93,9 +92,9 @@ class VisionAgentRunner(
 
     //region 会话
 
-    private fun create(agentId: String, model: String, seed: VisionSeed): Agent {
-        val seedEntry = StaticEntry(clock.now(), seed.messages)
-        val timeline = QuestionTimeline(clock)
+    private suspend fun create(agentId: String, model: String, seed: VisionSeed): Agent {
+        val seedEntry = StaticEntry(sequencer.next(), seed.messages)
+        val timeline = QuestionTimeline(sequencer)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
                 model = model,
@@ -145,18 +144,18 @@ class VisionAgentRunner(
         locks[(agentId.hashCode() and Int.MAX_VALUE) % locks.size].withLock { block() }
 
     /** 一条会话的追问时间线；首条种子独立于它，写在 [create] 的另一个时间线里。 */
-    private class QuestionTimeline(private val clock: Clock) : ExternalTimeline {
-        private val entries = ArrayList<TimedEntry>()
+    private class QuestionTimeline(private val sequencer: Sequencer) : ExternalTimeline {
+        private val entries = ArrayList<TimelineEntry>()
 
-        @Synchronized
-        fun append(question: String) {
-            entries += StaticEntry(
-                at = clock.now(),
+        suspend fun append(question: String) {
+            val entry = StaticEntry(
+                seq = sequencer.next(),
                 messages = listOf(LlmMessage.User(listOf(LlmInputContent.Text(question)))),
             )
+            synchronized(this) { entries += entry }
         }
 
-        override suspend fun currentEntries(): List<TimedEntry> = synchronized(this) { entries.toList() }
+        override suspend fun currentEntries(): List<TimelineEntry> = synchronized(this) { entries.toList() }
     }
 
     //endregion
@@ -168,9 +167,9 @@ class VisionAgentRunner(
 
 /** 压成定长消息的时间线条目：读图会话的首条种子与每轮追问都用它。 */
 private class StaticEntry(
-    override val at: Instant,
+    override val seq: Long,
     private val messages: List<LlmMessage>,
-) : TimedEntry {
+) : TimelineEntry {
     override fun toMessages(): List<LlmMessage> = messages
 }
 

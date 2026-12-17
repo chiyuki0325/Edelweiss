@@ -50,34 +50,42 @@
 
 step 是一次**模型调用边界**，不是业务上的一轮对话：
 
-1. 取 step 开始时间 `stepStartedAt`；
-2. 组装上下文；
+1. 从全局时钟占一个序号作为这次 step 的排序键，同时记下墙上时间 `stepStartedAt` 供审计；
+2. 组装上下文，只取序号小于占号的条目；
 3. 调用模型；
 4. 如果模型返回工具调用，先把 assistant 内容作为 `PENDING` step 落盘；
 5. 批量校验入参并按 `ToolExecutionLane` 调度执行工具（`SERIAL` 按模型写出的顺序逐个执行，`PARALLEL` 并发执行并受 `maxConcurrentToolCalls` 限制），最终按原始顺序整理结果并按 `toolOutputMaxBytes` 统一做 50%/50% 头尾截断与完整结果落盘；
 6. 把工具结果补进同一个 step，标成 `COMPLETED`；
 7. 如果任一工具返回 `stillWorking = true`，继续下一个 step，否则回到 `IDLE`。
 
-assistant 和它触发的工具结果是一个原子单位。工具执行期间到达的外部消息时间戳更晚，会排在这个 step 之后。
+assistant 和它触发的工具结果是一个原子单位。工具执行期间落盘的外部消息序号更大，会排在这个 step 之后。
 
 ## 外部世界
 
-「外部世界」是概念，不是代码里的接口。IM 消息、后台任务结果、子代理回信、定时器都可以作为一条独立时间线参与上下文组装。每条时间线的货币就是 `List<TimedEntry>`：
+「外部世界」是概念，不是代码里的接口。IM 消息、后台任务结果、子代理回信、定时器都可以作为一条独立时间线参与上下文组装。每条时间线的货币就是 `List<TimelineEntry>`：
 
 ```kotlin
-interface TimedEntry {
-    val at: Instant
+interface TimelineEntry {
+    val seq: Long
     fun toMessages(): List<LlmMessage>
 }
 ```
 
+`seq` 来自数据库中的 `clock` 表，由查询同一张表的 `Sequencer` 发放。表里只有一行 `last_seq`，每次取号在事务里把它加一；所以所有 agent、所有时间线共享同一条序号线。取号时刻是条目进入自己时间线的时刻：
+
+- 聊天事件在 `INSERT INTO chat_events` 的同一事务里取号，异步识图或成员信息补全完成后才落盘，不会提前占号；
+- 后台任务完成通知在更新终态的同一事务里取号；
+- agent step 在 `snapshot()` 时预先占号，`beginStep` 落盘时直接使用它。
+
+序号允许有空洞，例如占号后模型调用失败、没有 step 落盘。墙上时间仍保留在各个记录上，只用于展示和审计。
+
 每个来源直接交出自己**最新**的时间线，没有 `until` 参数。实现要求：
 
-- 自身按 `TimedEntry.at` 非降序排列；
+- 自身按 `TimelineEntry.seq` 升序排列；
 - 同一平台消息的重复投递、当前 loop 自己发送产生的回声，由产出 `RenderedContextNode` 的渲染/投影层按消息 ID 和自身标记处理，不进 AgentContext；
-- 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，同 Instant 时来源下标小的排在前面。
+- 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，排序键为 `(seq, 来源下标)`。跨时间线的 `seq` 全局唯一；同一条聊天事件渲染出的多个节点共用该事件的序号，在同一条时间线内保持原顺序。
 
-代码里的接口是 `ExternalTimeline { suspend fun currentEntries(): List<TimedEntry> }`；一次性临时来源（如媒体识图）用 SAM lambda 即可。需要参与压缩的来源额外实现 `CompactableTimeline`（见下文）。
+代码里的接口是 `ExternalTimeline { suspend fun currentEntries(): List<TimelineEntry> }`；一次性临时来源（如媒体识图）用 SAM lambda 即可。需要参与压缩的来源额外实现 `CompactableTimeline`（见下文）。
 
 聊天侧的具体时间线由 [Renderer](../renderer/README.md) 产出的 RenderedContext 提供。
 
@@ -98,27 +106,29 @@ step 状态：
 
 PENDING 行在工具执行前就存在，因此工具副作用有对应的意图记录。恢复时按工具类型回填失败结果或重跑的逻辑尚未实现；目前 PENDING 只保留在 journal 里，不参与上下文组装。
 
-`AgentStep` 也实现 `TimedEntry`：`at` 取 `stepStartedAt`，`toMessages()` 按 journal 里的原始顺序输出 assistant 和工具结果。
+`AgentStep` 也实现 `TimelineEntry`：`seq` 取开始这次 step 时快照预先占的号，`stepStartedAt` 只用于审计；`toMessages()` 按 journal 里的原始顺序输出 assistant 和工具结果。
 
 ## AgentContext
 
-`AgentContext` 负责把外部时间线和内部 journal 拉在一起，拉链过程中只针对 `List<TimedEntry>`，不识别任何具体来源类型：
+`AgentContext` 负责把外部时间线和内部 journal 拉在一起，拉链过程中只针对 `List<TimelineEntry>`，不识别任何具体来源类型：
 
-1. 先取 `stepStartedAt`；
-2. 调每个外部来源拿最新时间线，过滤掉 `at > stepStartedAt` 的条目；
+1. 先占号 `snapshotSeq = sequencer.next()`，再记 `startedAt = clock.now()` 供审计；
+2. 调每个外部来源拿最新时间线，过滤掉 `seq >= snapshotSeq` 的条目；
 3. 把外部时间线和 journal 的 `COMPLETED` step 组成多条时间线；
 4. 用一个小根堆做一次 k 路归并；
 5. 对归并结果逐条调用 `toMessages()`，把连续的 user 内容折叠成一条 user message。
 
 排序规则：
 
-- 按 `at` 升序；
-- 外部条目用接收时间 `receivedAt`，step 用 `stepStartedAt`；
-- 同 Instant 时来源下标小的在前；外部时间线排在 journal 前面，保证用户消息出现在它触发的 assistant 回复之前；
-- 同一个 step 的 assistant 和 toolResult 保持连续，共用 `stepStartedAt` 作为排序键；
+- 按 `seq` 升序；
+- 外部条目和 step 都用进入时间线时领取的序号；step 用快照占号，所以推理和工具执行期间落盘的条目都排在它后面；
+- 跨时间线的 `seq` 全局唯一，仍以来源下标兜底，保证比较器是全序；
+- 同一个 step 的 assistant 和 toolResult 保持连续，共用 `step.seq` 作为排序键；
 - `committedAt` 只用于审计和恢复，不参与排序。
 
 去重不放在拉链里：同一消息 ID 的重复投递和 self-sent 回声属于具体 `RenderedContextNode` 的知识，在渲染层交出时间线之前处理。
+
+`snapshot()` 先占号再读时间线，是这套顺序成立的关键：占号前落盘的条目序号更小，会被本次看到；占号后落盘的条目序号更大，会落到下一次快照。序号只保证已记录条目的先后，不保证落盘后立即进入某个内存投影，`ChatSession` 的串行队列延迟仍会让一份快照暂时漏看它。
 
 `AgentContext` 的系统提示词通过创建时传入的 provider 在每次 `snapshot()` 时动态生成，默认退回到内置提示词。
 
@@ -150,7 +160,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 切片规则不在 hook 里，而在 `ContextCompactor`：
 
 1. 对每条 `CompactableTimeline` 调 `prepareCompaction` 打开只读会话（数据只加载一次），各会话的 `candidates` 各自按游标有序；
-2. 各线末尾各放一个指针，每轮取时间戳最新的一条划进保留窗口（并列时取来源下标大的，与 `AgentContext` 的归并顺序同序），累计超过 `workingWindowTokens` 就停，至少保留最新一条；覆盖住全部条目时按 `NothingToCompact` 跳过；
+2. 各线末尾各放一个指针，每轮取序号最大的一条划进保留窗口，累计超过 `workingWindowTokens` 就停，至少保留最新一条；覆盖住全部条目时按 `NothingToCompact` 跳过；
 3. 指针停在哪儿，这条线就压到哪儿；在同一个会话上调 `slice(upTo)` 拿到待摘要条目与切点状态种子；
 4. 用与 `snapshot()` 相同的归并/渲染组装前缀，末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
 5. 摘要落盘到 `agent_compactions` 后调 `AgentContext.applyCompaction`，只推进 `(cursor, state)` 变化了的源。
@@ -184,7 +194,8 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 - 压缩由 hook 在 step 边界触发、在后台执行；游标替换与 `snapshot()` 互斥；切片按全局保留窗口跨源计算，压缩请求走内部单次 `LlmCall`；
 - 一个 step 内的 assistant + toolResult 原子提交；
 - PENDING 落盘，恢复逻辑暂缓；
-- 外部世界可多来源，只按 `TimedEntry` 拉链，来源不定义接口；
+- 外部世界可多来源，只按 `TimelineEntry.seq` 拉链，来源不定义接口；
+- 排序、快照边界和压缩游标统一使用数据库全局时钟发放的 `seq`，墙上时间只用于展示和审计；
 - k 路归并任意多条时间线；
 - 工具按 `ToolExecutionLane` 调度：`SERIAL` 按模型写出的顺序逐个执行，`PARALLEL` 并发执行并受 `maxConcurrentToolCalls` 限制；两组之间不保证先后，结果顺序始终与 toolCall 顺序一致；
 - `AgentTool` 定义策略字段（`lane`、`recoveryPolicy`）、参数校验、`typedTool`/`agentTool` 工厂与 Schema DSL；工具输出上限由 per-chat `tools.maxOutputBytes`（经 `AgentSpec` -> `AgentLoop`）统一做 50%/50% 头尾截断并保存完整结果；

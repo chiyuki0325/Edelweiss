@@ -2,10 +2,10 @@ package ink.chyk.edelweiss.agent
 
 import kotlinx.serialization.json.JsonElement
 
-/** 追加式时间线的一条：游标固定为 `(at, id)`。 */
+/** 追加式时间线的一条：游标就是条目的 `seq`。 */
 data class CursorEntry(
     val cursor: TimelineCursor,
-    val entry: TimedEntry,
+    val entry: TimelineEntry,
 )
 
 /**
@@ -19,7 +19,7 @@ class AppendOnlyTimeline(
     private val read: suspend () -> List<CursorEntry>,
     private val advance: suspend (TimelineCursor) -> Unit,
 ) : CompactableTimeline {
-    override suspend fun currentEntries(): List<TimedEntry> = read().map { it.entry }
+    override suspend fun currentEntries(): List<TimelineEntry> = read().map { it.entry }
 
     override suspend fun prepareCompaction(
         after: TimelineCursor?,

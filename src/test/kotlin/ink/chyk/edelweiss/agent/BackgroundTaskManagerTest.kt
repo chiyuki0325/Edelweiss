@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -722,12 +723,9 @@ class BackgroundTaskManagerTest {
     }
 
     @Test
-    fun `completedTimeline and advanceCursor respect composite (completedAt, id) order and monotonicity`(): Unit =
+    fun `completedTimeline and advanceCursor follow completion sequence and stay monotonic`(): Unit =
         runBlocking {
-            val t0 = Instant.fromEpochMilliseconds(1_000L)
-            val t1 = Instant.fromEpochMilliseconds(2_000L)
-            val t2 = Instant.fromEpochMilliseconds(3_000L)
-            val clock = MutableClock(t0)
+            val clock = MutableClock(Instant.fromEpochMilliseconds(1_000L))
             val store = HookedBackgroundTaskStore()
             val manager = BackgroundTaskManager(store = store, clock = clock)
             val (completions, collector) = collectCompletions(manager)
@@ -748,30 +746,27 @@ class BackgroundTaskManagerTest {
                 }
                 assertEquals(listOf(1L, 2L, 3L), ids)
 
-                // 任务 2 和任务 3 在同一毫秒 t1 完成，任务 1 最后在 t2 完成（启动序与完成序倒挂）
-                clock.set(t1)
+                // 任务 2、3、1 按这个先后完成，启动序与完成序倒挂
                 gates[1].complete(Unit)
                 withTimeout(2.seconds) { completions.receive() }
                 gates[2].complete(Unit)
                 withTimeout(2.seconds) { completions.receive() }
 
-                clock.set(t2)
                 gates[0].complete(Unit)
                 withTimeout(2.seconds) { completions.receive() }
 
                 assertEquals(listOf(2L, 3L, 1L), manager.completedTimeline().map { it.id })
 
-                // 游标推进到 (t1, 2)：同毫秒内 id > 2 的任务 3 和后续任务 1 都必须保留
-                manager.advanceCursor(TimelineCursor.of(t1, 2L))
+                // 游标推进到任务 2 的完成序号，任务 3 和任务 1 都保留
+                manager.advanceCursor(TimelineCursor.of(1L))
                 assertEquals(listOf(3L, 1L), manager.completedTimeline().map { it.id })
 
                 // 传入更旧的游标不得回退
-                manager.advanceCursor(TimelineCursor.of(t1, 1L))
-                manager.advanceCursor(TimelineCursor.of(t0, 99L))
+                manager.advanceCursor(TimelineCursor.of(0L))
                 assertEquals(listOf(3L, 1L), manager.completedTimeline().map { it.id })
 
                 // 推进到最后一条之后时间线清空
-                manager.advanceCursor(TimelineCursor.of(t2, 1L))
+                manager.advanceCursor(TimelineCursor.of(3L))
                 assertTrue(manager.completedTimeline().isEmpty())
             } finally {
                 collector.cancel()
@@ -871,7 +866,11 @@ class BackgroundTaskManagerTest {
     }
 
     private class HookedBackgroundTaskStore(
-        private val delegate: InMemoryBackgroundTaskStore = InMemoryBackgroundTaskStore("agent-test"),
+        private val delegate: InMemoryBackgroundTaskStore =
+            InMemoryBackgroundTaskStore(
+                "agent-test",
+                AtomicLong(0L).let { counter -> Sequencer { counter.incrementAndGet() } },
+            ),
         private val onRecordStarted: suspend () -> Unit = {},
         private val onRecordFinished: suspend () -> Unit = {},
     ) : BackgroundTaskStore by delegate {

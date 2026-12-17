@@ -34,15 +34,15 @@ interface BackgroundTaskStore {
         outputPath: String?,
     ): BackgroundTaskRecord
 
-    /** 返回当前压缩游标之后的已完成任务时间线，按 `(completedAt, id)` 升序。 */
+    /** 返回当前压缩游标之后的已完成任务时间线，按完成序号升序。 */
     suspend fun completedTimeline(): List<BackgroundTaskRecord>
 
-    /** 压缩检查点落盘后单调推进复合游标 `(completedAt, id)`，语义与 [StepJournal.advanceCursor] 一致。 */
+    /** 压缩检查点落盘后单调推进序号游标，语义与 [StepJournal.advanceCursor] 一致。 */
     suspend fun advanceCursor(cutoff: TimelineCursor)
 }
 
 /**
- * 持久化到数据库的后台任务存储，由数据库自增发号。
+ * 持久化到数据库的后台任务存储。任务 ID 由数据库自增分配，完成通知的序号由全局时钟发放。
  */
 class PersistentBackgroundTaskStore(
     override val agentId: String,
@@ -72,7 +72,7 @@ class PersistentBackgroundTaskStore(
         finalSummary: String,
         outputPath: String?,
     ): BackgroundTaskRecord {
-        repository.markFinished(
+        val seq = repository.markFinished(
             taskId = taskId,
             status = status,
             completedAt = completedAt,
@@ -81,6 +81,7 @@ class PersistentBackgroundTaskStore(
         )
         return BackgroundTaskRecord(
             id = taskId,
+            seq = seq,
             agentId = agentId,
             toolName = toolName,
             intention = intention,
@@ -108,6 +109,7 @@ class PersistentBackgroundTaskStore(
  */
 class InMemoryBackgroundTaskStore(
     override val agentId: String,
+    private val sequencer: Sequencer,
 ) : BackgroundTaskStore {
     // 同一 step 里 PARALLEL 组的工具是并发跑的，
     // 两个长时工具（如 bash 与将来的 web_fetch）可能同时升级，所以发号必须是原子的
@@ -132,24 +134,27 @@ class InMemoryBackgroundTaskStore(
         finalSummary: String,
         outputPath: String?,
     ): BackgroundTaskRecord {
-        val record = BackgroundTaskRecord(
-            id = taskId,
-            agentId = agentId,
-            toolName = toolName,
-            intention = intention,
-            status = status,
-            startedAt = startedAt,
-            completedAt = completedAt,
-            finalSummary = finalSummary,
-            outputPath = outputPath,
-        )
-        mutex.withLock { completed += record }
-        return record
+        return mutex.withLock {
+            val record = BackgroundTaskRecord(
+                id = taskId,
+                seq = sequencer.next(),
+                agentId = agentId,
+                toolName = toolName,
+                intention = intention,
+                status = status,
+                startedAt = startedAt,
+                completedAt = completedAt,
+                finalSummary = finalSummary,
+                outputPath = outputPath,
+            )
+            completed += record
+            record
+        }
     }
 
     override suspend fun completedTimeline(): List<BackgroundTaskRecord> = mutex.withLock {
         completed
-            .filter { TimelineCursor.of(it.at, it.id).isAfter(cursor) }
+            .filter { TimelineCursor.of(it.seq).isAfter(cursor) }
             .sortedWith(COMPLETED_ORDER)
     }
 
@@ -159,11 +164,11 @@ class InMemoryBackgroundTaskStore(
             if (next == cursor) return@withLock
             cursor = next
             // 纯内存模式没有数据库兜底，推进游标时顺手丢掉不会再被读到的记录
-            completed.removeAll { !TimelineCursor.of(it.at, it.id).isAfter(cursor) }
+            completed.removeAll { !TimelineCursor.of(it.seq).isAfter(cursor) }
         }
     }
 }
 
-/** 与 `BackgroundTaskRepository.loadCompletedAfter` 的 `(completed_at_ms, id)` 排序保持一致。 */
+/** 与 `BackgroundTaskRepository.loadCompletedAfter` 的完成序号排序保持一致。 */
 private val COMPLETED_ORDER: Comparator<BackgroundTaskRecord> =
-    compareBy { TimelineCursor.of(it.at, it.id) }
+    compareBy { it.seq }

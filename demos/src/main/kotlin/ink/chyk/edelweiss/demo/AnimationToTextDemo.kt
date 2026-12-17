@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
+import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.llmHttpClient
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
@@ -58,14 +59,16 @@ fun main(args: Array<String>) = runBlocking {
 
     llmHttpClient().use { httpClient ->
         val database = openDatabase(DEMO_DATABASE_PATH)
+        val sequences = SequenceRepository(database)
         val llm = LlmApi.from(config.models.getValue(modelName), SseHttpTransport(httpClient))
         AgentRegistry(
             llms = mapOf(modelName to llm),
             stepRepository = AgentStepRepository(database),
             compactionRepository = AgentCompactionRepository(database),
+            sequencer = sequences,
         ).use { agentRegistry ->
             val describer = MediaDescriber(
-                visionAgentRunner = VisionAgentRunner(agentRegistry),
+                visionAgentRunner = VisionAgentRunner(agentRegistry, sequences),
                 descriptions = MediaDescriptionRepository(database),
             )
             println("animation: $filePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
