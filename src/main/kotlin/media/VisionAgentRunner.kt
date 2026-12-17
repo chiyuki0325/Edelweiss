@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.ExternalTimeline
+import ink.chyk.edelweiss.agent.InMemorySequencer
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.Sequencer
 import ink.chyk.edelweiss.agent.TimelineEntry
@@ -44,7 +45,6 @@ class VisionAnswer(
  */
 class VisionAgentRunner(
     private val agentRegistry: AgentRegistry,
-    private val sequencer: Sequencer,
 ) {
     /** 按会话 id 分片的锁；定长，不随图片数量增长。 */
     private val locks = Array(LOCK_STRIPES) { Mutex() }
@@ -93,8 +93,9 @@ class VisionAgentRunner(
     //region 会话
 
     private suspend fun create(agentId: String, model: String, seed: VisionSeed): Agent {
-        val seedEntry = StaticEntry(sequencer.next(), seed.messages)
-        val timeline = QuestionTimeline(sequencer)
+        val memorySequencer = InMemorySequencer()
+        val seedEntry = StaticEntry(memorySequencer.next(), seed.messages)
+        val timeline = QuestionTimeline(memorySequencer)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
                 model = model,
@@ -108,6 +109,7 @@ class VisionAgentRunner(
                 maxSteps = 1,
                 evictable = true,
                 persistJournal = false,
+                memorySequencer = memorySequencer,
             )
         }
         questions[agentId] = timeline

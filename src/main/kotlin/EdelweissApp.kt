@@ -126,7 +126,7 @@ class EdelweissApp(
                 sequencer = sequences,
                 outputLimiter = outputLimiter,
             )
-            visionAgentRunner = VisionAgentRunner(agentRegistry, sequences)
+            visionAgentRunner = VisionAgentRunner(agentRegistry)
             mediaDescriber = MediaDescriber(
                 visionAgentRunner = visionAgentRunner,
                 descriptions = mediaDescriptions,

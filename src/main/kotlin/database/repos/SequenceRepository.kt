@@ -15,7 +15,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 class SequenceRepository(
     private val database: Database,
 ) : Sequencer {
-    /** 单独取号，用于没有业务写入可搭的场合，例如快照提前占位或纯内存时间线。 */
+    /** 单独取号，用于没有业务写入可搭的场合，例如持久化 agent 的快照提前占位。 */
     override suspend fun next(): Long = withContext(Dispatchers.IO) {
         transaction(database) { nextInTransaction() }
     }

@@ -50,7 +50,7 @@
 
 step 是一次**模型调用边界**，不是业务上的一轮对话：
 
-1. 从全局时钟占一个序号作为这次 step 的排序键，同时记下墙上时间 `stepStartedAt` 供审计；
+1. 从所属 agent 的序号源占一个序号作为这次 step 的排序键，同时记下墙上时间 `stepStartedAt` 供审计；
 2. 组装上下文，只取序号小于占号的条目；
 3. 调用模型；
 4. 如果模型返回工具调用，先把 assistant 内容作为 `PENDING` step 落盘；
@@ -71,7 +71,7 @@ interface TimelineEntry {
 }
 ```
 
-`seq` 来自数据库中的 `clock` 表，由查询同一张表的 `Sequencer` 发放。表里只有一行 `last_seq`，每次取号在事务里把它加一；所以所有 agent、所有时间线共享同一条序号线。取号时刻是条目进入自己时间线的时刻：
+持久化 agent 的 `seq` 来自数据库中的 `clock` 表，由查询同一张表的 `Sequencer` 发放。表里只有一行 `last_seq`，每次取号在事务里把它加一，所有持久化时间线共享同一条序号线。纯内存 agent（`persistJournal = false`，如视觉会话）使用自己的 `InMemorySequencer`，不访问数据库；同一个 agent 的外部时间线和 step 必须共用这个内存序号源。取号时刻是条目进入自己时间线的时刻：
 
 - 聊天事件在 `INSERT INTO chat_events` 的同一事务里取号，异步识图或成员信息补全完成后才落盘，不会提前占号；
 - 后台任务完成通知在更新终态的同一事务里取号；
@@ -83,7 +83,7 @@ interface TimelineEntry {
 
 - 自身按 `TimelineEntry.seq` 升序排列；
 - 同一平台消息的重复投递、当前 loop 自己发送产生的回声，由产出 `RenderedContextNode` 的渲染/投影层按消息 ID 和自身标记处理，不进 AgentContext；
-- 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，排序键为 `(seq, 来源下标)`。跨时间线的 `seq` 全局唯一；同一条聊天事件渲染出的多个节点共用该事件的序号，在同一条时间线内保持原顺序。
+- 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，排序键为 `(seq, 来源下标)`。同一个 agent 各时间线的 `seq` 来自同一个序号源；同一条聊天事件渲染出的多个节点共用该事件的序号，在同一条时间线内保持原顺序。
 
 代码里的接口是 `ExternalTimeline { suspend fun currentEntries(): List<TimelineEntry> }`；一次性临时来源（如媒体识图）用 SAM lambda 即可。需要参与压缩的来源额外实现 `CompactableTimeline`（见下文）。
 
@@ -122,7 +122,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 - 按 `seq` 升序；
 - 外部条目和 step 都用进入时间线时领取的序号；step 用快照占号，所以推理和工具执行期间落盘的条目都排在它后面；
-- 跨时间线的 `seq` 全局唯一，仍以来源下标兜底，保证比较器是全序；
+- 同一个 agent 跨时间线的 `seq` 来自同一个序号源，仍以来源下标兜底，保证比较器是全序；
 - 同一个 step 的 assistant 和 toolResult 保持连续，共用 `step.seq` 作为排序键；
 - `committedAt` 只用于审计和恢复，不参与排序。
 
@@ -195,7 +195,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 - 一个 step 内的 assistant + toolResult 原子提交；
 - PENDING 落盘，恢复逻辑暂缓；
 - 外部世界可多来源，只按 `TimelineEntry.seq` 拉链，来源不定义接口；
-- 排序、快照边界和压缩游标统一使用数据库全局时钟发放的 `seq`，墙上时间只用于展示和审计；
+- 排序、快照边界和压缩游标统一使用所属 agent 的序号源发放的 `seq`；持久化 agent 用数据库全局时钟，纯内存 agent 用内存计数器。墙上时间只用于展示和审计；
 - k 路归并任意多条时间线；
 - 工具按 `ToolExecutionLane` 调度：`SERIAL` 按模型写出的顺序逐个执行，`PARALLEL` 并发执行并受 `maxConcurrentToolCalls` 限制；两组之间不保证先后，结果顺序始终与 toolCall 顺序一致；
 - `AgentTool` 定义策略字段（`lane`、`recoveryPolicy`）、参数校验、`typedTool`/`agentTool` 工厂与 Schema DSL；工具输出上限由 per-chat `tools.maxOutputBytes`（经 `AgentSpec` -> `AgentLoop`）统一做 50%/50% 头尾截断并保存完整结果；

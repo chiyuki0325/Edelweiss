@@ -4,7 +4,7 @@
 
 ## 存储边界
 
-`clock`是全局逻辑时钟，只有 `id = 1` 一行，`last_seq` 是下一个序号的前一个值。所有进入上下文的时间线条目都从它领号，排序、快照边界和压缩游标只看序号。
+`clock`是全局逻辑时钟，只有 `id = 1` 一行，`last_seq` 是下一个序号的前一个值。所有持久化时间线的条目从它领号，排序、快照边界和压缩游标只看序号；纯内存 agent 使用自己的内存序号源，不访问这张表。
 
 `chat_events`是追加式事件历史，原消息、编辑、删除和反应分别保存。事件载荷以JSON保留完整结构，同时独立保存`chat_id`、`message_id`、时间线序号、接收时间、发生时间和可搜索的`text`。序号在插入事件的同一事务里领取。
 
@@ -35,7 +35,7 @@ ORDER BY seq;
 
 ## 初始化与任务
 
-`openDatabase`（位于`Database.kt`）打开SQLite连接、用`SchemaUtils.create(...)`初始化全部业务表，并保证 `clock` 表存在那行初始记录（`id = 1, last_seq = 0`）。各仓库由`EdelweissApp`或调用方直接构造。
+`openDatabase`（位于`Database.kt`）打开SQLite连接并启用 WAL（写前日志），再用`SchemaUtils.create(...)`初始化全部业务表，并保证 `clock` 表存在那行初始记录（`id = 1, last_seq = 0`）。各仓库由`EdelweissApp`或调用方直接构造。
 
 ## 旧库迁移
 

@@ -133,6 +133,12 @@ class AgentRegistry(
         // 组装几大件：llm api, journal, context, loop
         val agent = Agent(id, spec.evictable)
         val llm = requireNotNull(llms[spec.model]) { "Unknown model: ${spec.model}" }
+        // 纯内存 agent 的序号只在它自己的上下文里有意义，不必每次取号都写数据库。
+        val agentSequencer = if (spec.persistJournal) {
+            sequencer
+        } else {
+            spec.memorySequencer ?: InMemorySequencer()
+        }
 
         val journal: StepJournal = if (spec.persistJournal) {
             PersistentStepJournal(agentId = id, repository = stepRepository)
@@ -143,7 +149,7 @@ class AgentRegistry(
             val taskStore: BackgroundTaskStore = if (spec.persistJournal && backgroundTaskRepository != null) {
                 PersistentBackgroundTaskStore(agentId = id, repository = backgroundTaskRepository)
             } else {
-                InMemoryBackgroundTaskStore(agentId = id, sequencer = sequencer)
+                InMemoryBackgroundTaskStore(agentId = id, sequencer = agentSequencer)
             }
             BackgroundTaskManager(
                 store = taskStore,
@@ -171,7 +177,7 @@ class AgentRegistry(
             agentId = id,
             externalTimelines = externalTimelines,
             journal = journal,
-            sequencer = sequencer,
+            sequencer = agentSequencer,
             systemPromptProvider = { spec.systemPrompt(agent) },
             trailingPrompt = { spec.trailingPrompt(agent) },
             compactionRepository = if (spec.persistJournal) compactionRepository else null,

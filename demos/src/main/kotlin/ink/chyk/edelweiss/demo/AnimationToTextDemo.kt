@@ -68,7 +68,7 @@ fun main(args: Array<String>) = runBlocking {
             sequencer = sequences,
         ).use { agentRegistry ->
             val describer = MediaDescriber(
-                visionAgentRunner = VisionAgentRunner(agentRegistry, sequences),
+                visionAgentRunner = VisionAgentRunner(agentRegistry),
                 descriptions = MediaDescriptionRepository(database),
             )
             println("animation: $filePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")

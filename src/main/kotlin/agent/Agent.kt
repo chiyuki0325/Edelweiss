@@ -90,6 +90,14 @@ data class AgentSpec(
     val persistJournal: Boolean = true,
 
     /**
+     * 纯内存 agent 使用的时间线序号源。
+     *
+     * 必须与它交给 [externalTimelines] 的条目共用同一个来源；不填时注册表会为这个 agent
+     * 新建一个 [InMemorySequencer]。持久化 agent 始终使用注册表的数据库序号源，不能设置这个字段。
+     */
+    val memorySequencer: Sequencer? = null,
+
+    /**
      * 为 true 时，进上下文的历史 step 先经过 [StepHistoryTrimmer]：丢掉放旧的、模型没有调用工具的 step，
      * 并把放旧了的超长工具结果收短。原始记录始终留在 journal 里。
      */
@@ -105,6 +113,9 @@ data class AgentSpec(
         }
         require(compaction == null || persistJournal) {
             "In-memory agents (persistJournal = false) do not support compaction"
+        }
+        require(memorySequencer == null || !persistJournal) {
+            "memorySequencer only applies to in-memory agents"
         }
         require(compaction == null || externalTimelines.all { it is CompactableTimeline }) {
             "Every external timeline of a compactable agent must implement CompactableTimeline"
