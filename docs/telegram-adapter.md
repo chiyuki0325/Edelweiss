@@ -64,7 +64,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 ./gradlew run
 ```
 
-只有`chats`中引用Telegram时才会启动TelegramClient，此时必须提供`telegram`配置；对应原始chat ID也需要列入Node的`TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并订阅事件流），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。
+只有`chats`中引用Telegram时才会启动TelegramClient，此时必须提供`telegram`配置；对应原始chat ID也需要列入Node的`TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并订阅事件流），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。Node在客户端连接后才连接UserBot并开始Bot长轮询，客户端断开后停止二者。
 
 跨机器运行时，在Node前配置支持WebSocket和HTTP上传的TLS反向代理，Kotlin使用`wss://`，附件上传使用同一地址对应的`https://`。代理的上传大小和超时配置也会影响文件发送。不要直接把明文WS、HTTP和key暴露到公网。
 
@@ -165,7 +165,7 @@ RPC和HTTP发送没有自动重试。发送超时、取消或断线，都可能�
 
 - Kotlin断线后每3秒重新连接，所有在途RPC立即失败，不跨连接重发。
 - WS心跳检测失效连接。Kotlin事件队列积压时断开。
-- **没有离线消息队列、ACK、持久化游标或断线自动补拉。**Node没有客户端时仍接收Telegram更新，但不保留待投递事件；这种情况下消息可能缺失。
+- **没有离线消息队列、ACK、持久化游标或断线自动补拉。**Node没有客户端时停止Bot长轮询并断开UserBot。尚未确认的Bot更新留在Telegram服务端，客户端重连后恢复拉取；服务端只保留有限时间（约24小时），超时或Bot不可见的消息仍会缺失。UserBot离线期间没有服务端待投递队列，重连不会补发，也不会自动按chat调用`getHistory`。
 - 需要历史恢复时显式调用`getHistory`。它无法还原期间的所有编辑、删除和反应变化。
 - Node的去重索引和反应快照不跨进程重启保存，不承诺exactly-once。
 - Kotlin持久化或事件转换失败时停止TelegramClient接收任务并记录错误，不静默跳过继续消费。`TelegramClient.isConnected`表示WS状态，`ChatEventDispatcher.isRunning`表示分发器已启动，不表示平台在线。

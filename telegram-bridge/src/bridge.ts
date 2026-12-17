@@ -66,6 +66,7 @@ const withMediaUpload = async <T>(
 export const createBridge = (
   key: string,
   dispatch: (method: string, params: Record<string, unknown>, file?: string) => Promise<unknown>,
+  onClientConnected: () => void | Promise<void> = () => {},
   onClientClosed: () => void = () => {},
 ) => {
   if (!key) throw new Error('Bridge key must not be empty');
@@ -108,6 +109,11 @@ export const createBridge = (
     sockets.handleUpgrade(request, socket, head, connection => {
       client = connection;
       alive = true;
+      const ready = Promise.resolve().then(onClientConnected);
+      void ready.catch(() => {
+        if (connection.readyState === WebSocket.OPEN)
+          connection.close(1011, 'Client setup failed');
+      });
       connection.on('pong', () => { alive = true; });
       connection.on('error', () => connection.terminate());
       connection.on('close', () => {
@@ -115,33 +121,37 @@ export const createBridge = (
         client = undefined;
         onClientClosed();
       });
-      connection.on('message', async (bytes, binary) => {
-        let id: string | undefined;
-        try {
-          if (binary) throw new RpcError('BAD_REQUEST', 'Expected JSON text');
-          const request: unknown = JSON.parse(bytes.toString());
-          if (!request || typeof request !== 'object') throw new RpcError('BAD_REQUEST', 'Invalid request');
-          const envelope = request as Record<string, unknown>;
-          if (envelope.type !== 'request' || typeof envelope.id !== 'string'
-            || typeof envelope.method !== 'string'
-            || !envelope.params || typeof envelope.params !== 'object' || Array.isArray(envelope.params)) {
-            throw new RpcError('BAD_REQUEST', 'Invalid request');
+      connection.on('message', (bytes, binary) => {
+        void (async () => {
+          await ready;
+          if (connection.readyState !== WebSocket.OPEN) return;
+          let id: string | undefined;
+          try {
+            if (binary) throw new RpcError('BAD_REQUEST', 'Expected JSON text');
+            const request: unknown = JSON.parse(bytes.toString());
+            if (!request || typeof request !== 'object') throw new RpcError('BAD_REQUEST', 'Invalid request');
+            const envelope = request as Record<string, unknown>;
+            if (envelope.type !== 'request' || typeof envelope.id !== 'string'
+              || typeof envelope.method !== 'string'
+              || !envelope.params || typeof envelope.params !== 'object' || Array.isArray(envelope.params)) {
+              throw new RpcError('BAD_REQUEST', 'Invalid request');
+            }
+            id = envelope.id;
+            const result = await dispatch(envelope.method, envelope.params as Record<string, unknown>);
+            if (connection.readyState === WebSocket.OPEN)
+              connection.send(JSON.stringify({ type: 'response', id, result }));
+          } catch (error) {
+            if (!id) {
+              connection.close(1008, 'Invalid request');
+              return;
+            }
+            const details = error instanceof RpcError
+              ? { code: error.code, message: error.message }
+              : { code: 'TELEGRAM_ERROR', message: 'Telegram operation failed' };
+            if (connection.readyState === WebSocket.OPEN)
+              connection.send(JSON.stringify({ type: 'response', id, error: details }));
           }
-          id = envelope.id;
-          const result = await dispatch(envelope.method, envelope.params as Record<string, unknown>);
-          if (connection.readyState === WebSocket.OPEN)
-            connection.send(JSON.stringify({ type: 'response', id, result }));
-        } catch (error) {
-          if (!id) {
-            connection.close(1008, 'Invalid request');
-            return;
-          }
-          const details = error instanceof RpcError
-            ? { code: error.code, message: error.message }
-            : { code: 'TELEGRAM_ERROR', message: 'Telegram operation failed' };
-          if (connection.readyState === WebSocket.OPEN)
-            connection.send(JSON.stringify({ type: 'response', id, error: details }));
-        }
+        })().catch(() => {});
       });
     });
   });
@@ -160,6 +170,9 @@ export const createBridge = (
     publish(event: BridgeEvent) {
       if (client?.readyState !== WebSocket.OPEN) return;
       client.send(JSON.stringify(event));
+    },
+    closeClient() {
+      if (client?.readyState === WebSocket.OPEN) client.close(1011, 'Telegram service stopped');
     },
     async close() {
       clearInterval(heartbeat);

@@ -280,13 +280,86 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
       throw new RpcError(`BOT_${error.error_code}`, error.description);
     throw error;
   }
-}, () => {
-  // 轮询只为等待对方输入的客户端服务；客户端断开后没人消费 typing，直接停掉。
-  void typingPoll.stopAll();
-});
+}, beginClientSession, endClientSession);
 const ingress = new TelegramIngress(event => bridge.publish(event), chats, String(bot.botInfo.id));
 const reactions = new TelegramReactions(event => bridge.publish(event), fetchReactionActors);
 const typingPoll = createTypingPollManager(userbot, event => bridge.publish({ type: 'event', name: 'typing', data: event }));
+
+let connectionSequence = 0;
+let wantedGeneration = 0;
+let lifecycle = Promise.resolve();
+let botPolling: Promise<void> | undefined;
+
+const enqueueLifecycle = <T>(task: () => Promise<T>): Promise<T> => {
+  const next = lifecycle.then(task, task);
+  lifecycle = next.then(() => undefined, () => undefined);
+  return next;
+};
+
+const startBotPolling = async (): Promise<void> => {
+  if (bot.isRunning()) return;
+  const started = new Promise<void>((resolve, reject) => {
+    let didStart = false;
+    const polling = bot.start({
+      allowed_updates: [
+        'message', 'channel_post', 'edited_message', 'edited_channel_post', 'message_reaction', 'message_reaction_count',
+      ],
+      onStart: () => {
+        didStart = true;
+        resolve();
+      },
+    });
+    botPolling = polling;
+    void polling.catch(error => {
+      if (!didStart) reject(error);
+      else {
+        process.stderr.write('Telegram Bot polling stopped; closing the client\n');
+        bridge.closeClient();
+      }
+    }).finally(() => {
+      if (botPolling === polling) botPolling = undefined;
+    });
+  });
+  await started;
+};
+
+const stopBotPolling = async (): Promise<void> => {
+  if (bot.isRunning()) await bot.stop();
+  const polling = botPolling;
+  if (polling) await polling.catch(() => {});
+  botPolling = undefined;
+};
+
+const stopTelegramServices = async (): Promise<void> => {
+  await stopBotPolling();
+  if (!userbot.connected) return;
+  await typingPoll.stopAll();
+  await userbot.disconnect();
+};
+
+function beginClientSession(): Promise<void> {
+  const generation = ++connectionSequence;
+  wantedGeneration = generation;
+  return enqueueLifecycle(async () => {
+    if (wantedGeneration !== generation) return;
+    await userbot.connect();
+    if (wantedGeneration !== generation) return;
+    if (!await userbot.isUserAuthorized()) throw new Error('Run pnpm login first');
+    await userbot.getDialogs({});
+    if (wantedGeneration !== generation) return;
+    await startBotPolling();
+  }).catch(error => {
+    process.stderr.write(`Telegram bridge setup failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    throw error;
+  });
+}
+
+function endClientSession(): void {
+  wantedGeneration = 0;
+  void enqueueLifecycle(stopTelegramServices).catch(() => {
+    process.stderr.write('Failed to stop Telegram services\n');
+  });
+}
 
 bot.on(['message', 'channel_post'], async context => {
   const message = context.message ?? context.channelPost;
@@ -365,24 +438,20 @@ userbot.addEventHandler(update => {
 
 let shutdown: Promise<void> | undefined;
 const stop = () => shutdown ??= (async () => {
+  wantedGeneration = 0;
   await bridge.close();
-  try {
-    if (bot.isRunning()) await bot.stop();
-  } finally {
-    await typingPoll.stopAll();
-    await userbot.destroy();
-  }
+  await enqueueLifecycle(stopTelegramServices);
+  await userbot.destroy();
 })();
 let stopping = false;
+let finish!: () => void;
+const finished = new Promise<void>(resolve => { finish = resolve; });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
   if (stopping) return;
   stopping = true;
-  void stop().catch(() => { process.exitCode = 1; });
+  void stop().catch(() => { process.exitCode = 1; }).finally(finish);
 });
 try {
-  await userbot.connect();
-  if (!await userbot.isUserAuthorized()) throw new Error('Run pnpm login first');
-  await userbot.getDialogs({});
   const port = Number(process.env.TELEGRAM_BRIDGE_PORT ?? 13002);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid bridge port');
   await new Promise<void>((resolve, reject) => {
@@ -390,11 +459,7 @@ try {
     bridge.server.listen(port, process.env.TELEGRAM_BRIDGE_HOST ?? '127.0.0.1', resolve);
   });
   process.stdout.write(`Telegram bridge listening on port ${port}\n`);
-  await bot.start({
-    allowed_updates: [
-      'message', 'channel_post', 'edited_message', 'edited_channel_post', 'message_reaction', 'message_reaction_count',
-    ],
-  });
+  await finished;
 } finally {
   await stop();
 }
