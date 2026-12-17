@@ -35,7 +35,17 @@ ORDER BY seq;
 
 ## 初始化与任务
 
-`openDatabase`（位于`Database.kt`）打开SQLite连接、用`SchemaUtils.create(...)`初始化全部业务表，并保证 `clock` 表存在那行初始记录（`id = 1, last_seq = 0`）。各仓库由`EdelweissApp`或调用方直接构造。当前开发阶段不维护旧表结构迁移和历史数据回填。
+`openDatabase`（位于`Database.kt`）打开SQLite连接、用`SchemaUtils.create(...)`初始化全部业务表，并保证 `clock` 表存在那行初始记录（`id = 1, last_seq = 0`）。各仓库由`EdelweissApp`或调用方直接构造。
+
+## 旧库迁移
+
+引入全局序号之前的库没有 `seq`（`background_tasks` 是 `completed_seq`，`agent_compactions` 是 `cutoff_seq`）。`openDatabase` 在连接 Exposed 之前调用 `SchemaMigrator`，在一个事务里重建相关表：
+
+- 按旧归并顺序 `(at_ms, 来源下标, id)` 给聊天事件、后台任务完成通知和 step 重新编号，来源下标依次是聊天 0、后台任务 1、step 2；写入后把 `clock.last_seq` 设为最大序号。
+- 旧压缩游标的 `{ atMs, id }` 按 `(来源, id)` 查映射改成 `{ seq }`，并校验时间一致；`cutoff_seq` 取转换后游标的最大值。找不到对应行或遇到未知时间线 key 时整次迁移失败。
+- 仍在 `RUNNING` 的后台任务不分配完成序号，留给启动时的中断处理；迁移会保留原有 `id`、字段内容和自增序列值。
+
+迁移成功后写入 `PRAGMA user_version = 1`，之后打开直接跳过。新结构与旧结构混合或版本号更高时直接报错，不会做部分迁移。当前只维护这一条迁移，其他表结构变更仍不做历史数据回填。
 
 默认数据库路径为`./data/edelweiss.db`，可通过配置修改。OneBot待转换原始事件也保存在数据库中，转换完成后移除。
 

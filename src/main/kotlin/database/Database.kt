@@ -17,13 +17,14 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
 
-/** 打开 SQLite 数据库并确保所有业务表已创建。 */
+/** 打开 SQLite 数据库，必要时迁移旧结构，并确保所有业务表已创建。 */
 fun openDatabase(config: DatabaseConfig): Database = openDatabase(config.path)
 
-/** 按路径打开 SQLite 数据库并确保所有业务表已创建。 */
+/** 按路径打开 SQLite 数据库，必要时迁移旧结构，并确保所有业务表已创建。 */
 fun openDatabase(path: String): Database {
     val resolvedPath = Path(path).toAbsolutePath()
     resolvedPath.parent.createDirectories()
+    SchemaMigrator.migrateIfNeeded(resolvedPath)
     val database = Database.connect(
         url = "jdbc:sqlite:$resolvedPath",
         driver = "org.sqlite.JDBC",
