@@ -9,14 +9,13 @@ import ink.chyk.edelweiss.adapter.models.ChatEvent
  * 两种实现产出的节点类型相同，下游只按 ContextNode 分派，不需要知道当前是哪种实现。
  */
 internal interface Projector {
-    fun accept(event: ChatEvent, seq: Long)
+    /** 把事件折叠进当前投影，返回本次创建或改写的节点，供压缩候选按事件归因 token。 */
+    fun accept(event: ChatEvent, seq: Long): List<NodeWrite>
     fun snapshot(): IntermediateContext
-
-    /**
-     * 当前节点数量。
-     *
-     * 压缩候选估算会在逐条 `accept` 前后读取它来划分每条事件新增的节点区间，
-     * 避免为每条事件都调用 [snapshot] 拷贝一次节点列表。
-     */
-    val nodeCount: Int
 }
+
+/** 一次 `accept` 创建或改写的节点；[index] 是节点在投影器节点列表里的下标。 */
+internal data class NodeWrite(
+    val index: Int,
+    val node: ContextNode,
+)

@@ -660,9 +660,10 @@ class ChatSession(
      * 聊天事件时间线。
      *
      * 实时投影器留在 [ChatSession]；这里只负责把事件游标映射成压缩候选、切出待摘要条目
-     * 和切点时刻的投影状态。候选估算依赖两种 Projector「只追加或原地替换节点」的
-     * 结构不变式：逐条 accept 前后读 [Projector.nodeCount] 记下新增节点区间，全部喂完后
-     * 只拍一次 snapshot，从而保持 O(N)。压缩会话把事件一次性读进内存，切片时在内存里重放，不再查库。
+     * 和切点时刻的投影状态。候选估算按事件累计节点 token 的变化量：投影模式下的编辑
+     * 会原地改写原消息节点，估算把改动前后的差值记到编辑事件上，只追加模式则记在新增节点上。
+     * 这样每条事件估算的是它对渲染结果的增量，压缩切点落在原消息与编辑之间时前缀仍按原始内容计。
+     * 只对 accept 返回的改动节点渲染和估算，保持 O(N)。压缩会话把事件一次性读进内存，切片时在内存里重放，不再查库。
      *
      * 已知边界：状态里只有 `{ chatTitle, users }`，临时投影器的 `messagePositions` 为空，
      * 因此回复/置顶切点之前旧消息的预览不会重放；这与压缩后重建投影的行为一致。
@@ -701,29 +702,14 @@ class ChatSession(
             }
         }
 
-        /** 用一次临时投影把每条事件新增的节点区间记下来，全部喂完后只拍一次 snapshot 再逐节点估算。 */
+        /** 用一次临时投影逐条 accept，把每个改动节点相对该节点上次写入的 token 差记到当前事件上。 */
         private fun estimateCandidates(
             stored: List<StoredChatEvent>,
             projectionState: ChatProjectionState,
         ): List<TimelineSliceCandidate> {
             if (stored.isEmpty()) return emptyList()
             val projector = newProjector(projectionState.chatTitle, projectionState.users)
-            val ranges = ArrayList<IntRange>(stored.size)
-            for (event in stored) {
-                val start = projector.nodeCount
-                projector.accept(event.event, event.seq)
-                ranges += start until projector.nodeCount
-            }
-            val nodes = projector.snapshot().nodes
-            return stored.mapIndexed { index, storedEvent ->
-                val tokens = ranges[index].sumOf { nodeIndex ->
-                    renderer.renderNode(nodes[nodeIndex])?.let(TokenEstimator::estimateEntry) ?: 0L
-                }
-                TimelineSliceCandidate(
-                    cursor = TimelineCursor.of(storedEvent.seq),
-                    estimatedTokens = tokens,
-                )
-            }
+            return estimateChatEventCandidates(projector, renderer, stored)
         }
 
         /**
@@ -834,6 +820,28 @@ private data class ChatProjectionState(
     val chatTitle: String? = null,
     val users: Map<String, ContextUser> = emptyMap(),
 )
+
+/** 逐条把聊天事件折叠进 [projector]，按每个改动节点相对上一次写入的 token 差归因到当前事件。 */
+internal fun estimateChatEventCandidates(
+    projector: Projector,
+    renderer: Renderer,
+    stored: List<StoredChatEvent>,
+): List<TimelineSliceCandidate> {
+    val nodeTokens = ArrayList<Long>()
+    return stored.map { event ->
+        var delta = 0L
+        for (write in projector.accept(event.event, event.seq)) {
+            while (nodeTokens.size <= write.index) nodeTokens += 0L
+            val tokens = renderer.renderNode(write.node)?.let(TokenEstimator::estimateEntry) ?: 0L
+            delta += tokens - nodeTokens[write.index]
+            nodeTokens[write.index] = tokens
+        }
+        TimelineSliceCandidate(
+            cursor = TimelineCursor.of(event.seq),
+            estimatedTokens = delta,
+        )
+    }
+}
 
 private fun List<ChatContent>.hasMention(): Boolean = any { node ->
     when (node) {

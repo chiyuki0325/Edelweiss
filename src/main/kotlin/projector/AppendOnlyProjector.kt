@@ -30,52 +30,58 @@ internal class AppendOnlyProjector(
     @Synchronized
     override fun snapshot(): IntermediateContext = IntermediateContext(chatId, nodes.toList(), users.toMap(), chatTitle)
 
-    override val nodeCount: Int get() = nodes.size
-
     @Synchronized
-    override fun accept(event: ChatEvent, seq: Long) {
+    override fun accept(event: ChatEvent, seq: Long): List<NodeWrite> {
         require(event.chatId == chatId) { "Event belongs to ${event.chatId}, expected $chatId" }
-        when (val payload = event.payload) {
+        return when (val payload = event.payload) {
             is ChatEventPayload.Message -> addMessage(event, seq, payload)
             is ChatEventPayload.BlockedMessage -> {
                 if (payload.messageId !in messagePositions) {
                     messagePositions[payload.messageId] = nodes.size
-                    nodes += ContextNode.BlockedMessage(seq, event.receivedAt, event.occurredAt, payload.messageId)
-                }
+                    listOf(append(ContextNode.BlockedMessage(seq, event.receivedAt, event.occurredAt, payload.messageId)))
+                } else emptyList()
             }
-            is ChatEventPayload.Edit -> nodes += ContextNode.MessageEdited(
+            is ChatEventPayload.Edit -> listOf(append(ContextNode.MessageEdited(
                 seq, event.receivedAt, event.occurredAt,
                 payload.messageId, payload.content, payload.attachments, payload.sender,
-            )
-            is ChatEventPayload.Delete -> nodes += ContextNode.MessageDeleted(
+            )))
+            is ChatEventPayload.Delete -> listOf(append(ContextNode.MessageDeleted(
                 seq, event.receivedAt, event.occurredAt, payload.messageId,
-            )
+            )))
             is ChatEventPayload.Reaction ->
-                nodes += ContextNode.Reaction(seq, event.receivedAt, event.occurredAt, payload)
+                listOf(append(ContextNode.Reaction(seq, event.receivedAt, event.occurredAt, payload)))
             is ChatEventPayload.Service -> addService(event, seq, payload)
         }
     }
 
-    private fun addMessage(event: ChatEvent, seq: Long, message: ChatEventPayload.Message) {
+    private fun append(node: ContextNode): NodeWrite {
+        val index = nodes.size
+        nodes += node
+        return NodeWrite(index, node)
+    }
+
+    private fun addMessage(event: ChatEvent, seq: Long, message: ChatEventPayload.Message): List<NodeWrite> {
         val existing = messagePositions[message.messageId]
         if (existing != null) {
-            val node = nodes[existing] as? ContextNode.Message ?: return
-            nodes[existing] = node.copy(message = node.message.copy(
+            val node = nodes[existing] as? ContextNode.Message ?: return emptyList()
+            val updated = node.copy(message = node.message.copy(
                 isMyself = node.message.isMyself || message.isMyself,
                 isSelfSent = node.message.isSelfSent || message.isSelfSent,
                 isAssociatedChannelPost = node.message.isAssociatedChannelPost || message.isAssociatedChannelPost,
             ))
-            return
+            nodes[existing] = updated
+            return listOf(NodeWrite(existing, updated))
         }
 
+        val writes = ArrayList<NodeWrite>(2)
         message.sender?.let { sender ->
             val previous = users[sender.id]
             if (previous != null &&
                 (previous.user.displayName != sender.displayName || previous.user.username != sender.username)
             ) {
-                nodes += ContextNode.UserRenamed(
+                writes += append(ContextNode.UserRenamed(
                     seq, event.receivedAt, event.occurredAt, previous.user, sender, message.isMyself,
-                )
+                ))
             }
             users[sender.id] = ContextUser(
                 sender, previous?.firstSeenAt ?: event.receivedAt, event.receivedAt, (previous?.messageCount ?: 0) + 1,
@@ -84,20 +90,22 @@ internal class AppendOnlyProjector(
 
         val replyTarget = message.replyToMessageId?.let(::messageSnapshot)
         messagePositions[message.messageId] = nodes.size
-        nodes += ContextNode.Message(seq, event.receivedAt, event.occurredAt, message, replyTarget)
+        writes += append(ContextNode.Message(seq, event.receivedAt, event.occurredAt, message, replyTarget))
+        return writes
     }
 
-    private fun addService(event: ChatEvent, seq: Long, service: ChatEventPayload.Service) {
+    private fun addService(event: ChatEvent, seq: Long, service: ChatEventPayload.Service): List<NodeWrite> {
         val action = service.action
-        nodes += ContextNode.Service(
+        val write = append(ContextNode.Service(
             seq,
             event.receivedAt,
             event.occurredAt,
             service,
             pinnedMessage = (action as? ChatServiceAction.MessagePinned)?.let { messageSnapshot(it.messageId) },
-        )
+        ))
         // chatTitle 参与渲染，改它会让已缓存的前缀失效，所以只认第一次；后续改名已经作为 Service 节点追加在上面
         if (action is ChatServiceAction.ChatRenamed && chatTitle == null) chatTitle = action.newTitle
+        return listOf(write)
     }
 
     private fun messageSnapshot(messageId: String): MessageSnapshot? {

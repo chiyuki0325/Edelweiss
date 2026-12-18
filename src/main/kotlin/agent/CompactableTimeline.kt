@@ -2,7 +2,7 @@ package ink.chyk.edelweiss.agent
 
 import kotlinx.serialization.json.JsonElement
 
-/** 压缩选切点时的评估项：标明是哪一条记录，以及它按当前格式发给模型时大概占多少 token。 */
+/** 压缩选切点时的评估项：标明是哪一条记录，以及它让上下文增加或减少的 token 估算。 */
 data class TimelineSliceCandidate(
     val cursor: TimelineCursor,
     val estimatedTokens: Long,

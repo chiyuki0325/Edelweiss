@@ -24,18 +24,16 @@ internal class FragileProjector(
     @Synchronized
     override fun snapshot(): IntermediateContext = IntermediateContext(chatId, nodes.toList(), users.toMap(), chatTitle)
 
-    override val nodeCount: Int get() = nodes.size
-
     @Synchronized
-    override fun accept(event: ChatEvent, seq: Long) {
+    override fun accept(event: ChatEvent, seq: Long): List<NodeWrite> {
         require(event.chatId == chatId) { "Event belongs to ${event.chatId}, expected $chatId" }
-        when (val payload = event.payload) {
+        return when (val payload = event.payload) {
             is ChatEventPayload.Message -> addMessage(event, seq, payload)
             is ChatEventPayload.BlockedMessage -> {
                 if (payload.messageId !in messagePositions) {
                     messagePositions[payload.messageId] = nodes.size
-                    nodes += ContextNode.BlockedMessage(seq, event.receivedAt, event.occurredAt, payload.messageId)
-                }
+                    listOf(append(ContextNode.BlockedMessage(seq, event.receivedAt, event.occurredAt, payload.messageId)))
+                } else emptyList()
             }
             is ChatEventPayload.Edit -> updateMessage(payload.messageId) { node ->
                 node.copy(
@@ -47,31 +45,37 @@ internal class FragileProjector(
                 node.copy(deletedAt = node.deletedAt ?: event.occurredAt)
             }
             is ChatEventPayload.Reaction ->
-                nodes += ContextNode.Reaction(seq, event.receivedAt, event.occurredAt, payload)
+                listOf(append(ContextNode.Reaction(seq, event.receivedAt, event.occurredAt, payload)))
             is ChatEventPayload.Service -> addService(event, seq, payload)
         }
     }
 
-    private fun addMessage(event: ChatEvent, seq: Long, message: ChatEventPayload.Message) {
+    private fun append(node: ContextNode): NodeWrite {
+        val index = nodes.size
+        nodes += node
+        return NodeWrite(index, node)
+    }
+
+    private fun addMessage(event: ChatEvent, seq: Long, message: ChatEventPayload.Message): List<NodeWrite> {
         if (message.messageId in messagePositions) {
-            updateMessage(message.messageId) { node ->
+            return updateMessage(message.messageId) { node ->
                 node.copy(message = node.message.copy(
                     isMyself = node.message.isMyself || message.isMyself,
                     isSelfSent = node.message.isSelfSent || message.isSelfSent,
                     isAssociatedChannelPost = node.message.isAssociatedChannelPost || message.isAssociatedChannelPost,
                 ))
             }
-            return
         }
 
+        val writes = ArrayList<NodeWrite>(2)
         message.sender?.let { sender ->
             val previous = users[sender.id]
             if (previous != null &&
                 (previous.user.displayName != sender.displayName || previous.user.username != sender.username)
             ) {
-                nodes += ContextNode.UserRenamed(
+                writes += append(ContextNode.UserRenamed(
                     seq, event.receivedAt, event.occurredAt, previous.user, sender, message.isMyself,
-                )
+                ))
             }
             users[sender.id] = ContextUser(
                 sender, previous?.firstSeenAt ?: event.receivedAt, event.receivedAt, (previous?.messageCount ?: 0) + 1,
@@ -80,10 +84,11 @@ internal class FragileProjector(
 
         val replyTarget = message.replyToMessageId?.let(::messageSnapshot)
         messagePositions[message.messageId] = nodes.size
-        nodes += ContextNode.Message(seq, event.receivedAt, event.occurredAt, message, replyTarget)
+        writes += append(ContextNode.Message(seq, event.receivedAt, event.occurredAt, message, replyTarget))
+        return writes
     }
 
-    private fun addService(event: ChatEvent, seq: Long, service: ChatEventPayload.Service) {
+    private fun addService(event: ChatEvent, seq: Long, service: ChatEventPayload.Service): List<NodeWrite> {
         val action = service.action
         val node = ContextNode.Service(
             seq,
@@ -93,13 +98,18 @@ internal class FragileProjector(
             pinnedMessage = (action as? ChatServiceAction.MessagePinned)?.let { messageSnapshot(it.messageId) },
         )
         if (action is ChatServiceAction.ChatRenamed) chatTitle = action.newTitle
-        nodes += node
+        return listOf(append(node))
     }
 
-    private fun updateMessage(messageId: String, update: (ContextNode.Message) -> ContextNode.Message) {
-        val index = messagePositions[messageId] ?: return
-        val message = nodes[index] as? ContextNode.Message ?: return
-        nodes[index] = update(message)
+    private fun updateMessage(
+        messageId: String,
+        update: (ContextNode.Message) -> ContextNode.Message,
+    ): List<NodeWrite> {
+        val index = messagePositions[messageId] ?: return emptyList()
+        val message = nodes[index] as? ContextNode.Message ?: return emptyList()
+        val updated = update(message)
+        nodes[index] = updated
+        return listOf(NodeWrite(index, updated))
     }
 
     private fun messageSnapshot(messageId: String): MessageSnapshot? {

@@ -170,7 +170,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 时间线适配：
 
 - 追加式无状态来源（`StepJournal`、`BackgroundTaskManager`）用 `AppendOnlyTimeline` 适配，`state` 恒为 null，接口本身不变；
-- 聊天来源是 `ChatSession` 里的 `ChatEventTimeline`，候选估算逐条 `accept` 并借 `Projector.nodeCount` 划出节点区间，全部喂完后只拍一次 `snapshot()` 保持 O(N)；
+- 聊天来源是 `ChatSession` 里的 `ChatEventTimeline`，候选估算逐条 `accept` 并按返回的改动节点计算 token 增量：投影模式下编辑原地改写原消息，差值记到编辑事件上；
 - 纯内存 agent（`persistJournal = false`）不支持压缩，`AgentSpec.init` 会直接拒绝。
 
 兜底：没有压缩策略的 agent 超过模型窗口时直接摘除（见上文「没有压缩策略的 agent：用满即摘除」）。
