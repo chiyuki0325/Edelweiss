@@ -19,10 +19,21 @@ import org.slf4j.LoggerFactory
  * 开放接口而不是 `sealed`：各业务层（聊天、子代理信箱、定时任务）在自己的包里定义子类型，
  * [AgentScheduler] 只搬运，不解释它们的含义。
  */
-interface RunTrigger
+interface RunTrigger {
+    /** 该触发原因对应的外部时间线条目序号（闭区间）；与 [timelineKey] 同时非空时参与水位去重。 */
+    val seq: Long? get() = null
+
+    /** 该触发原因所属的外部时间线 key（仅对 [CompactableTimeline] 生效）；为 null 时不参与水位去重。 */
+    val timelineKey: String? get() = null
+}
 
 /** 后台任务结束，结果已落库并进入上下文，需要 agent 醒来看一眼。 */
-data class BackgroundTaskCompleted(val taskId: Long) : RunTrigger
+data class BackgroundTaskCompleted(
+    val taskId: Long,
+    override val seq: Long? = null,
+) : RunTrigger {
+    override val timelineKey: String get() = BACKGROUND_TASKS_TIMELINE_KEY
+}
 
 /**
  * 阻断调度器拉起新运行的原因。
@@ -60,7 +71,10 @@ open class AgentScheduler(
     /** 上一次运行被调度器自己掐断时，没来得及兑现的原因，下一次启动时并进那一轮。 */
     private var carriedOverReasons: List<RunTrigger> = emptyList()
 
-    /** 当前这一次运行的原因；已启动、未结算。子类拼提示词时直接读。 */
+    /** 本次运行启动时交割下来的原因；被打断时只有它们进入 [carriedOverReasons]，不与运行中到达的 [pendingReasons] 重复。 */
+    private var startedRunReasons: List<RunTrigger> = emptyList()
+
+    /** 当前这一次运行的原因（含运行中到达、后续 step 会读到的待跑原因）；已启动、未结算。子类拼提示词时直接读。 */
     @Volatile
     var activeRunReasons: List<RunTrigger> = emptyList()
         private set
@@ -72,20 +86,30 @@ open class AgentScheduler(
 
     private var runInFlight = false
 
+    /** 当前这一轮已完成 step 在各时间线上见到的最大序号（闭区间），仅在 `COMPLETED` 结算时提交。 */
+    private val runSeenWatermarks = WatermarkTracker()
+
+    /** 已经由 `COMPLETED` 运行结算过的各时间线最大序号（闭区间），用于去重与拦截迟到唤醒。 */
+    private val settledWatermarks = WatermarkTracker()
+
     @Volatile
     private var closed = false
 
     private val removeEventListener: () -> Unit = agent.addEventListener { event ->
-        if (event is AgentEvent.RunEnded) onRunEnd(event)
+        when (event) {
+            is AgentEvent.StepCompleted -> onStepCompleted(event)
+            is AgentEvent.RunEnded -> onRunEnd(event)
+            else -> Unit
+        }
     }
 
     private val logger = LoggerFactory.getLogger(javaClass)
 
     init {
         // 后台任务结束不需要掐断正在推理的那一轮，只要空闲下来后跑一次。
-        wakeOn(agent.backgroundTaskCompletions) { record -> BackgroundTaskCompleted(record.id) }
+        wakeOn(agent.backgroundTaskCompletions) { record -> BackgroundTaskCompleted(record.id, record.seq) }
         // 子代理寄来的信已经写进持有者的收件箱，唤醒一次让它进入下一份快照。
-        wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id) }
+        wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id, message.seq) }
     }
 
     //region 对外入口
@@ -101,7 +125,14 @@ open class AgentScheduler(
                 logger.info("Run request ignored: agentId={} reason={} state=closed", agent.id, reason)
                 return
             }
+            if (isSettledLocked(reason)) {
+                logger.info("Run request ignored (already settled): agentId={} reason={}", agent.id, reason)
+                return
+            }
             pendingReasons = pendingReasons + reason
+            if (runInFlight) {
+                activeRunReasons = startedRunReasons + pendingReasons
+            }
             logger.info(
                 "Run requested: agentId={} reason={} interrupt={} state={} held={} pending={}",
                 agent.id, reason, interrupt, agent.state.value, holds, pendingReasons.size,
@@ -245,18 +276,41 @@ open class AgentScheduler(
     /** 调用方持有 [lock]。原因在真正启动时才交割成本轮。 */
     private fun startLocked() {
         val reasons = carriedOverReasons + pendingReasons
-        val previous = activeRunReasons
+        val previousStarted = startedRunReasons
+        val previousActive = activeRunReasons
+        startedRunReasons = reasons
         activeRunReasons = reasons
         if (!agent.start()) {
             logger.info("Run start rejected: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
-            activeRunReasons = previous
+            startedRunReasons = previousStarted
+            activeRunReasons = previousActive
             return
         }
         logger.info("Run started: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
         pendingReasons = emptyList()
         carriedOverReasons = emptyList()
+        runSeenWatermarks.clear()
         runInFlight = true
         onRunStarted()
+    }
+
+    /**
+     * 判断指定时间线上的 [seq] 是否已被一次 `COMPLETED` 运行覆盖。调用方需已持锁或在子类扩展点内调用。
+     */
+    protected fun isSettledLocked(timelineKey: String, seq: Long): Boolean =
+        settledWatermarks.covers(timelineKey, seq)
+
+    private fun isSettledLocked(reason: RunTrigger): Boolean {
+        val seq = reason.seq ?: return false
+        val timelineKey = reason.timelineKey ?: return false
+        return settledWatermarks.covers(timelineKey, seq)
+    }
+
+    private fun onStepCompleted(event: AgentEvent.StepCompleted) {
+        withLock {
+            if (closed || !runInFlight) return
+            runSeenWatermarks.advanceAll(event.seenWatermarks)
+        }
     }
 
     /**
@@ -274,17 +328,23 @@ open class AgentScheduler(
         }
     }
 
-    private fun onRunEnd(@Suppress("UNUSED_PARAMETER") event: AgentEvent.RunEnded) {
+    private fun onRunEnd(event: AgentEvent.RunEnded) {
         withLock {
             if (closed || !runInFlight) return
             runInFlight = false
             val bySelf = interruptedBySelf
             interruptedBySelf = false
-            carriedOverReasons = if (bySelf) activeRunReasons else emptyList()
+            carriedOverReasons = if (bySelf) startedRunReasons else emptyList()
+            startedRunReasons = emptyList()
             activeRunReasons = emptyList()
+            if (event.reason == RunEndReason.COMPLETED) {
+                settledWatermarks.advanceAll(runSeenWatermarks)
+                pendingReasons = pendingReasons.filterNot(::isSettledLocked)
+            }
+            runSeenWatermarks.clear()
             logger.info(
-                "Run ended: agentId={} interruptedBySelf={} pending={} carriedOver={}",
-                agent.id, bySelf, pendingReasons.size, carriedOverReasons.size,
+                "Run ended: agentId={} reason={} interruptedBySelf={} pending={} carriedOver={}",
+                agent.id, event.reason, bySelf, pendingReasons.size, carriedOverReasons.size,
             )
             // 结算清理与能否拉起下一轮是两件事：就算此刻被 hold 住，子类也必须收到这次结算。
             onRunSettled(bySelf)
@@ -293,4 +353,35 @@ open class AgentScheduler(
     }
 
     //endregion
+}
+
+/** 按时间线 key 单调推进闭区间水位的辅助器；由调用方保证同步。 */
+internal class WatermarkTracker {
+    private val values = HashMap<String, Long>()
+
+    fun advance(key: String, seq: Long) {
+        val previous = values[key]
+        if (previous == null || seq > previous) {
+            values[key] = seq
+        }
+    }
+
+    fun advanceAll(watermarks: Map<String, Long>) {
+        for ((key, seq) in watermarks) {
+            advance(key, seq)
+        }
+    }
+
+    fun advanceAll(other: WatermarkTracker) {
+        advanceAll(other.values)
+    }
+
+    fun covers(key: String, seq: Long): Boolean {
+        val watermark = values[key] ?: return false
+        return seq <= watermark
+    }
+
+    fun clear() {
+        values.clear()
+    }
 }

@@ -232,8 +232,11 @@ class AgentMailbox internal constructor(
     /** 登记一个新子代理；写在 task 行之后。 */
     fun addChild(childId: String)
 
-    /** 写进来还没被持有者读过的信数；持有者的运行开始时清零。 */
-    val pendingArrivals: Int
+    /** 是否有写进来还没被持有者 COMPLETED 运行读完的信；为 true 时持有者不可淘汰。 */
+    val hasUnreadArrivals: Boolean
+
+    /** 持有者以 COMPLETED 结算一轮后推进已读水位（闭区间）。 */
+    fun markReadUpTo(seq: Long)
 
     /** 投一封信给持有者；from 必须是持有者的某个子代理。先写表，再发热流。 */
     suspend fun post(from: String, type: AgentMessageType, content: String): AgentMessage
@@ -242,14 +245,14 @@ class AgentMailbox internal constructor(
 
 - **一个 agent 一个收件箱**。时间线从 `AgentMailboxStore` 按 agent id 取，信箱对象不持有收件箱，所以既是子代理又是持有者的 agent 也只有一条收件箱时间线。同一个 `AgentContext` 里两条同 key 的时间线会在构造时直接失败。
 - **只认自己这一家**。`post` 校验 `from` 在持有者的子代理 id 集合里，否则拒绝。集合是 `from_agent = ownerId 且 type = 'task'` 的那些 `to_agent`，第一次用到时读一次库，之后常驻内存，创建子代理时由 `addChild` 追加。`getOrCreate` 是同步函数，装配时不能读库，所以集合是惰性加载的。
-- **没读过的信**。`post` 写完表后把 `pendingArrivals` 加一，持有者的运行开始时清零。计数大于零时持有者不可淘汰：子代理把 result 写进信箱到持有者真正跑起来之间，持有者是空闲的，没有这个计数它会在间隙里被淘汰。
+- **没读过的信**。`post` 写完表后推进 `latestPostedSeq`，持有者以 `COMPLETED` 结算一轮时按该轮已完成 step 见到的收件箱水位推进已读水位。`latestPostedSeq > settledReadSeq` 时持有者不可淘汰：子代理把 result 写进信箱到持有者真正读完并结算之间，持有者不会在间隙里被淘汰，也不会在多步运行顺带读完后永久泄漏未读状态。
 - **落盘接口在 `agent` 包**。`AgentMailboxStore` 的实现用 `database` 里的仓库，和 `BackgroundTaskStore` 一样。
 
 **数据面**是 `inbox(agentId, parentId)`：把 `to_agent` 等于这个 id 的行包成 `AppendOnlyTimeline`（key 为 `agent_messages`），作为外部时间线交给 `AgentContext`。它只读，不 flush，也不记「已投递」：`snapshot()` 每次取最新，序号不小于快照占号的消息自然落到下一个 step。游标按 `to_agent` 存在内存里，随压缩检查点推进。
 
 **调度面**分两个方向，责任各归各的：
 
-- **子代理 → 持有者**。发送方只有信箱引用，所以 `post` 写完表就往 `arrivals` 上发；持有者的调度器订阅了它，被唤醒后一定读得到这条消息。持有者正在跑时，调度器把原因排进待跑队列，结算后再跑一轮。聊天里的根持有者也一样：来信直接提交运行，绕过防抖，不打断正在跑的那一轮。
+- **子代理 → 持有者**。发送方只有信箱引用，所以 `post` 写完表就往 `arrivals` 上发；持有者的调度器订阅了它，被唤醒后一定读得到这条消息。持有者正在跑时，调度器把带 `seq` 的原因排进待跑队列：如果本轮后续 step 已经读到并正常结算（`COMPLETED`），结算时按时间线水位清掉该原因，不再空跑一轮；若本轮最后一个 step 没来得及读到（或本轮异常/打断/跑满步数结束），结算后再跑一轮。聊天里的根持有者也一样：来信直接提交运行，绕过防抖，不打断正在跑的那一轮。
 - **持有者 → 子代理**。管理器的 `spawn_agent` 和 `message_agent` 走同一条路：给子代理上钉 → 确保常驻并有调度器（不在内存就按配方重建）→ 写表 → `scheduler.requestRun(...)` → 拔钉。钉住的子代理不可淘汰（`addCloseGuard`），所以写表和拉起之间不会被淘汰。
 
 热流是 replay = 0 的，不为后来的订阅者重放。「有人跑」靠的是上面两条责任：
@@ -371,7 +374,9 @@ t0+   [子代理 run #1] snapshot()：收件箱里只有那条 task → 模型�
 
 t0+   [持有者] 模型调用 message_agent(to = "sa-417", message = "顺便看下 Y")
       ├─ INSERT agent_messages(type = message, to_agent = sa-417)
-      ├─ scheduler.requestRun(MessageArrived)；子代理正在跑：原因进待跑队列，本轮结算后自动再跑
+      ├─ scheduler.requestRun(MessageArrived(id, seq))；子代理正在跑：原因进待跑队列
+      │     （若 run #1 后续 step 的 snapshot 已读到它并 COMPLETED 结算，则按水位去重，不再跑 run #2；
+      │       若 run #1 最后一个 step 没读到它，则结算后自动拉起 run #2）
       └─ 工具返回 { ok: true }
 
 t1    [子代理 run #2] snapshot() 里多出那条 message → 继续 → 模型不再调用工具，输出最终答复

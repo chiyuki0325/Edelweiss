@@ -251,7 +251,7 @@ class AgentRegistry(
         )
         val hooks = buildList {
             addAll(spec.hooks(agent))
-            if (mailbox != null) add(SubagentMailboxResetHook(mailbox))
+            if (mailbox != null) add(SubagentMailboxReadHook(mailbox))
             if (parentMailbox != null) add(SubagentResultHook(agent.id, parentMailbox, spec.maxSteps))
         }
         val loop = AgentLoop(

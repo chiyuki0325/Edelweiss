@@ -44,7 +44,7 @@
 <text class="s" x="50" y="418">arrivals：子代理发来的消息，持有者的调度器订阅</text>
 <text class="s" x="50" y="440">post(from, …)：只有持有者的子代理能投，先写表再热流</text>
 <text class="s" x="50" y="462">childIds() / addChild(id)：惰性读 task 行，创建时追加</text>
-<text class="s" x="50" y="484">pendingArrivals：有信没读过时持有者不可淘汰</text>
+<text class="s" x="50" y="484">hasUnreadArrivals：有信没读完时持有者不可淘汰</text>
 
 <rect class="b" x="580" y="38" width="460" height="500"/>
 <text class="t" x="596" y="64">子代理 Agent</text>

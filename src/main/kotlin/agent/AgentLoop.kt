@@ -353,7 +353,13 @@ class AgentLoop(
             val stopRequested = runAfterStep(StepCompletion(snapshot, completed, result.usage)) == StepDecision.Stop
             val willContinue = !stopRequested && toolCalls.isNotEmpty() &&
                 toolResults.any { it.stillWorking } && stepCount < maxSteps
-            emitEvent(AgentEvent.StepCompleted(stepCount, willContinue))
+            emitEvent(
+                AgentEvent.StepCompleted(
+                    stepNumber = stepCount,
+                    willContinue = willContinue,
+                    seenWatermarks = snapshot.seenWatermarks,
+                ),
+            )
             if (stopRequested) {
                 return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
             }

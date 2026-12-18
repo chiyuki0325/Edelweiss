@@ -106,6 +106,8 @@ class AgentContext(
         val system: String,
         val messages: List<LlmMessage>,
         val estimatedTokens: Long = 0,
+        /** 本次快照在同步栅栏内各可标识外部时间线实际看到的最大序号（闭区间），按时间线 key 索引。 */
+        val seenWatermarks: Map<String, Long> = emptyMap(),
     )
 
     /**
@@ -128,8 +130,12 @@ class AgentContext(
             val snapshotSeq = sequencer.next()
             val startedAt = clock.now()
             val timelines = ArrayList<List<TimelineEntry>>(externalTimelines.size + 2)
+            val seenWatermarks = LinkedHashMap<String, Long>(externalTimelines.size)
             for (timeline in externalTimelines) {
                 timelines += timeline.currentEntries().filter { it.seq < snapshotSeq }
+                if (timeline is CompactableTimeline) {
+                    seenWatermarks[timeline.key] = timeline.visibleWatermark(snapshotSeq)
+                }
             }
             val completedSteps = journal.completedSteps()
             lastCompletedStep = completedSteps.lastOrNull()
@@ -156,6 +162,7 @@ class AgentContext(
                 system = system,
                 messages = messages,
                 estimatedTokens = TokenEstimator.estimateContext(system, messages),
+                seenWatermarks = seenWatermarks,
             )
         }
     }

@@ -79,7 +79,7 @@ import kotlinx.serialization.json.JsonElement
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
-private const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
+internal const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
 private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 
 /**
@@ -555,7 +555,7 @@ class ChatSession(
                     return
                 }
             }
-            val triggers = classifyTriggers(running, payload, current)
+            val triggers = classifyTriggers(running, payload, current, effective.seq)
             logger.info(
                 "Chat message triggers: chatId={} messageId={} mentioned={} replied={} associatedChannelPost={} offline={}",
                 chatId, payload.messageId, triggers.isMentioned, triggers.isReplied,
@@ -727,6 +727,10 @@ class ChatSession(
         override suspend fun currentEntries(): List<TimelineEntry> =
             renderer.render(projector.snapshot()).nodes
 
+        /** 调用方在 [withSnapshotBarrier] 内，[projectionMutex] 已持有。 */
+        override suspend fun visibleWatermark(snapshotSeq: Long): Long =
+            minOf(lastAppliedSeq, snapshotSeq - 1)
+
         override suspend fun prepareCompaction(
             after: TimelineCursor?,
             previousState: JsonElement?,
@@ -802,6 +806,7 @@ class ChatSession(
         running: RunningState,
         message: ChatEventPayload.Message,
         snapshot: IntermediateContext,
+        seq: Long,
     ): ChatTrigger.Message {
         val isReplied = isReplyingToMe(message.replyToMessageId, snapshot)
         val isMentioned = isMentioningMe(running, message)
@@ -809,6 +814,7 @@ class ChatSession(
             isMentioned = isMentioned,
             isReplied = isReplied,
             isAssociatedChannelPost = message.isAssociatedChannelPost,
+            seq = seq,
         )
     }
 

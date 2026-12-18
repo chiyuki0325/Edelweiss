@@ -36,6 +36,14 @@ fun interface ExternalTimeline {
      * 保证快照读取投影器时没有写入或投影器切换。
      */
     suspend fun <T> withSnapshotBarrier(block: suspend () -> T): T = block()
+
+    /**
+     * 本次快照在 [withSnapshotBarrier] 内实际可见的最大序号（闭区间），供调度器判定外部事件是否已被读到。
+     *
+     * 默认返回 `snapshotSeq - 1`（直读存储的时间线在占号前落盘的条目都已可见）。
+     * 有异步队列延迟的内存投影（如聊天投影）覆盖它，返回栅栏内已应用到的最大序号。
+     */
+    suspend fun visibleWatermark(snapshotSeq: Long): Long = snapshotSeq - 1
 }
 
 /**

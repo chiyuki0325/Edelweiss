@@ -31,7 +31,10 @@ sealed interface ChatTrigger : RunTrigger {
         val isMentioned: Boolean = false,
         val isReplied: Boolean = false,
         val isAssociatedChannelPost: Boolean = false,
-    ) : ChatTrigger
+        override val seq: Long? = null,
+    ) : ChatTrigger {
+        override val timelineKey: String get() = CHAT_EVENTS_TIMELINE_KEY
+    }
 }
 
 //endregion
@@ -83,12 +86,14 @@ class ChatAgentScheduler(
     private val logger = LoggerFactory.getLogger(javaClass)
 
     /**
-     * 防抖里已经攒着、但还没交给调度器的消息。
+     * 防抖里已经攒着、但还没交给调度器的普通消息。
      *
-     * 后台任务提前拉起 agent 时，这些消息也已经进了 `snapshot()`；
-     * 因此 [onRunStarted] 要把它们标记为「已兑现」，避免几秒后防抖到期再白跑一轮。
+     * 后台任务提前拉起 agent 时，这些消息也已经进了 `snapshot()`，[onRunStarted] 会把它们收掉；
+     * 运行期间到达、未打断本轮的普通消息，在 [onRunSettled] 时按 [pendingDebounceSeq] 对照已结算水位，
+     * 已被本轮后续 step 读掉的不再续排防抖。
      */
-    private var drainOnStart = false
+    private var pendingDebounce = false
+    private var pendingDebounceSeq: Long? = null
 
     //region 聊天入口
 
@@ -105,15 +110,23 @@ class ChatAgentScheduler(
             agent.id, trigger.isMentioned, trigger.isReplied, trigger.isAssociatedChannelPost,
             agent.state.value, isHeld(HoldReason.OFFLINE),
         )
+        if (trigger.seq != null && isSettledLocked(CHAT_EVENTS_TIMELINE_KEY, trigger.seq)) {
+            logger.info("Scheduler message ignored (already settled): agentId={} seq={}", agent.id, trigger.seq)
+            return@withLock
+        }
         val immediate = trigger.isMentioned || trigger.isReplied || trigger.isAssociatedChannelPost
         cancelTimer()
         if (immediate) {
-            drainOnStart = false
+            pendingDebounce = false
+            pendingDebounceSeq = null
             stopWaitingLocked()
             requestRun(trigger, interrupt = interruptInFlight)
             return@withLock
         }
-        drainOnStart = true
+        pendingDebounce = true
+        trigger.seq?.let { seq ->
+            pendingDebounceSeq = maxOf(pendingDebounceSeq ?: Long.MIN_VALUE, seq)
+        }
         val nowMs = now()
         // 批次从第一条普通消息开始计时，之后无论是中断还是延后，都不能超过 maxDelayMs。
         val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs).also { batchDeadlineMs = it }
@@ -150,8 +163,9 @@ class ChatAgentScheduler(
      * 聊天原因只在这一轮本来就由聊天消息拉起时才存在。
      */
     override fun onRunStarted() {
-        if (drainOnStart) {
-            drainOnStart = false
+        if (pendingDebounce) {
+            pendingDebounce = false
+            pendingDebounceSeq = null
             stopWaitingLocked()
         }
     }
@@ -168,8 +182,13 @@ class ChatAgentScheduler(
         } else {
             interruptedAfterStepId = null
             clearBatch()
-            // 防抖状态在运行期间被暂停过（例如运行时来的消息），这里续上。
-            if (drainOnStart && agent.state.value == AgentState.IDLE) scheduleWaitLocked(extend = true)
+            val seq = pendingDebounceSeq
+            if (pendingDebounce && seq != null && isSettledLocked(CHAT_EVENTS_TIMELINE_KEY, seq)) {
+                pendingDebounce = false
+                pendingDebounceSeq = null
+            }
+            // 防抖状态在运行期间被暂停过（例如运行时来的消息未被本轮读完），这里续上。
+            if (pendingDebounce && agent.state.value == AgentState.IDLE) scheduleWaitLocked(extend = true)
         }
     }
 
@@ -187,7 +206,7 @@ class ChatAgentScheduler(
 
     override fun onReleased(reason: HoldReason) {
         // 全部阻断都解除后，把阻断期间攒下的普通消息重新接回防抖。
-        if (!hasAnyHold && drainOnStart && agent.state.value == AgentState.IDLE && timer == null) {
+        if (!hasAnyHold && pendingDebounce && agent.state.value == AgentState.IDLE && timer == null) {
             scheduleWaitLocked(extend = true)
         }
     }
@@ -247,8 +266,9 @@ class ChatAgentScheduler(
             return@withLock
         }
         logger.info("Debounce timer fired: agentId={} requesting run", agent.id)
-        val batched = ChatTrigger.Message()
-        drainOnStart = false
+        val batched = ChatTrigger.Message(seq = pendingDebounceSeq)
+        pendingDebounce = false
+        pendingDebounceSeq = null
         stopWaitingLocked()
         requestRun(batched)
     }

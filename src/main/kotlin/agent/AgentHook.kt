@@ -37,8 +37,13 @@ sealed interface AgentEvent {
      *
      * [stepNumber] 从 1 开始计；[willContinue] 表示循环接下来真的还会再跑一个 step，
      * 已到 `maxSteps` 或 step 的 hook 要求停下时为 false。
+     * [seenWatermarks] 记录该 step 快照在各可标识外部时间线（[CompactableTimeline]）上实际可见的最大序号（闭区间）。
      */
-    data class StepCompleted(val stepNumber: Int, val willContinue: Boolean) : AgentEvent
+    data class StepCompleted(
+        val stepNumber: Int,
+        val willContinue: Boolean,
+        val seenWatermarks: Map<String, Long> = emptyMap(),
+    ) : AgentEvent
 
     /** 一个通过校验的工具调用开始真正执行。 */
     data class ToolCallStarted(val callId: String, val toolName: String) : AgentEvent

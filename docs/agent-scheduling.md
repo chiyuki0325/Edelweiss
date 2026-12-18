@@ -21,15 +21,18 @@
 
 位于 `agent/`，每个常驻 `Agent` 对应一个独立实例（per-agent，`open class`）。它没有时间概念，不知道防抖、`typing` 或 `FOCUS_MODE`，所有调度状态由同一把 `ReentrantLock` 保护。
 
-### 触发原因与阻断
+### 触发原因、水位与阻断
 
-- `interface RunTrigger`：开放接口（非 `sealed`），各业务包定义自己的子类型，避免跨组件按 `agentId` 查调度器调用 `wake(...)` 时遇到泛型限制。`agent/` 自带 `BackgroundTaskCompleted(val taskId: Long)`。
+一次 run 可以包含多个 step，每个 step 的 `snapshot()` 都会拉取所有外部时间线的新条目；为了让调度器知道某条外部事件是否已经被本轮后续 step 读完，需要一个**时间线水位**（闭区间 `seenUpToSeq`）：每次快照在各条外部时间线的同步栅栏内记下它实际可见的最大序号（直读存储的时间线默认 `snapshotSeq - 1`，有异步队列延迟的内存投影如聊天投影返回栅栏内的 `lastAppliedSeq`）。因为水位按时间线 `key` 索引，**只有实现 `CompactableTimeline`（带唯一 `key`）的外部时间线会记录水位**。一次运行以 `RunEndReason.COMPLETED` 结束时，本轮各已完成 step 的最大水位会提交为**已结算水位**。
+
+- `interface RunTrigger`：开放接口（非 `sealed`），各业务包定义自己的子类型，避免跨组件按 `agentId` 查调度器调用 `wake(...)` 时遇到泛型限制。可选提供 `seq: Long?` 与 `timelineKey: String?`（仅对 `CompactableTimeline` 生效）；两者同时非空时参与水位去重，任一为 `null` 时不参与去重。`agent/` 自带 `BackgroundTaskCompleted(val taskId: Long, val seq: Long? = null)`。
 - `enum class HoldReason`：阻断调度器拉起新运行的原因（如 `OFFLINE`）。存在任一阻断时不启动新运行，期间到达的请求照常进入待跑队列，全部解除后自动拉起。
 
 ### 对外入口
 
 - **`requestRun(reason, interrupt = false)` / `wake(reason)`**：
   - `wake` 等价于 `requestRun(reason, interrupt = false)`；
+  - 若 `reason` 带 `seq` 且不大于对应时间线的已结算水位（说明早已被一次 `COMPLETED` 运行读完），直接忽略，防止异步事件流迟到引发空跑；
   - 若 `IDLE` 且无阻断 → 立刻启动；否则将 `reason` 记入 `pendingReasons`；
   - 若正在 `REASONING`、无阻断、`interrupt == true` 且 `canInterrupt()` 为 `true` → 掐断当前推理，待跑队列保留，结算后再拉起。
 - **`interrupt(): Boolean`**：
@@ -44,12 +47,14 @@
 
 ### 原因交割与结束结算
 
-触发原因全部保存在 `AgentScheduler` 内部的三个字段里：`pendingReasons`（待跑）、`activeRunReasons`（当前运行，`@Volatile`）、`carriedOverReasons`（上一轮被自己打断留给下一轮的）。
+触发原因保存在 `AgentScheduler` 内部的四个字段里：`pendingReasons`（待跑）、`startedRunReasons`（本轮启动时交割的原因）、`activeRunReasons`（当前运行，含运行中到达的 `pendingReasons`，`@Volatile`）、`carriedOverReasons`（上一轮被自己打断留给下一轮的）。
 
-- **启动交割**：在锁内**先写入 `activeRunReasons = carriedOverReasons + pendingReasons`，再调用 `agent.start()`**；启动成功则清空 `pendingReasons` / `carriedOverReasons` 并同步调用 `onRunStarted()`；失败则回滚 `activeRunReasons`。新启动的运行协程读取 `activeRunReasons` 时一定已经可见，无需 `AgentHook.onRunStart()` 搬运。
-- **不丢事件的结算**：结算通过 `Agent.addEventListener` 监听 `AgentEvent.RunEnded` 同步触发，不依赖会合并瞬时变化的 `StateFlow`（详见 [静态切点与动态事件监听](agent-hooks-and-events.md)）：
-  - 若 `closed` 或非本调度器在飞运行，直接返回；
-  - 若 `interruptedBySelf == true`：将 `activeRunReasons` 移入 `carriedOverReasons`；否则全部清空；
+- **启动交割与运行中合并**：在锁内**先写入 `startedRunReasons = carriedOverReasons + pendingReasons` 与 `activeRunReasons = startedRunReasons`，再调用 `agent.start()`**；启动成功则清空 `pendingReasons` / `carriedOverReasons` 并同步调用 `onRunStarted()`；失败则回滚。运行期间新进入 `pendingReasons` 的原因也会同步并入 `activeRunReasons`，这样后续 step 的尾部提示词能看到刚读到的 `@` / 回复标记；被自己打断时仅将 `startedRunReasons` 移入 `carriedOverReasons`，不会与 `pendingReasons` 重复。
+- **不丢事件的结算与水位去重**：结算通过 `Agent.addEventListener` 同步监听 `AgentEvent.StepCompleted` 与 `AgentEvent.RunEnded`，不依赖会合并瞬时变化的 `StateFlow`（详见 [静态切点与动态事件监听](agent-hooks-and-events.md)）：
+  - 每个 step 完成时（`StepCompleted`）在锁内把该 step 的 `seenWatermarks` 暂存到本轮水位，**不提前清理 `pendingReasons`**；
+  - 收到 `RunEnded` 时，若 `closed` 或非本调度器在飞运行，直接返回；
+  - 若 `interruptedBySelf == true`：将 `startedRunReasons` 移入 `carriedOverReasons`（不按水位裁剪，保证下一轮续跑时尾部提示词仍能拿到本轮触发标记）；否则清空；
+  - **仅当 `reason == RunEndReason.COMPLETED` 时**：把本轮暂存水位提交为已结算水位，并从 `pendingReasons` 中移除已被已结算水位覆盖（`seq <= watermark`）的原因；`FAILED`、`INTERRUPTED`、`MAX_STEPS`、`STOPPED` 均不提交水位，避免吞掉尚未处理完的唤醒；
   - 无条件调用 `onRunSettled(interruptedBySelf)`（即使此刻处于 hold 状态，子类也必须收到结算以清理自身状态），再调用 `evaluateLocked()`（内部会在无阻断且 `pendingReasons` 非空时拉起下一轮）。
 
 ### `protected` 扩展点
@@ -74,9 +79,10 @@
 2. **即时消息（`@mention` / 回复自己 / 关联频道帖）**：
    - 取消防抖定时器、停止等待，直接调用父类 `requestRun(trigger, interrupt = interruptInFlight)`；`batchDeadlineMs` 保留到这一轮结算，和普通消息属于同一批。
 3. **运行中到达普通消息**：
-   - **不调用 `requestRun()`**（避免结算时立刻重跑而跳过防抖）；仅在 `interruptInFlight && now < batchDeadlineMs` 时调用父类 `interrupt()`；
+   - **不调用 `requestRun()`**（避免结算时立刻重跑而跳过防抖），只记下待防抖标记和这批消息的最大 `seq`；仅在 `interruptInFlight && now < batchDeadlineMs` 时调用父类 `interrupt()`；
    - `canInterrupt()` 覆写为 `agent.tempStates[FOCUS_MODE] != true`，focus 模式下不打断；
-   - 若成功打断，结算时 `onRunSettled(true)` 保留 `batchDeadlineMs` 并按 `typingExtendMs` 重排防抖定时器，同时记录 `interruptedAfterStepId`（供尾部提示词通过 `isInterruptedAfterStep()` 提示未完成工具循环）；正常结束则清空 `batchDeadlineMs` 与 `interruptedAfterStepId`。
+   - 若成功打断，结算时 `onRunSettled(true)` 保留 `batchDeadlineMs` 并按 `typingExtendMs` 重排防抖定时器，同时记录 `interruptedAfterStepId`（供尾部提示词通过 `isInterruptedAfterStep()` 提示未完成工具循环）；
+   - 若正常结束（`COMPLETED`），`onRunSettled(false)` 会先对照 `chat_events` 的已结算水位（来自 `ChatEventTimeline` 同步栅栏内的 `lastAppliedSeq`，避免投影队列延迟导致误吞）：如果运行中到达的普通消息已经被本轮后续 step 读完，就不再续排防抖；否则续排防抖定时器，到期时带着该批最大 `seq` 提交 `ChatTrigger.Message`。
 4. **防抖期间被其他源（如后台任务）提前拉起**：
    - `onRunStarted()` 在同锁内取消未到期的防抖定时器并停止等待（这些消息已随 `snapshot()` 进入本轮），且**不**把聊天原因混进该轮的 `activeRunReasons`；
    - 批次上限 `batchDeadlineMs` 不在运行启动时清空：一整批消息可能经历多轮被掐断的运行，上限只在一次未被掐断的结算后清零。
