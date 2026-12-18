@@ -126,6 +126,8 @@ class ChatSession(
 
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
+    /** 保护内存投影器与 [lastAppliedSeq]，并作为聊天时间线快照与串行事件循环之间的同步栅栏。 */
+    private val projectionMutex = Mutex()
     private val selfUserRefreshInFlight = AtomicBoolean(false)
 
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
@@ -438,8 +440,10 @@ class ChatSession(
         try {
             // 重建已在循环外完成，这里只换指针。读库之后才提交的事件 ID 一定更大，换完照常喂进新投影器；
             // 读库之前提交的已经包含在新投影器里，由 lastAppliedSeq 挡掉，不会重复。
-            projector = command.projection.projector
-            lastAppliedSeq = command.projection.lastSeq
+            projectionMutex.withLock {
+                projector = command.projection.projector
+                lastAppliedSeq = command.projection.lastSeq
+            }
             while (true) {
                 val queued = running.eventQueue.tryReceive().getOrNull() ?: break
                 handleEventSafely(running, queued)
@@ -621,10 +625,12 @@ class ChatSession(
 
     //region 外部世界投影
 
-    private fun applyToProjection(stored: StoredChatEvent) {
-        if (stored.seq <= lastAppliedSeq) return
-        projector.accept(stored.event, stored.seq)
-        lastAppliedSeq = stored.seq
+    private suspend fun applyToProjection(stored: StoredChatEvent) {
+        projectionMutex.withLock {
+            if (stored.seq <= lastAppliedSeq) return@withLock
+            projector.accept(stored.event, stored.seq)
+            lastAppliedSeq = stored.seq
+        }
     }
 
     /** 读库并重放，不碰当前投影器；调用方决定什么时候换上。 */
@@ -671,7 +677,12 @@ class ChatSession(
     private inner class ChatEventTimeline : CompactableTimeline {
         override val key: String get() = CHAT_EVENTS_TIMELINE_KEY
 
-        override suspend fun currentEntries(): List<TimelineEntry> = renderer.render(current).nodes
+        override suspend fun <T> withSnapshotBarrier(block: suspend () -> T): T =
+            projectionMutex.withLock { block() }
+
+        /** 调用方在 [withSnapshotBarrier] 内，[projectionMutex] 已持有。 */
+        override suspend fun currentEntries(): List<TimelineEntry> =
+            renderer.render(projector.snapshot()).nodes
 
         override suspend fun prepareCompaction(
             after: TimelineCursor?,
@@ -723,8 +734,10 @@ class ChatSession(
             val rebuilt = buildProjection(cursor, projectionState)
             val running = this@ChatSession.state
             if (running == null) {
-                projector = rebuilt.projector
-                lastAppliedSeq = rebuilt.lastSeq
+                projectionMutex.withLock {
+                    projector = rebuilt.projector
+                    lastAppliedSeq = rebuilt.lastSeq
+                }
                 return
             }
             val done = CompletableDeferred<Unit>()

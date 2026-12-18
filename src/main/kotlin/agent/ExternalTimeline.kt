@@ -28,6 +28,14 @@ interface TimelineEntry {
 fun interface ExternalTimeline {
     /** 当前要拼进上下文的条目，需要按 [TimelineEntry.seq] 从小到大排好。 */
     suspend fun currentEntries(): List<TimelineEntry>
+
+    /**
+     * 在本次快照占号与读取期间持有的同步栅栏。
+     *
+     * 默认直接执行 [block]。会原地改写旧节点的来源（如聊天投影）覆盖它，
+     * 保证快照读取投影器时没有写入或投影器切换。
+     */
+    suspend fun <T> withSnapshotBarrier(block: suspend () -> T): T = block()
 }
 
 /**

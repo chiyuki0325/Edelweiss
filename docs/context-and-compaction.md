@@ -43,7 +43,7 @@ interface TimelineEntry {
 
 时间线按来源分成两侧：
 
-- **外部时间线（`ExternalTimeline`）。** 定义为一个函数式接口 `ExternalTimeline { suspend fun currentEntries(): List<TimelineEntry> }`。每个来源直接交出自己**最新**的、按 `seq` 升序排好的条目：
+- **外部时间线（`ExternalTimeline`）。** 定义为一个函数式接口 `ExternalTimeline { suspend fun currentEntries(): List<TimelineEntry> }`。每个来源直接交出自己**最新**的、按 `seq` 升序排好的条目；默认不加锁的 `withSnapshotBarrier` 包住本次快照的占号和读取，会原地改写旧节点的来源覆盖它来和写入互斥：
   - 长期来源：例如 `ChatSession` 提供的聊天事件时间线、`AgentRegistry` 为启用后台任务的 agent 装配的已完成任务时间线；
   - 一次性临时来源：例如媒体识图这类临时 agent，直接传一个 `ExternalTimeline { listOf(entry) }` 即可。
 - **内部时间线（`StepJournal`）。** 记录当前 agent 自己跑过的 step。`AgentStep` 本身实现 `TimelineEntry`：`seq` 取开始这次 step 时快照预先占的号，`stepStartedAt` 只用于审计；`toMessages()` 按原始顺序输出这一步的 assistant 内容和工具结果，因此同一个 step 的 tool call 和 tool result 始终绑定在一起。
@@ -55,7 +55,7 @@ interface TimelineEntry {
 每次 step 开始前，`AgentContext.snapshot()` 按固定顺序把多路时间线组装成发给模型的 `messages`：
 
 1. **恢复检查点。** 调用幂等的 `restore()`，确保冷启动时各时间线已同步到上次落盘的游标，并拿到当前生效的 `CompactionCheckpoint`。
-2. **先占号，再读外部时间线。** 先取 `snapshotSeq = sequencer.next()`，再记 `startedAt = clock.now()` 供审计，然后依次读取每条 `externalTimelines`，只保留 `seq < snapshotSeq` 的条目。模型调用和工具执行期间落盘的新外部消息会拿到更大的序号，自然落入下一次快照，不会夹进当前 step。
+2. **在同步栅栏内先占号，再读外部时间线。** 先依次进入每条 `externalTimelines` 的 `withSnapshotBarrier`，在其内取 `snapshotSeq = sequencer.next()`，再记 `startedAt = clock.now()` 供审计，然后依次读取每条时间线的 `currentEntries()`，只保留 `seq < snapshotSeq` 的条目。模型调用和工具执行期间落盘的新外部消息会拿到更大的序号，自然落入下一次快照，不会夹进当前 step；会原地改写旧节点的来源在栅栏内挡住写入，占号后的新编辑不会在读取前改掉旧节点。
 3. **读内部 journal。** 取 `journal.completedSteps()` 并经过 `visibleSteps` 处理。
 4. **多路归并（`mergeTimelines`）。** 把所有外部时间线排在前面、`stepJournal` 放在最后，用小根堆做一次 K 路归并（复杂度 $O(N \log K)$）：
    - 排序键为 `(seq, 来源下标)`；同一个 agent 各时间线的序号来自同一个序号源，来源下标只用于保证比较器全序。
@@ -69,7 +69,7 @@ interface TimelineEntry {
 - **顺序由序号决定。** 持久化 agent 的序号来自数据库全局时钟，纯内存 agent 的序号来自自己的内存计数器。墙上时间只用于展示和审计；模型看到的 XML 里的 `t` 仍按系统时钟渲染，系统时钟不准时显示的时间仍可能错。排序、快照边界和压缩游标都不再读取墙上时间。
 - **取号时刻是条目进入时间线的时刻。** 聊天事件在 `INSERT` 事务里取号，后台任务完成通知在写成终态的同一事务里取号。异步处理拖得再久，消息也只是晚一点进入时间线并拿到更靠后的号，不会带着旧序号插到已经发生过的 step 中间。
 - **快照先占号。** `snapshot()` 占到的号同时是这次 step 的排序键；快照只收序号更小的外部条目，推理期间落盘的消息序号更大。占号后没有落盘 step 时序号留下空洞，不影响语义。
-- **序号保证顺序，不保证何时可见。** 条目已经落盘并拿到较小的号，不代表它已经进入某个内存投影；例如 `ChatSession` 的串行事件队列还没消费它时，这份快照会暂时看不到，下一份快照才会带上它。当前接受这段队列延迟。
+- **快照栅栏隔离内存投影。** 聊天时间线的投影器由串行循环原地改写，快照在栅栏内占号并读取，串行循环应用事件和压缩换投影器也取这把锁，所以读写不会交错，占号后落库的新编辑也不会提前改写旧节点。事件先落盘再经传输缓冲和串行队列喂进投影器，已落盘但还没进入投影的事件仍可能赶不上本次快照，下一份快照才看到；这段队列延迟仍是已知边界。
 - **压缩游标就是一个序号。** `TimelineCursor` 只有 `seq` 一个值；数据库按 `seq > cursor ORDER BY seq` 读取，判断游标过期和单调推进都只比较这个数。
 - **不做归并缓存。** 因为有上下文压缩原子掐头，各条时间线的未压缩长度被窗口封顶（通常几十到几百条），来源数 $K$ 又是很小的常数（目前 3～4 条），每次直接做 $O(N \log K)$ 归并足够快，不必为了不存在的瓶颈引入缓存与增量解析复杂度。
 
@@ -170,6 +170,7 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 - `prepareCompaction` 只查一次库，把事件读进会话。`candidates` 用上一轮检查点里的群名和成员表起一个临时投影器，把事件依次喂进去，记下每条事件创建或改写了哪些节点，并按这些节点相对上一次写入的 token 差归因到当前事件。投影模式下编辑会原地改写原消息，扩写出来的 token 因此记在编辑事件上，切在原消息与编辑之间时前缀估算仍按原消息当时的内容算。这样估出来的数和 step、后台任务用的是同一把尺子。
 - `slice(upTo)` 在内存里对选定的前缀重放一遍投影，产出待摘要的条目和切点时刻的群名、成员表。
 - `applyCheckpoint` 在当前协程读库重放出新投影器：会话还没启动时直接换上；运行期只把「换投影器」投给会话自己的串行队列，队列换上之后再消费已入队的事件。读库重放因此不占事件消费；读库之后才提交的事件 ID 更大，换完照常喂进新投影器。
+- 运行时快照在聊天时间线的栅栏（与串行循环共享的投影锁）内读取 `currentEntries()`；串行循环应用事件和换投影器也取同一把锁，读取期间不会撞上原地改写或投影器切换。
 
 ### 已知的边界
 

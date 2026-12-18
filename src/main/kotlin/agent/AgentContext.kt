@@ -15,7 +15,7 @@ import kotlin.time.Instant
  *
  * 它把两侧的时间线拉在一起：
  * - 外部世界：IM 消息（Renderer 产出的 RenderedContext）、本 Agent 的后台任务结果、子代理回信等。
- *   每个来源直接交出自己**最新**的时间线，没有 `until` 参数；来源可以有很多个，彼此没有主次。
+ *   每个来源直接交出自己**最新**的时间线；来源可以有很多个，彼此没有主次。
  * - 内部世界：当前 AgentLoop 已经完成的 step journal。
  *
  * 拉链只认 [TimelineEntry]：外部时间线和 journal 都是 `List<TimelineEntry>`，归并算法不识别任何具体来源类型。
@@ -111,8 +111,8 @@ class AgentContext(
     /**
      * 组装当前上下文。
      *
-     * 占号和读取时间线必须按这个顺序：先占一个序号，再读最新时间线。
-     * 这样快照里只可能包含占号之前进入时间线的条目；模型调用和工具执行期间落盘的消息
+     * 所有外部时间线的同步栅栏包住整个占号与读取过程：先在栅栏内占一个序号，再读时间线并过滤出
+     * 序号小于它的条目。这样快照不会读到期时正在被写入或替换的投影；模型调用和工具执行期间落盘的消息
      * 序号更大，会排在这个 step 之后。
      *
      * 若存在已落盘的 [CompactionCheckpoint]，冷启动时先按其游标恢复各时间线，
@@ -124,38 +124,40 @@ class AgentContext(
      */
     suspend fun snapshot(): Snapshot = swapMutex.withLock {
         val activeCheckpoint = restore()
-        val snapshotSeq = sequencer.next()
-        val startedAt = clock.now()
-        val timelines = ArrayList<List<TimelineEntry>>(externalTimelines.size + 2)
-        for (timeline in externalTimelines) {
-            timelines += timeline.currentEntries().filter { it.seq < snapshotSeq }
-        }
-        val completedSteps = journal.completedSteps()
-        lastCompletedStep = completedSteps.lastOrNull()
-        timelines += visibleSteps(completedSteps)
-        val merged = buildList {
-            val summary = activeCheckpoint?.summary?.takeIf { it.isNotBlank() }
-            if (summary != null) {
-                add(SummaryTimelineEntry(activeCheckpoint.cutoffSeq, summary))
+        withSnapshotBarriers(externalTimelines) {
+            val snapshotSeq = sequencer.next()
+            val startedAt = clock.now()
+            val timelines = ArrayList<List<TimelineEntry>>(externalTimelines.size + 2)
+            for (timeline in externalTimelines) {
+                timelines += timeline.currentEntries().filter { it.seq < snapshotSeq }
             }
-            addAll(mergeTimelines(timelines))
+            val completedSteps = journal.completedSteps()
+            lastCompletedStep = completedSteps.lastOrNull()
+            timelines += visibleSteps(completedSteps)
+            val merged = buildList {
+                val summary = activeCheckpoint?.summary?.takeIf { it.isNotBlank() }
+                if (summary != null) {
+                    add(SummaryTimelineEntry(activeCheckpoint.cutoffSeq, summary))
+                }
+                addAll(mergeTimelines(timelines))
+            }
+            val rendered = render(merged)
+            val trailing = trailingPrompt()?.takeIf { it.isNotBlank() }
+            val messages = if (trailing != null) {
+                // 独立追加在末尾，避免改写前一条 User 消息的序列化结构（单文本 vs 数组）从而破坏前缀 KV 缓存
+                rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)))
+            } else {
+                rendered
+            }
+            val system = systemPromptProvider()
+            Snapshot(
+                seq = snapshotSeq,
+                startedAt = startedAt,
+                system = system,
+                messages = messages,
+                estimatedTokens = TokenEstimator.estimateContext(system, messages),
+            )
         }
-        val rendered = render(merged)
-        val trailing = trailingPrompt()?.takeIf { it.isNotBlank() }
-        val messages = if (trailing != null) {
-            // 独立追加在末尾，避免改写前一条 User 消息的序列化结构（单文本 vs 数组）从而破坏前缀 KV 缓存
-            rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)))
-        } else {
-            rendered
-        }
-        val system = systemPromptProvider()
-        return Snapshot(
-            seq = snapshotSeq,
-            startedAt = startedAt,
-            system = system,
-            messages = messages,
-            estimatedTokens = TokenEstimator.estimateContext(system, messages),
-        )
     }
 
     /**
@@ -166,6 +168,16 @@ class AgentContext(
     private fun visibleSteps(completed: List<AgentStep>): List<AgentStep> =
         stripForeignReasoning(completed)
             .let { if (trimStaleSteps) StepHistoryTrimmer.trim(it) else it }
+
+    private suspend fun <T> withSnapshotBarriers(
+        timelines: List<ExternalTimeline>,
+        index: Int = 0,
+        block: suspend () -> T,
+    ): T = if (index == timelines.size) {
+        block()
+    } else {
+        timelines[index].withSnapshotBarrier { withSnapshotBarriers(timelines, index + 1, block) }
+    }
 
     /**
      * 清掉其他模型留下的 reasoning，剥完变空的 assistant 条目一并丢掉。

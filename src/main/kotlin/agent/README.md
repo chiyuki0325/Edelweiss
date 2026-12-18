@@ -85,7 +85,7 @@ interface TimelineEntry {
 - 同一平台消息的重复投递、当前 loop 自己发送产生的回声，由产出 `RenderedContextNode` 的渲染/投影层按消息 ID 和自身标记处理，不进 AgentContext；
 - 多个来源和 journal 一起由 AgentContext 做一次 k 路归并，排序键为 `(seq, 来源下标)`。同一个 agent 各时间线的 `seq` 来自同一个序号源；同一条聊天事件渲染出的多个节点共用该事件的序号，在同一条时间线内保持原顺序。
 
-代码里的接口是 `ExternalTimeline { suspend fun currentEntries(): List<TimelineEntry> }`；一次性临时来源（如媒体识图）用 SAM lambda 即可。需要参与压缩的来源额外实现 `CompactableTimeline`（见下文）。
+代码里的接口是 `ExternalTimeline { suspend fun currentEntries(): List<TimelineEntry> }`；默认空操作的 `withSnapshotBarrier` 包住快照占号和读取，会原地改写旧节点的来源覆盖它来挡住写入。一次性临时来源（如媒体识图）用 SAM lambda 即可。需要参与压缩的来源额外实现 `CompactableTimeline`（见下文）。
 
 聊天侧的具体时间线由 [Renderer](../renderer/README.md) 产出的 RenderedContext 提供。
 
@@ -128,7 +128,7 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 去重不放在拉链里：同一消息 ID 的重复投递和 self-sent 回声属于具体 `RenderedContextNode` 的知识，在渲染层交出时间线之前处理。
 
-`snapshot()` 先占号再读时间线，是这套顺序成立的关键：占号前落盘的条目序号更小，会被本次看到；占号后落盘的条目序号更大，会落到下一次快照。序号只保证已记录条目的先后，不保证落盘后立即进入某个内存投影，`ChatSession` 的串行队列延迟仍会让一份快照暂时漏看它。
+`snapshot()` 在外部时间线的同步栅栏内先占号再读时间线，是这套顺序成立的关键：占号前落盘的条目序号更小，会被本次看到；占号后落盘的条目序号更大，会落到下一次快照。会原地改写旧节点的来源（聊天投影）在栅栏内挡住写入和投影器切换，避免读取与串行循环交错。序号只保证已记录条目的先后，不保证落盘后立即进入某个内存投影，`ChatSession` 的串行队列延迟仍会让一份快照暂时漏看它。
 
 `AgentContext` 的系统提示词通过创建时传入的 provider 在每次 `snapshot()` 时动态生成，默认退回到内置提示词。
 
