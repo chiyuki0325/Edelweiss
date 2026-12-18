@@ -349,7 +349,11 @@ class AgentLoop(
             val completed = context.completeStep(step, toolResults)
             stepCount++
 
-            if (runAfterStep(StepCompletion(snapshot, completed, result.usage)) == StepDecision.Stop) {
+            val stopRequested = runAfterStep(StepCompletion(snapshot, completed, result.usage)) == StepDecision.Stop
+            val willContinue = !stopRequested && toolCalls.isNotEmpty() &&
+                toolResults.any { it.stillWorking } && stepCount < maxSteps
+            emitEvent(AgentEvent.StepCompleted(stepCount, willContinue))
+            if (stopRequested) {
                 return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
             }
 
@@ -640,7 +644,7 @@ class AgentLoop(
 
         val rawOutcome = if (bgManager != null && bgWait != null && item.tool.backgroundPolicy is ToolBackgroundPolicy.Enabled) {
             if (!limited) {
-                runOrBackground(item, bgManager, bgWait) { item.tool.execute(item.arguments) }
+                runOrBackground(item, bgManager, bgWait) { executeBackgroundableTool(item) }
             } else {
                 // 许可先于前台等待窗口拿到：排队等许可的时间不该算进前台窗口，否则一波并发调用会在还没开始跑时就被判定超时。
                 // 许可由工具协程结束时释放，所以转后台的任务继续占住名额，直到真正跑完。
@@ -652,7 +656,7 @@ class AgentLoop(
                 try {
                     runOrBackground(item, bgManager, bgWait) {
                         try {
-                            item.tool.execute(item.arguments)
+                            executeBackgroundableTool(item)
                         } finally {
                             releasePermit()
                         }
@@ -664,9 +668,9 @@ class AgentLoop(
                 }
             }
         } else if (limited) {
-            toolCallLimiter.withPermit { invokeTool(item) }
+            toolCallLimiter.withPermit { executeToolWithEvents(item) }
         } else {
-            invokeTool(item)
+            executeToolWithEvents(item)
         }
 
         val finalOutcome = outputLimiter.limitOutcome(call.name, rawOutcome, toolOutputMaxBytes)
@@ -729,6 +733,31 @@ class AgentLoop(
             message = "Tool ${item.call.name} failed: ${error.message ?: error::class.simpleName}",
             stillWorking = true,
         )
+    }
+
+    private suspend fun executeToolWithEvents(item: PreparedToolCall): ToolOutcome {
+        emitEvent(AgentEvent.ToolCallStarted(item.call.callId, item.call.name))
+        val outcome = invokeTool(item)
+        emitEvent(AgentEvent.ToolCallEnded(item.call.callId, item.call.name, outcome.stillWorking))
+        return outcome
+    }
+
+    /**
+     * 可转后台的工具不走 [invokeTool]：异常必须抛给 [BackgroundTaskManager]，由它把任务标成 FAILED。
+     * 失败时管理器会生成 `stillWorking = true` 的错误结果，这里照此补发结束事件。
+     */
+    private suspend fun executeBackgroundableTool(item: PreparedToolCall): ToolOutcome {
+        emitEvent(AgentEvent.ToolCallStarted(item.call.callId, item.call.name))
+        try {
+            val outcome = item.tool.execute(item.arguments)
+            emitEvent(AgentEvent.ToolCallEnded(item.call.callId, item.call.name, outcome.stillWorking))
+            return outcome
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            emitEvent(AgentEvent.ToolCallEnded(item.call.callId, item.call.name, stillWorking = true))
+            throw error
+        }
     }
 
     private fun formatBackgroundedOutcome(result: RunOrBackgroundResult.Backgrounded): ToolOutcome {

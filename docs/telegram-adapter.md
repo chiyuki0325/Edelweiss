@@ -80,6 +80,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 - `events`是实时Flow，不是历史回放接口。历史从事件仓库读取。
 - 分发器按chat顺序更新会话，不同chat独立处理。队列默认容量为256，可通过chat配置的`eventQueueCapacity`调整。队列满或更新失败时，事件仍保存在数据库，下次启动会重放；运行期间不会自动补投。
 - typing是实时临时信号，经`typing` Flow提供，不写事件表。
+- 机器人运行期间，会话在第一个 step 之后若循环还会继续，就通过 `TypingAdapter.sendTyping` 每 5 秒续一次 `typing`；`send_message` 开始执行时暂停发送，带 `still_working` 结束时恢复，运行结束或会话关闭时停止。Telegram 服务端一次 typing 驻留 5 秒，桥接端只负责转发 `sendTyping`，无需高频调用。桥接端不把机器人自己的 typing 更新转发为入站 typing 信号，避免聊天防抖把机器人自己当成对方仍在输入。
 - Bot私聊与UserBot私聊不是同一个对话，即使对方用户ID相同也不能合并。因此UserBot只接入群和频道，历史和按ID查询也只支持群和频道。Bot私聊可以独立收发。
 
 ### 富文本与附件

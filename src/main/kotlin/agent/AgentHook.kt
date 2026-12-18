@@ -31,6 +31,24 @@ enum class RunEndReason {
 sealed interface AgentEvent {
     /** 一次运行结束、状态已切回 [AgentState.IDLE] 且内部生命周期锁已释放。 */
     data class RunEnded(val reason: RunEndReason) : AgentEvent
+
+    /**
+     * 一个 step 已落盘并走完 [AgentHook.onStepComplete]。
+     *
+     * [stepNumber] 从 1 开始计；[willContinue] 表示循环接下来真的还会再跑一个 step，
+     * 已到 `maxSteps` 或 step 的 hook 要求停下时为 false。
+     */
+    data class StepCompleted(val stepNumber: Int, val willContinue: Boolean) : AgentEvent
+
+    /** 一个通过校验的工具调用开始真正执行。 */
+    data class ToolCallStarted(val callId: String, val toolName: String) : AgentEvent
+
+    /** 一个工具调用执行结束；[stillWorking] 是该工具结果要求循环继续的标记。 */
+    data class ToolCallEnded(
+        val callId: String,
+        val toolName: String,
+        val stillWorking: Boolean,
+    ) : AgentEvent
 }
 
 /** [AgentHook.onLlmEvent] 对流式事件的处置结果。 */

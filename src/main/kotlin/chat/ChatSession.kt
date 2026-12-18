@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.OutgoingMessage
+import ink.chyk.edelweiss.adapter.TypingAdapter
 import ink.chyk.edelweiss.adapter.TypingPollAdapter
 import ink.chyk.edelweiss.adapter.chatPlatform
 import ink.chyk.edelweiss.adapter.models.ChatContent
@@ -10,6 +11,7 @@ import ink.chyk.edelweiss.adapter.models.ChatUser
 import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.adapter.models.plainText
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
@@ -49,6 +51,7 @@ import ink.chyk.edelweiss.tools.chatToolGroups
 import ink.chyk.edelweiss.tools.STAY_SILENT_REASON_ARGUMENT
 import ink.chyk.edelweiss.tools.STAY_SILENT_TOOL_NAME
 import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
+import ink.chyk.edelweiss.tools.sendmessage.SEND_MESSAGE_TOOL_NAME
 import io.ktor.client.HttpClient
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -122,6 +125,8 @@ class ChatSession(
         val notices: Channel<String>,
         val compacting: AtomicBoolean,
         val consumerJob: Job,
+        val typingIndicator: WorkingTypingIndicator?,
+        val removeAgentEventListener: () -> Unit,
     )
 
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -308,6 +313,12 @@ class ChatSession(
             onDebounceStateChange = { waiting -> (adapter as? TypingPollAdapter)?.setTypingPoll(waiting) },
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val typingIndicator = (adapter as? TypingAdapter)?.let { WorkingTypingIndicator(it, scope) }
+        val removeAgentEventListener = if (typingIndicator == null) {
+            {}
+        } else {
+            agent.addEventListener { event -> handleTypingEvent(typingIndicator, event) }
+        }
         val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
         val compactionCommands = Channel<CompactionCommand>(Channel.UNLIMITED)
         val notices = Channel<String>(Channel.UNLIMITED)
@@ -324,6 +335,8 @@ class ChatSession(
             notices = notices,
             compacting = AtomicBoolean(false),
             consumerJob = consumerJob,
+            typingIndicator = typingIndicator,
+            removeAgentEventListener = removeAgentEventListener,
         )
         consumerJob.start()
         scope.launch {
@@ -341,8 +354,26 @@ class ChatSession(
         return running
     }
 
+    private fun handleTypingEvent(indicator: WorkingTypingIndicator, event: AgentEvent) {
+        when (event) {
+            is AgentEvent.StepCompleted ->
+                indicator.onStepCompleted(event.stepNumber, event.willContinue)
+
+            is AgentEvent.ToolCallStarted ->
+                if (event.toolName == SEND_MESSAGE_TOOL_NAME) indicator.onSendMessageStarted()
+
+            is AgentEvent.ToolCallEnded ->
+                if (event.toolName == SEND_MESSAGE_TOOL_NAME) indicator.onSendMessageEnded(event.stillWorking)
+
+            is AgentEvent.RunEnded ->
+                indicator.onRunEnded()
+        }
+    }
+
     private fun tearDown(running: RunningState) {
         humanLikenessTracker.clear()
+        running.typingIndicator?.close()
+        running.removeAgentEventListener()
         cancelPendingCompactions(running)
         running.scope.cancel()
         running.scheduler.close()

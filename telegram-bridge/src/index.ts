@@ -281,9 +281,15 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
     throw error;
   }
 }, beginClientSession, endClientSession);
-const ingress = new TelegramIngress(event => bridge.publish(event), chats, String(bot.botInfo.id));
+const botUserId = String(bot.botInfo.id);
+const ingress = new TelegramIngress(event => bridge.publish(event), chats, botUserId);
 const reactions = new TelegramReactions(event => bridge.publish(event), fetchReactionActors);
-const typingPoll = createTypingPollManager(userbot, event => bridge.publish({ type: 'event', name: 'typing', data: event }));
+// 机器人自己发出的 typing 会作为普通用户 typing 更新回到 UserBot；不能转发给 Kotlin，
+// 否则聊天防抖会一直把机器人自己的 typing 当成对方还在输入。
+const typingPoll = createTypingPollManager(userbot, event => {
+  if (event.userId === botUserId) return;
+  bridge.publish({ type: 'event', name: 'typing', data: event });
+});
 
 let connectionSequence = 0;
 let wantedGeneration = 0;
@@ -433,7 +439,9 @@ userbot.addEventHandler(update => {
     || !(update.action instanceof Api.SendMessageTypingAction
       || update.action instanceof Api.SendMessageRecordAudioAction
       || update.action instanceof Api.SendMessageRecordVideoAction)) return;
-  bridge.publish({ type: 'event', name: 'typing', data: { chatId, userId: update.fromId.userId.toString() } });
+  const userId = update.fromId.userId.toString();
+  if (userId === botUserId) return;
+  bridge.publish({ type: 'event', name: 'typing', data: { chatId, userId } });
 }, new Raw({ types: [Api.UpdateChannelUserTyping, Api.UpdateChatUserTyping] }));
 
 let shutdown: Promise<void> | undefined;

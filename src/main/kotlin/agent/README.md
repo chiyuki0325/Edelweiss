@@ -42,7 +42,7 @@
 
    `AgentRegistry` 会额外挂上两个内部 hook：`ContextBudgetHook` 负责上下文压缩和用满判定，`LocalToolChoiceHook` 负责 `LOCAL_FORCE` / `LOCAL_NONE` 的本地重试。
 
-2. **动态事件监听（只读）**：面向 `Agent` 建好之后才挂载的外部组件（如 `AgentScheduler`），只读不干涉执行流，通过 `Agent.addEventListener(listener: (AgentEvent) -> Unit): () -> Unit` 注册并按调用方生命周期摘除。事件不经 `StateFlow` 合并，每次必达；当前事件为 `AgentEvent.RunEnded`（状态切回 `IDLE`、释放生命周期锁后同步回调），未来需要观测更多只读节点时直接往 `AgentEvent` 追加子类型即可。
+2. **动态事件监听（只读）**：面向 `Agent` 建好之后才挂载的外部组件（如 `AgentScheduler`、聊天会话的 typing 指示器），只读不干涉执行流，通过 `Agent.addEventListener(listener: (AgentEvent) -> Unit): () -> Unit` 注册并按调用方生命周期摘除。事件不经 `StateFlow` 合并，每次必达；当前有 `RunEnded`（状态切回 `IDLE`、释放生命周期锁后同步回调）、`StepCompleted`（step 落盘并走完 `onStepComplete` 后，带上是否还会继续下一个 step）、`ToolCallStarted` 和 `ToolCallEnded`（通过参数校验的工具开始执行与执行结束，带 `stillWorking`）。未来需要观测更多只读节点时直接往 `AgentEvent` 追加子类型即可。
 
 `Agent.tempStates` 是 run 级临时状态，`AgentLoop` 每次从 `IDLE` 启动时清空。`enter_focus` 设的 focus 模式、`send_message` 各 guard 的单次拦截标记都记在这里；工具在建出来时拿到 agent，执行时读写这个袋子。
 
