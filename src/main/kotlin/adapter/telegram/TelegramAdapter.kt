@@ -38,6 +38,9 @@ open class TelegramAdapter(
     override fun setTypingPoll(enabled: Boolean) = client.setTypingPoll(chatId, enabled)
 
     override suspend fun fetchInstantView(url: String): InstantViewPage? = client.fetchInstantView(url)
+
+    override suspend fun downloadInstantViewPhoto(pageUrl: String, photoId: String): ByteArray =
+        client.downloadInstantViewPhoto(pageUrl, photoId)
 }
 
 class TelegramGroupAdapter(chatId: String, client: TelegramClient) : TelegramAdapter(chatId, client), HistoryAdapter {

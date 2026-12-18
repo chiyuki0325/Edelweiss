@@ -66,7 +66,8 @@ fun webFetchTool(links: List<WebFetchLink>): AgentTool {
     return typedTool<WebFetchArgs>(
         name = WEB_FETCH_TOOL_NAME,
         description =
-            "Fetch a web page by URL and return its content as clean, readable markdown.",
+            "Fetch a web page by URL and return its content as clean, readable markdown. " +
+            "Images from Instant View pages are included as image-id references.",
         parameters = objectSchema {
             string(
                 name = "url",

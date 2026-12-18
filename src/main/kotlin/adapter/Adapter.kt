@@ -86,14 +86,25 @@ interface TypingPollAdapter : Adapter {
     fun setTypingPoll(enabled: Boolean)
 }
 
-/** 一页 Instant View 渲染出的内容，[title] 在平台没给出标题时为 null。 */
+/** 一页 Instant View 里出现的一张照片；[token] 是内容中的临时占位，Kotlin 侧换成持久化的 image_id。 */
+@Serializable
+data class InstantViewPhoto(
+    val token: String,
+    val photoId: String,
+)
+
+/** 一页 Instant View 渲染出的内容，[title] 在平台没给出标题时为 null，[photos] 只列实际渲染出的照片。 */
 @Serializable
 data class InstantViewPage(
     val title: String? = null,
     val content: String,
+    val photos: List<InstantViewPhoto> = emptyList(),
 )
 
 interface InstantViewAdapter : Adapter {
     /** 取该地址的 Instant View 页面；平台没有这个地址的 Instant View 时返回 null。 */
     suspend fun fetchInstantView(url: String): InstantViewPage?
+
+    /** 按页面地址与照片 ID 重新取 Instant View 并下载原图字节。 */
+    suspend fun downloadInstantViewPhoto(pageUrl: String, photoId: String): ByteArray
 }

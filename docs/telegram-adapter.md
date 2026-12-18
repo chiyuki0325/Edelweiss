@@ -148,6 +148,8 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 | `getHistory` | 最多100条；可用`beforeMessageId`分页 |
 | `getMessages` | 按最多100个消息ID查询 |
 | `downloadMedia` | 按chat ID和消息ID下载媒体 |
+| `getInstantView` | 取指定 URL 的 Instant View 页面与图片引用 |
+| `downloadInstantViewPhoto` | 按页面 URL 和照片 ID 重新取 Instant View 并下载照片 |
 
 查询不会自动写入事件仓库，也不会触发实时消息Flow。Kotlin的`getHistory`按消息ID从旧到新返回。
 
@@ -174,7 +176,7 @@ RPC和HTTP发送没有自动重试。发送超时、取消或断线，都可能�
 
 ## 后续再做
 
-需要旧版完整功能时，沿当前边界补充媒体组、Instant View、贴纸包名称查询。图片描述、动画抽帧、Driver调度不应放进Node桥接。
+需要旧版完整功能时，沿当前边界补充媒体组、贴纸包名称查询。图片描述、动画抽帧、Driver调度不应放进Node桥接。
 
 当前按要求使用`telegram`（GramJS）；安装时该npm包已标记弃用。未自动迁移到其他实现，后续替换应单独评估。
 

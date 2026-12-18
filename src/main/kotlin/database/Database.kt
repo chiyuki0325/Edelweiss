@@ -12,6 +12,7 @@ import ink.chyk.edelweiss.database.tables.MediaCacheTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.ModelUsageTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
+import ink.chyk.edelweiss.database.tables.TelegramInstantViewImagesTable
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -46,6 +47,7 @@ fun openDatabase(path: String): Database {
             AgentCompactionsTable,
             BackgroundTasksTable,
             AgentMessagesTable,
+            TelegramInstantViewImagesTable,
         )
         ClockTable.insertIgnore {
             it[id] = 1

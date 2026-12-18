@@ -8,7 +8,7 @@ import { DeletedMessage } from 'telegram/events/DeletedMessage.js';
 import { StringSession } from 'telegram/sessions/index.js';
 import { createBridge, RpcError } from './bridge.js';
 import { chatIdsFromEnv, requiredEnv, userbotConfig } from './config.js';
-import { fetchInstantView } from './instant-view.js';
+import { downloadInstantViewPhoto, fetchInstantView } from './instant-view.js';
 import { TelegramIngress } from './ingress.js';
 import { botChat, botUser, fromBot, fromGram, fromGramService, gramUser, peerId } from './mapping.js';
 import { TelegramReactions, type ReactionActor } from './reactions.js';
@@ -180,6 +180,14 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
     }
     if (method === 'getInstantView') {
       return await fetchInstantView(userbot, stringParam(params, 'url')) ?? null;
+    }
+    if (method === 'downloadInstantViewPhoto') {
+      const data = await downloadInstantViewPhoto(
+        userbot,
+        stringParam(params, 'url'),
+        stringParam(params, 'photoId'),
+      );
+      return { base64: data.toString('base64') };
     }
     const chatId = chatParam(params);
     switch (method) {

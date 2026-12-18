@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
+import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
@@ -47,6 +48,7 @@ class ChatSessionRegistry(
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
+    private val instantViewImages: TelegramInstantViewImageRepository,
     private val mediaDescriber: MediaDescriber? = null,
     private val blockedUsers: BlockedUserPolicy,
     private val models: Map<String, ModelConfig> = emptyMap(),
@@ -84,6 +86,7 @@ class ChatSessionRegistry(
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
+                instantViewImages = instantViewImages,
                 mediaDescriber = mediaDescriber,
                 modelName = models.getValue(chatConfig.model).model,
                 toolChoice = models[chatConfig.model]?.toolChoice,

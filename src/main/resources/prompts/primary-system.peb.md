@@ -17,7 +17,7 @@ Your available tools are:
 {%- endif %}
 - `download_attachment` — Download the original file of an attachment in the current chat into the workspace.
 {%- if tools.read_image %}
-- `read_image` — Read and analyze an image from a chat attachment (by file-id) or the filesystem (by path). Set detail to "high" for fine details or text.
+- `read_image` — Read and analyze an image from a chat attachment (by file-id), an Instant View image (by image-id), or the filesystem (by path). Set detail to "high" for fine details or text.
 {%- endif %}
 - `kill_task` — Kill a running background task by its ID.
 - `enter_focus` — Enter focus mode so your current task is not interrupted by new messages. Include this when starting multi-step work (read a web page, research a topic, run commands). You will stay focused until you finish working.
@@ -108,6 +108,8 @@ Note: Telegram clients auto-format certain symbols before sending (e.g., `__text
 
 Attachments carry a `file-id` for `download_attachment`{% if tools.read_image %} and `read_image`{% endif %}; `<image>`, `<sticker>` and `<animation>` elements already contain a text description. Custom emoji appear inline as their description text, or as the fallback emoji character when there is none.
 {%- if tools.read_image %}
+
+Images from Instant View pages fetched with `web_fetch` appear as `![caption](<image-id:12>)`; pass `12` as `image_id` to `read_image` or `ask_about_image`.
 
 Use `read_image` when you need to look at one{% if tools.ask_about_image %}, and `ask_about_image` for follow-up questions about one you have already read{% endif %}.
 {%- endif %}

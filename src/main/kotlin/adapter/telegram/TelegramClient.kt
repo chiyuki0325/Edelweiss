@@ -251,6 +251,14 @@ class TelegramClient(
         return decode(result)
     }
 
+    suspend fun downloadInstantViewPhoto(pageUrl: String, photoId: String): ByteArray {
+        val result = call("downloadInstantViewPhoto", buildJsonObject {
+            put("url", pageUrl)
+            put("photoId", photoId)
+        })
+        return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
+    }
+
     private fun rawChatId(chatId: String): String {
         require(Regex("""telegram:-?\d+""").matches(chatId)) { "Expected a telegram: chat ID" }
         return chatId.removePrefix("telegram:")

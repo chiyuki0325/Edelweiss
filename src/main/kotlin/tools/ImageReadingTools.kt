@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.tools
 
 import ink.chyk.edelweiss.adapter.Adapter
+import ink.chyk.edelweiss.adapter.InstantViewAdapter
 import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatAttachmentType
 import ink.chyk.edelweiss.agent.AgentTool
@@ -10,6 +11,7 @@ import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.objectSchema
 import ink.chyk.edelweiss.agent.typedTool
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
+import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.media.ImageReadingException
 import ink.chyk.edelweiss.media.ImageSource
@@ -22,6 +24,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
 
 const val READ_IMAGE_TOOL_NAME = "read_image"
 const val ASK_ABOUT_IMAGE_TOOL_NAME = "ask_about_image"
@@ -30,6 +33,8 @@ const val ASK_ABOUT_IMAGE_TOOL_NAME = "ask_about_image"
 private data class ReadImageArgs(
     @SerialName("file_id")
     val fileId: String? = null,
+    @SerialName("image_id")
+    val imageId: String? = null,
     val path: String? = null,
     val detail: String? = null,
 )
@@ -38,22 +43,26 @@ private data class ReadImageArgs(
 private data class AskAboutImageArgs(
     @SerialName("file_id")
     val fileId: String? = null,
+    @SerialName("image_id")
+    val imageId: String? = null,
     val path: String? = null,
     val question: String,
 )
 
-/** 两个读图工具共用的入口形状：`file_id` 与 `path` 恰好给出一个。 */
-private fun validateImageSource(fileId: String?, path: String?): List<String> = buildList {
-    if (fileId != null && path != null) add("Give exactly one of file_id and path, not both.")
-    if (fileId == null && path == null) add("Give exactly one of file_id and path.")
+/** 两个读图工具共用的入口形状：`file_id` / `image_id` / `path` 恰好给出一个。 */
+private fun validateImageSource(fileId: String?, imageId: String?, path: String?): List<String> = buildList {
+    if (listOfNotNull(fileId, imageId, path).size != 1)
+        add("Give exactly one of file_id, image_id, and path.")
     if (fileId != null && parseFileId(fileId) == null) add("file_id must look like messageId:index.")
+    if (imageId != null && parseImageId(imageId) == null)
+        add("image_id must be a positive integer from a web_fetch result.")
     if (path != null && path.isBlank()) add("path must not be blank.")
 }
 
 /**
  * 让视觉模型看一张图，返回文字描述。
  *
- * 一张图在同一个 chat 里只有一条读图会话，`file_id` 与 `path` 只要落到相同字节就是同一张图。
+ * 一张图在同一个 chat 里只有一条读图会话，`file_id`、`image_id` 与 `path` 只要落到相同字节就是同一张图。
  * `detail=high` 会把这条会话单向升级为精读，之后不会再降级。
  */
 fun readImageTool(
@@ -64,11 +73,16 @@ fun readImageTool(
 ): AgentTool = typedTool<ReadImageArgs>(
     name = READ_IMAGE_TOOL_NAME,
     description = "Look at an image and get a text description of it. " +
-        "Give either file_id from the chat context or a path to an image file in the workspace.",
+        "Give exactly one of file_id from the chat context, image_id from a web_fetch result, " +
+        "or a path to an image file in the workspace.",
     parameters = objectSchema {
         string(
             name = "file_id",
             description = "The file-id of an image attachment in the chat.",
+        )
+        string(
+            name = "image_id",
+            description = "The image-id of an Instant View image from a web_fetch result.",
         )
         string(
             name = "path",
@@ -83,10 +97,10 @@ fun readImageTool(
     lane = ToolExecutionLane.PARALLEL,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
     backgroundable = true,
-    defaultIntention = { args -> "Read image ${args.fileId ?: args.path}" },
+    defaultIntention = { args -> "Read image ${args.fileId ?: args.imageId ?: args.path}" },
     validate = { args ->
         buildList {
-            addAll(validateImageSource(args.fileId, args.path))
+            addAll(validateImageSource(args.fileId, args.imageId, args.path))
             val detail = args.detail?.takeIf { it.isNotBlank() }
             if (detail != null && detail != "low" && detail != "high") {
                 add("detail must be \"low\" or \"high\".")
@@ -99,7 +113,7 @@ fun readImageTool(
         else -> ImageDetail.HIGH
     }
     try {
-        val source = imageLoader.load(args.fileId, args.path)
+        val source = imageLoader.load(args.fileId, args.imageId, args.path)
         val result = mediaDescriber.readImage(imageLoader.chatId, model, pixelBudget, source, detail)
         ToolOutcome.json(
             element = buildJsonObject {
@@ -128,11 +142,16 @@ fun askAboutImageTool(
 ): AgentTool = typedTool<AskAboutImageArgs>(
     name = ASK_ABOUT_IMAGE_TOOL_NAME,
     description = "Ask a focused follow-up question about an image that has already been read once. " +
-        "Give either file_id from the chat context or a path to an image file in the workspace.",
+        "Give exactly one of file_id from the chat context, image_id from a web_fetch result, " +
+        "or a path to an image file in the workspace.",
     parameters = objectSchema {
         string(
             name = "file_id",
             description = "The file-id of an image attachment in the chat.",
+        )
+        string(
+            name = "image_id",
+            description = "The image-id of an Instant View image from a web_fetch result.",
         )
         string(
             name = "path",
@@ -147,16 +166,16 @@ fun askAboutImageTool(
     lane = ToolExecutionLane.PARALLEL,
     recoveryPolicy = ToolRecoveryPolicy.RETRYABLE,
     backgroundable = true,
-    defaultIntention = { args -> "Ask about image ${args.fileId ?: args.path}" },
+    defaultIntention = { args -> "Ask about image ${args.fileId ?: args.imageId ?: args.path}" },
     validate = { args ->
         buildList {
-            addAll(validateImageSource(args.fileId, args.path))
+            addAll(validateImageSource(args.fileId, args.imageId, args.path))
             if (args.question.isBlank()) add("question must not be blank.")
         }
     },
 ) { args ->
     try {
-        val source = imageLoader.load(args.fileId, args.path)
+        val source = imageLoader.load(args.fileId, args.imageId, args.path)
         val result = mediaDescriber.askAboutImage(imageLoader.chatId, model, pixelBudget, source, args.question)
         ToolOutcome.json(
             element = buildJsonObject {
@@ -181,10 +200,11 @@ private val ImageDetail.jsonName: String
 //region 图片加载
 
 /**
- * 绑定到单个 chat 的图片加载器：将工具入参 `file_id` / `path` 解析为统一的 [ImageSource]。
+ * 绑定到单个 chat 的图片加载器：将工具入参 `file_id` / `image_id` / `path` 解析为统一的 [ImageSource]。
  *
  * 聊天附件优先按 `mediaId` 从 `media_cache` 取原字节，过期未命中再按 `fileRef` 回平台下载；
- * 工作区文件直接经 [WorkspaceRuntime.readFile] 读取。两种来源最终都按字节 `sha256` 归一。
+ * Instant View 图片按 `image_id` 查引用表，原字节同样优先查 `media_cache`，未命中再回 Telegram 取；
+ * 工作区文件直接经 [WorkspaceRuntime.readFile] 读取。三种来源最终都按字节 `sha256` 归一。
  *
  * 失败均以 [ImageReadingException] 携带运行时事实抛出，原样交给模型。
  */
@@ -194,17 +214,32 @@ class ChatImageLoader(
     private val events: ChatEventRepository,
     private val mediaCache: MediaCache,
     private val workspaceRuntime: WorkspaceRuntime,
+    private val instantView: InstantViewAdapter?,
+    private val instantViewImages: TelegramInstantViewImageRepository,
 ) {
-    /** 解析 `file_id` 或 `path` 二选一，返回可读取字节与内容哈希的 [ImageSource]。 */
-    suspend fun load(fileId: String?, path: String?): ImageSource = when {
-        fileId != null && path != null ->
-            throw ImageReadingException("Give exactly one of file_id and path, not both.")
+    private val logger = LoggerFactory.getLogger(javaClass)
+
+    /** 解析 `file_id` / `image_id` / `path` 三选一，返回可读取字节与内容哈希的 [ImageSource]。 */
+    suspend fun load(fileId: String?, imageId: String?, path: String?): ImageSource = when {
+        listOfNotNull(fileId, imageId, path).size != 1 ->
+            throw ImageReadingException("Give exactly one of file_id, image_id, and path.")
 
         fileId != null -> {
             val attachment = loadAttachment(fileId)
             ImageSource(
                 knownSha256 = attachment.mediaId,
                 loadBytes = { readAttachmentBytes(attachment) },
+            )
+        }
+
+        imageId != null -> {
+            val id = parseImageId(imageId)
+                ?: throw ImageReadingException("image_id must be a positive integer from a web_fetch result.")
+            val image = instantViewImages.get(id)
+                ?: throw ImageReadingException("No Instant View image with id $imageId.")
+            ImageSource(
+                knownSha256 = image.mediaId,
+                loadBytes = { readInstantViewBytes(image) },
             )
         }
 
@@ -216,7 +251,7 @@ class ChatImageLoader(
             )
         }
 
-        else -> throw ImageReadingException("Give exactly one of file_id and path.")
+        else -> throw ImageReadingException("Give exactly one of file_id, image_id, and path.")
     }
 
     private suspend fun loadAttachment(fileId: String): ChatAttachment {
@@ -277,6 +312,40 @@ class ChatImageLoader(
         }
     }
 
+    private suspend fun readInstantViewBytes(image: TelegramInstantViewImageRepository.StoredInstantViewImage): ByteArray {
+        image.mediaId?.let { mediaId ->
+            val cached = try {
+                mediaCache.get(MediaId(mediaId))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                throw ImageReadingException("Reading the local media cache failed: ${error.describe()}", error)
+            }
+            if (cached != null) return cached.bytes
+        }
+
+        val loader = instantView
+            ?: throw ImageReadingException("Instant View image ${image.id} is only available in Telegram chats.")
+        val bytes = try {
+            loader.downloadInstantViewPhoto(image.pageUrl, image.photoId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw ImageReadingException("Downloading Instant View image ${image.id} failed: ${error.describe()}", error)
+        }
+        if (bytes.isEmpty()) throw ImageReadingException("Instant View image ${image.id} is empty.")
+
+        try {
+            val mediaId = mediaCache.put(bytes)
+            instantViewImages.setMediaId(image.id, mediaId.value)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn("Caching Instant View image {} failed: {}", image.id, error.message ?: error::class.simpleName)
+        }
+        return bytes
+    }
+
     private companion object {
         /** 能交给视觉模型的静态图类型；动图、视频与语音走不进来。 */
         val VISUAL_TYPES = setOf(ChatAttachmentType.PHOTO, ChatAttachmentType.STICKER, ChatAttachmentType.DOCUMENT)
@@ -284,5 +353,7 @@ class ChatImageLoader(
 }
 
 private fun Throwable.describe(): String = message ?: javaClass.simpleName
+
+private fun parseImageId(value: String): Long? = value.toLongOrNull()?.takeIf { it > 0 }
 
 //endregion

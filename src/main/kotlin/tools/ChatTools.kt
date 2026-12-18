@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSession
 import ink.chyk.edelweiss.config.WebFetchBackendConfig
 import ink.chyk.edelweiss.config.WebSearchProviderConfig
+import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
@@ -57,6 +58,7 @@ fun chatTools(
     outputLimiter: ToolOutputLimiter,
     webHttpClient: HttpClient,
     mediaCache: MediaCache,
+    instantViewImages: TelegramInstantViewImageRepository,
     mediaDescriber: MediaDescriber? = null,
     systemOneClient: SystemOneClient? = null,
     mcpManager: McpClientManager,
@@ -67,6 +69,7 @@ fun chatTools(
     outputLimiter = outputLimiter,
     webHttpClient = webHttpClient,
     mediaCache = mediaCache,
+    instantViewImages = instantViewImages,
     mediaDescriber = mediaDescriber,
     systemOneClient = systemOneClient,
     mcpManager = mcpManager,
@@ -80,16 +83,18 @@ fun chatToolGroups(
     outputLimiter: ToolOutputLimiter,
     webHttpClient: HttpClient,
     mediaCache: MediaCache,
+    instantViewImages: TelegramInstantViewImageRepository,
     mediaDescriber: MediaDescriber? = null,
     systemOneClient: SystemOneClient? = null,
     mcpManager: McpClientManager,
 ): ChatToolGroups {
     val toolsConfig = session.chatConfig.tools
+    val instantView = session.adapter as? InstantViewAdapter
     val shared = buildList {
         add(bashTool(workspaceRuntime, outputLimiter, toolsConfig.maxOutputBytes))
         toolsConfig.webSearch?.let { add(webSearchTool(buildWebSearchProvider(it, webHttpClient))) }
         toolsConfig.webFetch?.let {
-            add(webFetchTool(buildWebFetchLinks(it, webHttpClient, session.adapter as? InstantViewAdapter)))
+            add(webFetchTool(buildWebFetchLinks(it, webHttpClient, instantView, instantViewImages)))
         }
         addAll(mcpTools(session.chatConfig.mcpServers, mcpManager, workspaceRuntime))
     }
@@ -113,6 +118,8 @@ fun chatToolGroups(
                 events = session.events,
                 mediaCache = mediaCache,
                 workspaceRuntime = workspaceRuntime,
+                instantView = instantView,
+                instantViewImages = instantViewImages,
             )
             add(readImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
             add(askAboutImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
@@ -150,9 +157,10 @@ private fun buildWebFetchLinks(
     config: WebFetchBackendConfig,
     httpClient: HttpClient,
     instantView: InstantViewAdapter?,
+    instantViewImages: TelegramInstantViewImageRepository,
 ): List<WebFetchLink> = buildList {
     add(HostSubstitutionLink())
-    instantView?.let { add(InstantViewLink(it)) }
+    instantView?.let { add(InstantViewLink(it, instantViewImages)) }
     add(
         when (config) {
             is WebFetchBackendConfig.Jina -> JinaLink(config.apiKey, httpClient)

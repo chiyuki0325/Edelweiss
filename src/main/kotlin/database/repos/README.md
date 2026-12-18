@@ -28,6 +28,8 @@
 
 `MediaDescriptionRepository`按带前缀的描述主键读写`media_descriptions`，提供单条读取、批量查询和覆盖写入。
 
+`TelegramInstantViewImageRepository`按 `image_id` 读 `telegram_instantview_images`，按 `(page_url, photo_id)` 幂等登记并返回稳定 `image_id`，首次下载后再把内容 `mediaId` 写回该行。
+
 ## 模型用量
 
 `ModelUsageRepository.record(modelKey, chatId, usage)`把一次完成调用的用量并入 `model_usage_hourly` 的 `(chat_id, UTC整点, model_key)` 桶，单条 UPSERT 原子累加；`load` 可按 chat、模型键和 UTC 整点区间过滤，返回带 `cacheHitRate` 的原始桶。没有提供方缓存上报的调用只计入总量，不进入缓存率分母。

@@ -34,6 +34,7 @@ import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
+import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
@@ -103,6 +104,7 @@ class ChatSession(
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
+    private val instantViewImages: TelegramInstantViewImageRepository,
     private val mediaDescriber: MediaDescriber? = null,
     private val modelName: String,
     private val toolChoice: ToolChoice? = null,
@@ -203,6 +205,7 @@ class ChatSession(
                             outputLimiter = outputLimiter,
                             webHttpClient = webHttpClient,
                             mediaCache = mediaCache,
+                            instantViewImages = instantViewImages,
                             mediaDescriber = mediaDescriber,
                             systemOneClient = systemOneClient,
                             mcpManager = mcpManager,
@@ -248,6 +251,7 @@ class ChatSession(
                             outputLimiter = outputLimiter,
                             webHttpClient = webHttpClient,
                             mediaCache = mediaCache,
+                            instantViewImages = instantViewImages,
                             mediaDescriber = mediaDescriber,
                             systemOneClient = systemOneClient,
                             mcpManager = mcpManager,

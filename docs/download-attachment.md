@@ -163,7 +163,7 @@ HTTP 下载逻辑抽成 `downloadUrl(url)`，各路线共用。失败的异常�
 | 平台引用是字符串，靠前缀约定和正则解析 | 平台引用是 `JsonObject`，结构由 adapter 定义 |
 | 查库拿附件后直接向平台下载 | 先向 `MediaCache` 捞，捞不回再向平台现取 |
 | OneBot 引用过期后彻底失败 | 入站归档；事后先读本地缓存，捞不回再按 `fileRef` 回平台 |
-| `telegram://` Instant View 图片可下载 | 不移植，Next 没有这条链路 |
+| `telegram://` Instant View 图片可下载 | `download_file` 不再提供；Instant View 图片改由 `web_fetch` 发 `image_id`，经 `read_image` / `ask_about_image` 读取 |
 | 超 `writeFileSizeLimit` 拒绝 | 不设上限 |
 
 ## 事实来源

@@ -30,7 +30,7 @@
 
 1. **原图与描述解耦落盘**：原图字节按内容 `sha256` 存在 `media_cache`（带 TTL），文字描述按 `sha256` 永久存在 `media_descriptions`，既避免重复识图，也随时能为追问找回原图。
 2. **通用可淘汰 `Agent`**：媒体识图本身就运行在普通 `Agent` 上，`AgentRegistry` 自带 `evictable = true` 的 LRU 淘汰与 `ContextBudgetHook` 的超窗摘除。以「原图 + 初次描述」作为初始种子，就能直接组成纯内存的多轮读图会话，无需额外维护独立的对话表。
-3. **统一坐标体系**：聊天上下文里的 `<image>` 标签自带 `file-id="messageId:index"`（与 `download_attachment` 一致），工作区里的图片自带 `path`。两个读图工具统一接收 `file_id` / `path` 二选一，既不增加模型的认知负担，也避免在上下文里暴露 68 字符的 `sha256` 哈希。
+3. **统一坐标体系**：聊天上下文里的 `<image>` 标签自带 `file-id="messageId:index"`（与 `download_attachment` 一致），`web_fetch` 的 Instant View 结果自带 `image-id`，工作区里的图片自带 `path`。两个读图工具统一接收 `file_id` / `image_id` / `path` 三选一，既不增加模型的认知负担，也避免在上下文里暴露 68 字符的 `sha256` 哈希。
 
 ### 唯一的视觉入口：`VisionAgentRunner`
 
@@ -54,6 +54,7 @@
 - **同一张图的身份是字节 `sha256` 加 `chatId`**（在 `AgentRegistry` 中对应 `media:${chatId}:img_${sha256}`）。
 - **入口归一**：在同一个 chat 内，从聊天附件 `file_id` 读和从工作区 `path` 读，只要落到相同字节（相同 `sha256`），就是**同一张图、同一条会话**。
   - `file_id`（`messageId:index`）指向不可变的历史消息附件：查 `chat_events` 拿到 `ChatAttachment`，有 `mediaId` 就直接知道 `sha256`；需要原图字节时优先查 `media_cache`，过期未命中再按 `fileRef` 回平台下载。
+  - `image_id` 指向 `web_fetch` 抓到的 Instant View 图片：`telegram_instantview_images` 保存 `(page_url, photo_id)` 引用，第一次读图时经桥接端重新取 Instant View 并下载，写入 `media_cache`；之后与其他图片一样按 `sha256` 复用描述和会话。
   - `path` 指向可变的工作区文件：通过 `WorkspaceRuntime.readFile(path)` 读出字节并计算 `sha256`。这样既解决了工作区文件被覆盖重写后串到旧图的问题，也让 `out.png` / `./out.png` 等不同写法自然归一。
 - **跨 chat 隔离**：不同 chat 里发了同一张图，虽然共享底层的 `media_cache` 与 `media_descriptions`，但在 `AgentRegistry` 里是**两条完全独立的会话**，避免把 A 群追问里的私密语境串到 B 群。
 - **单图单会话**：同一个 chat 里的同一张图**只有一条读图会话**，不再区分 `low` 会话和 `high` 会话。
@@ -88,12 +89,13 @@
 
 ```text
 name      read_image
-file_id   string  二选一  "The file-id of an image attachment in the chat."
-path      string  二选一  "Path to an image file in the workspace."
+file_id   string  三选一  "The file-id of an image attachment in the chat."
+image_id  string  三选一  "The image-id of an Instant View image from a web_fetch result."
+path      string  三选一  "Path to an image file in the workspace."
 detail    string  可选    "low"（默认）| "high"
 ```
 
-- **入参校验**：`file_id` 与 `path` 必须恰好给出一个；`file_id` 须满足 `messageId:index`；`detail` 非空时只能为 `low` 或 `high`。
+- **入参校验**：`file_id`、`image_id`、`path` 必须恰好给出一个；`file_id` 须满足 `messageId:index`；`image_id` 是正整数；`detail` 非空时只能为 `low` 或 `high`。
 - **返回**：`{ description, detail }`。
   - **不返回 `cached` 字段**：缓存是否命中依赖会话是否还在内存里，同一份文件两轮之间的值会变化，对模型没有稳定意义。
 - **单向升级规则**：
@@ -106,8 +108,9 @@ detail    string  可选    "low"（默认）| "high"
 
 ```text
 name      ask_about_image
-file_id   string  二选一  "The file-id of an image attachment in the chat."
-path      string  二选一  "Path to an image file in the workspace."
+file_id   string  三选一  "The file-id of an image attachment in the chat."
+image_id  string  三选一  "The image-id of an Instant View image from a web_fetch result."
+path      string  三选一  "Path to an image file in the workspace."
 question  string  必填    "A focused follow-up question about the image."
 ```
 

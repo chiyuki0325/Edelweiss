@@ -29,6 +29,7 @@ import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.database.repos.ModelUsageRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import ink.chyk.edelweiss.database.repos.SequenceRepository
+import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmUsageSink
@@ -81,6 +82,7 @@ class EdelweissApp(
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
     val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
+    val instantViewImages: TelegramInstantViewImageRepository = TelegramInstantViewImageRepository(database)
     val agentMailboxStore: AgentMailboxStore = PersistentAgentMailboxStore(agentMessages)
 
     val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
@@ -176,6 +178,7 @@ class EdelweissApp(
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
+                instantViewImages = instantViewImages,
                 mediaDescriber = mediaDescriber,
                 blockedUsers = blockedUsers,
                 models = config.models,
