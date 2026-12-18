@@ -59,6 +59,7 @@ class AgentLoop(
     val id: String,
     private val context: AgentContext,
     private val llm: LlmApi,
+    private val chatId: String,
     val tools: List<AgentTool>,
     private val tempStates: TemporaryStates,
     private val hooks: List<AgentHook> = emptyList(),
@@ -413,7 +414,7 @@ class AgentLoop(
             var completed: LlmResult? = null
             var retryCall: LlmCall? = null
             try {
-                llm.execute(call).collect { event ->
+                llm.execute(call, chatId).collect { event ->
                     for (hook in hooks) {
                         val decision = runHook(hook) { it.onLlmEvent(call, event, attempt) } ?: continue
                         // 用异常退出 collect：这样流连同它持有的连接会被立刻取消，而不是把剩下的 token 读完。

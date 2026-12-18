@@ -13,7 +13,8 @@ class AnthropicMessagesApi(
     model: ModelConfig,
     transport: SseHttpTransport,
     json: Json,
-) : LlmApi(model, transport, json) {
+    usageSink: LlmUsageSink? = null,
+) : LlmApi(model, transport, json, usageSink) {
     override fun stream(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {
@@ -201,7 +202,12 @@ class AnthropicMessagesApi(
             LlmEvent.Completed(
                 LlmResult(
                     content = content,
-                    usage = usage,
+                    // Anthropic 的 input_tokens 不含缓存读写，统一成总输入后再交给上层。
+                    usage = usage.copy(
+                        inputTokens = usage.inputTokens +
+                            (usage.cacheCreationTokens ?: 0L) +
+                            (usage.cacheReadTokens ?: 0L),
+                    ),
                     finishReason = stopReason,
                 ),
             ),

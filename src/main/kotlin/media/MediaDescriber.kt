@@ -127,6 +127,7 @@ class MediaDescriber(
 
     suspend fun describeImage(
         model: String,
+        chatId: String,
         agentId: String,
         retain: Boolean,
         detail: ImageDetail = ImageDetail.LOW,
@@ -138,6 +139,7 @@ class MediaDescriber(
         bytes: ByteArray,
     ): MediaDescription = describeImage(
         model = model,
+        chatId = chatId,
         agentId = agentId,
         retain = retain,
         detail = detail,
@@ -151,6 +153,7 @@ class MediaDescriber(
 
     suspend fun describeImage(
         model: String,
+        chatId: String,
         agentId: String,
         retain: Boolean,
         detail: ImageDetail = ImageDetail.LOW,
@@ -173,7 +176,7 @@ class MediaDescriber(
                 bytes = loadBytes(),
             )
             MediaDescription(
-                text = visionAgentRunner.describe(agentId, model, imageSeed(prompt), retain),
+                text = visionAgentRunner.describe(chatId, agentId, model, imageSeed(prompt), retain),
                 stickerSetName = normalizedSetName,
                 width = prompt.image.width,
                 height = prompt.image.height,
@@ -183,6 +186,7 @@ class MediaDescriber(
 
     suspend fun describeAnimation(
         model: String,
+        chatId: String,
         agentId: String,
         retain: Boolean,
         mimeType: String? = null,
@@ -195,6 +199,7 @@ class MediaDescriber(
         bytes: ByteArray,
     ): MediaDescription = describeAnimation(
         model = model,
+        chatId = chatId,
         agentId = agentId,
         retain = retain,
         mimeType = mimeType,
@@ -209,6 +214,7 @@ class MediaDescriber(
 
     suspend fun describeAnimation(
         model: String,
+        chatId: String,
         agentId: String,
         retain: Boolean,
         mimeType: String? = null,
@@ -254,6 +260,7 @@ class MediaDescriber(
             }
             MediaDescription(
                 text = visionAgentRunner.describe(
+                    chatId = chatId,
                     agentId = agentId,
                     model = model,
                     seed = VisionSeed(systemPrompt, listOf(LlmMessage.User(content))),
@@ -294,6 +301,7 @@ class MediaDescriber(
             val prompt = prepareImagePrompt(detail = detail, pixelBudget = pixelBudget, bytes = source.readBytes())
             MediaDescription(
                 text = visionAgentRunner.describe(
+                    chatId = chatId,
                     agentId = visionAgentId(chatId, descriptionId),
                     model = model,
                     seed = imageSeed(prompt),
@@ -319,6 +327,7 @@ class MediaDescriber(
         val descriptionId = imageDescriptionId(source.sha256())
         val detail = currentDetail(descriptionId)
         val answer = visionAgentRunner.ask(
+            chatId = chatId,
             agentId = visionAgentId(chatId, descriptionId),
             model = model,
             question = question,

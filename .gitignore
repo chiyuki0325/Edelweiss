@@ -3,6 +3,7 @@ build/
 /config.yaml
 /data/
 /prompts/
+/docs/local-prod.md
 node_modules/
 /telegram-bridge/.env
 /telegram-bridge/session.txt

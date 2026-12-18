@@ -88,6 +88,7 @@ private suspend fun runAgentWeatherDemo(
         id = agentId,
         context = context,
         llm = api,
+        chatId = "demo",
         tools = listOf(weatherAgentTool),
         tempStates = TemporaryStates(),
     )

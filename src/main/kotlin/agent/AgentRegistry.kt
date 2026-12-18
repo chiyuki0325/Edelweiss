@@ -191,6 +191,7 @@ class AgentRegistry(
                 store = requireNotNull(resolvedMailboxStore),
                 spec = spec.subagents,
                 holderModel = spec.model,
+                holderChatId = spec.chatId,
                 holderBackgroundThreshold = spec.backgroundThreshold,
             )
         } else {
@@ -235,6 +236,7 @@ class AgentRegistry(
             ContextCompactor(
                 context = context,
                 compactionLlm = llm,
+                chatId = spec.chatId,
                 tools = tools.map { it.toLlmTool() },
                 spec = compactionSpec,
                 instructionPrompt = { compactionSpec.instructionPrompt(agent) },
@@ -256,6 +258,7 @@ class AgentRegistry(
             id = id,
             context = context,
             llm = llm,
+            chatId = spec.chatId,
             tools = tools,
             tempStates = agent.tempStates,
             hooks = hooks + budgetHook + localToolChoiceHook(id, llm.config, spec.localToolChoice),

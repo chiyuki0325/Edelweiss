@@ -18,6 +18,8 @@
 
 `media_descriptions`是媒体转文字描述的永久表，不随`media_cache` TTL 过期。主键`id`按媒体类型加前缀（`img_<sha256>`、`sticker_<sha256>`、`animation_<sha256>`、`emoji_<customEmojiId>`），保存文字描述、可选的贴纸包名与更新时间。
 
+`model_usage_hourly`按 `(chat_id, hour_start_ms, model_key)` 保存模型调用用量的 UTC 小时桶，只累加不保留明细：调用次数、总输入/输出 token、缓存命中量，以及参与缓存率计算的已上报输入量和调用数。每次 `LlmApi` 收到完整的 `Completed` 事件就向上层上报一次，仓库在单个事务里原子累加；中途取消或失败、没有 usage 的请求不产生记录。缓存率不落盘，读取时用命中量除以已上报输入量。
+
 `text`从消息及编辑正文中提取，包含嵌套样式、提及和合并转发中的文本；它服务于文本查询，不能替代完整内容树。目前没有全文索引。
 
 ## 按消息检索

@@ -73,6 +73,7 @@ fun main(args: Array<String>) = runBlocking {
 
             val result = describer.describeImage(
                 model = modelName,
+                chatId = "demo",
                 agentId = visionAgentId("demo", "img_$sha256"),
                 retain = false,
                 detail = detail,

@@ -76,6 +76,7 @@ fun main(args: Array<String>) = runBlocking {
 
             val result = describer.describeAnimation(
                 model = modelName,
+                chatId = "demo",
                 agentId = visionAgentId("demo", "animation_$sha256"),
                 retain = false,
                 mimeType = mimeType,

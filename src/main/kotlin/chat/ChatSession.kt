@@ -220,6 +220,7 @@ class ChatSession(
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     model = chatConfig.model,
+                    chatId = chatId,
                     systemPrompt = { agent ->
                         renderPrimarySystemPrompt(
                             templateName = chatConfig.systemPrompt,

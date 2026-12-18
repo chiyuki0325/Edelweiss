@@ -59,13 +59,14 @@ class VisionAgentRunner(
      * 超窗被摘除）时一律不留在册，下一次调用按种子重建。
      */
     suspend fun describe(
+        chatId: String,
         agentId: String,
         model: String,
         seed: VisionSeed,
         retain: Boolean,
     ): String = withSessionLock(agentId) {
         discard(agentId)
-        runOnce(create(agentId, model, seed), retain)
+        runOnce(create(chatId, agentId, model, seed), retain)
     }
 
     /**
@@ -73,6 +74,7 @@ class VisionAgentRunner(
      * 追问的会话总是留着。
      */
     suspend fun ask(
+        chatId: String,
         agentId: String,
         model: String,
         question: String,
@@ -81,7 +83,7 @@ class VisionAgentRunner(
         val existing = agentRegistry.find(agentId)
         if (existing == null) {
             val seed = rebuildSeed()
-            val agent = create(agentId, model, seed)
+            val agent = create(chatId, agentId, model, seed)
             questions.getValue(agentId).append(question)
             VisionAnswer(runOnce(agent, retain = true), historyReset = true)
         } else {
@@ -92,13 +94,14 @@ class VisionAgentRunner(
 
     //region 会话
 
-    private suspend fun create(agentId: String, model: String, seed: VisionSeed): Agent {
+    private suspend fun create(chatId: String, agentId: String, model: String, seed: VisionSeed): Agent {
         val memorySequencer = InMemorySequencer()
         val seedEntry = StaticEntry(memorySequencer.next(), seed.messages)
         val timeline = QuestionTimeline(memorySequencer)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
                 model = model,
+                chatId = chatId,
                 systemPrompt = { seed.systemPrompt },
                 externalTimelines = listOf(
                     // 种子的时刻在创建会话时定下，不能每次读时间线都取新的 now()。

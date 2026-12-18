@@ -18,4 +18,8 @@
 
 `LOCAL_FORCE` / `LOCAL_NONE` 不写入协议请求，由 [agent](../agent/README.md) 的 `LocalToolChoiceHook` 在本地追加纠偏提示并重试；协议层只处理 `FORCE` / `NONE`。
 
+## 用量口径与上报
+
+`LlmApi.execute(call, chatId)`在收到 `LlmEvent.Completed` 时把归一化后的 `LlmUsage` 交给可选的上报回调。`inputTokens` 始终表示总输入，包含命中缓存和写入缓存的输入：Chat Completions / Responses 的协议字段本身已包含；Anthropic Messages 会把 `input_tokens` 与两个缓存字段相加后再上报。`cacheReadTokens == null` 表示提供方没有上报缓存命中，不等同于命中 0；`cacheCreationTokens` 只记提供方明确上报的缓存写入。中途取消或失败、没有 `Completed` 的请求拿不到 usage，不上报。
+
 协议细节见[Chat Completions](chatcomp/README.md)、[Responses](responses/README.md)和[Anthropic Messages](messages/README.md)，HTTP分帧见[transport](transport/README.md)。独立的 System One 判别式打分客户端见 [SystemOneClient.kt](SystemOneClient.kt)。

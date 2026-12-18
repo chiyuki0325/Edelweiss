@@ -25,10 +25,12 @@ import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
 import ink.chyk.edelweiss.database.repos.MediaCacheRepository
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
+import ink.chyk.edelweiss.database.repos.ModelUsageRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmJson
+import ink.chyk.edelweiss.llm.LlmUsageSink
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.llmHttpClient
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
@@ -74,6 +76,7 @@ class EdelweissApp(
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, chatEvents)
     val mediaCacheRepository: MediaCacheRepository = MediaCacheRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
+    val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
     val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
@@ -110,7 +113,16 @@ class EdelweissApp(
     init {
         try {
             val sseTransport = SseHttpTransport(llmHttpClient)
-            llms = config.models.mapValues { (_, model) -> LlmApi.from(model, sseTransport, LlmJson) }
+            llms = config.models.mapValues { (modelKey, model) ->
+                LlmApi.from(
+                    model = model,
+                    transport = sseTransport,
+                    json = LlmJson,
+                    usageSink = LlmUsageSink { chatId, usage ->
+                        modelUsage.record(modelKey, chatId, usage)
+                    },
+                )
+            }
             systemOneClient = config.systemOne?.let { SystemOneClient(it, llmHttpClient, LlmJson) }
             workspaceRuntime = WorkspaceRuntime(config.runtime)
             val outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime)

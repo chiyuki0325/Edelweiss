@@ -268,6 +268,7 @@ class InboundMediaProcessor(
             val description = try {
                 mediaDescriber.describeAnimation(
                     model = animConfig.model,
+                    chatId = chatId,
                     agentId = visionAgentId(chatId, "animation_$sha256"),
                     retain = false,
                     mimeType = attachment.mimeType,
@@ -299,6 +300,7 @@ class InboundMediaProcessor(
             val description = try {
                 mediaDescriber.describeImage(
                     model = imageConfig.model,
+                    chatId = chatId,
                     agentId = visionAgentId(chatId, cacheKey),
                     // 普通静图留着会话供 read_image / ask_about_image 追问；贴纸跑完即扔。
                     retain = !isSticker,
@@ -377,6 +379,7 @@ class InboundMediaProcessor(
                         val mimeType = if (source.isAnimated) "application/x-tgsticker" else "video/webm"
                         mediaDescriber.describeAnimation(
                             model = config.model,
+                            chatId = chatId,
                             agentId = visionAgentId(chatId, cacheKey),
                             retain = false,
                             mimeType = mimeType,
@@ -391,6 +394,7 @@ class InboundMediaProcessor(
                     } else {
                         mediaDescriber.describeImage(
                             model = config.model,
+                            chatId = chatId,
                             agentId = visionAgentId(chatId, cacheKey),
                             retain = false,
                             detail = ImageDetail.LOW,

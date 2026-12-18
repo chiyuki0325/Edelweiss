@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.database.tables.ChatModesTable
 import ink.chyk.edelweiss.database.tables.ClockTable
 import ink.chyk.edelweiss.database.tables.MediaCacheTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
+import ink.chyk.edelweiss.database.tables.ModelUsageTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
@@ -41,6 +42,7 @@ fun openDatabase(path: String): Database {
             AgentStepsTable,
             MediaCacheTable,
             MediaDescriptionsTable,
+            ModelUsageTable,
             AgentCompactionsTable,
             BackgroundTasksTable,
             AgentMessagesTable,

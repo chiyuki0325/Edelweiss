@@ -59,6 +59,7 @@ enum class CompactionOutcome {
 class ContextCompactor(
     private val context: AgentContext,
     private val compactionLlm: LlmApi,
+    private val chatId: String,
     private val tools: List<LlmTool>,
     private val spec: AgentCompactionSpec,
     /** 附在待压缩记录后面的提示词；由 [AgentRegistry] 从配方里取出来、包成不带参数的闭包。 */
@@ -293,7 +294,7 @@ class ContextCompactor(
 
     private suspend fun execute(call: LlmCall): LlmMessage.Assistant? {
         var completed: List<LlmOutputContent>? = null
-        compactionLlm.execute(call).collect { event ->
+        compactionLlm.execute(call, chatId).collect { event ->
             if (event is LlmEvent.Completed) completed = event.result.content
         }
         return completed?.let(LlmMessage::Assistant)

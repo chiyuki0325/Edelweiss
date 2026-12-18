@@ -23,6 +23,9 @@ data class AgentSpec(
     /** 配置里的模型名，由 [AgentRegistry] 解析为具体的 [ink.chyk.edelweiss.llm.LlmApi]。 */
     val model: String,
 
+    /** 发起这个 agent 的 chat；它的模型用量都记在这个 chat 名下。 */
+    val chatId: String,
+
     /**
      * 每次 step 取快照时动态合成系统提示词。
      * TODO：调研前缀是否稳定，是否改为单次合成
@@ -116,6 +119,7 @@ data class AgentSpec(
 ) {
     init {
         require(model.isNotBlank()) { "model must not be blank" }
+        require(chatId.isNotBlank()) { "chatId must not be blank" }
         require(maxSteps > 0) { "maxSteps must be positive" }
         require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
         require(maxConcurrentToolCalls > 0) { "maxConcurrentToolCalls must be positive" }

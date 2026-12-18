@@ -13,7 +13,8 @@ class ChatCompletionsApi(
     model: ModelConfig,
     transport: SseHttpTransport,
     json: Json,
-) : LlmApi(model, transport, json) {
+    usageSink: LlmUsageSink? = null,
+) : LlmApi(model, transport, json, usageSink) {
     override fun stream(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {
@@ -338,8 +339,8 @@ class ChatCompletionsApi(
         return LlmUsage(
             inputTokens = value.long("prompt_tokens") ?: previous.inputTokens,
             outputTokens = value.long("completion_tokens") ?: previous.outputTokens,
-            cacheCreationTokens = value.long("prompt_cache_miss_tokens")
-                ?: previous.cacheCreationTokens,
+            // prompt_cache_miss_tokens 是未命中缓存的输入，不代表缓存写入，不记为 cacheCreation。
+            cacheCreationTokens = previous.cacheCreationTokens,
             cacheReadTokens = value.long("prompt_cache_hit_tokens")
                 ?: details?.long("cached_tokens")
                 ?: previous.cacheReadTokens,

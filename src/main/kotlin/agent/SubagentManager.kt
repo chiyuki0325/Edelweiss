@@ -23,6 +23,7 @@ class SubagentManager internal constructor(
     private val store: AgentMailboxStore,
     private val spec: SubagentSpec,
     private val holderModel: String,
+    private val holderChatId: String,
     private val holderBackgroundThreshold: Duration?,
 ) : AutoCloseable {
     private class ChildRuntime(
@@ -166,6 +167,7 @@ class SubagentManager internal constructor(
         }
         return AgentSpec(
             model = spec.model ?: holderModel,
+            chatId = holderChatId,
             systemPrompt = spec.systemPrompt,
             trailingPrompt = { null },
             externalTimelines = emptyList(),

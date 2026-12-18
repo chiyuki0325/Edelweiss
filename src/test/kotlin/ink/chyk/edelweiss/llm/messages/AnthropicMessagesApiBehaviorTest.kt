@@ -798,7 +798,7 @@ class AnthropicMessagesApiBehaviorTest {
     ) { api, _ ->
         val result = api.execute(LlmCall(listOf(user("hi")))).toList().completed()
 
-        assertEquals(5L, result.usage.inputTokens)
+        assertEquals(36L, result.usage.inputTokens)
         assertEquals(3L, result.usage.outputTokens)
         assertEquals(10L, result.usage.cacheCreationTokens)
         assertEquals(21L, result.usage.cacheReadTokens)

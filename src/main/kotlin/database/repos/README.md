@@ -28,6 +28,10 @@
 
 `MediaDescriptionRepository`按带前缀的描述主键读写`media_descriptions`，提供单条读取、批量查询和覆盖写入。
 
+## 模型用量
+
+`ModelUsageRepository.record(modelKey, chatId, usage)`把一次完成调用的用量并入 `model_usage_hourly` 的 `(chat_id, UTC整点, model_key)` 桶，单条 UPSERT 原子累加；`load` 可按 chat、模型键和 UTC 整点区间过滤，返回带 `cacheHitRate` 的原始桶。没有提供方缓存上报的调用只计入总量，不进入缓存率分母。
+
 公开的挂起读写接口在`Dispatchers.IO`上执行JDBC事务。`ChatEventRepository.insert`只供已有事务的调用方使用，事务边界由调用方承担。
 
 附件下载和平台RPC不放在这些提交事务中执行。完整的数据组织见[database](../README.md)。

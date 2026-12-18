@@ -45,6 +45,7 @@ internal fun newTestAgent(id: String, llm: LlmApi): Agent {
         id = agent.id,
         context = context,
         llm = llm,
+        chatId = "test-chat",
         tools = emptyList(),
         tempStates = agent.tempStates,
         maxSteps = 4,

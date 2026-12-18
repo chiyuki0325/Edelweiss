@@ -38,13 +38,26 @@ abstract class LlmApi(
     val config: ModelConfig,
     protected val transport: SseHttpTransport,
     protected val json: Json,
+    /** 每次完整模型调用结束时上报用量的回调；由应用按模型配置项绑定。 */
+    private val usageSink: LlmUsageSink? = null,
 ) {
     val format: ModelApiFormat get() = config.apiFormat
 
     private val semaphore = config.maxConcurrency?.let(::Semaphore)
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    fun execute(call: LlmCall): Flow<LlmEvent> = flow {
+    /**
+     * 发起一次模型调用。
+     *
+     * [chatId] 是发起调用的聊天，启用用量上报时必填；每个 `Completed` 事件会把本次调用的
+     * 归一化用量交给绑定的 [usageSink]。中途取消或失败、没有 `Completed` 的请求不上报。
+     */
+    fun execute(call: LlmCall, chatId: String? = null): Flow<LlmEvent> = flow {
+        val usageChatId = if (usageSink == null) {
+            null
+        } else {
+            requireNotNull(chatId) { "chatId is required when LLM usage recording is enabled" }
+        }
         val startedAt = System.nanoTime()
         fun elapsedMs() = (System.nanoTime() - startedAt) / 1_000_000
         logger.info(
@@ -62,6 +75,18 @@ abstract class LlmApi(
                     event.result.content.joinToString(",") { it::class.simpleName.orEmpty() },
                     usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheCreationTokens,
                 )
+                if (usageSink != null) {
+                    try {
+                        usageSink.record(usageChatId!!, usage)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        logger.warn(
+                            "Cannot record LLM usage: model={} chatId={}",
+                            config.model, usageChatId, error,
+                        )
+                    }
+                }
             }
         }
         try {
@@ -92,12 +117,18 @@ abstract class LlmApi(
             model: ModelConfig,
             transport: SseHttpTransport,
             json: Json = LlmJson,
+            usageSink: LlmUsageSink? = null,
         ): LlmApi = when (model.apiFormat) {
-            ModelApiFormat.CHAT_COMPLETIONS -> ChatCompletionsApi(model, transport, json)
-            ModelApiFormat.RESPONSES -> ResponsesApi(model, transport, json)
-            ModelApiFormat.ANTHROPIC_MESSAGES -> AnthropicMessagesApi(model, transport, json)
+            ModelApiFormat.CHAT_COMPLETIONS -> ChatCompletionsApi(model, transport, json, usageSink)
+            ModelApiFormat.RESPONSES -> ResponsesApi(model, transport, json, usageSink)
+            ModelApiFormat.ANTHROPIC_MESSAGES -> AnthropicMessagesApi(model, transport, json, usageSink)
         }
     }
+}
+
+/** 模型调用完成时的用量接收方；实现方按自己的模型配置项归档。 */
+fun interface LlmUsageSink {
+    suspend fun record(chatId: String, usage: LlmUsage)
 }
 
 /** 构造供 LLM SSE 传输与 System One 复用的 Ktor [HttpClient]，由调用方负责关闭。 */
@@ -226,8 +257,11 @@ data class LlmResult(
 )
 
 data class LlmUsage(
+    /** 总输入 token，包含命中缓存的输入与写入缓存的输入。 */
     val inputTokens: Long = 0,
     val outputTokens: Long = 0,
+    /** 提供方明确上报的缓存写入输入；没上报时为 null。 */
     val cacheCreationTokens: Long? = null,
+    /** 提供方明确上报的缓存命中输入；没上报时为 null。 */
     val cacheReadTokens: Long? = null,
 )

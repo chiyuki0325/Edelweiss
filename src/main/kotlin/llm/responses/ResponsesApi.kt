@@ -14,7 +14,8 @@ class ResponsesApi(
     model: ModelConfig,
     transport: SseHttpTransport,
     json: Json,
-) : LlmApi(model, transport, json) {
+    usageSink: LlmUsageSink? = null,
+) : LlmApi(model, transport, json, usageSink) {
     override fun stream(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {
