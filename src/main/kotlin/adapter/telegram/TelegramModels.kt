@@ -27,6 +27,7 @@ data class TelegramAttachment(
     val height: Int? = null,
     val duration: Double? = null,
     val stickerSetId: String? = null,
+    val stickerSetName: String? = null,
     val fallbackEmoji: String? = null,
     val hasSpoiler: Boolean = false,
 )

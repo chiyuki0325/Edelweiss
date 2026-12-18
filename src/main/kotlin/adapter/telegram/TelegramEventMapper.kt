@@ -18,6 +18,7 @@ object TelegramEventMapper {
                 height = attachment.height,
                 duration = attachment.duration?.seconds,
                 stickerSetId = attachment.stickerSetId,
+                stickerSetName = attachment.stickerSetName,
                 fallbackEmoji = attachment.fallbackEmoji,
                 hasSpoiler = attachment.hasSpoiler,
                 // 桥接端按消息取媒体：先试 Bot fileId，再回退 userbot。

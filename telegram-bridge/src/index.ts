@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Bot, GrammyError, InputFile } from 'grammy';
-import type { ReactionType, ReactionTypeEmoji } from 'grammy/types';
+import type { Message as BotMessage, ReactionType, ReactionTypeEmoji } from 'grammy/types';
 import { Api, TelegramClient } from 'telegram';
 import { NewMessage, Raw } from 'telegram/events/index.js';
 import { EditedMessage } from 'telegram/events/EditedMessage.js';
@@ -10,10 +10,12 @@ import { createBridge, RpcError } from './bridge.js';
 import { chatIdsFromEnv, requiredEnv, userbotConfig } from './config.js';
 import { downloadInstantViewPhoto, fetchInstantView } from './instant-view.js';
 import { TelegramIngress } from './ingress.js';
-import { botChat, botUser, fromBot, fromGram, fromGramService, gramUser, peerId } from './mapping.js';
+import {
+  botChat, botUser, fromBot as mapFromBot, fromGram as mapFromGram, fromGramService, gramUser, peerId,
+} from './mapping.js';
 import { TelegramReactions, type ReactionActor } from './reactions.js';
 import { createTypingPollManager } from './typing-poll.js';
-import type { TelegramUser } from './types.js';
+import type { TelegramMessage, TelegramUser } from './types.js';
 
 const chats = chatIdsFromEnv();
 const bot = new Bot(requiredEnv('TELEGRAM_BOT_TOKEN'));
@@ -102,6 +104,7 @@ const getAvailableReactionEmojis = async (chatId: string): Promise<string[]> => 
 };
 
 const stickerSetTitleCache = new Map<string, string>();
+const stickerSetTitleInflight = new Map<string, Promise<string | undefined>>();
 // 匿名反应拿不到 actor，用 UserBot 分页拉取反应者名单；只保留普通 emoji。
 const fetchReactionActors = async (chatId: string, messageId: string): Promise<ReactionActor[]> => {
   const peer = await userbot.getInputEntity(chatId);
@@ -129,17 +132,51 @@ const fetchReactionActors = async (chatId: string, messageId: string): Promise<R
 const resolveStickerSetTitle = async (setName: string): Promise<string | undefined> => {
   const cached = stickerSetTitleCache.get(setName);
   if (cached !== undefined) return cached;
-  try {
-    const stickerSet = await bot.api.getStickerSet(setName);
-    if (stickerSet.title) {
-      stickerSetTitleCache.set(setName, stickerSet.title);
-      return stickerSet.title;
+  const inflight = stickerSetTitleInflight.get(setName);
+  if (inflight) return await inflight;
+
+  const task = (async () => {
+    try {
+      const stickerSet = await bot.api.getStickerSet(setName);
+      if (stickerSet.title) {
+        stickerSetTitleCache.set(setName, stickerSet.title);
+        return stickerSet.title;
+      }
+    } catch {
+      // 贴纸包被删除或无法访问时退回原始 set_name。
     }
-  } catch {
-    // 贴纸包被删除或无法访问时退回原始 set_name。
-  }
-  return undefined;
+    return undefined;
+  })().finally(() => {
+    stickerSetTitleInflight.delete(setName);
+  });
+  stickerSetTitleInflight.set(setName, task);
+  return await task;
 };
+
+const withStickerSetTitles = async (message: TelegramMessage): Promise<TelegramMessage> => {
+  const stickerSetIds = [...new Set(message.attachments.flatMap(attachment =>
+    attachment.stickerSetId && !attachment.stickerSetName ? [attachment.stickerSetId] : []))];
+  if (stickerSetIds.length === 0) return message;
+
+  const titles = new Map(await Promise.all(stickerSetIds.map(async id =>
+    [id, await resolveStickerSetTitle(id)] as const)));
+  return {
+    ...message,
+    attachments: message.attachments.map(attachment => {
+      if (!attachment.stickerSetId || attachment.stickerSetName) return attachment;
+      return {
+        ...attachment,
+        stickerSetName: titles.get(attachment.stickerSetId) ?? attachment.stickerSetId,
+      };
+    }),
+  };
+};
+
+const fromBot = async (message: BotMessage): Promise<TelegramMessage> =>
+  await withStickerSetTitles(mapFromBot(message));
+
+const fromGram = async (message: Api.Message): Promise<TelegramMessage> =>
+  await withStickerSetTitles(await mapFromGram(message));
 const downloadBotFile = async (fileId: string): Promise<Buffer> => {
   const file = await bot.api.getFile(fileId);
   if (!file.file_path) throw new RpcError('MEDIA_UNAVAILABLE', 'File has no download path');
@@ -202,7 +239,7 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
           reply_parameters: params.replyToMessageId ? { message_id: messageId(params.replyToMessageId) } : undefined,
           parse_mode: params.html === true ? 'HTML' : undefined,
         });
-        const mapped = fromBot(sent);
+        const mapped = await fromBot(sent);
         await ingress.enqueue(chatId, async () => { ingress.message(mapped, 'send'); });
         return mapped;
       }
@@ -223,7 +260,7 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
                   : type === 'video_note' ? bot.api.sendVideoNote(chatId, file, options)
                     : type === 'document' ? bot.api.sendDocument(chatId, file, options)
                       : Promise.reject(new RpcError('BAD_REQUEST', 'Unsupported media type')));
-        const mapped = fromBot(sent);
+        const mapped = await fromBot(sent);
         await ingress.enqueue(chatId, async () => { ingress.message(mapped, 'send'); });
         return mapped;
       }
@@ -378,12 +415,12 @@ function endClientSession(): void {
 bot.on(['message', 'channel_post'], async context => {
   const message = context.message ?? context.channelPost;
   if (!message) return;
-  await ingress.enqueue(String(message.chat.id), async () => { ingress.message(fromBot(message), 'bot'); });
+  await ingress.enqueue(String(message.chat.id), async () => { ingress.message(await fromBot(message), 'bot'); });
 });
 bot.on(['edited_message', 'edited_channel_post'], async context => {
   const message = context.editedMessage ?? context.editedChannelPost;
   if (!message) return;
-  await ingress.enqueue(String(message.chat.id), async () => { ingress.edit(fromBot(message)); });
+  await ingress.enqueue(String(message.chat.id), async () => { ingress.edit(await fromBot(message)); });
 });
 bot.on('message_reaction', async context => {
   const update = context.messageReaction;
