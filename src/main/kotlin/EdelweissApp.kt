@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss
 
 import ink.chyk.edelweiss.adapter.Adapter
+import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.chatPlatform
@@ -95,6 +96,9 @@ class EdelweissApp(
     val visionAgentRunner: VisionAgentRunner
     val mediaDescriber: MediaDescriber
     val inboundMediaProcessor: InboundMediaProcessor
+    private val blockedUsers = BlockedUserPolicy(
+        config.chats.mapValues { (_, chat) -> chat.blockedUserIds },
+    )
     val platformClients: List<PlatformClient>
     val adapters: Map<String, Adapter>
 
@@ -173,6 +177,7 @@ class EdelweissApp(
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
                 mediaDescriber = mediaDescriber,
+                blockedUsers = blockedUsers,
                 models = config.models,
                 mcpManager = mcpManager,
             )
@@ -297,7 +302,9 @@ class EdelweissApp(
             when (platform) {
                 "telegram" -> {
                     val settings = requireNotNull(config.telegram) { "Telegram chats require telegram configuration" }
-                    val client = TelegramClient(settings, chatIds.toSet(), chatEvents, inboundMediaProcessor)
+                    val client = TelegramClient(
+                        settings, chatIds.toSet(), chatEvents, blockedUsers, inboundMediaProcessor,
+                    )
                     clients += client
                     for (chatId in chatIds) {
                         chatAdapters[chatId] = if (chatId.startsWith("telegram:-")) {
@@ -310,7 +317,9 @@ class EdelweissApp(
 
                 "onebot" -> {
                     val settings = requireNotNull(config.onebot) { "OneBot chats require onebot configuration" }
-                    val client = OneBotClient(settings, chatIds.toSet(), oneBotInbox, inboundMediaProcessor)
+                    val client = OneBotClient(
+                        settings, chatIds.toSet(), oneBotInbox, blockedUsers, inboundMediaProcessor,
+                    )
                     clients += client
                     for (chatId in chatIds) {
                         chatAdapters[chatId] = if (chatId.startsWith("onebot:private:")) {

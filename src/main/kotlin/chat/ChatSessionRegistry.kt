@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.Adapter
+import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.agent.AgentRegistry
@@ -47,6 +48,7 @@ class ChatSessionRegistry(
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
     private val mediaDescriber: MediaDescriber? = null,
+    private val blockedUsers: BlockedUserPolicy,
     private val models: Map<String, ModelConfig> = emptyMap(),
     private val mcpManager: McpClientManager,
 ) {
@@ -73,6 +75,7 @@ class ChatSessionRegistry(
             ChatSession(
                 adapter = requireNotNull(adapters[chatId]) { "Unknown adapter for chat '$chatId'" },
                 chatConfig = chatConfig,
+                blockedUsers = blockedUsers,
                 repository = eventRepository,
                 modeRepository = modeRepository,
                 agentRegistry = agentRegistry,

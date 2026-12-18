@@ -18,7 +18,7 @@
 
 ## 重复消息
 
-相同`messageId`的消息事件（本地产生加聊天平台回传）在两种模式下都会合并：保留首次出现的节点，把`isMyself`、`isSelfSent`、`isAssociatedChannelPost`并入，不追加新节点，也不重复计入`users`。`BlockedMessage`与消息共用一个ID空间，已存在就跳过。
+相同`messageId`的消息事件（本地产生加聊天平台回传）在两种模式下都会合并：保留首次出现的节点，把`isMyself`、`isSelfSent`、`isAssociatedChannelPost`并入，不追加新节点，也不重复计入`users`。`BlockedMessage`与消息共用一个ID空间，已存在就跳过；针对`BlockedMessage`的编辑和撤回不产生节点。
 
 ## 派生状态
 

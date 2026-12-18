@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.adapter.telegram
 
 import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundCustomEmoji
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
@@ -35,6 +36,7 @@ class TelegramClient(
     private val config: TelegramConfig,
     private val allowedChats: Set<String>,
     private val repository: ChatEventRepository,
+    private val blockedUsers: BlockedUserPolicy,
     private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -207,7 +209,9 @@ class TelegramClient(
             beforeMessageId?.let { put("beforeMessageId", it) }
         }))
         val receivedAt = Clock.System.now()
-        return messages.sortedBy { it.messageId.toLong() }.map { TelegramEventMapper.message(it, receivedAt) }
+        return messages.sortedBy { it.messageId.toLong() }
+            .map { TelegramEventMapper.message(it, receivedAt) }
+            .mapNotNull(blockedUsers::redact)
     }
 
     suspend fun getMessages(chatId: String, messageIds: List<String>): List<ChatEvent> {
@@ -218,6 +222,7 @@ class TelegramClient(
         }))
         val receivedAt = Clock.System.now()
         return messages.map { TelegramEventMapper.message(it, receivedAt) }
+            .mapNotNull(blockedUsers::redact)
     }
 
     suspend fun downloadMedia(rawChatId: String, messageId: String): ByteArray {
@@ -293,8 +298,22 @@ class TelegramClient(
 
     private suspend fun publish(event: ChatEvent) {
         if (event.chatId !in allowedChats) return
+        val accepted = blockedUsers.redact(event)
+        if (accepted == null) {
+            logger.debug(
+                "Dropped event from blocked user: chatId={} type={}",
+                event.chatId, event.payload::class.simpleName,
+            )
+            return
+        }
+        if (accepted !== event) {
+            logger.debug(
+                "Redacted message from blocked user: chatId={} messageId={}",
+                event.chatId, (event.payload as? ChatEventPayload.Message)?.messageId,
+            )
+        }
         val enriched = mediaProcessor?.process(
-            event = event,
+            event = accepted,
             archive = ::archivesInboundMedia,
             download = { attachment ->
                 val ref = requireNotNull(attachment.fileRef) { "Missing Telegram file reference" }
@@ -306,7 +325,7 @@ class TelegramClient(
             resolveCustomEmojis = { emojiFallbacks ->
                 resolveCustomEmojiSources(emojiFallbacks)
             },
-        ) ?: event
+        ) ?: accepted
         mutableEvents.emit(repository.append(enriched))
     }
 

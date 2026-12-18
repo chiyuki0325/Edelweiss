@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.adapter.onebot
 
 import ink.chyk.edelweiss.adapter.AttachmentSource
+import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.OutgoingMessage
@@ -59,6 +60,7 @@ class OneBotClient(
     private val config: OneBotConfig,
     private val allowedChats: Set<String>,
     private val inbox: OneBotInboxRepository,
+    private val blockedUsers: BlockedUserPolicy,
     private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -79,6 +81,7 @@ class OneBotClient(
             allowedChats, inbox,
             transform = { raw, receivedAt ->
                 val mapped = OneBotEventMapper.map(hydrateMessage(raw), receivedAt)
+                    ?.let(blockedUsers::redact)
                 mapped?.let { event ->
                     mediaProcessor?.process(event, ::archivesInboundMedia) { attachment ->
                         withTimeoutOrNull(INBOUND_ARCHIVE_TIMEOUT) { downloadMedia(attachment) }
@@ -88,6 +91,7 @@ class OneBotClient(
             },
             transformDegraded = { raw, receivedAt ->
                 OneBotEventMapper.map(hydrateMessage(raw, Hydration.NONE), receivedAt)
+                    ?.let(blockedUsers::redact)
             },
             publish = { mutableEvents.emit(it) },
         )
@@ -287,6 +291,7 @@ class OneBotClient(
                 client?.selfId?.let { put("self_id", it) }
             })
             OneBotEventMapper.map(hydrateMessage(raw, Hydration.TOLERANT), now)
+                ?.let(blockedUsers::redact)
         }.sortedBy { it.occurredAt }.takeLast(limit)
     }
 

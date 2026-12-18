@@ -114,6 +114,11 @@ data class ChatConfig(
     /** 入站消息防抖配置，控制新消息到达与对方正在输入时的等待窗口。 */
     val debounce: DebounceConfig = DebounceConfig(),
     /**
+     * 被屏蔽用户的平台原始ID：其消息在入站时脱敏成 blocked 占位，编辑和反应丢弃，
+     * 输入状态不延长防抖等待窗口。
+     */
+    val blockedUserIds: List<String> = emptyList(),
+    /**
      * 图片转文字使用的模型；不配置时不识图，附件只保留元数据。
      *
      * 主聊天模型只处理文本，图片要在进入聊天上下文之前先转成描述。

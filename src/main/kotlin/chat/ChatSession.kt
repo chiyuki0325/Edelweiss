@@ -1,11 +1,13 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.Adapter
+import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.TypingAdapter
 import ink.chyk.edelweiss.adapter.TypingPollAdapter
 import ink.chyk.edelweiss.adapter.chatPlatform
 import ink.chyk.edelweiss.adapter.models.ChatContent
+import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
 import ink.chyk.edelweiss.adapter.models.StoredChatEvent
@@ -91,6 +93,7 @@ private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 class ChatSession(
     val adapter: Adapter,
     val chatConfig: ChatConfig,
+    private val blockedUsers: BlockedUserPolicy,
     private val repository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
     private val agentRegistry: AgentRegistry,
@@ -427,6 +430,7 @@ class ChatSession(
 
     /** 将平台侧的正在输入信号转发给调度器，延长防抖等待窗口；豁免列表中的用户由调度器忽略。 */
     fun onTyping(userId: String? = null) {
+        if (blockedUsers.isBlocked(chatId, userId)) return
         state?.scheduler?.onTyping(userId)
     }
 
@@ -509,12 +513,14 @@ class ChatSession(
         running: RunningState,
         stored: StoredChatEvent,
     ) {
-        applyToProjection(stored)
+        val event = blockedUsers.redact(stored.event) ?: return
+        val effective = if (event === stored.event) stored else stored.copy(event = event)
+        applyToProjection(effective)
         // 平台已产生实时事件时在后台异步预热自身身份缓存，绝不在串行事件循环里同步等待网络 RPC。
         if (cachedSelfUser == null) {
             triggerSelfUserRefresh(running)
         }
-        val payload = stored.event.payload
+        val payload = effective.event.payload
         if (payload is ChatEventPayload.Message) {
             if (logger.isInfoEnabled) {
                 val text = payload.content.plainText()
@@ -676,7 +682,8 @@ class ChatSession(
         )
         val loaded = repository.loadAfter(chatId, cursor)
         for (stored in loaded) {
-            restored.accept(stored.event, stored.seq)
+            val event = blockedUsers.redact(stored.event) ?: continue
+            restored.accept(event, stored.seq)
         }
         return RebuiltProjection(restored, maxOf(loaded.maxOfOrNull { it.seq } ?: 0L, cursor?.seq ?: 0L))
     }
@@ -730,7 +737,8 @@ class ChatSession(
                     val projector = newProjector(projectionState.chatTitle, projectionState.users)
                     for (event in stored) {
                         if (event.seq > upTo.seq) break
-                        projector.accept(event.event, event.seq)
+                        val redacted = blockedUsers.redact(event.event) ?: continue
+                        projector.accept(redacted, event.seq)
                     }
                     val snapshot = projector.snapshot()
                     return PreparedTimelineSlice(
@@ -752,7 +760,7 @@ class ChatSession(
         ): List<TimelineSliceCandidate> {
             if (stored.isEmpty()) return emptyList()
             val projector = newProjector(projectionState.chatTitle, projectionState.users)
-            return estimateChatEventCandidates(projector, renderer, stored)
+            return estimateChatEventCandidates(projector, renderer, stored, blockedUsers::redact)
         }
 
         /**
@@ -871,15 +879,19 @@ internal fun estimateChatEventCandidates(
     projector: Projector,
     renderer: Renderer,
     stored: List<StoredChatEvent>,
+    redact: (ChatEvent) -> ChatEvent? = { it },
 ): List<TimelineSliceCandidate> {
     val nodeTokens = ArrayList<Long>()
     return stored.map { event ->
         var delta = 0L
-        for (write in projector.accept(event.event, event.seq)) {
-            while (nodeTokens.size <= write.index) nodeTokens += 0L
-            val tokens = renderer.renderNode(write.node)?.let(TokenEstimator::estimateEntry) ?: 0L
-            delta += tokens - nodeTokens[write.index]
-            nodeTokens[write.index] = tokens
+        val effective = redact(event.event)
+        if (effective != null) {
+            for (write in projector.accept(effective, event.seq)) {
+                while (nodeTokens.size <= write.index) nodeTokens += 0L
+                val tokens = renderer.renderNode(write.node)?.let(TokenEstimator::estimateEntry) ?: 0L
+                delta += tokens - nodeTokens[write.index]
+                nodeTokens[write.index] = tokens
+            }
         }
         TimelineSliceCandidate(
             cursor = TimelineCursor.of(event.seq),

@@ -41,13 +41,17 @@ internal class AppendOnlyProjector(
                     listOf(append(ContextNode.BlockedMessage(seq, event.receivedAt, event.occurredAt, payload.messageId)))
                 } else emptyList()
             }
-            is ChatEventPayload.Edit -> listOf(append(ContextNode.MessageEdited(
-                seq, event.receivedAt, event.occurredAt,
-                payload.messageId, payload.content, payload.attachments, payload.sender,
-            )))
-            is ChatEventPayload.Delete -> listOf(append(ContextNode.MessageDeleted(
-                seq, event.receivedAt, event.occurredAt, payload.messageId,
-            )))
+            is ChatEventPayload.Edit ->
+                if (isBlockedMessage(payload.messageId)) emptyList()
+                else listOf(append(ContextNode.MessageEdited(
+                    seq, event.receivedAt, event.occurredAt,
+                    payload.messageId, payload.content, payload.attachments, payload.sender,
+                )))
+            is ChatEventPayload.Delete ->
+                if (isBlockedMessage(payload.messageId)) emptyList()
+                else listOf(append(ContextNode.MessageDeleted(
+                    seq, event.receivedAt, event.occurredAt, payload.messageId,
+                )))
             is ChatEventPayload.Reaction ->
                 listOf(append(ContextNode.Reaction(seq, event.receivedAt, event.occurredAt, payload)))
             is ChatEventPayload.Service -> addService(event, seq, payload)
@@ -59,6 +63,9 @@ internal class AppendOnlyProjector(
         nodes += node
         return NodeWrite(index, node)
     }
+
+    private fun isBlockedMessage(messageId: String): Boolean =
+        messagePositions[messageId]?.let { nodes[it] is ContextNode.BlockedMessage } == true
 
     private fun addMessage(event: ChatEvent, seq: Long, message: ChatEventPayload.Message): List<NodeWrite> {
         val existing = messagePositions[message.messageId]
