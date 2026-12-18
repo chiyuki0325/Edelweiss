@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.tools
 
 import ink.chyk.edelweiss.adapter.ReactionAdapter
 import ink.chyk.edelweiss.adapter.InstantViewAdapter
+import ink.chyk.edelweiss.adapter.PlatformApiAdapter
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentTool
@@ -103,6 +104,12 @@ fun chatToolGroups(
 
         if (session.adapter is ReactionAdapter) {
             add(reactMessageTool(session, toolsConfig.reactMessage.disabledReactions))
+        }
+
+        if (toolsConfig.advancedPlatformApi.enabled) {
+            val adapter = session.adapter as? PlatformApiAdapter
+                ?: error("chat '${session.chatId}' enables tools.advancedPlatformApi but its adapter does not support it")
+            add(platformApiTool(adapter))
         }
 
         add(downloadAttachmentTool(session.chatId, session.adapter, session.events, mediaCache, workspaceRuntime))

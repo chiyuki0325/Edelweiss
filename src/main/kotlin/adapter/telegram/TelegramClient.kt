@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.InstantViewPage
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
+import ink.chyk.edelweiss.adapter.PlatformApiException
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.markdown.renderTelegramHtml
 import ink.chyk.edelweiss.adapter.models.ChatAttachment
@@ -16,6 +17,9 @@ import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.ChatUser
 import ink.chyk.edelweiss.adapter.models.StoredChatEvent
+import ink.chyk.edelweiss.adapter.redactPlatformApiResult
+import ink.chyk.edelweiss.adapter.redactSecrets
+import ink.chyk.edelweiss.adapter.rejectSensitivePlatformApiParams
 import ink.chyk.edelweiss.config.TelegramConfig
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import kotlinx.coroutines.*
@@ -31,6 +35,41 @@ import kotlin.time.Instant
 
 /** 可用 reaction 列表的缓存时间；平台侧设置很少变化，5 分钟足够避免重复查询又能自行恢复。 */
 private const val AVAILABLE_REACTION_TTL_MS = 5 * 60 * 1000L
+
+private val TELEGRAM_NATIVE_METHOD_NAME = Regex("^[A-Za-z][A-Za-z0-9]*$")
+
+/** 不接收 chat_id 的 Bot API 方法；其余方法缺省 chat_id 时补当前聊天。 */
+private val TELEGRAM_TARGETLESS_METHODS = setOf(
+    "getMe",
+    "getUpdates",
+    "setWebhook",
+    "deleteWebhook",
+    "getWebhookInfo",
+    "getFile",
+    "getUserProfilePhotos",
+    "getMyCommands",
+    "setMyCommands",
+    "deleteMyCommands",
+    "getMyDefaultAdministratorRights",
+    "setMyDefaultAdministratorRights",
+    "getMyName",
+    "setMyName",
+    "getMyDescription",
+    "setMyDescription",
+    "getMyShortDescription",
+    "setMyShortDescription",
+    "getMyStarBalance",
+    "getStarTransactions",
+    "getAvailableGifts",
+    "getBusinessConnection",
+    "answerCallbackQuery",
+    "answerInlineQuery",
+    "answerWebAppQuery",
+    "answerPreCheckoutQuery",
+    "answerShippingQuery",
+    "logOut",
+    "close",
+)
 
 class TelegramClient(
     private val config: TelegramConfig,
@@ -258,6 +297,63 @@ class TelegramClient(
         })
         return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
     }
+
+    //region 原生 API
+
+    /**
+     * 调用当前聊天的 Telegram Bot API。
+     *
+     * 预处理在这里集中完成：方法名校验、凭证类参数拒绝、当前 chat_id 的补全与跨聊天拒绝。
+     * 平台密钥只用于输出脱敏，不进入请求。
+     */
+    suspend fun callPlatformApi(chatId: String, method: String, params: JsonObject): JsonElement {
+        if (!TELEGRAM_NATIVE_METHOD_NAME.matches(method)) {
+            throw PlatformApiException("Invalid Telegram Bot API method name: \"$method\"")
+        }
+        rejectSensitivePlatformApiParams(params)
+        val target = rawChatId(chatId)
+        val targeted = withTelegramTarget(method, target, params)
+        return try {
+            val result = call("callBotApi", buildJsonObject {
+                put("method", method)
+                put("params", targeted)
+            })
+            redactPlatformApiResult(result, listOf(config.key))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw PlatformApiException(
+                redactSecrets(error.message ?: "Telegram Bot API call failed", listOf(config.key)),
+            )
+        }
+    }
+
+    private fun withTelegramTarget(method: String, rawChatId: String, params: JsonObject): JsonObject {
+        val existing = params["chat_id"]
+        val normalized = existing?.let(::normalizeTelegramChatId)
+        if (normalized != null && normalized != rawChatId) {
+            throw PlatformApiException(
+                "chat_id refers to another chat; call_platform_api only operates on the current chat",
+            )
+        }
+        if (existing != null) {
+            return JsonObject(params + ("chat_id" to JsonPrimitive(rawChatId)))
+        }
+        if (method in TELEGRAM_TARGETLESS_METHODS) return params
+        return JsonObject(params + ("chat_id" to JsonPrimitive(rawChatId)))
+    }
+
+    private fun normalizeTelegramChatId(value: JsonElement): String {
+        val primitive = value as? JsonPrimitive
+            ?: throw PlatformApiException("Invalid Telegram chat_id")
+        val raw = primitive.content.removePrefix("telegram:")
+        if (!Regex("-?\\d+").matches(raw)) {
+            throw PlatformApiException("Invalid Telegram chat_id: \"${primitive.content}\"")
+        }
+        return raw
+    }
+
+    //endregion
 
     private fun rawChatId(chatId: String): String {
         require(Regex("""telegram:-?\d+""").matches(chatId)) { "Expected a telegram: chat ID" }

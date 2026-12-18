@@ -137,6 +137,9 @@ chats:
         reactMessage:
           # 在平台允许的 reaction 列表上再排除这些 emoji；默认配置排除 😁 和 🖕，不写时不做本地排除
           disabledReactions: ["😁", "🖕"]
+        # 为 true 时装配 call_platform_api，允许主聊天 agent 调用当前聊天平台的原生 API；默认关闭
+        # advancedPlatformApi:
+        #   enabled: true
         # web_search 的后端（Tavily / DeepSeek）。不写 webSearch 时不启用 web_search 工具
         # webSearch:
         #   type: Tavily

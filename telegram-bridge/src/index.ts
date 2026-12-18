@@ -19,6 +19,15 @@ import type { TelegramMessage, TelegramUser } from './types.js';
 
 const chats = chatIdsFromEnv();
 const bot = new Bot(requiredEnv('TELEGRAM_BOT_TOKEN'));
+const redactBotTokenText = (text: string): string => text.replaceAll(bot.token, '[REDACTED]');
+const redactBotToken = (value: unknown): unknown => {
+  if (typeof value === 'string') return redactBotTokenText(value);
+  if (Array.isArray(value)) return value.map(redactBotToken);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, redactBotToken(child)]));
+  }
+  return value;
+};
 const config = userbotConfig();
 const userbot = new TelegramClient(
   new StringSession((await readFile(config.sessionFile, 'utf8')).trim()),
@@ -225,6 +234,37 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
         stringParam(params, 'photoId'),
       );
       return { base64: data.toString('base64') };
+    }
+    if (method === 'callBotApi') {
+      const apiMethod = stringParam(params, 'method');
+      if (!/^[A-Za-z][A-Za-z0-9]*$/.test(apiMethod)) {
+        throw new RpcError('BAD_REQUEST', 'Invalid Telegram Bot API method name');
+      }
+      const apiParams = params.params;
+      if (!apiParams || typeof apiParams !== 'object' || Array.isArray(apiParams)) {
+        throw new RpcError('BAD_REQUEST', 'Expected params object');
+      }
+      const rawParams = apiParams as Record<string, unknown>;
+      if (rawParams.chat_id !== undefined) {
+        const rawChatId = typeof rawParams.chat_id === 'number' || typeof rawParams.chat_id === 'string'
+          ? String(rawParams.chat_id)
+          : '';
+        if (!chats.has(rawChatId)) throw new RpcError('CHAT_NOT_ALLOWED', 'Chat is not configured');
+      }
+      const rawApi = bot.api.raw as unknown as Record<string, unknown>;
+      const call = rawApi[apiMethod];
+      if (typeof call !== 'function') {
+        throw new RpcError('UNKNOWN_METHOD', `Unknown Telegram Bot API method: "${apiMethod}"`);
+      }
+      try {
+        const result = Object.keys(rawParams).length === 0 ? await call() : await call(rawParams);
+        return redactBotToken(result);
+      } catch (error) {
+        if (error instanceof GrammyError) {
+          throw new RpcError(`BOT_${error.error_code}`, redactBotTokenText(error.description));
+        }
+        throw error;
+      }
     }
     const chatId = chatParam(params);
     switch (method) {

@@ -201,6 +201,12 @@ data class SubagentConfig(
 
 typealias SubagentsConfig = SubagentConfig
 
+/** 平台原生 API 工具配置；默认关闭。 */
+data class AdvancedPlatformApiConfig(
+    /** 为 true 时装配 `call_platform_api`，允许主聊天 agent 直接调用当前聊天平台的原始 API。 */
+    val enabled: Boolean = false,
+)
+
 /**
  * 单个 chat 的工具装配与输出限制配置。
  *
@@ -215,6 +221,7 @@ data class ChatToolsConfig(
     val staySilent: StaySilentToolConfig = StaySilentToolConfig(),
     val sendMessage: SendMessageToolConfig = SendMessageToolConfig(),
     val reactMessage: ReactMessageToolConfig = ReactMessageToolConfig(),
+    val advancedPlatformApi: AdvancedPlatformApiConfig = AdvancedPlatformApiConfig(),
     val webSearch: WebSearchProviderConfig? = null,
     val webFetch: WebFetchBackendConfig? = null,
 ) {

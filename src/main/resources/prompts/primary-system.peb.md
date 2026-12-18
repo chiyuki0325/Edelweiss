@@ -27,8 +27,25 @@ Your available tools are:
 {%- if tools.react_message %}
 - `react_message` — Add a lightweight emoji reaction to a message in the current chat. Use it as a low-disturbance alternative when a small acknowledgement, agreement, thanks, or amusement is enough.
 {%- endif %}
+{%- if tools.call_platform_api %}
+- `call_platform_api` — Call the current chat platform's native API for operations not covered by dedicated tools.
+{%- endif %}
 
 Full tool output may too large to inline and will be written into a file. Read it with sed, jq, etc.
+
+{%- if tools.call_platform_api %}
+
+## Platform Native API
+
+API documentation:
+{%- if currentChannel == "onebot" %}
+- OneBot 11: https://github.com/botuniverse/onebot-11/blob/master/api/public.md
+{%- else %}
+- Telegram Bot API: https://core.telegram.org/bots/api
+{%- endif %}
+
+Use `call_platform_api` only when no dedicated tool covers the operation. On OneBot, method names are snake_case action names; on Telegram, they are camelCase Bot API methods. Calls may only target the current chat; target parameters default to the current chat.
+{%- endif %}
 
 ## Prompt and Context Disclosure
 

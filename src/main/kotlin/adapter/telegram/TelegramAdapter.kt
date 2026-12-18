@@ -4,12 +4,20 @@ import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.adapter.models.ChatAttachment
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatUser
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 open class TelegramAdapter(
     override val chatId: String,
     protected val client: TelegramClient,
-) : ReactionAdapter, TypingAdapter, TypingPollAdapter, InstantViewAdapter {
+) : ReactionAdapter, TypingAdapter, TypingPollAdapter, InstantViewAdapter, PlatformApiAdapter {
+    override val platformApiSpec = PlatformApiSpec(
+        description = "Call the Telegram Bot API for the current chat. Returns the API's result as JSON.",
+        methodDescription = "Telegram Bot API method name in camelCase, for example getChatMember.",
+        paramsDescription = "JSON object of Telegram Bot API parameters. chat_id defaults to the current chat.",
+    )
+
     override suspend fun getMe(): ChatUser = client.getMe()
 
     override suspend fun getTitle(): String = client.getChatTitle(chatId)
@@ -41,6 +49,9 @@ open class TelegramAdapter(
 
     override suspend fun downloadInstantViewPhoto(pageUrl: String, photoId: String): ByteArray =
         client.downloadInstantViewPhoto(pageUrl, photoId)
+
+    override suspend fun callPlatformApi(method: String, params: JsonObject): JsonElement =
+        client.callPlatformApi(chatId, method, params)
 }
 
 class TelegramGroupAdapter(chatId: String, client: TelegramClient) : TelegramAdapter(chatId, client), HistoryAdapter {

@@ -6,11 +6,15 @@ import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
+import ink.chyk.edelweiss.adapter.PlatformApiException
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.downloadUrl
 import ink.chyk.edelweiss.adapter.markdown.PlainTextSegment
 import ink.chyk.edelweiss.adapter.markdown.renderPlainTextSegments
 import ink.chyk.edelweiss.adapter.models.*
+import ink.chyk.edelweiss.adapter.redactPlatformApiResult
+import ink.chyk.edelweiss.adapter.redactSecrets
+import ink.chyk.edelweiss.adapter.rejectSensitivePlatformApiParams
 import ink.chyk.edelweiss.config.OneBotConfig
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import io.ktor.client.request.*
@@ -28,6 +32,26 @@ import kotlin.time.Duration.Companion.minutes
 
 /** 合并转发内容取不到时写进消息的占位文本；历史回放和降级入站共用。 */
 private const val FORWARD_UNAVAILABLE_TEXT = "[合并转发内容不可用]"
+
+private val ONEBOT_NATIVE_ACTION_NAME = Regex("^[a-z][a-z0-9_]*$")
+
+/** 不接收 group_id / user_id 目标的 OneBot 11 action。 */
+private val ONEBOT_TARGETLESS_ACTIONS = setOf(
+    "get_login_info",
+    "get_status",
+    "get_version_info",
+    "get_friend_list",
+    "get_group_list",
+    "get_msg",
+    "get_forward_msg",
+)
+
+/** 返回凭据或会话数据的 action，不通过原生 API 工具暴露。 */
+private val ONEBOT_FORBIDDEN_ACTIONS = setOf(
+    "get_credentials",
+    "get_cookies",
+    "get_csrf_token",
+)
 
 private val IMAGE_ATTACHMENT_TYPES = setOf(
     ChatAttachmentType.PHOTO,
@@ -293,6 +317,89 @@ class OneBotClient(
             OneBotEventMapper.map(hydrateMessage(raw, Hydration.TOLERANT), now)
                 ?.let(blockedUsers::redact)
         }.sortedBy { it.occurredAt }.takeLast(limit)
+    }
+
+    //endregion
+
+    //region 原生 API
+
+    /**
+     * 调用当前聊天的 OneBot 11 API。
+     *
+     * 预处理在这里集中完成：action 名与禁用 action 校验、凭证类参数拒绝、当前目标
+     * （群聊 group_id / 私聊 user_id）的补全与跨聊天拒绝。
+     */
+    suspend fun callPlatformApi(chatId: String, action: String, params: JsonObject): JsonElement {
+        require(chatId in allowedChats) { "OneBot chat is not configured" }
+        if (!ONEBOT_NATIVE_ACTION_NAME.matches(action)) {
+            throw PlatformApiException("Invalid OneBot 11 action name: \"$action\"")
+        }
+        if (action in ONEBOT_FORBIDDEN_ACTIONS) {
+            throw PlatformApiException("Refusing to call credential-returning OneBot action: \"$action\"")
+        }
+        rejectSensitivePlatformApiParams(params)
+        val targeted = withOneBotTarget(chatId, action, params)
+        return try {
+            redactPlatformApiResult(call(action, targeted), listOf(config.accessToken))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw PlatformApiException(
+                redactSecrets(error.message ?: "OneBot API call failed", listOf(config.accessToken)),
+            )
+        }
+    }
+
+    private fun withOneBotTarget(chatId: String, action: String, params: JsonObject): JsonObject {
+        val privateChat = chatId.startsWith("onebot:private:")
+        if (privateChat) {
+            if ("group_id" in params) {
+                throw PlatformApiException(
+                    "group_id is not available in a private chat; call_platform_api only operates on the current chat",
+                )
+            }
+            val currentUserId = chatId.removePrefix("onebot:private:")
+            val existing = params["user_id"]
+            if (existing != null && normalizeOneBotTarget(existing, privateChat = true) != currentUserId) {
+                throw PlatformApiException(
+                    "user_id refers to another chat; call_platform_api only operates on the current chat",
+                )
+            }
+            if (existing != null) {
+                return JsonObject(params + ("user_id" to JsonPrimitive(currentUserId.toLong())))
+            }
+            if (action in ONEBOT_TARGETLESS_ACTIONS) return params
+            return JsonObject(params + ("user_id" to JsonPrimitive(currentUserId.toLong())))
+        }
+
+        val currentGroupId = chatId.removePrefix("onebot:")
+        val existing = params["group_id"]
+        if (existing != null && normalizeOneBotTarget(existing, privateChat = false) != currentGroupId) {
+            throw PlatformApiException(
+                "group_id refers to another chat; call_platform_api only operates on the current chat",
+            )
+        }
+        if (existing != null) {
+            return JsonObject(params + ("group_id" to JsonPrimitive(currentGroupId.toLong())))
+        }
+        if (action in ONEBOT_TARGETLESS_ACTIONS) return params
+        return JsonObject(params + ("group_id" to JsonPrimitive(currentGroupId.toLong())))
+    }
+
+    private fun normalizeOneBotTarget(value: JsonElement, privateChat: Boolean): String {
+        val primitive = value as? JsonPrimitive
+            ?: throw PlatformApiException("Invalid OneBot target")
+        val raw = primitive.content
+        val stripped = when {
+            privateChat && raw.startsWith("onebot:private:") -> raw.removePrefix("onebot:private:")
+            !privateChat && raw.startsWith("onebot:") && !raw.startsWith("onebot:private:") ->
+                raw.removePrefix("onebot:")
+            else -> raw
+        }
+        if (!Regex("^[1-9]\\d*$").matches(stripped)) {
+            throw PlatformApiException("Invalid OneBot target: \"$raw\"")
+        }
+        return stripped
     }
 
     //endregion
