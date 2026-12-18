@@ -253,9 +253,7 @@ class Renderer(
         is ChatContent.LinkPreview -> renderLinkPreview(node)
         is ChatContent.Mention -> renderContent(node.children)
         is ChatContent.Face -> escapeXmlText(node.text)
-        is ChatContent.CustomEmoji ->
-            node.altText?.takeIf { it.isNotEmpty() }?.let(::escapeXmlText)
-                ?: renderContent(node.children)
+        is ChatContent.CustomEmoji -> renderCustomEmoji(node)
 
         is ChatContent.Forward -> "<forwarded-messages>" + node.messages.joinToString("") { message ->
             val sender = message.senderId?.let { "${message.senderName} ($it)" } ?: message.senderName
@@ -264,6 +262,24 @@ class Renderer(
         } + "</forwarded-messages>"
 
         is ChatContent.Rich -> escapeXmlText(node.text)
+    }
+
+    /**
+     * custom emoji 用标签包住描述，和正文区分开；没有描述时退回 emoji 字符本身。
+     */
+    private fun renderCustomEmoji(node: ChatContent.CustomEmoji): String {
+        val altText = node.altText?.takeIf { it.isNotEmpty() }
+        val error = node.altTextError?.takeIf { it.isNotEmpty() }
+        return when {
+            altText != null -> {
+                val pack = node.stickerSetName?.takeIf { it.isNotEmpty() }
+                    ?.let { " pack=\"${escapeXmlAttr(it)}\"" }
+                    .orEmpty()
+                "<custom-emoji$pack>${escapeXmlText(altText)}</custom-emoji>"
+            }
+            error != null -> "<custom-emoji error=\"${escapeXmlAttr(error)}\"/>"
+            else -> renderContent(node.children)
+        }
     }
 
     /**
