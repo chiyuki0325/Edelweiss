@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
@@ -30,13 +31,18 @@ class AgentRegistry(
     private val stepRepository: AgentStepRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
     private val backgroundTaskRepository: BackgroundTaskRepository? = null,
+    private val mailboxStore: AgentMailboxStore? = null,
     private val sequencer: Sequencer,
-    private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
+    pools: Map<String, Int>? = null,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
+    private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
+    private val poolLimits: Map<String, Int> =
+        DEFAULT_POOL_LIMITS + mapOf(DEFAULT_POOL to maxEvictable) + pools.orEmpty()
     init {
         require(maxEvictable >= 0) { "maxEvictable must not be negative" }
+        require(poolLimits.values.all { it >= 0 }) { "pool limits must not be negative" }
     }
 
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -52,13 +58,17 @@ class AgentRegistry(
      *
      * 配方以 lambda 延迟提供，命中已存活实例时不会执行。
      */
-    fun getOrCreate(id: String, spec: () -> AgentSpec): Agent {
+    fun getOrCreate(
+        id: String,
+        parentMailbox: AgentMailbox? = null,
+        spec: () -> AgentSpec,
+    ): Agent {
         require(id.isNotBlank()) { "agentId must not be blank" }
         check(!closed) { "AgentRegistry is closed" }
         var created = false
         val agent = agents.computeIfAbsent(id) {
             created = true
-            createAgent(id, spec())
+            createAgent(id, spec(), parentMailbox)
         }
         if (closed && agents.remove(id, agent)) {
             agent.close()
@@ -110,28 +120,30 @@ class AgentRegistry(
 
     // 按照 LRU 规则，淘汰空闲的可淘汰 agent，返回实际淘汰数。被保护的 id 不会被淘汰。
     private fun evictOverflow(protectedId: String?): Int {
-        val evictableEntries = agents.entries.filter { it.value.evictable }
-        var excess = evictableEntries.size - maxEvictable
-        if (excess <= 0) return 0
-
-        val candidates = evictableEntries
-            .filter { (id, agent) -> id != protectedId && agent.state.value == AgentState.IDLE }
-            .sortedBy { it.value.lastActiveAt }
-
         var evicted = 0
-        for ((id, agent) in candidates) {
-            if (excess <= 0) break
-            if (agent.closeIfIdle() && agents.remove(id, agent)) {
-                evicted++
-                excess--
+        val byPool = agents.values.filter { it.evictable }.groupBy { it.pool }
+        for ((pool, entries) in byPool) {
+            val limit = poolLimits[pool] ?: DEFAULT_MAX_EVICTABLE
+            var excess = entries.size - limit
+            if (excess <= 0) continue
+
+            val candidates = entries
+                .filter { it.id != protectedId && it.state.value == AgentState.IDLE }
+                .sortedBy { it.lastActiveAt }
+            for (agent in candidates) {
+                if (excess <= 0) break
+                if (agent.closeIfIdle() && agents.remove(agent.id, agent)) {
+                    evicted++
+                    excess--
+                }
             }
         }
         return evicted
     }
 
-    private fun createAgent(id: String, spec: AgentSpec): Agent {
+    private fun createAgent(id: String, spec: AgentSpec, parentMailbox: AgentMailbox?): Agent {
         // 组装几大件：llm api, journal, context, loop
-        val agent = Agent(id, spec.evictable)
+        val agent = Agent(id, spec.evictable, spec.pool, parentMailbox)
         val llm = requireNotNull(llms[spec.model]) { "Unknown model: ${spec.model}" }
         // 纯内存 agent 的序号只在它自己的上下文里有意义，不必每次取号都写数据库。
         val agentSequencer = if (spec.persistJournal) {
@@ -158,19 +170,51 @@ class AgentRegistry(
         } else {
             null
         }
-        // 启用后台任务的 Agent 自动附带 kill_task，模型才能终止自己启动的长时任务
-        val specTools = spec.tools(agent)
-        val tools = if (backgroundTasks != null && specTools.none { it.name == KILL_TASK_TOOL_NAME }) {
-            specTools + backgroundTasks.killTaskTool
+        val resolvedMailboxStore = mailboxStore ?: parentMailbox?.store
+        val inbox = if (parentMailbox != null || spec.subagents != null) {
+            requireNotNull(resolvedMailboxStore) {
+                "Agent $id requires AgentRegistry.mailboxStore"
+            }.inbox(id, parentMailbox?.ownerId)
         } else {
-            specTools
+            null
+        }
+        val mailbox = spec.subagents?.let {
+            AgentMailbox(id, requireNotNull(resolvedMailboxStore) {
+                "Agent $id requires AgentRegistry.mailboxStore to spawn subagents"
+            })
+        }
+        val subagentManager = if (spec.subagents != null) {
+            SubagentManager(
+                mailbox = requireNotNull(mailbox),
+                holder = agent,
+                registry = this,
+                store = requireNotNull(resolvedMailboxStore),
+                spec = spec.subagents,
+                holderModel = spec.model,
+                holderBackgroundThreshold = spec.backgroundThreshold,
+            )
+        } else {
+            null
+        }
+        agent.attachSubagentSupport(inbox, subagentManager, mailbox?.arrivals ?: emptyFlow())
+        // 启用后台任务的 Agent 自动附带 kill_task，模型才能终止自己启动的长时任务
+        var tools = spec.tools(agent)
+        if (subagentManager != null && tools.none { it.name == SPAWN_AGENT_TOOL_NAME }) {
+            tools = tools + spawnAgentTool(subagentManager)
+        }
+        val needsMessageTool = subagentManager != null || parentMailbox != null
+        if (needsMessageTool && tools.none { it.name == MESSAGE_AGENT_TOOL_NAME }) {
+            tools = tools + messageAgentTool(agent)
+        }
+        if (backgroundTasks != null && tools.none { it.name == KILL_TASK_TOOL_NAME }) {
+            tools = tools + backgroundTasks.killTaskTool
         }
 
         // 后台任务完成记录在外部世界里就是一条普通时间线，只比别处多一点压缩时推进游标的动作。
-        val externalTimelines = if (backgroundTasks != null) {
-            spec.externalTimelines + backgroundTasks.timeline
-        } else {
-            spec.externalTimelines
+        val externalTimelines = buildList {
+            addAll(spec.externalTimelines)
+            if (inbox != null) add(inbox)
+            if (backgroundTasks != null) add(backgroundTasks.timeline)
         }
 
         val context = AgentContext(
@@ -203,13 +247,18 @@ class AgentRegistry(
             backgroundScope = agent.backgroundScope,
             onOverflow = { reason -> tearDown(agent, reason) },
         )
+        val hooks = buildList {
+            addAll(spec.hooks(agent))
+            if (mailbox != null) add(SubagentMailboxResetHook(mailbox))
+            if (parentMailbox != null) add(SubagentResultHook(agent.id, parentMailbox, spec.maxSteps))
+        }
         val loop = AgentLoop(
             id = id,
             context = context,
             llm = llm,
             tools = tools,
             tempStates = agent.tempStates,
-            hooks = spec.hooks(agent) + budgetHook + localToolChoiceHook(id, llm.config, spec.localToolChoice),
+            hooks = hooks + budgetHook + localToolChoiceHook(id, llm.config, spec.localToolChoice),
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
             outputLimiter = outputLimiter,
@@ -243,5 +292,17 @@ class AgentRegistry(
 
     companion object {
         const val DEFAULT_MAX_EVICTABLE = 64
+
+        /** 默认的可淘汰 agent 池子名。 */
+        const val DEFAULT_POOL = "default"
+
+        /** 子代理常驻池的池子名。 */
+        const val SUBAGENT_POOL = "subagent"
+
+        /** 没有配置时各池子默认的常驻上限。 */
+        val DEFAULT_POOL_LIMITS: Map<String, Int> = mapOf(
+            DEFAULT_POOL to DEFAULT_MAX_EVICTABLE,
+            SUBAGENT_POOL to DEFAULT_MAX_EVICTABLE,
+        )
     }
 }

@@ -23,6 +23,7 @@ fun registerDemo(
     name: String,
     descriptionText: String,
     mainClassName: String,
+    demoWorkingDir: File = rootProject.projectDir,
 ) {
     tasks.register<JavaExec>(name) {
         group = "demo"
@@ -32,7 +33,7 @@ fun registerDemo(
         classpath = sourceSets["main"].runtimeClasspath
         mainClass = mainClassName
         // config.yaml 在仓库根目录，demo 按工作目录读取配置。
-        workingDir = rootProject.projectDir
+        workingDir = demoWorkingDir
     }
 }
 

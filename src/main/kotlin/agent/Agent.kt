@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.config.ToolChoice
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import org.slf4j.LoggerFactory
 
 /**
  * 创建 [Agent] 时交给 [AgentRegistry.getOrCreate] 的配方。
@@ -102,6 +104,15 @@ data class AgentSpec(
      * 并把放旧了的超长工具结果收短。原始记录始终留在 journal 里。
      */
     val trimStaleSteps: Boolean = false,
+
+    /**
+     * 子代理能力；null 时这个 agent 不能开子代理。
+     * 非 null 时内核为它创建私有的 AgentMailbox 和 SubagentManager，自动附带 `spawn_agent` 与 `message_agent`。
+     */
+    val subagents: SubagentSpec? = null,
+
+    /** 所属池子；evictable = true 时受该池子的上限约束。 */
+    val pool: String = AgentRegistry.DEFAULT_POOL,
 ) {
     init {
         require(model.isNotBlank()) { "model must not be blank" }
@@ -123,10 +134,49 @@ data class AgentSpec(
         require(contextWindowTokens == null || contextWindowTokens > 0) {
             "contextWindowTokens must be positive"
         }
+        require(subagents == null || persistJournal) {
+            "Only persistent agents can spawn subagents"
+        }
+        require(pool.isNotBlank()) { "pool must not be blank" }
     }
 
     companion object {
         const val DEFAULT_MAX_CONCURRENT_TOOL_CALLS = 8
+    }
+}
+
+/**
+ * 子代理能力的配方，由持有者声明。
+ *
+ * 管理器创建时记下持有者配方的 [AgentSpec.model] 和 [AgentSpec.backgroundThreshold]；
+ * 这里的 [model] / [backgroundThreshold] 为 null 时沿用记下的值。
+ */
+data class SubagentSpec(
+    /** 子代理用的模型；null 时用持有者配方的 model。 */
+    val model: String? = null,
+    /** 子代理的系统提示词。 */
+    val systemPrompt: suspend (Agent) -> String,
+    /** 子代理的工具，不含通信工具。 */
+    val tools: (Agent) -> List<AgentTool>,
+    val maxSteps: Int = 32,
+    /** 这棵子树最多有几层子代理；1 表示只有直接子代理。 */
+    val maxDepth: Int = 1,
+    /** 子代理的上下文压缩策略，必填。 */
+    val compaction: AgentCompactionSpec,
+    /** 允许转后台的工具的前台等待阈值；null 时用持有者的。 */
+    val backgroundThreshold: Duration? = null,
+    val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
+    val maxConcurrentToolCalls: Int = AgentSpec.DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
+) {
+    init {
+        require(model == null || model.isNotBlank()) { "model must not be blank" }
+        require(maxSteps > 0) { "maxSteps must be positive" }
+        require(maxDepth > 0) { "maxDepth must be positive" }
+        require(backgroundThreshold == null || backgroundThreshold.isPositive()) {
+            "backgroundThreshold must be positive"
+        }
+        require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
+        require(maxConcurrentToolCalls > 0) { "maxConcurrentToolCalls must be positive" }
     }
 }
 
@@ -160,6 +210,9 @@ sealed interface LocalToolChoicePolicy {
 class Agent internal constructor(
     val id: String,
     val evictable: Boolean = false,
+    val pool: String = AgentRegistry.DEFAULT_POOL,
+    /** 父代理的信箱；顶层 agent 为 null。 */
+    val parentMailbox: AgentMailbox? = null,
 ) : AutoCloseable {
     init {
         require(id.isNotBlank()) { "agentId must not be blank" }
@@ -174,6 +227,18 @@ class Agent internal constructor(
      */
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** 子代理能力；没配时为 null。 */
+    var subagents: SubagentManager? = null
+        private set
+
+    /** 自己的收件箱时间线；既没有父代理也没有子代理时为 null。 */
+    var inbox: CompactableTimeline? = null
+        private set
+
+    /** 子代理发来的新消息，replay = 0；没有子代理时为空。 */
+    var arrivals: Flow<AgentMessage> = emptyFlow()
+        private set
+
     private lateinit var context: AgentContext
     private lateinit var loop: AgentLoop
     private var compactor: ContextCompactor? = null
@@ -182,6 +247,30 @@ class Agent internal constructor(
     /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
     lateinit var tools: List<AgentTool>
         private set
+
+    private val closeLock = Any()
+    private val closeListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val closeGuards = CopyOnWriteArrayList<() -> Boolean>()
+    private var closeState = CloseState.OPEN
+    private val logger = LoggerFactory.getLogger(javaClass)
+
+    /** 已开始关闭、尚未完成时为 true；供工具判断生命周期。 */
+    @Volatile
+    var isClosing: Boolean = false
+        private set
+
+    private enum class CloseState { OPEN, CLOSING, CLOSED }
+
+    /** 装配子代理支持；由 [AgentRegistry] 在调用配方的工具工厂之前设置。 */
+    internal fun attachSubagentSupport(
+        inbox: CompactableTimeline?,
+        subagents: SubagentManager?,
+        arrivals: Flow<AgentMessage>,
+    ) {
+        this.inbox = inbox
+        this.subagents = subagents
+        this.arrivals = arrivals
+    }
 
     internal fun assemble(
         context: AgentContext,
@@ -233,6 +322,25 @@ class Agent internal constructor(
      */
     fun addEventListener(listener: (AgentEvent) -> Unit): () -> Unit = loop.addEventListener(listener)
 
+    /** 登记关闭回调；agent 第一次被关闭时调一次，先于循环关闭。 */
+    fun addCloseListener(listener: () -> Unit): () -> Unit {
+        synchronized(closeLock) {
+            if (closeState == CloseState.OPEN) {
+                closeListeners += listener
+                return { closeListeners.remove(listener) }
+            }
+        }
+        runCatching { listener() }
+            .onFailure { logger.warn("Late close listener failed: agentId={}", id, it) }
+        return {}
+    }
+
+    /** 登记淘汰否决条件：返回 false 就拒绝淘汰这个空闲 agent。 */
+    fun addCloseGuard(guard: () -> Boolean): () -> Unit {
+        closeGuards += guard
+        return { closeGuards.remove(guard) }
+    }
+
     /**
      * 启动一次运行并等待本次运行结束。
      *
@@ -255,19 +363,60 @@ class Agent internal constructor(
     /**
      * 关闭该 agent。
      *
-     * 先关执行循环阻止新 run 与新的工具调用，再关后台任务等进程树退出。
-     * （后台任务自身有独立作用域，不会随 run 结束被取消，所以必须在这里显式关闭。）
+     * 先阻止新运行并通知关闭回调，再关循环和后台任务，最后级联关闭子代理子树。
+     * 与 [closeIfIdle] 共用同一把锁，重复关闭等第一次完成后再返回，回调只触发一次。
      */
     override fun close() {
-        backgroundScope.cancel()
-        loop.close()
-        backgroundTasks?.close()
+        synchronized(closeLock) {
+            if (closeState != CloseState.OPEN) return
+            closeState = CloseState.CLOSING
+            isClosing = true
+            loop.beginClose(requireIdle = false)
+            try {
+                invokeCloseListeners()
+                loop.finishClose()
+                backgroundScope.cancel()
+                backgroundTasks?.close()
+                subagents?.close()
+            } finally {
+                closeState = CloseState.CLOSED
+            }
+        }
     }
 
     internal fun closeIfIdle(): Boolean {
-        if (!loop.closeIfIdle { backgroundTasks?.hasActiveTasks != true }) return false
-        backgroundScope.cancel()
-        backgroundTasks?.close()
-        return true
+        synchronized(closeLock) {
+            if (closeState != CloseState.OPEN) return false
+            if (!loop.beginClose(canClose = {
+                    backgroundTasks?.hasActiveTasks != true &&
+                        subagents?.hasActiveChildren != true &&
+                        closeGuards.all { guard ->
+                            runCatching { guard() }.getOrDefault(false)
+                        }
+                })) {
+                return false
+            }
+            closeState = CloseState.CLOSING
+            isClosing = true
+            try {
+                invokeCloseListeners()
+                loop.finishClose()
+                backgroundScope.cancel()
+                backgroundTasks?.close()
+                subagents?.close()
+            } finally {
+                closeState = CloseState.CLOSED
+            }
+            return true
+        }
+    }
+
+    private fun invokeCloseListeners() {
+        val listeners = closeListeners.toList()
+        closeListeners.clear()
+        for (listener in listeners) {
+            runCatching { listener() }
+                .onFailure { logger.warn("Close listener failed: agentId={}", id, it) }
+        }
     }
 }

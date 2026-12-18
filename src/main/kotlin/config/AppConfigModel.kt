@@ -19,6 +19,8 @@ data class AppConfig(
     val runtime: RuntimeConfig = RuntimeConfig(),
     val database: DatabaseConfig = DatabaseConfig(),
     val mediaCache: MediaCacheConfig = MediaCacheConfig(),
+    /** 顶层：池子名 -> 该池可淘汰 agent 的常驻上限。 */
+    val agentPoolSize: Map<String, Int> = emptyMap(),
     // key为mcpServers里的条目名；只有被chats引用的条目才会连接。
     val mcpServers: Map<String, McpServerConfig> = emptyMap(),
     val telegram: TelegramConfig? = null,
@@ -27,6 +29,8 @@ data class AppConfig(
     val chats: Map<String, ChatConfig> = emptyMap(),
 ) {
     init {
+        require(agentPoolSize.keys.all { it.isNotBlank() }) { "agentPoolSize的池子名不能为空" }
+        require(agentPoolSize.values.all { it >= 0 }) { "agentPoolSize不能为负数" }
         for ((chatId, chat) in chats) {
             require(chat.model in models) {
                 "chat '$chatId' references unknown model '${chat.model}'"
@@ -44,6 +48,11 @@ data class AppConfig(
             chat.customEmojiToText?.let { customEmojiToText ->
                 require(customEmojiToText.model in models) {
                     "chat '$chatId' customEmojiToText references unknown model '${customEmojiToText.model}'"
+                }
+            }
+            chat.subagents?.model?.let { model ->
+                require(model in models) {
+                    "chat '$chatId' subagents references unknown model '$model'"
                 }
             }
             for (server in chat.mcpServers) {
@@ -149,11 +158,37 @@ data class ChatConfig(
      * 默认关闭，因为群友反馈雪绒花的缓存命中率低：裁剪会在历史中段改动前缀，从改动处往后的缓存全部失效。
      */
     val trimStaleSteps: Boolean = false,
+
+    /** 子代理能力配置；不配置时不启用。 */
+    val subagents: SubagentConfig? = null,
 ) {
     init {
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }
     }
 }
+
+/**
+ * 单个 chat 的子代理配置。
+ *
+ * 开启后内核给聊天 agent 装配子代理能力，并用这里的参数拼出 [ink.chyk.edelweiss.agent.SubagentSpec]。
+ * 模型不写时沿用 chat 自己的模型；阈值、保留窗口和输出限制分别取 chat 的压缩与工具配置。
+ */
+data class SubagentConfig(
+    val enabled: Boolean = false,
+    /** 子代理用的模型；null 时用 chat 自己的 model。 */
+    val model: String? = null,
+    val maxSteps: Int = 32,
+    /** 这棵子树最多有几层子代理；1 表示只有直接子代理。 */
+    val maxDepth: Int = 1,
+) {
+    init {
+        require(model == null || model.isNotBlank()) { "chat.subagents.model不能为空" }
+        require(maxSteps > 0) { "chat.subagents.maxSteps必须为正数" }
+        require(maxDepth > 0) { "chat.subagents.maxDepth必须为正数" }
+    }
+}
+
+typealias SubagentsConfig = SubagentConfig
 
 /**
  * 单个 chat 的工具装配与输出限制配置。

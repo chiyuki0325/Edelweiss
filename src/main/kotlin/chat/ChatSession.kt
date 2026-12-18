@@ -19,7 +19,9 @@ import ink.chyk.edelweiss.agent.CompactableTimeline
 import ink.chyk.edelweiss.agent.CompactionOutcome
 import ink.chyk.edelweiss.agent.CompactionSession
 import ink.chyk.edelweiss.agent.ForcedSummaryTool
+import ink.chyk.edelweiss.agent.MESSAGE_AGENT_TOOL_NAME
 import ink.chyk.edelweiss.agent.PreparedTimelineSlice
+import ink.chyk.edelweiss.agent.SubagentSpec
 import ink.chyk.edelweiss.agent.TimelineEntry
 import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.agent.TimelineSliceCandidate
@@ -43,6 +45,7 @@ import ink.chyk.edelweiss.renderer.Renderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.skills.scanSkills
 import ink.chyk.edelweiss.tools.chatTools
+import ink.chyk.edelweiss.tools.chatToolGroups
 import ink.chyk.edelweiss.tools.STAY_SILENT_REASON_ARGUMENT
 import ink.chyk.edelweiss.tools.STAY_SILENT_TOOL_NAME
 import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
@@ -71,6 +74,7 @@ import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
+private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 
 /**
  * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
@@ -177,6 +181,34 @@ class ChatSession(
             // 读不到模式就不注册 agent，免得留下一个没人驱动的实例
             val offline = modeRepository.load(chatId)
             val skillCatalog = scanSkills(workspaceRuntime, chatConfig.skills.root)
+            val subagentSpec = chatConfig.subagents?.takeIf { it.enabled }?.let { config ->
+                SubagentSpec(
+                    model = config.model,
+                    systemPrompt = { PromptRenderer.render(SUBAGENT_SYSTEM_PROMPT_TEMPLATE) },
+                    tools = { childAgent ->
+                        chatToolGroups(
+                            agent = childAgent,
+                            session = this,
+                            workspaceRuntime = workspaceRuntime,
+                            outputLimiter = outputLimiter,
+                            webHttpClient = webHttpClient,
+                            mediaCache = mediaCache,
+                            mediaDescriber = mediaDescriber,
+                            systemOneClient = systemOneClient,
+                            mcpManager = mcpManager,
+                        ).shared
+                    },
+                    maxSteps = config.maxSteps,
+                    maxDepth = config.maxDepth,
+                    compaction = AgentCompactionSpec(
+                        maxContextTokens = chatConfig.compaction.maxContextTokens,
+                        workingWindowTokens = chatConfig.compaction.workingWindowTokens,
+                        forcedSummaryTool = ForcedSummaryTool(MESSAGE_AGENT_TOOL_NAME, "message"),
+                    ),
+                    toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
+                    maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
+                )
+            }
 
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
@@ -226,6 +258,7 @@ class ChatSession(
                     evictable = false,
                     persistJournal = true,
                     trimStaleSteps = chatConfig.trimStaleSteps,
+                    subagents = subagentSpec,
                 )
             }
             try {

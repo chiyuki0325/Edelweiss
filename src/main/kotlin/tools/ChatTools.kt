@@ -34,8 +34,18 @@ import ink.chyk.edelweiss.tools.web.webFetchTool
 import ink.chyk.edelweiss.tools.web.webSearchTool
 import io.ktor.client.HttpClient
 
+/** 聊天工具按归属拆开的两组；子代理只拿共享工具。 */
+data class ChatToolGroups(
+    /** 共享工具：不依赖聊天能力，子代理也可以使用。 */
+    val shared: List<AgentTool>,
+    /** 聊天专属工具：涉及聊天记录或对外发言。 */
+    val chatOnly: List<AgentTool>,
+) {
+    fun all(): List<AgentTool> = shared + chatOnly
+}
+
 /**
- * 按单个聊天会话的配置与适配器能力，装配该会话 agent 可用的工具列表。
+ * 按单个聊天会话的配置与适配器能力，装配该会话 agent 可用的全部工具。
  *
  * 由 [AgentSpec.tools] 在 agent 的壳建好之后调用，工具因此拿得到 [agent]：
  * `enter_focus` 和 `send_message` 的各个 guard 读写的是 [Agent.tempStates] 里本次运行的状态。
@@ -50,59 +60,82 @@ fun chatTools(
     mediaDescriber: MediaDescriber? = null,
     systemOneClient: SystemOneClient? = null,
     mcpManager: McpClientManager,
-): List<AgentTool> = buildList {
+): List<AgentTool> = chatToolGroups(
+    agent = agent,
+    session = session,
+    workspaceRuntime = workspaceRuntime,
+    outputLimiter = outputLimiter,
+    webHttpClient = webHttpClient,
+    mediaCache = mediaCache,
+    mediaDescriber = mediaDescriber,
+    systemOneClient = systemOneClient,
+    mcpManager = mcpManager,
+).all()
+
+/** 装配聊天工具并保留「共享 / 聊天专属」的分组，供聊天与子代理分别取用。 */
+fun chatToolGroups(
+    agent: Agent,
+    session: ChatSession,
+    workspaceRuntime: WorkspaceRuntime,
+    outputLimiter: ToolOutputLimiter,
+    webHttpClient: HttpClient,
+    mediaCache: MediaCache,
+    mediaDescriber: MediaDescriber? = null,
+    systemOneClient: SystemOneClient? = null,
+    mcpManager: McpClientManager,
+): ChatToolGroups {
     val toolsConfig = session.chatConfig.tools
-
-    add(sendMessageTool(agent, session, workspaceRuntime, buildSendMessageHooks(session, systemOneClient)))
-
-    if (session.adapter is ReactionAdapter) {
-        add(reactMessageTool(session, toolsConfig.reactMessage.disabledReactions))
-    }
-
-    add(downloadAttachmentTool(session.chatId, session.adapter, session.events, mediaCache, workspaceRuntime))
-
-    // 两个读图工具只在 chat 配置了 imageToText 时装配；视觉模型名与像素预算都取自同一份配置。
-    session.chatConfig.imageToText?.let { imageConfig ->
-        val describer = requireNotNull(mediaDescriber) {
-            "mediaDescriber is required when chat '${session.chatId}' configures imageToText"
+    val shared = buildList {
+        add(bashTool(workspaceRuntime, outputLimiter, toolsConfig.maxOutputBytes))
+        toolsConfig.webSearch?.let { add(webSearchTool(buildWebSearchProvider(it, webHttpClient))) }
+        toolsConfig.webFetch?.let {
+            add(webFetchTool(buildWebFetchLinks(it, webHttpClient, session.adapter as? InstantViewAdapter)))
         }
-        val imageLoader = ChatImageLoader(
-            chatId = session.chatId,
-            adapter = session.adapter,
-            events = session.events,
-            mediaCache = mediaCache,
-            workspaceRuntime = workspaceRuntime,
+        addAll(mcpTools(session.chatConfig.mcpServers, mcpManager, workspaceRuntime))
+    }
+    val chatOnly = buildList {
+        add(sendMessageTool(agent, session, workspaceRuntime, buildSendMessageHooks(session, systemOneClient)))
+
+        if (session.adapter is ReactionAdapter) {
+            add(reactMessageTool(session, toolsConfig.reactMessage.disabledReactions))
+        }
+
+        add(downloadAttachmentTool(session.chatId, session.adapter, session.events, mediaCache, workspaceRuntime))
+
+        // 两个读图工具只在 chat 配置了 imageToText 时装配；视觉模型名与像素预算都取自同一份配置。
+        session.chatConfig.imageToText?.let { imageConfig ->
+            val describer = requireNotNull(mediaDescriber) {
+                "mediaDescriber is required when chat '${session.chatId}' configures imageToText"
+            }
+            val imageLoader = ChatImageLoader(
+                chatId = session.chatId,
+                adapter = session.adapter,
+                events = session.events,
+                mediaCache = mediaCache,
+                workspaceRuntime = workspaceRuntime,
+            )
+            add(readImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
+            add(askAboutImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
+        }
+
+        add(enterFocusTool(agent))
+
+        add(
+            if (toolsConfig.staySilent.recordReason) {
+                StaySilentWithReasonTool
+            } else {
+                StaySilentTool
+            },
         )
-        add(readImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
-        add(askAboutImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
+
+        add(SleepTool)
     }
-
-    add(enterFocusTool(agent))
-
-    add(
-        if (toolsConfig.staySilent.recordReason) {
-            StaySilentWithReasonTool
-        } else {
-            StaySilentTool
-        },
-    )
-
-    add(SleepTool)
-
-    add(bashTool(workspaceRuntime, outputLimiter, toolsConfig.maxOutputBytes))
-
-    toolsConfig.webSearch?.let { add(webSearchTool(buildWebSearchProvider(it, webHttpClient))) }
-
-    toolsConfig.webFetch?.let {
-        add(webFetchTool(buildWebFetchLinks(it, webHttpClient, session.adapter as? InstantViewAdapter)))
-    }
-
-    addAll(mcpTools(session.chatConfig.mcpServers, mcpManager, workspaceRuntime))
-}.also { tools ->
-    val duplicates = tools.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+    val allTools = shared + chatOnly
+    val duplicates = allTools.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
     require(duplicates.isEmpty()) {
         "Duplicate tool names in chat '${session.chatId}': ${duplicates.joinToString()}"
     }
+    return ChatToolGroups(shared = shared, chatOnly = chatOnly)
 }
 
 private fun buildWebSearchProvider(

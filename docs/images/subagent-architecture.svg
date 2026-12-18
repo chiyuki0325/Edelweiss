@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 720" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:10}
+.n{fill:none;stroke:#3b82c4;stroke-width:1.6;stroke-dasharray:6 5;rx:10}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:14px;font-weight:600;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.old{fill:none;stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
+.new{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.old{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<text class="s" x="24" y="24">package agent · 持有者（聊天里就是主 agent）</text>
+<text class="s" x="584" y="24">package agent · 子代理</text>
+
+<rect class="b" x="20" y="38" width="500" height="500"/>
+<text class="t" x="36" y="64">持有者 Agent</text>
+<text class="k" x="160" y="64">配方里 subagents 非空</text>
+
+<rect class="b" x="36" y="78" width="468" height="112"/>
+<text class="m" x="50" y="102">上下文与工具</text>
+<text class="s" x="50" y="124">时间线：业务时间线 · 收件箱 · agent_steps · background_tasks</text>
+<text class="s" x="50" y="146">工具：业务工具 + spawn_agent + message_agent</text>
+<text class="s" x="50" y="168">基类调度器自动 wakeOn(agent.arrivals)</text>
+
+<rect class="n" x="36" y="204" width="468" height="154"/>
+<text class="m" x="50" y="228">SubagentManager</text>
+<text class="s" x="50" y="250">持有信箱 · 子代理 id · 每个常驻子代理的调度器</text>
+<text class="s" x="50" y="272">spawn：写 task 行发号 → 池里 getOrCreate(id, parentMailbox)</text>
+<text class="s" x="50" y="294">send：上钉 → 确保常驻 → 写 message 行 → 显式拉起 → 拔钉</text>
+<text class="s" x="50" y="316">不用锁：closed 标记 + 并发映射；关闭回调只摘句柄、关调度器</text>
+<text class="s" x="50" y="338">close：关调度器，registry.remove 子代理，级联收子树</text>
+
+<rect class="n" x="36" y="372" width="468" height="150"/>
+<text class="m" x="50" y="396">AgentMailbox</text>
+<text class="k" x="166" y="396">一个持有者一个，一对多</text>
+<text class="s" x="50" y="418">arrivals：子代理发来的消息，持有者的调度器订阅</text>
+<text class="s" x="50" y="440">post(from, …)：只有持有者的子代理能投，先写表再热流</text>
+<text class="s" x="50" y="462">childIds() / addChild(id)：惰性读 task 行，创建时追加</text>
+<text class="s" x="50" y="484">pendingArrivals：有信没读过时持有者不可淘汰</text>
+
+<rect class="b" x="580" y="38" width="460" height="500"/>
+<text class="t" x="596" y="64">子代理 Agent</text>
+<text class="k" x="720" y="64">sa-{task 行主键}</text>
+
+<rect class="b" x="596" y="78" width="428" height="112"/>
+<text class="m" x="610" y="102">上下文与工具</text>
+<text class="s" x="610" y="124">时间线：收件箱 · agent_steps · background_tasks</text>
+<text class="s" x="610" y="146">工具：共享工具 + message_agent</text>
+<text class="s" x="610" y="168">看不到持有者的业务时间线</text>
+
+<rect class="n" x="596" y="204" width="428" height="92"/>
+<text class="m" x="610" y="228">parentMailbox</text>
+<text class="s" x="610" y="250">父代理的信箱对象；回合结束往这里投 result / error</text>
+<text class="s" x="610" y="272">子代理往父代理寄信只经过这个引用</text>
+
+<rect class="b" x="596" y="310" width="428" height="92"/>
+<text class="m" x="610" y="334">回合结算</text>
+<text class="k" x="690" y="334">内核装配</text>
+<text class="s" x="610" y="356">onRunEnd 钩子：运行收尾时、回到 IDLE 之前</text>
+<text class="s" x="610" y="378">按结果 post result 或 error，唤醒父代理</text>
+
+<rect class="b" x="596" y="416" width="428" height="106"/>
+<text class="m" x="610" y="440">自己也能开子代理时</text>
+<text class="s" x="610" y="462">配方里 subagents = 持有者的 SubagentSpec 减一层深度</text>
+<text class="s" x="610" y="484">它成为持有者，有自己的信箱和管理器</text>
+<text class="s" x="610" y="506">信箱的树和 agent 的树同形</text>
+
+<rect class="b" x="20" y="570" width="1020" height="122"/>
+<text class="m" x="36" y="596">agent_messages</text>
+<text class="k" x="170" y="596">一张表管所有收件箱；AgentMailboxStore 按 to_agent 读写</text>
+<text class="s" x="36" y="620">id（自增主键，发号用）· seq · from_agent · to_agent · type · content · at_ms</text>
+<text class="s" x="36" y="644">写：管理器写 task / message 行，信箱的 post 写子代理的来信</text>
+<text class="s" x="36" y="668">读：每个 agent 的收件箱时间线，按 to_agent 取</text>
+
+<path class="old" d="M504 216 L540 216 L540 70 L578 70"/>
+<path class="new" d="M596 272 L552 272 L552 440 L506 440"/>
+<text class="k" x="546" y="360" text-anchor="end">引用</text>
+</svg>

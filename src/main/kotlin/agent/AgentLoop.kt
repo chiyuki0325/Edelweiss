@@ -88,6 +88,7 @@ class AgentLoop(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleLock = Any()
     @Volatile private var closed = false
+    @Volatile private var closing = false
     private var run: Job? = null
 
     private val _state = MutableStateFlow<AgentState>(AgentState.IDLE)
@@ -151,6 +152,7 @@ class AgentLoop(
     override fun close() {
         synchronized(lifecycleLock) {
             if (closed) return
+            closing = true
             closed = true
             scope.cancel()
         }
@@ -161,13 +163,39 @@ class AgentLoop(
      *
      * [canClose] 在外层持有同一把锁时求值，让「空闲」与「没有运行中后台任务」成为一个原子判定。
      */
-    internal fun closeIfIdle(canClose: () -> Boolean): Boolean = synchronized(lifecycleLock) {
-        if (closed || _state.value != AgentState.IDLE) return false
+    internal fun closeIfIdle(canClose: () -> Boolean): Boolean {
+        if (!beginClose(canClose = canClose)) return false
+        finishClose()
+        return true
+    }
+
+    /**
+     * 关闭的第一阶段：在生命周期锁内确认条件并置位，阻止之后的新运行。
+     *
+     * 调用方在 [finishClose] 之前可以安全地调用外部关闭回调；回调里的调度器不会反过来
+     * 在持锁状态下等待这把生命周期锁。
+     */
+    internal fun beginClose(
+        requireIdle: Boolean = true,
+        canClose: () -> Boolean = { true },
+    ): Boolean = synchronized(lifecycleLock) {
+        if (closed || closing) return false
+        if (requireIdle && _state.value != AgentState.IDLE) return false
         if (!canClose()) return false
-        closed = true
-        scope.cancel()
+        closing = true
         true
     }
+
+    /** 关闭的第二阶段：释放协程作用域并标记为已关闭。 */
+    internal fun finishClose() {
+        synchronized(lifecycleLock) {
+            if (closed) return
+            closing = true
+            closed = true
+            scope.cancel()
+        }
+    }
+
 
     //endregion
 
@@ -187,22 +215,23 @@ class AgentLoop(
     // 写所有synchronized(同一个对象)的代码块都会被强制顺序执行，防止并发启动/关闭/打断导致状态混乱。
 
     private fun startInternal(): ActiveRun? = synchronized(lifecycleLock) {
-        if (closed) return null
+        if (closed || closing) return null
         if (!_state.compareAndSet(AgentState.IDLE, AgentState.REASONING)) return null
         logger.info("Agent state: agentId={} {} -> {}", id, AgentState.IDLE, AgentState.REASONING)
         tempStates.clear()
         lastActiveAt = clock.now()
         val completion = CompletableDeferred<RunResult>()
-        val lastResult = AtomicReference<LoopResult?>(null) // 暂存本次 runLoop 的返回值
+        val lastResult = AtomicReference<RunResult?>(null) // 暂存本次运行的收尾结果
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                lastResult.set(runLoop())
+                lastResult.set(runToResult())
             } catch (error: CancellationException) {
                 // 取消异常要继续往上抛给协程框架
                 throw error
             } catch (error: Exception) {
                 // 炸了。
                 logger.error("Agent loop failed: agentId={}", id, error)
+                lastResult.set(RunResult(null, RunEndReason.FAILED, error))
             }
         }
         // 如果 job 刚入队还没进 try 就撞上 interrupt() 或关机 close()，finally 不会执行，
@@ -220,7 +249,7 @@ class AgentLoop(
             }
             val loopResult = lastResult.get()
             val result = when {
-                loopResult != null -> RunResult(loopResult.assistant, loopResult.reason)
+                loopResult != null -> loopResult
                 job.isCancelled -> RunResult(null, RunEndReason.INTERRUPTED)
                 else -> RunResult(null, RunEndReason.FAILED)
             }
@@ -270,6 +299,23 @@ class AgentLoop(
     //endregion
 
     //region 主执行循环与模型调用
+
+    /** 执行一轮并调用收尾钩子；正常收尾、跑满步数和循环异常都经过这里，取消不经过。 */
+    private suspend fun runToResult(): RunResult {
+        val result = try {
+            val loopResult = runLoop()
+            RunResult(loopResult.assistant, loopResult.reason)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.error("Agent loop failed: agentId={}", id, error)
+            RunResult(null, RunEndReason.FAILED, error)
+        }
+        for (hook in hooks) {
+            runHook(hook) { it.onRunEnd(result) }
+        }
+        return result
+    }
 
     private suspend fun runLoop(): LoopResult {
         val toolsByName = tools.associateBy { it.name }
@@ -713,6 +759,8 @@ class AgentLoop(
 data class RunResult(
     val assistant: LlmMessage.Assistant?,
     val reason: RunEndReason,
+    /** [RunEndReason.FAILED] 时循环里抛出的异常。 */
+    val error: Throwable? = null,
 )
 
 /**

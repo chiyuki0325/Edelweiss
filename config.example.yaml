@@ -6,6 +6,12 @@ database:
 mediaCache:
   ttlDays: 30
 
+# 内存中各池子可淘汰 agent 的驻留上限；池子满了会按最久未活跃淘汰空闲 agent，可进硬盘的踢进硬盘
+# 需要按机器内存大小调节。
+agentPoolSize:
+  default: 64
+  subagent: 64
+
 # 工作区运行时配置；不写时使用下方本机默认值，也可替换为 docker exec / ssh 等隔离环境命令前缀。
 # runtime:
 #   shell: ["/bin/bash", "-c"]
@@ -174,6 +180,15 @@ chats:
 
       # 自动裁剪历史 agent 活动轨迹。省 token，但会在历史中段改动前缀、拉低缓存命中率。
       trimStaleSteps: false
+
+      # 子代理能力；不写时不启用。开启后聊天 agent 会得到 spawn_agent 与 message_agent。
+      # subagents:
+      #   enabled: true
+      #   # 不写时用 chat 自己的 model
+      #   model: primary
+      #   maxSteps: 32
+      #   # 这棵子树最多有几层子代理；1 表示只有直接子代理
+      #   maxDepth: 1
 
   entries: {}
   # entries:

@@ -11,11 +11,14 @@ import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.AgentMailboxStore
+import ink.chyk.edelweiss.agent.PersistentAgentMailboxStore
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
+import ink.chyk.edelweiss.database.repos.AgentMessageRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
@@ -73,6 +76,8 @@ class EdelweissApp(
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
+    val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
+    val agentMailboxStore: AgentMailboxStore = PersistentAgentMailboxStore(agentMessages)
 
     val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
     val webHttpClient: HttpClient = webHttpClient()
@@ -123,7 +128,9 @@ class EdelweissApp(
                 stepRepository = agentSteps,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
+                mailboxStore = agentMailboxStore,
                 sequencer = sequences,
+                pools = config.agentPoolSize,
                 outputLimiter = outputLimiter,
             )
             visionAgentRunner = VisionAgentRunner(agentRegistry)

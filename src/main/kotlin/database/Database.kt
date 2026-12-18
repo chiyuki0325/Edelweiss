@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.database
 
 import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
+import ink.chyk.edelweiss.database.tables.AgentMessagesTable
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
@@ -42,6 +43,7 @@ fun openDatabase(path: String): Database {
             MediaDescriptionsTable,
             AgentCompactionsTable,
             BackgroundTasksTable,
+            AgentMessagesTable,
         )
         ClockTable.insertIgnore {
             it[id] = 1

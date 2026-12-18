@@ -84,6 +84,8 @@ open class AgentScheduler(
     init {
         // 后台任务结束不需要掐断正在推理的那一轮，只要空闲下来后跑一次。
         wakeOn(agent.backgroundTaskCompletions) { record -> BackgroundTaskCompleted(record.id) }
+        // 子代理寄来的信已经写进持有者的收件箱，唤醒一次让它进入下一份快照。
+        wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id) }
     }
 
     //region 对外入口

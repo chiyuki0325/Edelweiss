@@ -108,4 +108,11 @@ interface AgentHook {
      * 返回 [StepDecision.Stop] 时本次运行就此收尾。
      */
     suspend fun onStepComplete(completion: StepCompletion): StepDecision = StepDecision.Continue
+
+    /**
+     * 一轮运行收尾时、状态切回 [AgentState.IDLE] 之前调用。
+     *
+     * 正常收尾、跑满 `maxSteps`、循环出错都会调；被打断或取消时不调。
+     */
+    suspend fun onRunEnd(result: RunResult) {}
 }
