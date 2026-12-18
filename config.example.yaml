@@ -100,6 +100,10 @@ chats:
       # 被屏蔽用户的平台原始ID：消息脱敏成 blocked 占位，编辑和反应丢弃，typing 不延长等待窗口
       # blockedUserIds: []
 
+      # 平台用户ID -> 渲染时优先显示的昵称，启动时读取一次；profile 里的映射按用户ID合并，entry 可覆盖单个用户
+      # nicknameOverride:
+      #   8682431206: 小冰猫
+
       # 配置后，图片在入站阶段先转成文字再进入聊天上下文；设为null则只保留附件元数据。
       imageToText:
         model: vision

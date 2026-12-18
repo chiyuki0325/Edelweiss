@@ -98,7 +98,7 @@ class ChatSession(
     private val repository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
     private val agentRegistry: AgentRegistry,
-    val renderer: Renderer = Renderer(),
+    val renderer: Renderer = Renderer(nicknameOverride = chatConfig.nicknameOverride),
     private val workspaceRuntime: WorkspaceRuntime,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,

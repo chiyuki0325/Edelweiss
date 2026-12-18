@@ -119,6 +119,12 @@ data class ChatConfig(
      */
     val blockedUserIds: List<String> = emptyList(),
     /**
+     * 平台用户ID -> 渲染时优先显示的昵称。
+     *
+     * 启动时读取一次，不改写入站事件；对象字段参与 profile 的递归合并，所以 profile 和 entry 的映射可以按用户ID叠加。
+     */
+    val nicknameOverride: Map<String, String> = emptyMap(),
+    /**
      * 图片转文字使用的模型；不配置时不识图，附件只保留元数据。
      *
      * 主聊天模型只处理文本，图片要在进入聊天上下文之前先转成描述。

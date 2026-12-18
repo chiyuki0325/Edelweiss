@@ -34,7 +34,7 @@ import kotlin.time.Instant
  */
 class Renderer(
     private val zone: ZoneId = ZoneId.systemDefault(),
-    private val contactNames: Map<String, String> = emptyMap(),
+    private val nicknameOverride: Map<String, String> = emptyMap(),
 ) {
     fun render(context: IntermediateContext): RenderedContext {
         val rendered = ArrayList<RenderedContextNode>(context.nodes.size)
@@ -256,7 +256,8 @@ class Renderer(
         is ChatContent.CustomEmoji -> renderCustomEmoji(node)
 
         is ChatContent.Forward -> "<forwarded-messages>" + node.messages.joinToString("") { message ->
-            val sender = message.senderId?.let { "${message.senderName} ($it)" } ?: message.senderName
+            val senderName = message.senderId?.let { nicknameOverride[it] } ?: message.senderName
+            val sender = message.senderId?.let { "$senderName ($it)" } ?: senderName
             "<forwarded-message sender=\"${escapeXmlAttr(sender)}\">" +
                     "${renderContent(message.content)}</forwarded-message>"
         } + "</forwarded-messages>"
@@ -339,8 +340,7 @@ class Renderer(
     //region 格式化
 
     private fun formatSender(user: ChatUser): String {
-        val contactName = contactNames[user.id]
-        val displayName = contactName ?: user.displayName.ifEmpty { user.username ?: user.id }
+        val displayName = nicknameOverride[user.id] ?: user.displayName.ifEmpty { user.username ?: user.id }
         if (user.username != null && user.username != displayName) {
             return "$displayName (@${user.username})"
         }
