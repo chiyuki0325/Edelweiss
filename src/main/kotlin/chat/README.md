@@ -3,11 +3,11 @@
 每个聊天都有自己的 `ChatSession`。它持有平台适配器和聊天时间线，并为主 agent 装配提示词、工具和调度器。
 
 ```text
-平台客户端 → ChatSession.accept() → 归档事件并更新聊天时间线
-    │                                      │
-    └─ 提交后发布通知                       │
-             ↓                             ↓
-    ChatAgentScheduler ── 启动运行 → AgentContext.snapshot()
+平台事件 → ChatSession.accept()
+               ├─ 历史锁内 → 归档、投影、更新 ChatTimeline
+               └─ 释放锁后 → 会话通知队列 → 处理命令或通知调度器
+
+输入状态 → ChatSession.onTyping() → ChatAgentScheduler
 ```
 
 | 包 | 职责 |

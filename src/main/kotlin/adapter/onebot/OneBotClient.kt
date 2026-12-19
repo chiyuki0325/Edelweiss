@@ -25,8 +25,6 @@ import java.util.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 
@@ -88,8 +86,6 @@ class OneBotClient(
     private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val mutableEvents = MutableSharedFlow<StoredChatEvent>(extraBufferCapacity = 64)
-    override val events = mutableEvents.asSharedFlow()
     private var ingress: OneBotIngress? = null
     private var job: Job? = null
     @Volatile private var client: OneBotTransport? = null
@@ -117,7 +113,6 @@ class OneBotClient(
                 OneBotEventMapper.map(hydrateMessage(raw, Hydration.NONE), receivedAt)
                     ?.let(blockedUsers::redact)
             },
-            publish = { mutableEvents.emit(it) },
         )
         val transport = OneBotTransport(config) { raw, receivedAt ->
             incoming.enqueue(raw, receivedAt)

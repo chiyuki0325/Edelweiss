@@ -6,11 +6,11 @@
 
 Kotlin主动连接桥接进程的WebSocket，桥接进程需要单独启动。WebSocket承载RPC和事件，附件上传走HTTP multipart；Bot与旁观UserBot的接入逻辑位于桥接端。
 
-`TelegramBridgeClient`负责通信，`TelegramClient`负责chat过滤、事件转换后的保存与发布。chat级Adapter复用Client；群Adapter额外提供历史查询，基础Adapter提供反应（发送与可用列表查询）、输入状态和输入状态轮询能力。
+`TelegramBridgeClient`负责通信，`TelegramClient` 负责按群过滤、转换事件并回调应用。chat级Adapter复用Client；群Adapter额外提供历史查询，基础Adapter提供反应（发送与可用列表查询）、输入状态和输入状态轮询能力。
 
 ## 主要流程
 
-消息、编辑、删除和反应由 `ChatSession` 提交投影并更新内存，再由 `TelegramClient` 发布通知。`ChatSessionRegistry` 订阅通知并按群入队。桥接端的批量删除通知在这里拆成多个单条删除事件，共用原通知的接收时间和发生时间。输入状态走独立事件流。
+消息、编辑、删除和反应交给对应的 `ChatSession`。会话提交投影、更新内存并释放历史锁后，自行将通知入队。桥接端的批量删除通知在这里拆成多个单条删除事件，共用原通知的接收时间和发生时间。输入状态通过回调直接交给对应会话的 `onTyping()`。
 
 反应的去抖、频道匿名反应的反应者差集和服务消息映射都在桥接端完成，Kotlin收到的仍是带发送者的增减事件。输入状态轮询由聊天调度器的防抖状态驱动：进入等待时开启，批次提交或会话关闭时停止。
 

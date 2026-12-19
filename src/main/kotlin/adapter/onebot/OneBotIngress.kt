@@ -3,7 +3,6 @@ package ink.chyk.edelweiss.adapter.onebot
 import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
-import ink.chyk.edelweiss.chat.model.StoredChatEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.TimeSource
@@ -13,7 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import org.slf4j.LoggerFactory
 
 /**
- * 按chat将持久化收件箱中的OneBot原始事件转换、入库并发布。
+ * 按聊天顺序转换 OneBot 收件箱中的原始事件并提交给对应会话。
  *
  * 成员查询或合并转发查询失败时，原始数据仍需保留供恢复；内存Channel只负责唤醒，不承载消息本身。
  * 每个chat严格按接收顺序处理队头：转换失败先延后重试，尝试次数用尽后降级转换入库，
@@ -25,7 +24,6 @@ internal class OneBotIngress(
     private val transform: suspend (JsonObject, Instant) -> ChatEvent?,
     /** 不发起平台查询、不归档媒体的转换；纯本地处理，原始事件按自带的字段入库。 */
     private val transformDegraded: suspend (JsonObject, Instant) -> ChatEvent?,
-    private val publish: suspend (StoredChatEvent) -> Unit,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val signals = chatIds.associateWith { Channel<Unit>(Channel.CONFLATED) }
@@ -72,7 +70,7 @@ internal class OneBotIngress(
                 delay(waitMs)
                 continue
             }
-            val persisted = try {
+            try {
                 val messageId = if (item.raw.text("post_type") in setOf("message", "message_sent"))
                     item.raw.requiredText("message_id") else null
                 if (messageId != null && messageId in seen) {
@@ -84,22 +82,18 @@ internal class OneBotIngress(
                     inbox.discard(item.id)
                     continue
                 }
-                val stored = inbox.commit(item.id, event)
+                inbox.commit(item.id, event)
                 // 发送API只返回消息ID，主动补入的消息与NapCat自报消息会在这里相遇。
-                val persisted = stored.event
-                if (persisted.payload is ChatEventPayload.Message) {
-                    seen += persisted.payload.messageId
+                if (event.payload is ChatEventPayload.Message) {
+                    seen += event.payload.messageId
                     if (seen.size > 10_000) seen.remove(seen.first())
                 }
-                stored
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 inbox.defer(item, error)
                 logger.error("OneBot event retained for recovery (id={}, error={})", item.id, error.javaClass.simpleName)
-                continue
             }
-            publish(persisted)
         }
     }
 

@@ -19,15 +19,12 @@ import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
-import ink.chyk.edelweiss.chat.model.StoredChatEvent
 import ink.chyk.edelweiss.config.TelegramConfig
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
@@ -73,7 +70,8 @@ private val TELEGRAM_TARGETLESS_METHODS = setOf(
 class TelegramClient(
     private val config: TelegramConfig,
     private val allowedChats: Set<String>,
-    private val accept: suspend (ChatEvent) -> StoredChatEvent,
+    private val accept: suspend (ChatEvent) -> Unit,
+    private val onTyping: (chatId: String, userId: String) -> Unit,
     private val blockedUsers: BlockedUserPolicy,
     private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {
@@ -82,10 +80,6 @@ class TelegramClient(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // 启停请求必须按调用顺序到达桥接端：同一次防抖里的 start / stop 乱序会让轮询停不下来。
     private val typingPollScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private val mutableEvents = MutableSharedFlow<StoredChatEvent>(extraBufferCapacity = 64)
-    private val mutableTyping = MutableSharedFlow<TelegramTyping>(extraBufferCapacity = 64)
-    override val events = mutableEvents.asSharedFlow()
-    val typing = mutableTyping.asSharedFlow()
 
     @Volatile
     private var client: TelegramBridgeClient? = null
@@ -371,7 +365,7 @@ class TelegramClient(
         if (name == "delete") {
             val deleted = bridge.json.decodeFromJsonElement<Deleted>(data)
             for (messageId in deleted.messageIds) {
-                publish(ChatEvent(
+                processEvent(ChatEvent(
                     "telegram:${deleted.chatId}", receivedAt, Instant.fromEpochMilliseconds(deleted.dateMs),
                     ChatEventPayload.Delete(messageId),
                 ))
@@ -391,15 +385,16 @@ class TelegramClient(
             }
             "typing" -> {
                 val typing = bridge.json.decodeFromJsonElement<TelegramTyping>(data)
-                mutableTyping.tryEmit(typing.copy(chatId = "telegram:${typing.chatId}"))
+                val chatId = "telegram:${typing.chatId}"
+                if (chatId in allowedChats) onTyping(chatId, typing.userId)
                 return
             }
             else -> return
         }
-        publish(event)
+        processEvent(event)
     }
 
-    private suspend fun publish(event: ChatEvent) {
+    private suspend fun processEvent(event: ChatEvent) {
         if (event.chatId !in allowedChats) return
         val accepted = blockedUsers.redact(event)
         if (accepted == null) {
@@ -429,7 +424,7 @@ class TelegramClient(
                 resolveCustomEmojiSources(emojiFallbacks)
             },
         ) ?: accepted
-        mutableEvents.emit(accept(enriched))
+        accept(enriched)
     }
 
     /**
