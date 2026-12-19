@@ -10,6 +10,6 @@ data class ChatMutation(
     val user: ChatUser? = null,
     val title: String? = null,
 ) {
-    /** 同时追加改名和消息时，只有消息的序号用于调度。 */
-    val messageSeq: Long? get() = appended.singleOrNull { it is ChatNode.Message }?.seq
+    /** 成员改名时同一次投影还会追加改名记录，只有新增的消息交给会话判断是否入队。 */
+    val newMessage: ChatNode.Message? get() = appended.filterIsInstance<ChatNode.Message>().singleOrNull()
 }

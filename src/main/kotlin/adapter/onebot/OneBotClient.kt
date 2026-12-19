@@ -82,6 +82,7 @@ class OneBotClient(
     private val config: OneBotConfig,
     private val allowedChats: Set<String>,
     private val inbox: OneBotInboxRepository,
+    private val accept: suspend (event: ChatEvent, acknowledge: () -> Unit) -> Unit,
     private val blockedUsers: BlockedUserPolicy,
     private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {
@@ -98,7 +99,7 @@ class OneBotClient(
     override fun start() {
         if (job?.isActive == true) return
         val incoming = OneBotIngress(
-            allowedChats, inbox,
+            allowedChats, inbox, accept,
             transform = { raw, receivedAt ->
                 val mapped = OneBotEventMapper.map(hydrateMessage(raw), receivedAt)
                     ?.let(blockedUsers::redact)

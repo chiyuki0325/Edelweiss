@@ -79,7 +79,7 @@ class EdelweissApp(
     val chatModes: ChatModeRepository = ChatModeRepository(database)
     val agentSteps: AgentStepRepository = AgentStepRepository(database)
     val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
-    val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, ::acceptEvent)
+    val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
@@ -217,7 +217,7 @@ class EdelweissApp(
         // 2. 连接 MCP server；工具清单在启动时定下来，连不上的 server 只记日志
         runBlocking { mcpManager.connect() }
 
-        // 3. 平台连接开始接收事件前，各会话需要完成历史恢复并准备好通知队列
+        // 3. 平台连接开始接收事件前，各会话需要完成历史恢复并准备好调度队列
         chatSessionRegistry.start()
 
         // 4. 建立各启用平台的连接
@@ -304,9 +304,9 @@ class EdelweissApp(
         }
     }
 
-    private suspend fun acceptEvent(event: ChatEvent, onCommit: () -> Unit = {}) {
+    private suspend fun acceptEvent(event: ChatEvent, acknowledge: () -> Unit = {}) {
         val session = requireNotNull(chatSessionRegistry.find(event.chatId)) { "Unknown chat: ${event.chatId}" }
-        session.accept(event, onCommit)
+        session.accept(event, acknowledge)
     }
 
     private fun buildPlatforms(): Pair<List<PlatformClient>, Map<String, Adapter>> {
@@ -337,7 +337,12 @@ class EdelweissApp(
                 "onebot" -> {
                     val settings = requireNotNull(config.onebot) { "OneBot chats require onebot configuration" }
                     val client = OneBotClient(
-                        settings, chatIds.toSet(), oneBotInbox, blockedUsers, inboundMediaProcessor,
+                        config = settings,
+                        allowedChats = chatIds.toSet(),
+                        inbox = oneBotInbox,
+                        accept = ::acceptEvent,
+                        blockedUsers = blockedUsers,
+                        mediaProcessor = inboundMediaProcessor,
                     )
                     clients += client
                     for (chatId in chatIds) {

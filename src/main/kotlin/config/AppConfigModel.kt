@@ -106,7 +106,7 @@ data class ChatConfig(
     /** 系统提示词里 `You are {{ identityName }}.` 用的名字。 */
     val identityName: String = "Edelweiss",
     val skills: SkillsConfig = SkillsConfig(),
-    // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
+    // 按新增外部消息的条数限制调度队列。队列满时记录错误，消息已保存在历史中。
     val eventQueueCapacity: Int = 256,
     /** 兼容旧配置。仅在升级旧库时选择存量历史的还原方式。 */
     val projectionEnabled: Boolean = true,

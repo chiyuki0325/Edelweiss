@@ -2,7 +2,7 @@
 
 这里是`ink.chyk.edelweiss`的源码入口，负责加载配置并手写装配运行期组件。
 
-`Main.kt`读取配置、构造`EdelweissApp`并注册 JVM 关闭钩子；配置了chat时，主线程等待退出信号。`EdelweissApp.start()`按固定顺序执行过期媒体缓存清理、连接 MCP server、启动`ChatSessionRegistry`（恢复历史并启动各会话的通知队列）与启动各平台`PlatformClient`；`close()`按相反顺序停止平台连接、排空会话队列并释放 Agent、MCP 连接与 HTTP 资源。
+`Main.kt`读取配置、构造`EdelweissApp`并注册 JVM 关闭钩子；配置了chat时，主线程等待退出信号。`EdelweissApp.start()`按固定顺序执行过期媒体缓存清理、连接 MCP server、启动`ChatSessionRegistry`（恢复历史并启动各会话的调度队列）与启动各平台`PlatformClient`；`close()`按相反顺序停止平台连接、排空会话队列并释放 Agent、MCP 连接与 HTTP 资源。
 
 ## 包与职责
 
