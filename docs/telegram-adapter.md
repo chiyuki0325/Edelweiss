@@ -2,18 +2,9 @@
 
 ## 设计边界
 
-```text
-Telegram Bot API ←→ grammY ─┐
-                           ├─ Node Telegram Bridge ←WS/HTTP→ Kotlin TelegramClient
-Telegram MTProto ←→ GramJS ┘                                  ↓
-                                                   ChatEventRepository
-                                                             ↓
-                                                        events Flow
-                                                             ↓
-                                         ChatEventDispatcher → ChatSession
-```
+Node 端通过 grammY 接入 Bot API，通过 GramJS 接入 MTProto。它负责登录、实体解析、双入口去重和平台调用。Kotlin 主动连接 Node，将入站事件转换为统一的 `ChatEvent`，交给对应会话。
 
-Node统一维护Telegram客户端、登录会话、实体解析、双入口去重和平台调用。Kotlin主动连接Node，负责Telegram DTO到`ChatEvent`的转换、持久化和业务消费。
+会话提交投影并更新内存后，平台客户端才发布通知。模型取快照时从同一份内存时间线读取聊天记录。详见[聊天时间线与已读回执](chat-timeline.md)。
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
@@ -77,8 +68,8 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 - Bot发送成功后，由Node发布带`isMyself`、`isSelfSent`的消息事件，再返回RPC结果。UserBot看到自身Bot的消息时不再次发布。调用方不要根据RPC结果再次写入消息事件。
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
 - Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换和媒体处理完成后，由会话在同一个事务里保存事件和投影。每个新增条目单独领号，更新内存后再发布通知。
-- `events`是实时Flow，不是历史回放接口。历史从事件仓库读取。
-- 分发器按chat顺序更新会话，不同chat独立处理。队列默认容量为256，可通过chat配置的`eventQueueCapacity`调整。通知入队时投影已经提交。队列满可能丢失通知，历史仍然可见。
+- `ChatSessionRegistry` 订阅实时的 `events` 流，按 `chatId` 将通知送入各会话的队列。会话启动时通过 `ChatEventRepository.loadHistory()` 读取投影，按当前屏蔽名单脱敏后恢复聊天时间线。
+- 每个会话按顺序处理自己的通知。队列默认容量为 256，可通过聊天配置的 `eventQueueCapacity` 调整。通知入队时投影已经提交。队列满可能丢失通知，历史仍然可见。
 - typing是实时临时信号，经`typing` Flow提供，不写事件表。
 - 机器人运行期间，会话在第一个 step 之后若循环还会继续，就通过 `TypingAdapter.sendTyping` 每 5 秒续一次 `typing`；`send_message` 开始执行时暂停发送，带 `still_working` 结束时恢复，运行结束或会话关闭时停止。Telegram 服务端一次 typing 驻留 5 秒，桥接端只负责转发 `sendTyping`，无需高频调用。桥接端不把机器人自己的 typing 更新转发为入站 typing 信号，避免聊天防抖把机器人自己当成对方仍在输入。
 - Bot私聊与UserBot私聊不是同一个对话，即使对方用户ID相同也不能合并。因此UserBot只接入群和频道，历史和按ID查询也只支持群和频道。Bot私聊可以独立收发。
@@ -171,7 +162,7 @@ RPC和HTTP发送没有自动重试。发送超时、取消或断线，都可能�
 - **没有离线消息队列、ACK、持久化游标或断线自动补拉。**Node没有客户端时停止Bot长轮询并断开UserBot。尚未确认的Bot更新留在Telegram服务端，客户端重连后恢复拉取；服务端只保留有限时间（约24小时），超时或Bot不可见的消息仍会缺失。UserBot离线期间没有服务端待投递队列，重连不会补发，也不会自动按chat调用`getHistory`。
 - 需要历史恢复时显式调用`getHistory`。它无法还原期间的所有编辑、删除和反应变化。
 - Node的去重索引和反应快照不跨进程重启保存，不承诺exactly-once。
-- Kotlin持久化或事件转换失败时停止TelegramClient接收任务并记录错误，不静默跳过继续消费。`TelegramClient.isConnected`表示WS状态，`ChatEventDispatcher.isRunning`表示分发器已启动，不表示平台在线。
+- Kotlin 持久化或事件转换失败时停止 TelegramClient 接收任务并记录错误。`TelegramClient.isConnected` 表示 WS 连接状态，`ChatSessionRegistry.isRunning` 表示会话注册表的运行状态。
 - 不支持自动切换为UserBot身份发送。Bot对目标消息的可操作性与UserBot可见性分别处理。
 
 ## 后续再做

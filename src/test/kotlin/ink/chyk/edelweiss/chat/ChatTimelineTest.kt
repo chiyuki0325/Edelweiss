@@ -1,11 +1,11 @@
 package ink.chyk.edelweiss.chat
 
-import ink.chyk.edelweiss.adapter.BlockedUserPolicy
-import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
+import ink.chyk.edelweiss.EdelweissApp
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.compaction.CompactionCheckpoint
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
+import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
@@ -23,7 +23,14 @@ import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
+import ink.chyk.edelweiss.config.AppConfig
+import ink.chyk.edelweiss.config.ChatConfig
+import ink.chyk.edelweiss.config.DatabaseConfig
+import ink.chyk.edelweiss.config.MediaCacheConfig
+import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.OneBotConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
@@ -64,12 +71,12 @@ class ChatTimelineTest {
     private inner class Session(render: suspend () -> Unit = {}) {
         val db = openDatabase(path)
         private val sequences = SequenceRepository(db)
-        val events = ChatEventRepository(db, sequences)
+        private val events = ChatEventRepository(db, sequences)
         val timeline = ChatTimeline("room")
         val inbox = AgentInboxTimeline("chat:room", null, AgentMessageRepository(db))
         val context = AgentContext(
             "chat:room", listOf(timeline, inbox), PersistentStepJournal("chat:room", AgentStepRepository(db)),
-            sequences, progress = sequences.progress,
+            sequences, progress = AgentProgressRepository(db, sequences),
             captureSystemPrompt = {
                 val title = timeline.compactedTitle.orEmpty()
                 suspend {
@@ -79,17 +86,24 @@ class ChatTimelineTest {
             },
             compactionRepository = AgentCompactionRepository(db),
             restoreSources = {
-                events.restore(timeline, it, BlockedUserPolicy(emptyMap()))
+                val history = events.loadHistory(timeline.chatId, it)
+                timeline.restore(history.nodes, history.members, history.compactedTitle, history.currentTitle)
                 inbox.restore(it)
             },
-            persistState = { events.saveTitle(timeline, it) },
+            persistState = { events.saveTitle(timeline.chatId, timeline.titleAt(it)) },
             currentModelName = "test",
         )
 
-        suspend fun post(payload: ChatEventPayload, onCommit: () -> Unit = {}) =
-            context.withHistoryLock {
-                events.append(ChatEvent("room", now, now, payload), timeline, context.readUpToSeq, onCommit)
+        suspend fun post(payload: ChatEventPayload) = context.withHistoryLock {
+            val event = ChatEvent(timeline.chatId, now, now, payload)
+            val mutation = events.write {
+                val changes = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
+                apply(timeline.chatId, changes, timeline.compactedTitle)
+                changes
             }
+            timeline.apply(mutation)
+            mutation
+        }
 
         fun nodes() = timeline.snapshot()
     }
@@ -182,29 +196,78 @@ class ChatTimelineTest {
 
     //region 持久化与恢复
 
+    private val chatId = "onebot:123"
+
+    private suspend fun withSession(
+        blocked: List<String> = emptyList(),
+        block: suspend (EdelweissApp, ChatSession) -> Unit,
+    ) = EdelweissApp(
+        AppConfig(
+            models = mapOf("primary" to ModelConfig("http://localhost", "test", "test")),
+            database = DatabaseConfig(path),
+            mediaCache = MediaCacheConfig(dir.resolve("media").toString()),
+            onebot = OneBotConfig("test"),
+            chats = mapOf(chatId to ChatConfig(blockedUserIds = blocked)),
+        ),
+    ).use { app ->
+        app.chatSessionRegistry.start()
+        block(app, assertNotNull(app.chatSessionRegistry.find(chatId)))
+    }
+
+    @Test
+    fun `a rename and message share one notification pointing to the message`(): Unit = runBlocking {
+        withSession { _, session ->
+            session.accept(ChatEvent(chatId, now, now, msg("A", "早")))
+            val renamed = msg("B", "再见").copy(sender = alice.copy(displayName = "Alicia"))
+            val event = ChatEvent(chatId, now, now, renamed)
+            val stored = session.accept(event)
+            val history = session.recentHistory()
+            assertIs<ChatNode.UserRenamed>(history[1])
+            assertEquals(assertIs<ChatNode.Message>(history[2]).seq, stored.messageSeq)
+            assertNull(session.accept(event).messageSeq)
+        }
+    }
+
     @Test
     fun `rollback leaves no event or gap and withdrawal clears search text without changing previews`(): Unit = runBlocking {
-        val s = Session()
-        val inbox = OneBotInboxRepository(s.db) { event, acknowledge -> s.post(event.payload, acknowledge) }
-        val id = inbox.append("room", buildJsonObject {}, now)
-        val event = ChatEvent("room", now, now, msg("A", "上海"))
-        assertFailsWith<IllegalStateException> { inbox.commit(id + 1, event) }
-        assertEquals(id, inbox.head("room")?.id)
-        inbox.commit(id, event)
-        assertNull(inbox.head("room"))
-        s.post(msg("B", "同去").copy(replyToMessageId = "A"))
-        s.post(edit("北京"))
-        s.post(Delete("A"))
-        val input = s.context.snapshot()
-        assertEquals(3L, input.seq)
-        assertContains(input.text(), "上海")
-        assertFalse("北京" in input.text())
-        assertEquals(4, s.events.load("room").size)
+        withSession { app, session ->
+            val inbox = app.oneBotInbox
+            val id = inbox.append(chatId, buildJsonObject {}, now)
+            val event = ChatEvent(chatId, now, now, msg("A", "上海"))
+            assertFailsWith<IllegalStateException> { inbox.commit(id + 1, event) }
+            assertEquals(id, inbox.head(chatId)?.id)
+            assertTrue(session.recentHistory().isEmpty())
+            assertEquals(1L, inbox.commit(id, event).messageSeq)
+            assertNull(inbox.head(chatId))
+            session.accept(event.copy(payload = msg("B", "同去").copy(replyToMessageId = "A")))
+            session.accept(event.copy(payload = edit("北京")))
+            session.accept(event.copy(payload = Delete("A")))
+            val input = assertNotNull(session.agent).context.snapshot()
+            assertEquals(3L, input.seq)
+            assertContains(input.text(), "上海")
+            assertFalse("北京" in input.text())
+            assertEquals(4, app.chatEvents.load(chatId).size)
+        }
         DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
             db.createStatement().executeQuery("SELECT text FROM chat_timeline WHERE seq=1").use {
                 assertTrue(it.next())
                 assertNull(it.getString(1))
             }
+        }
+    }
+
+    @Test
+    fun `a newly blocked sender disappears from restored messages and reply previews`(): Unit = runBlocking {
+        withSession { _, session ->
+            session.accept(ChatEvent(chatId, now, now, msg("A", "上海")))
+            val reply = msg("B", "同去").copy(sender = ChatUser("2", "Bob", false), replyToMessageId = "A")
+            session.accept(ChatEvent(chatId, now, now, reply))
+            assertNotNull(assertIs<ChatNode.Message>(session.recentHistory().last()).replyTarget)
+        }
+        withSession(blocked = listOf(alice.id)) { _, session ->
+            val history = session.recentHistory()
+            assertIs<ChatNode.BlockedMessage>(history.first())
+            assertNull(assertIs<ChatNode.Message>(history.last()).replyTarget)
         }
     }
 

@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.database
 
-import ink.chyk.edelweiss.chat.persistence.restoreLegacyChats
+import ink.chyk.edelweiss.chat.migration.restoreLegacyChats
 import java.sql.Connection
 import org.jetbrains.exposed.v1.jdbc.Database
 

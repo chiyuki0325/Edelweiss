@@ -16,6 +16,7 @@ import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageR
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
+import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
@@ -78,6 +79,7 @@ class EdelweissApp(
     val chatEvents: ChatEventRepository = ChatEventRepository(database, sequences)
     val chatModes: ChatModeRepository = ChatModeRepository(database)
     val agentSteps: AgentStepRepository = AgentStepRepository(database)
+    val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, ::acceptEvent)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
@@ -145,6 +147,7 @@ class EdelweissApp(
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,
+                progressRepository = agentProgress,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
                 mailboxStore = agentMessages,

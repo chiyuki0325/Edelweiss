@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.chat.persistence
+package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.chat.timeline.ChatNode

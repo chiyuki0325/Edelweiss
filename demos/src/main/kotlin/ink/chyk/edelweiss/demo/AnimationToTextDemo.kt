@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.demo
 
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.config.AppConfig
@@ -64,6 +65,7 @@ fun main(args: Array<String>) = runBlocking {
         AgentRegistry(
             llms = mapOf(modelName to llm),
             stepRepository = AgentStepRepository(database),
+            progressRepository = AgentProgressRepository(database, sequences),
             compactionRepository = AgentCompactionRepository(database),
             sequencer = sequences,
         ).use { agentRegistry ->
