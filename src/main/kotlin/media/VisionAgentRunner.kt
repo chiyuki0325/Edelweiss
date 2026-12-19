@@ -89,7 +89,7 @@ class VisionAgentRunner(
         } else {
             existing to questionsForAgent
         }
-        agent.context.withHistoryLock { timeline.append(question) }
+        agent.withHistoryLock { timeline.append(question) }
         VisionAnswer(runOnce(agent, retain = true), historyReset = reset)
     }
 

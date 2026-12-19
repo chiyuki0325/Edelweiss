@@ -54,5 +54,5 @@ class PersistentBackgroundTaskStore(
         )
     }
 
-    override suspend fun loadCompleted(after: Long) = repository.loadCompletedAfter(agentId, after)
+    suspend fun loadCompleted(after: Long) = repository.loadCompletedAfter(agentId, after)
 }

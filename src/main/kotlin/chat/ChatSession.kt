@@ -129,7 +129,7 @@ class ChatSession(
     val events: ChatEventRepository get() = repository
 
     internal suspend fun recentHistory(): List<ChatNode> =
-        requireNotNull(agent).context.withHistoryLock { timeline.snapshot() }
+        requireNotNull(agent).withHistoryLock { timeline.snapshot() }
 
     //region 生命周期
 
@@ -399,11 +399,10 @@ class ChatSession(
     /** 平台按群串行提交已脱敏的事件。OneBot 在同一事务中确认原始收件箱记录。 */
     suspend fun accept(event: ChatEvent, acknowledge: () -> Unit = {}) {
         val running = requireNotNull(state) { "Chat session stopped: $chatId" }
-        val context = running.agent.context
-        val node = context.withHistoryLock {
+        val node = running.agent.withHistoryLock {
             val mutation = repository.write {
                 archive(event)
-                val changes = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
+                val changes = ChatProjector(::nextSeq).project(event, timeline, running.agent.readUpToSeq)
                 apply(chatId, changes, timeline.compactedTitle)
                 acknowledge()
                 changes
@@ -581,7 +580,7 @@ class ChatSession(
 
     private suspend fun isReplyingToMe(replyToId: String?, owner: Agent): Boolean {
         if (replyToId == null) return false
-        val local = owner.context.withHistoryLock { timeline.original(replyToId) }
+        val local = owner.withHistoryLock { timeline.original(replyToId) }
         return if (local is ChatNode.Message) local.message.isMyself
         else repository.isMessageFromMyself(chatId, replyToId)
     }

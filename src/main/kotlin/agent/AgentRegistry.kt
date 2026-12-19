@@ -1,7 +1,6 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
-import ink.chyk.edelweiss.agent.background.BackgroundTaskStore
 import ink.chyk.edelweiss.agent.background.InMemoryBackgroundTaskStore
 import ink.chyk.edelweiss.agent.background.KILL_TASK_TOOL_NAME
 import ink.chyk.edelweiss.agent.compaction.ContextBudgetHook
@@ -184,20 +183,16 @@ class AgentRegistry(
         } else {
             TemporaryStepJournal(agentId = id)
         }
+        val persistentTasks = if (spec.backgroundThreshold != null && spec.persistJournal) {
+            backgroundTaskRepository?.let { PersistentBackgroundTaskStore(agentId = id, repository = it) }
+        } else null
         val backgroundTasks = if (spec.backgroundThreshold != null) {
-            val taskStore: BackgroundTaskStore = if (spec.persistJournal && backgroundTaskRepository != null) {
-                PersistentBackgroundTaskStore(agentId = id, repository = backgroundTaskRepository)
-            } else {
-                InMemoryBackgroundTaskStore(agentId = id, sequencer = agentSequencer)
-            }
             BackgroundTaskManager(
-                store = taskStore,
                 owner = agent,
+                store = persistentTasks ?: InMemoryBackgroundTaskStore(agentId = id, sequencer = agentSequencer),
                 outputLimiter = outputLimiter,
             )
-        } else {
-            null
-        }
+        } else null
         val resolvedMailboxStore = mailboxStore ?: parentMailbox?.store
         val inbox = if (parentMailbox != null || spec.subagents != null) {
             AgentInboxTimeline(id, parentMailbox?.ownerId, requireNotNull(resolvedMailboxStore) {
@@ -255,7 +250,9 @@ class AgentRegistry(
             restoreSources = { cutoff ->
                 spec.restoreSources(cutoff)
                 inbox?.restore(cutoff)
-                backgroundTasks?.restore(cutoff)
+                if (backgroundTasks != null && persistentTasks != null) {
+                    backgroundTasks.timeline.restore(persistentTasks.loadCompleted(cutoff))
+                }
             },
             persistState = spec.persistState,
             trailingPrompt = { spec.trailingPrompt(agent) },

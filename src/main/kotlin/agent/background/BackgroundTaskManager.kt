@@ -47,7 +47,7 @@ import org.slf4j.LoggerFactory
  * 任意声明了 [ToolBackgroundPolicy.Enabled] 的工具都通过 [runOrBackground] 执行：
  * 先在独立作用域里跑满前台等待窗口，窗口内结束则直接返回结果、不落库；
  * 超时仍未结束时原地升级为受管后台任务，释放当前 step 让 agent 继续响应外部消息，
- * 任务结束后将结果落库并通过 [taskCompletions] 通知订阅者（通常是 `ChatSession` 唤醒调度器）。
+ * 任务结束后将结果写入所属 agent 的时间线，再通过 [taskCompletions] 通知调度器。
  *
  * 因为只服务一个 agent，任务天然按 Agent 隔离：`kill_task` 杀不掉别的会话的任务，
  * 关闭本 Agent 也只回收它自己的进程树。配置了 `AgentSpec.backgroundThreshold` 的 Agent
@@ -57,10 +57,10 @@ import org.slf4j.LoggerFactory
  * 因此管理器本身不耦合任何具体工具实现。
  */
 class BackgroundTaskManager(
+    private val owner: Agent,
     private val store: BackgroundTaskStore,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val clock: Clock = Clock.System,
-    private val owner: Agent? = null,
 ) : AutoCloseable {
 
     //region 内部状态与对外属性
@@ -81,7 +81,11 @@ class BackgroundTaskManager(
         val failed: Boolean = false,
     )
 
-    private val agentId: String get() = store.agentId
+    init {
+        require(owner.id == store.agentId) { "Task store belongs to ${store.agentId}, expected ${owner.id}" }
+    }
+
+    private val agentId: String get() = owner.id
     private val logger = LoggerFactory.getLogger(javaClass)
     private val scopeJob = SupervisorJob()
     private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
@@ -254,19 +258,18 @@ class BackgroundTaskManager(
                     maxBytes = managed.outputMaxBytes,
                 )
                 val completedAt = clock.now()
-                suspend fun finish() = store.recordFinished(
-                    taskId = managed.id,
-                    toolName = managed.toolName,
-                    intention = managed.intention,
-                    startedAt = managed.startedAt,
-                    status = status,
-                    completedAt = completedAt,
-                    finalSummary = limitedSummary,
-                    outputPath = outputPath,
-                )
-                val record = owner?.context?.withHistoryLock {
-                    finish().also(timeline::append)
-                } ?: finish()
+                val record = owner.withHistoryLock {
+                    store.recordFinished(
+                        taskId = managed.id,
+                        toolName = managed.toolName,
+                        intention = managed.intention,
+                        startedAt = managed.startedAt,
+                        status = status,
+                        completedAt = completedAt,
+                        finalSummary = limitedSummary,
+                        outputPath = outputPath,
+                    ).also(timeline::append)
+                }
                 activeTasks.remove(managed.id)
                 logger.info(
                     "Background task finished: id={} agentId={} tool={} status={}",
@@ -316,12 +319,8 @@ class BackgroundTaskManager(
 
     internal val timeline = RecordTimeline<BackgroundTaskRecord>()
 
-    internal suspend fun restore(cutoff: Long) {
-        timeline.restore(store.loadCompleted(cutoff))
-    }
-
     suspend fun completedTimeline(): List<BackgroundTaskRecord> =
-        owner?.context?.withHistoryLock { timeline.entries() } ?: store.loadCompleted(0)
+        owner.withHistoryLock { timeline.entries() }
 
     //endregion
 
