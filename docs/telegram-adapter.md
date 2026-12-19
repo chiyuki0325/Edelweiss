@@ -4,7 +4,7 @@
 
 Node 端通过 grammY 接入 Bot API，通过 GramJS 接入 MTProto。它负责登录、实体解析、双入口去重和平台调用。Kotlin 主动连接 Node，将入站事件转换为统一的 `ChatEvent`，交给对应会话。
 
-会话提交投影并更新内存后，平台客户端才发布通知。模型取快照时从同一份内存时间线读取聊天记录。详见[聊天时间线与已读回执](chat-timeline.md)。
+会话提交投影、更新内存并释放历史锁后，将通知投到自己的队列。模型取快照时从同一份内存时间线读取聊天记录。详见[聊天时间线与已读回执](chat-timeline.md)。
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
@@ -55,7 +55,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 ./gradlew run
 ```
 
-只有`chats`中引用Telegram时才会启动TelegramClient，此时必须提供`telegram`配置；对应原始chat ID也需要列入Node的`TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并订阅事件流），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。Node在客户端连接后才连接UserBot并开始Bot长轮询，客户端断开后停止二者。
+只有`chats`中引用Telegram时才会启动TelegramClient，此时必须提供`telegram`配置；对应原始chat ID也需要列入Node的`TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并准备好会话队列），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。Node在客户端连接后才连接UserBot并开始Bot长轮询，客户端断开后停止二者。
 
 跨机器运行时，在Node前配置支持WebSocket和HTTP上传的TLS反向代理，Kotlin使用`wss://`，附件上传使用同一地址对应的`https://`。代理的上传大小和超时配置也会影响文件发送。不要直接把明文WS、HTTP和key暴露到公网。
 
@@ -67,10 +67,10 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 - 首个到达的入口决定已发布消息的内容，不人为等待另一路。迟到的链接预览等元数据不回写已持久化的事件；`getMessages`可以重新查询完整的UserBot视图。
 - Bot发送成功后，由Node发布带`isMyself`、`isSelfSent`的消息事件，再返回RPC结果。UserBot看到自身Bot的消息时不再次发布。调用方不要根据RPC结果再次写入消息事件。
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
-- Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换和媒体处理完成后，由会话在同一个事务里保存事件和投影。每个新增条目单独领号，更新内存后再发布通知。
-- `ChatSessionRegistry` 订阅实时的 `events` 流，按 `chatId` 将通知送入各会话的队列。会话启动时通过 `ChatEventRepository.loadHistory()` 读取投影，按当前屏蔽名单脱敏后恢复聊天时间线。
+- Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换和媒体处理完成后，由会话在同一个事务里保存事件和投影。每个新增条目单独领号，更新内存并释放历史锁后由会话直接入队。
+- `EdelweissApp` 按 `chatId` 从 `ChatSessionRegistry` 找到会话，调用 `ChatSession.accept()`。会话启动时通过 `ChatEventRepository.loadHistory()` 读取投影，按当前屏蔽名单脱敏后恢复聊天时间线。
 - 每个会话按顺序处理自己的通知。队列默认容量为 256，可通过聊天配置的 `eventQueueCapacity` 调整。通知入队时投影已经提交。队列满可能丢失通知，历史仍然可见。
-- typing是实时临时信号，经`typing` Flow提供，不写事件表。
+- `TelegramClient` 将 typing 信号经回调交给对应的 `ChatSession.onTyping()`。输入状态只影响防抖，跳过事件表和通知队列。
 - 机器人运行期间，会话在第一个 step 之后若循环还会继续，就通过 `TypingAdapter.sendTyping` 每 5 秒续一次 `typing`；`send_message` 开始执行时暂停发送，带 `still_working` 结束时恢复，运行结束或会话关闭时停止。Telegram 服务端一次 typing 驻留 5 秒，桥接端只负责转发 `sendTyping`，无需高频调用。桥接端不把机器人自己的 typing 更新转发为入站 typing 信号，避免聊天防抖把机器人自己当成对方仍在输入。
 - Bot私聊与UserBot私聊不是同一个对话，即使对方用户ID相同也不能合并。因此UserBot只接入群和频道，历史和按ID查询也只支持群和频道。Bot私聊可以独立收发。
 

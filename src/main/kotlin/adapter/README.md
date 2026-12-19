@@ -4,13 +4,15 @@
 
 ## 对象边界
 
-`PlatformClient`持有连接级资源并发布统一事件；同平台的chat共享Client及其联系人缓存。`Adapter`绑定一个chat，提供发送、下载和获取标题等操作。历史查询、反应和输入状态通过能力接口组合，消费者按所需能力使用。
+`PlatformClient`持有连接级资源；同平台的chat共享Client及其联系人缓存。`Adapter`绑定一个chat，提供发送、下载和获取标题等操作。历史查询、反应和输入状态通过能力接口组合，消费者按所需能力使用。
 
 `EdelweissApp`根据配置创建启用平台的`PlatformClient`并统一启停，同时为每个chat构造对应的`Adapter`并交给`ChatSessionRegistry`。
 
 ## 收发流程
 
-入站事件由平台 Client 转换，由对应会话在历史锁中归档并投影，完成后再发布通知，`chat`包的`ChatSessionRegistry`订阅事件流与typing信号并路由给对应`ChatSession`的有界队列。启动时先恢复数据库历史并订阅事件，再启动Client；关闭时Client先停，随后各会话尝试排空队列。
+平台 Client 转换入站事件后，`EdelweissApp` 按 `chatId` 查找会话。`ChatSession.accept()` 在历史锁内归档、投影并更新内存，释放锁后将通知投到本会话的有界队列。Telegram 的输入状态通过单独的回调交给 `ChatSession.onTyping()`。
+
+启动时先恢复各会话的历史，再建立平台连接。关闭时先停止平台客户端，再排空各会话的通知队列。
 
 平台Client在媒体处理和入库前按该chat配置的`blockedUserIds`处理入站事件：被屏蔽发送者的普通消息转换为`BlockedMessage`占位，编辑和反应丢弃，媒体不归档也不转文字；历史查询返回的事件同样按名单脱敏。恢复历史时按当前名单再次脱敏，并忽略被屏蔽用户的typing信号。
 

@@ -389,15 +389,7 @@ class ChatSession(
 
     //endregion
 
-    //region 外部入口
-
-    /**
-     * 非阻塞投递一条已入库的入站事件到本聊天的有界队列。
-     *
-     * 返回 false 表示会话未启动、已关闭或队列已满；事件仍保留在数据库事件仓库中。
-     */
-    fun enqueue(event: StoredChatEvent): Boolean =
-        state?.eventQueue?.trySend(event)?.isSuccess == true
+    //region 历史提交与通知
 
     /** 将平台侧的正在输入信号转发给调度器，延长防抖等待窗口；豁免列表中的用户由调度器忽略。 */
     fun onTyping(userId: String? = null) {
@@ -405,14 +397,11 @@ class ChatSession(
         state?.scheduler?.onTyping(userId)
     }
 
-    //endregion
-
-    //region 历史提交与通知
-
-    /** 平台完成转换和脱敏后调用。OneBot 在同一事务中确认原始收件箱记录。 */
+    /** 平台按群串行提交。OneBot 在同一事务中确认原始收件箱记录，通知在释放历史锁后入队。 */
     suspend fun accept(event: ChatEvent, onCommit: () -> Unit = {}): StoredChatEvent {
-        val context = requireNotNull(agent) { "Chat session stopped: $chatId" }.context
-        return context.withHistoryLock {
+        val running = requireNotNull(state) { "Chat session stopped: $chatId" }
+        val context = running.agent.context
+        val stored = context.withHistoryLock {
             val (id, mutation) = repository.write {
                 val id = archive(event)
                 val mutation = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
@@ -423,6 +412,14 @@ class ChatSession(
             timeline.apply(mutation)
             StoredChatEvent(id, event, mutation.messageSeq)
         }
+        val result = running.eventQueue.trySend(stored)
+        if (result.isFailure) {
+            logger.error(
+                "Chat event queue {}: chatId={} eventId={} receivedAt={}; event remains in the event store",
+                if (result.isClosed) "closed" else "full", chatId, stored.id, event.receivedAt,
+            )
+        }
+        return stored
     }
 
     private suspend fun handleEventSafely(

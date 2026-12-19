@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
+import ink.chyk.edelweiss.chat.model.ChatContent.Command
 import ink.chyk.edelweiss.chat.model.ChatContent.Text
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
@@ -215,6 +216,19 @@ class ChatTimelineTest {
     }
 
     @Test
+    fun `a committed command is drained on shutdown and a duplicate cannot undo it`(): Unit = runBlocking {
+        withSession { app, session ->
+            val inbox = app.oneBotInbox
+            val id = inbox.append(chatId, buildJsonObject {}, now)
+            val offline = ChatEvent(chatId, now, now, Message("A", listOf(Command("offline")), alice))
+            inbox.commit(id, offline)
+            session.accept(offline.copy(payload = Message("A", listOf(Command("online")), alice)))
+            app.chatSessionRegistry.stop()
+            assertTrue(app.chatModes.load(chatId))
+        }
+    }
+
+    @Test
     fun `a rename and message share one notification pointing to the message`(): Unit = runBlocking {
         withSession { _, session ->
             session.accept(ChatEvent(chatId, now, now, msg("A", "早")))
@@ -237,7 +251,8 @@ class ChatTimelineTest {
             assertFailsWith<IllegalStateException> { inbox.commit(id + 1, event) }
             assertEquals(id, inbox.head(chatId)?.id)
             assertTrue(session.recentHistory().isEmpty())
-            assertEquals(1L, inbox.commit(id, event).messageSeq)
+            inbox.commit(id, event)
+            assertEquals(1L, session.recentHistory().single().seq)
             assertNull(inbox.head(chatId))
             session.accept(event.copy(payload = msg("B", "同去").copy(replyToMessageId = "A")))
             session.accept(event.copy(payload = edit("北京")))

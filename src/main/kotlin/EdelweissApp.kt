@@ -23,7 +23,6 @@ import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
 import ink.chyk.edelweiss.chat.model.ChatEvent
-import ink.chyk.edelweiss.chat.model.StoredChatEvent
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.AppConfig
@@ -63,7 +62,7 @@ import org.slf4j.LoggerFactory
  * 应用的集中式手写装配与生命周期入口。
  *
  * 按依赖自底向上构造全部单例，并在 [start] / [close] 中显式控制启停顺序：
- * 启动时拉起媒体缓存的后台定时清理，再恢复聊天历史并订阅事件流，最后建立平台连接；
+ * 启动时拉起媒体缓存的后台定时清理，再恢复聊天历史并启动会话，最后建立平台连接；
  * 关闭时严格按相反顺序停止平台连接、排空会话队列并释放 Agent 与 HTTP 资源。
  */
 class EdelweissApp(
@@ -176,7 +175,6 @@ class EdelweissApp(
 
             chatSessionRegistry = ChatSessionRegistry(
                 chats = config.chats,
-                clients = platformClients,
                 adapters = adapters,
                 eventRepository = chatEvents,
                 modeRepository = chatModes,
@@ -219,7 +217,7 @@ class EdelweissApp(
         // 2. 连接 MCP server；工具清单在启动时定下来，连不上的 server 只记日志
         runBlocking { mcpManager.connect() }
 
-        // 3. 平台事件流没有 replay，必须在建立连接前完成历史恢复并订阅事件流
+        // 3. 平台连接开始接收事件前，各会话需要完成历史恢复并准备好通知队列
         chatSessionRegistry.start()
 
         // 4. 建立各启用平台的连接
@@ -279,7 +277,7 @@ class EdelweissApp(
             }
         }
 
-        // 3. 取消订阅并排空各会话队列、关闭会话调度器
+        // 3. 排空各会话队列、关闭会话调度器
         runCatching { chatSessionRegistry.stop() }.onFailure {
             logger.warn("Failed to stop ChatSessionRegistry: {}", it.message)
         }
@@ -306,9 +304,10 @@ class EdelweissApp(
         }
     }
 
-    private suspend fun acceptEvent(event: ChatEvent, onCommit: () -> Unit = {}): StoredChatEvent =
-        requireNotNull(chatSessionRegistry.find(event.chatId)) { "Unknown chat: ${event.chatId}" }
-            .accept(event, onCommit)
+    private suspend fun acceptEvent(event: ChatEvent, onCommit: () -> Unit = {}) {
+        val session = requireNotNull(chatSessionRegistry.find(event.chatId)) { "Unknown chat: ${event.chatId}" }
+        session.accept(event, onCommit)
+    }
 
     private fun buildPlatforms(): Pair<List<PlatformClient>, Map<String, Adapter>> {
         val clients = mutableListOf<PlatformClient>()
@@ -318,7 +317,12 @@ class EdelweissApp(
                 "telegram" -> {
                     val settings = requireNotNull(config.telegram) { "Telegram chats require telegram configuration" }
                     val client = TelegramClient(
-                        settings, chatIds.toSet(), { acceptEvent(it) }, blockedUsers, inboundMediaProcessor,
+                        config = settings,
+                        allowedChats = chatIds.toSet(),
+                        accept = ::acceptEvent,
+                        onTyping = { chatId, userId -> chatSessionRegistry.find(chatId)?.onTyping(userId) },
+                        blockedUsers = blockedUsers,
+                        mediaProcessor = inboundMediaProcessor,
                     )
                     clients += client
                     for (chatId in chatIds) {
