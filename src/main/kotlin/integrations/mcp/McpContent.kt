@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.integrations.mcp
 
-import ink.chyk.edelweiss.agent.ToolOutcome
+import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import io.modelcontextprotocol.kotlin.sdk.types.AudioContent
 import io.modelcontextprotocol.kotlin.sdk.types.BlobResourceContents

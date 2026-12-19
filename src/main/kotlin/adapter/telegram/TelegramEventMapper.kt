@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.adapter.telegram
 
-import ink.chyk.edelweiss.adapter.models.*
+import ink.chyk.edelweiss.chat.model.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.seconds

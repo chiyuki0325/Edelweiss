@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent

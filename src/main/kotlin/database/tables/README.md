@@ -18,4 +18,4 @@
 
 时间列中的`*_ms`使用Unix时间戳毫秒，只用于展示和审计。`seq`列决定时间线顺序，由`clock`表统一发放。`payload`是统一事件载荷JSON，`raw`是OneBot原始事件JSON。
 
-这里声明数据形状，事务边界由[仓库](../repos/README.md)负责；表初始化位于父包的`Database.kt`（`openDatabase`）。
+表初始化由 [openDatabase](../Database.kt) 负责，各表的读写入口见[仓库归属](../README.md#仓库归属)。

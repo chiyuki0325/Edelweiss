@@ -1,35 +1,34 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
-import ink.chyk.edelweiss.adapter.models.ChatContent.Text
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload.Delete
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload.Edit
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload.Message
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload.Service
-import ink.chyk.edelweiss.adapter.models.ChatServiceAction.ChatRenamed
-import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
 import ink.chyk.edelweiss.agent.AgentContext
-import ink.chyk.edelweiss.agent.AgentInboxTimeline
-import ink.chyk.edelweiss.agent.AgentMessageType
-import ink.chyk.edelweiss.agent.CompactionCheckpoint
-import ink.chyk.edelweiss.agent.PersistentAgentMailboxStore
-import ink.chyk.edelweiss.agent.PersistentStepJournal
+import ink.chyk.edelweiss.agent.compaction.CompactionCheckpoint
+import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
+import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
+import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
+import ink.chyk.edelweiss.agent.persistence.SequenceRepository
+import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
+import ink.chyk.edelweiss.agent.subagent.AgentMessageType
+import ink.chyk.edelweiss.chat.model.ChatContent.Text
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.model.ChatEventPayload.Delete
+import ink.chyk.edelweiss.chat.model.ChatEventPayload.Edit
+import ink.chyk.edelweiss.chat.model.ChatEventPayload.Message
+import ink.chyk.edelweiss.chat.model.ChatEventPayload.Service
+import ink.chyk.edelweiss.chat.model.ChatServiceAction.ChatRenamed
+import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
+import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
+import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.chat.timeline.ChatTimeline
 import ink.chyk.edelweiss.database.openDatabase
-import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
-import ink.chyk.edelweiss.database.repos.AgentMessageRepository
-import ink.chyk.edelweiss.database.repos.AgentStepRepository
-import ink.chyk.edelweiss.database.repos.ChatEventRepository
-import ink.chyk.edelweiss.database.repos.ChatModeRepository
-import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
-import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmUsage
-import ink.chyk.edelweiss.projector.ChatTimeline
-import ink.chyk.edelweiss.projector.ContextNode
 import java.nio.file.Path
 import java.sql.DriverManager
 import kotlin.test.Test
@@ -67,7 +66,7 @@ class ChatTimelineTest {
         private val sequences = SequenceRepository(db)
         val events = ChatEventRepository(db, sequences)
         val timeline = ChatTimeline("room")
-        val inbox = AgentInboxTimeline("chat:room", null, PersistentAgentMailboxStore(AgentMessageRepository(db)))
+        val inbox = AgentInboxTimeline("chat:room", null, AgentMessageRepository(db))
         val context = AgentContext(
             "chat:room", listOf(timeline, inbox), PersistentStepJournal("chat:room", AgentStepRepository(db)),
             sequences, progress = sequences.progress,
@@ -92,7 +91,7 @@ class ChatTimelineTest {
                 events.append(ChatEvent("room", now, now, payload), timeline, context.readUpToSeq, onCommit)
             }
 
-        fun nodes() = timeline.snapshot().nodes
+        fun nodes() = timeline.snapshot()
     }
 
     //region 快照与并发写入
@@ -168,7 +167,7 @@ class ChatTimelineTest {
         }
         assertContains(snapshot.await().text(), "北京")
         assertEquals(listOf(1L, 4L, 5L), session.nodes().map { it.seq })
-        assertEquals(listOf(Text("杭州")), assertIs<ContextNode.MessageEdited>(session.nodes().last()).content)
+        assertEquals(listOf(Text("杭州")), assertIs<ChatNode.MessageEdited>(session.nodes().last()).content)
         val restored = Session()
         restored.context.restore()
         assertEquals(session.nodes(), restored.nodes())
@@ -176,7 +175,7 @@ class ChatTimelineTest {
         assertEquals(0L, restored.context.handledUpToSeq)
         restored.post(Delete("A"))
         assertEquals(listOf(1L, 4L, 6L), restored.nodes().map { it.seq })
-        assertIs<ContextNode.MessageDeleted>(restored.nodes().last())
+        assertIs<ChatNode.MessageDeleted>(restored.nodes().last())
     }
 
     //endregion

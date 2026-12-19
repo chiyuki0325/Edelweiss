@@ -5,32 +5,28 @@ import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.chatPlatform
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.adapter.onebot.OneBotAdapter
 import ink.chyk.edelweiss.adapter.onebot.OneBotClient
 import ink.chyk.edelweiss.adapter.onebot.OneBotGroupAdapter
+import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
 import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
-import ink.chyk.edelweiss.agent.AgentMailboxStore
+import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.PersistentAgentMailboxStore
-import ink.chyk.edelweiss.agent.ToolOutputLimiter
+import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
+import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
+import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
+import ink.chyk.edelweiss.agent.persistence.SequenceRepository
+import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.StoredChatEvent
+import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
+import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
-import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
-import ink.chyk.edelweiss.database.repos.AgentMessageRepository
-import ink.chyk.edelweiss.database.repos.AgentStepRepository
-import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
-import ink.chyk.edelweiss.database.repos.ChatEventRepository
-import ink.chyk.edelweiss.database.repos.ChatModeRepository
-import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
-import ink.chyk.edelweiss.database.repos.ModelUsageRepository
-import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
-import ink.chyk.edelweiss.database.repos.SequenceRepository
-import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.llm.LlmApi
@@ -38,17 +34,18 @@ import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmUsageSink
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.llmHttpClient
+import ink.chyk.edelweiss.llm.persistence.ModelUsageRepository
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.VisionAgentRunner
+import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
 import kotlin.io.path.Path
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +85,6 @@ class EdelweissApp(
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
     val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
     val instantViewImages: TelegramInstantViewImageRepository = TelegramInstantViewImageRepository(database)
-    val agentMailboxStore: AgentMailboxStore = PersistentAgentMailboxStore(agentMessages)
 
     val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
     val webHttpClient: HttpClient = webHttpClient()
@@ -151,7 +147,7 @@ class EdelweissApp(
                 stepRepository = agentSteps,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
-                mailboxStore = agentMailboxStore,
+                mailboxStore = agentMessages,
                 sequencer = sequences,
                 pools = config.agentPoolSize,
                 outputLimiter = outputLimiter,

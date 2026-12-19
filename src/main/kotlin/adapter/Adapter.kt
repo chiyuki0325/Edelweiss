@@ -1,8 +1,8 @@
 package ink.chyk.edelweiss.adapter
 
-import ink.chyk.edelweiss.adapter.models.ChatAttachment
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.chat.model.ChatAttachment
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatUser
 import java.io.InputStream
 import kotlinx.serialization.Serializable
 

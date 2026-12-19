@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
 import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

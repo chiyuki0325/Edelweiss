@@ -1,9 +1,18 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
+import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
+import ink.chyk.edelweiss.agent.timeline.StepEntry
+import ink.chyk.edelweiss.agent.tool.AgentTool
+import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
+import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
+import ink.chyk.edelweiss.agent.tool.ToolOutcome
+import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
+import ink.chyk.edelweiss.agent.tool.extractAndStripIntention
+import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
-import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
@@ -14,7 +23,6 @@ import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
-import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.JsonElement
 import org.slf4j.LoggerFactory
 
 /**

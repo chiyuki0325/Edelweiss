@@ -1,9 +1,9 @@
 package ink.chyk.edelweiss.adapter.telegram
 
 import ink.chyk.edelweiss.adapter.*
-import ink.chyk.edelweiss.adapter.models.ChatAttachment
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.chat.model.ChatAttachment
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatUser
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive

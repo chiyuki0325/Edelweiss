@@ -6,31 +6,31 @@ import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundCustomEmoji
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.InstantViewPage
-import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
+import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.PlatformApiException
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.markdown.renderTelegramHtml
-import ink.chyk.edelweiss.adapter.models.ChatAttachment
-import ink.chyk.edelweiss.adapter.models.ChatAttachmentType
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload
-import ink.chyk.edelweiss.adapter.models.ChatUser
-import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.adapter.redactPlatformApiResult
 import ink.chyk.edelweiss.adapter.redactSecrets
 import ink.chyk.edelweiss.adapter.rejectSensitivePlatformApiParams
+import ink.chyk.edelweiss.chat.model.ChatAttachment
+import ink.chyk.edelweiss.chat.model.ChatAttachmentType
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.model.StoredChatEvent
 import ink.chyk.edelweiss.config.TelegramConfig
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
-import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Clock
-import kotlin.time.Instant
 
 /** 可用 reaction 列表的缓存时间；平台侧设置很少变化，5 分钟足够避免重复查询又能自行恢复。 */
 private const val AVAILABLE_REACTION_TTL_MS = 5 * 60 * 1000L

@@ -1,7 +1,15 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
-import ink.chyk.edelweiss.database.repos.AgentProgressRepository
+import ink.chyk.edelweiss.agent.compaction.CompactionCheckpoint
+import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
+import ink.chyk.edelweiss.agent.timeline.AgentStep
+import ink.chyk.edelweiss.agent.timeline.Sequencer
+import ink.chyk.edelweiss.agent.timeline.StepEntry
+import ink.chyk.edelweiss.agent.timeline.StepJournal
+import ink.chyk.edelweiss.agent.timeline.Timeline
+import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.mergeTimelines
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent

@@ -87,7 +87,7 @@ QQ 的平台回退全都压在 NapCat 进程内的两张表上。一张管消息
 
 归档完成后事件入库，附件记录随 `ChatEventPayload` 一起存在 `chat_events.payload` 里。`ChatEventsTable` 已有 `chat_id` 列和 `(chat_id, message_id)` 复合索引。
 
-`Renderer` 只在 `mediaId != null || fileRef != null` 时渲染 `file-id="messageId:index"`，`index` 是该消息附件列表里的下标。两者都为空说明这个附件入站时既没归档成功、也没有可用的平台引用（比如 OneBot 只给了 `base64://`），模型看到附件存在但拿不到句柄，不会去下载一个注定失败的东西。
+`ChatRenderer` 只在 `mediaId != null || fileRef != null` 时渲染 `file-id="messageId:index"`，`index` 是该消息附件列表里的下标。两者都为空说明这个附件入站时既没归档成功、也没有可用的平台引用（比如 OneBot 只给了 `base64://`），模型看到附件存在但拿不到句柄，不会去下载一个注定失败的东西。
 
 `fileRef` 本身不进上下文：它体积不可控（OneBot 的 `base64://…` 是整段），可能带凭据（带 `rkey` 的 URL），而且 OneBot 的引用本身不可靠。
 

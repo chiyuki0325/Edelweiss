@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.adapter.onebot
 
-import ink.chyk.edelweiss.adapter.models.*
+import ink.chyk.edelweiss.chat.model.*
 import kotlinx.serialization.json.*
 import kotlin.time.Instant
 

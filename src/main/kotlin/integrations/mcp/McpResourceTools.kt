@@ -1,11 +1,11 @@
 package ink.chyk.edelweiss.integrations.mcp
 
-import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.ToolExecutionLane
-import ink.chyk.edelweiss.agent.ToolOutcome
-import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.objectSchema
-import ink.chyk.edelweiss.agent.typedTool
+import ink.chyk.edelweiss.agent.tool.AgentTool
+import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
+import ink.chyk.edelweiss.agent.tool.ToolOutcome
+import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
+import ink.chyk.edelweiss.agent.tool.objectSchema
+import ink.chyk.edelweiss.agent.tool.typedTool
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import io.modelcontextprotocol.kotlin.sdk.types.ListResourcesRequest
 import io.modelcontextprotocol.kotlin.sdk.types.PaginatedRequestParams

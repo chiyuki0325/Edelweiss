@@ -3,13 +3,13 @@ package ink.chyk.edelweiss.config
 import com.sksamuel.hoplite.ConfigLoaderBuilder
 import com.sksamuel.hoplite.ExperimentalHoplite
 import com.sksamuel.hoplite.addPathSource
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 // 配置建模
 
@@ -185,7 +185,7 @@ data class ChatConfig(
 /**
  * 单个 chat 的子代理配置。
  *
- * 开启后内核给聊天 agent 装配子代理能力，并用这里的参数拼出 [ink.chyk.edelweiss.agent.SubagentSpec]。
+ * 开启后内核给聊天 agent 装配子代理能力，并用这里的参数拼出 [ink.chyk.edelweiss.agent.subagent.SubagentSpec]。
  * 模型不写时沿用 chat 自己的模型；阈值、保留窗口和输出限制分别取 chat 的压缩与工具配置。
  */
 data class SubagentConfig(

@@ -1,17 +1,17 @@
 package ink.chyk.edelweiss.adapter
 
-import ink.chyk.edelweiss.adapter.models.ChatAttachment
-import ink.chyk.edelweiss.adapter.models.ChatAttachmentType
-import ink.chyk.edelweiss.adapter.models.ChatContent
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload
-import ink.chyk.edelweiss.adapter.models.plainText
+import ink.chyk.edelweiss.chat.model.ChatAttachment
+import ink.chyk.edelweiss.chat.model.ChatAttachmentType
+import ink.chyk.edelweiss.chat.model.ChatContent
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.CustomEmojiToTextConfig
-import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import ink.chyk.edelweiss.media.visionAgentId
 import kotlinx.coroutines.CancellationException
 import org.jetbrains.skia.Codec
