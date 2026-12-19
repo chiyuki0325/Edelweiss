@@ -230,11 +230,7 @@ class ChatSession(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
                         instructionPrompt = { prompts.render(COMPACTION_PROMPT_TEMPLATE) },
-                        forcedSummaryTool = if (chatConfig.tools.staySilent.recordReason) {
-                            ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT)
-                        } else {
-                            null
-                        },
+                        forcedSummaryTool = ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT),
                     ),
                     evictable = false,
                     persistJournal = true,

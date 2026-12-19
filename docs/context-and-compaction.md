@@ -156,9 +156,11 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 
 ![模型请求与压缩请求共享前缀，末尾分别放近期原文和压缩指令](images/compaction-kv-prefix.svg)
 
-默认从模型返回的文本中提取摘要。配置 `ToolChoice.FORCE` 时，模型必须调用工具。`forcedSummaryTool` 指定一个已有工具和一个字符串参数来承载摘要。聊天启用 `tools.staySilent.recordReason` 时使用 `stay_silent.reason`，子代理使用 `message_agent.message`。压缩器只提取该参数的内容，不执行工具，也不往 step 日志里写记录。
+压缩器根据实际调用的模型选择摘要格式。只有 `ToolChoice.FORCE` 要求提供商强制调用工具。未设置 `toolChoice` 或配置为 `NONE`、`LOCAL_FORCE`、`LOCAL_NONE` 时，压缩器要求非空的纯文本摘要。压缩请求直接调用模型，跳过普通 step 的本地工具选择钩子。
 
-纯文本模式下，返回值必须包含非空文本，且不能有工具调用。强制工具模式下，必须恰好有一次指定工具的调用，指定参数内容非空。若未配置可用的承载工具，强制工具模式下的压缩无法成功。
+在 `FORCE` 下，`forcedSummaryTool` 指定一个已有工具和一个字符串参数来承载摘要。主聊天使用 `stay_silent.reason`，子代理使用 `message_agent.message`。压缩器在组装时校验实际工具定义，缺少工具或字符串参数就报错。因此主聊天配置 `FORCE` 时须开启 `tools.staySilent.recordReason`。这个开关只决定工具是否提供 `reason` 字段。
+
+强制工具模式下，模型必须恰好调用一次指定工具，且指定参数内容非空。压缩器只提取摘要，不执行工具，也不往 step 日志里写记录。
 
 ## 检查点与恢复
 

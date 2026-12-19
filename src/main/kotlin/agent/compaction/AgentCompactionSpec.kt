@@ -28,7 +28,7 @@ data class AgentCompactionSpec(
      * 主模型配了 [ToolChoice.FORCE] 时，借哪个工具的哪个字符串参数承载纯文本摘要。
      *
      * FORCE 下提供商不允许纯文本，摘要只能放进一次工具调用的参数里；工具列表又必须和刚才的 step 完全一致
-     * （见 [ContextCompactor]），所以只能借用调用方工具列表里已有的工具。为 null 时 FORCE 下压缩不会成功。
+     * （见 [ContextCompactor]），所以只能借用调用方工具列表里已有的工具。FORCE 下组装时校验工具和参数，其他模式忽略此项。
      */
     val forcedSummaryTool: ForcedSummaryTool? = null,
     /** 压缩失败时的最大尝试次数（含首次）；用完后本轮 run 不再重试。 */
