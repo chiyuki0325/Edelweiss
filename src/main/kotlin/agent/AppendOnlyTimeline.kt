@@ -30,10 +30,13 @@ class AppendOnlyTimeline(
             override val candidates: List<TimelineSliceCandidate> =
                 entries.map { TimelineSliceCandidate(it.cursor, TokenEstimator.estimateEntry(it.entry)) }
 
-            override fun slice(upTo: TimelineCursor): PreparedTimelineSlice = PreparedTimelineSlice(
-                newCursor = upTo,
-                entries = entries.takeWhile { it.cursor <= upTo }.map { it.entry },
-            )
+            override fun slice(upTo: TimelineCursor, skipUpTo: TimelineCursor?): PreparedTimelineSlice =
+                PreparedTimelineSlice(
+                    newCursor = upTo,
+                    entries = entries
+                        .filter { it.cursor.isAfter(skipUpTo) && it.cursor <= upTo }
+                        .map { it.entry },
+                )
         }
     }
 

@@ -326,7 +326,26 @@ class AgentLoop(
             currentCoroutineContext().ensureActive()
             enterReasoning()
 
-            val snapshot = context.snapshot()
+            var snapshot = context.snapshot()
+            var refreshes = 0
+            while (true) {
+                when (runBeforeStep(snapshot)) {
+                    PreStepDecision.Proceed -> break
+                    PreStepDecision.Stop -> return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
+                    PreStepDecision.RefreshSnapshot -> {
+                        if (refreshes >= MAX_PRE_STEP_REFRESHES) {
+                            logger.warn(
+                                "Agent loop exceeded max pre-step snapshot refreshes: agentId={} refreshes={}",
+                                id,
+                                refreshes,
+                            )
+                            return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
+                        }
+                        refreshes++
+                        snapshot = context.snapshot()
+                    }
+                }
+            }
             val result = requestCompletion(snapshot)
             val assistant = result.content
             lastAssistant = assistant
@@ -378,6 +397,24 @@ class AgentLoop(
             maxSteps,
         )
         return LoopResult(RunEndReason.MAX_STEPS, LlmMessage.Assistant(lastAssistant))
+    }
+
+    /**
+     * 在发起模型请求之前把当前快照交给各个 [AgentHook.beforeStep]。
+     *
+     * 任一 hook 要求停下就立刻返回 [PreStepDecision.Stop]；有 hook 更新了上下文（例如前置同步压缩）
+     * 时返回 [PreStepDecision.RefreshSnapshot]，由外层在发请求前重新取一次快照。
+     */
+    private suspend fun runBeforeStep(snapshot: AgentContext.Snapshot): PreStepDecision {
+        var refresh = false
+        for (hook in hooks) {
+            when (runHook(hook) { it.beforeStep(snapshot) } ?: continue) {
+                PreStepDecision.Proceed -> Unit
+                PreStepDecision.RefreshSnapshot -> refresh = true
+                PreStepDecision.Stop -> return PreStepDecision.Stop
+            }
+        }
+        return if (refresh) PreStepDecision.RefreshSnapshot else PreStepDecision.Proceed
     }
 
     /**
@@ -787,6 +824,11 @@ class AgentLoop(
     }
 
     //endregion
+
+    private companion object {
+        /** 单个 step 发请求前最多连续刷新快照的次数，防止压缩期间持续涌入新消息导致死循环。 */
+        private const val MAX_PRE_STEP_REFRESHES = 3
+    }
 }
 
 //region 对外公开类型

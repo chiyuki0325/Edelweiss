@@ -1,0 +1,418 @@
+package ink.chyk.edelweiss.agent
+
+import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
+import ink.chyk.edelweiss.llm.LlmApi
+import ink.chyk.edelweiss.llm.LlmCall
+import ink.chyk.edelweiss.llm.LlmInputContent
+import ink.chyk.edelweiss.llm.LlmMessage
+import ink.chyk.edelweiss.llm.LlmOutputContent
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
+class PreStepCompactionTest {
+    private class TextEntry(
+        override val seq: Long,
+        val text: String,
+    ) : TimelineEntry {
+        override fun toMessages(): List<LlmMessage> =
+            listOf(LlmMessage.User(listOf(LlmInputContent.Text(text))))
+    }
+
+    private fun tempCompactionRepo(): AgentCompactionRepository {
+        val dir = Files.createTempDirectory("edelweiss-compaction-test")
+        val db = openDatabase(dir.resolve("test.db").toString())
+        return AgentCompactionRepository(db)
+    }
+
+    private fun LlmCall.flattenedText(): String = messages.joinToString("\n") { message ->
+        when (message) {
+            is LlmMessage.User -> message.content.filterIsInstance<LlmInputContent.Text>().joinToString("\n") { it.text }
+            is LlmMessage.Assistant -> message.content.filterIsInstance<LlmOutputContent.Text>().joinToString("\n") { it.text }
+            is LlmMessage.ToolResult -> message.content.filterIsInstance<LlmInputContent.Text>().joinToString("\n") { it.text }
+        }
+    }
+
+    private fun assembleAgent(
+        id: String,
+        llm: LlmApi,
+        timeline: CompactableTimeline,
+        compactionRepo: AgentCompactionRepository,
+        spec: AgentCompactionSpec,
+        contextWindowTokens: Long,
+        sequencer: Sequencer,
+    ): Agent {
+        val agent = Agent(id)
+        val context = AgentContext(
+            agentId = id,
+            externalTimelines = listOf(timeline),
+            journal = TemporaryStepJournal(id),
+            sequencer = sequencer,
+            systemPromptProvider = { "sys" },
+            compactionRepository = compactionRepo,
+            currentModelName = llm.config.model,
+        )
+        val compactor = ContextCompactor(
+            context = context,
+            compactionLlm = llm,
+            chatId = "test-chat",
+            tools = emptyList(),
+            spec = spec,
+            instructionPrompt = { "COMPACT_NOW" },
+            repository = compactionRepo,
+            contextWindowTokens = contextWindowTokens,
+        )
+        val budgetHook = ContextBudgetHook(
+            compactor = compactor,
+            contextWindowTokens = contextWindowTokens,
+            backgroundScope = agent.backgroundScope,
+            onOverflow = {},
+        )
+        val loop = AgentLoop(
+            id = id,
+            context = context,
+            llm = llm,
+            chatId = "test-chat",
+            tools = emptyList(),
+            tempStates = agent.tempStates,
+            hooks = listOf(budgetHook),
+            maxSteps = 4,
+        )
+        agent.assemble(context, loop, emptyList(), backgroundTasks = null, compactor = compactor)
+        return agent
+    }
+
+    @Test
+    fun `pre-step sync compaction trims oldest prefix beyond 80 percent model window before main call`() = runBlocking {
+        val repo = tempCompactionRepo()
+        val sequencer = InMemorySequencer()
+        var cursor: TimelineCursor? = null
+        // 每条约 150 token（600 ASCII 字符），共 10 条约 1500 token；模型窗口 1000 -> 安全上限 800
+        val allEntries = (1..10).map { i ->
+            val seq = sequencer.next()
+            CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "MSG-$i " + "a".repeat(590)))
+        }
+        val timeline = AppendOnlyTimeline(
+            key = "ext",
+            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
+            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
+        )
+
+        val calls = CopyOnWriteArrayList<LlmCall>()
+        val llm = scriptedLlm { _, call ->
+            calls += call
+            if (call.flattenedText().contains("COMPACT_NOW")) {
+                listOf(LlmOutputContent.Text("SUMMARY_OF_RECENT"))
+            } else {
+                listOf(LlmOutputContent.Text("MAIN_REPLY"))
+            }
+        }
+
+        val agent = assembleAgent(
+            id = "a-trim",
+            llm = llm,
+            timeline = timeline,
+            compactionRepo = repo,
+            spec = AgentCompactionSpec(
+                maxContextTokens = 400,
+                workingWindowTokens = 200,
+                retryDelay = Duration.ZERO,
+            ),
+            contextWindowTokens = 1_000,
+            sequencer = sequencer,
+        )
+
+        try {
+            val result = agent.runAndAwait()
+            assertEquals(RunEndReason.COMPLETED, result.reason)
+            assertEquals(2, calls.size, "应先做 1 次前置压缩，再发 1 次主请求")
+
+            val compactionText = calls[0].flattenedText()
+            assertTrue(compactionText.contains("COMPACT_NOW"))
+            assertTrue(compactionText.contains("<history-trimmed>"), "超窗时压缩请求应带断层提示")
+            assertFalse(compactionText.contains("MSG-1 "), "最老的远古消息应被掐头跳过")
+            assertTrue(compactionText.contains("MSG-8 "), "保留段内较近的前缀消息应进入摘要")
+            assertFalse(compactionText.contains("MSG-10 "), "workingWindow 内的最新消息不应进摘要")
+
+            val mainText = calls[1].flattenedText()
+            assertTrue(mainText.contains("SUMMARY_OF_RECENT"), "主请求应看到新摘要")
+            assertTrue(mainText.contains("MSG-10 "), "主请求应看到 workingWindow 内的最新消息")
+            assertFalse(mainText.contains("MSG-1 "), "主请求不应再看到被压掉的旧消息")
+            assertTrue(
+                TokenEstimator.estimateContext(calls[1].system, calls[1].messages) <= safeContextWindow(1_000),
+                "刷新后的主请求必须落在模型安全窗口内",
+            )
+            assertNotNull(repo.load("a-trim"))
+        } finally {
+            agent.close()
+        }
+    }
+
+    @Test
+    fun `medium backlog above maxContextTokens but below 80 percent real window runs without trimming`() = runBlocking {
+        val repo = tempCompactionRepo()
+        val sequencer = InMemorySequencer()
+        var cursor: TimelineCursor? = null
+        // 5 条共约 750 token：超过 maxContextTokens(400)，但低于模型 2000 窗口的 80%(1600)
+        val allEntries = (1..5).map { i ->
+            val seq = sequencer.next()
+            CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "MSG-$i " + "b".repeat(590)))
+        }
+        val timeline = AppendOnlyTimeline(
+            key = "ext",
+            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
+            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
+        )
+
+        val calls = CopyOnWriteArrayList<LlmCall>()
+        val compacted = CompletableDeferred<Unit>()
+        val llm = scriptedLlm { _, call ->
+            calls += call
+            if (call.flattenedText().contains("COMPACT_NOW")) {
+                compacted.complete(Unit)
+                listOf(LlmOutputContent.Text("FULL_SUMMARY"))
+            } else {
+                listOf(LlmOutputContent.Text("MAIN_OK"))
+            }
+        }
+
+        val agent = assembleAgent(
+            id = "a-medium",
+            llm = llm,
+            timeline = timeline,
+            compactionRepo = repo,
+            spec = AgentCompactionSpec(
+                maxContextTokens = 400,
+                workingWindowTokens = 100,
+                retryDelay = Duration.ZERO,
+            ),
+            contextWindowTokens = 2_000,
+            sequencer = sequencer,
+        )
+
+        try {
+            val result = agent.runAndAwait()
+            assertEquals(RunEndReason.COMPLETED, result.reason)
+            withTimeout(5_000) { compacted.await() }
+            withTimeout(5_000) {
+                while (repo.load("a-medium") == null) delay(10.milliseconds)
+            }
+
+            assertEquals(2, calls.size)
+            assertFalse(calls[0].flattenedText().contains("COMPACT_NOW"))
+            assertTrue(calls[0].flattenedText().contains("MSG-1 "))
+            assertTrue(calls[0].flattenedText().contains("MSG-5 "))
+
+            val compactionText = calls[1].flattenedText()
+            assertTrue(compactionText.contains("COMPACT_NOW"))
+            assertFalse(compactionText.contains("<history-trimmed>"))
+            assertTrue(compactionText.contains("MSG-1 "))
+            assertTrue(compactionText.contains("MSG-4 "))
+        } finally {
+            agent.close()
+        }
+    }
+
+    @Test
+    fun `interrupting run while awaiting pre-step compaction keeps background compaction alive`() = runBlocking {
+        val repo = tempCompactionRepo()
+        val sequencer = InMemorySequencer()
+        var cursor: TimelineCursor? = null
+        val allEntries = (1..8).map { i ->
+            val seq = sequencer.next()
+            CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "MSG-$i " + "d".repeat(590)))
+        }
+        val timeline = AppendOnlyTimeline(
+            key = "ext",
+            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
+            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
+        )
+
+        val compactionStarted = CompletableDeferred<Unit>()
+        val releaseCompaction = CompletableDeferred<Unit>()
+        val calls = CopyOnWriteArrayList<LlmCall>()
+        val llm = scriptedLlm { _, call ->
+            calls += call
+            if (call.flattenedText().contains("COMPACT_NOW")) {
+                compactionStarted.complete(Unit)
+                releaseCompaction.await()
+                listOf(LlmOutputContent.Text("BG_SUMMARY"))
+            } else {
+                listOf(LlmOutputContent.Text("MAIN_AFTER_INTERRUPT"))
+            }
+        }
+
+        val agent = assembleAgent(
+            id = "a-interrupt",
+            llm = llm,
+            timeline = timeline,
+            compactionRepo = repo,
+            spec = AgentCompactionSpec(
+                maxContextTokens = 400,
+                workingWindowTokens = 100,
+                retryDelay = Duration.ZERO,
+            ),
+            contextWindowTokens = 1_000,
+            sequencer = sequencer,
+        )
+
+        try {
+            val firstRun = launch {
+                val r = agent.runAndAwait()
+                assertEquals(RunEndReason.INTERRUPTED, r.reason)
+            }
+            withTimeout(5_000) { compactionStarted.await() }
+            assertTrue(agent.interrupt(), "等待前置压缩期间应处于 REASONING 并允许打断")
+            firstRun.join()
+
+            val secondRun = launch {
+                val r = agent.runAndAwait()
+                assertEquals(RunEndReason.COMPLETED, r.reason)
+            }
+            delay(30.milliseconds)
+            releaseCompaction.complete(Unit)
+            secondRun.join()
+
+            assertEquals(1, calls.count { it.flattenedText().contains("COMPACT_NOW") }, "压缩只应执行一次")
+            assertEquals(1, calls.count { !it.flattenedText().contains("COMPACT_NOW") })
+            assertTrue(calls.last().flattenedText().contains("BG_SUMMARY"))
+        } finally {
+            agent.close()
+        }
+    }
+
+    @Test
+    fun `re-checks snapshot after pre-step compaction when new flood arrives mid-compaction`() = runBlocking {
+        val repo = tempCompactionRepo()
+        val sequencer = InMemorySequencer()
+        var cursor: TimelineCursor? = null
+        val allEntries = CopyOnWriteArrayList<CursorEntry>()
+        repeat(8) { i ->
+            val seq = sequencer.next()
+            allEntries += CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "WAVE1-$i " + "e".repeat(590)))
+        }
+        val timeline = AppendOnlyTimeline(
+            key = "ext",
+            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
+            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
+        )
+
+        val calls = CopyOnWriteArrayList<LlmCall>()
+        var compactions = 0
+        val llm = scriptedLlm { _, call ->
+            calls += call
+            if (call.flattenedText().contains("COMPACT_NOW")) {
+                compactions++
+                if (compactions == 1) {
+                    // 第一次压缩期间又涌进一批超窗消息，逼迫刷新后再次复查并触发第二次压缩
+                    repeat(8) { i ->
+                        val seq = sequencer.next()
+                        allEntries += CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "WAVE2-$i " + "f".repeat(590)))
+                    }
+                }
+                listOf(LlmOutputContent.Text("SUMMARY_ROUND_$compactions"))
+            } else {
+                listOf(LlmOutputContent.Text("MAIN_OK"))
+            }
+        }
+
+        val agent = assembleAgent(
+            id = "a-flood",
+            llm = llm,
+            timeline = timeline,
+            compactionRepo = repo,
+            spec = AgentCompactionSpec(
+                maxContextTokens = 400,
+                workingWindowTokens = 100,
+                retryDelay = Duration.ZERO,
+            ),
+            contextWindowTokens = 1_000,
+            sequencer = sequencer,
+        )
+
+        try {
+            val result = agent.runAndAwait()
+            assertEquals(RunEndReason.COMPLETED, result.reason)
+            assertEquals(2, compactions, "压缩期间再次超窗应循环复查并压第二轮")
+            assertEquals(3, calls.size)
+            val mainCall = calls.last()
+            assertTrue(mainCall.flattenedText().contains("SUMMARY_ROUND_2"))
+            assertTrue(
+                TokenEstimator.estimateContext(mainCall.system, mainCall.messages) <= safeContextWindow(1_000),
+                "最终发出的主请求必须落在模型安全窗口内",
+            )
+        } finally {
+            agent.close()
+        }
+    }
+
+    @Test
+    fun `working window stops before a giant second-newest entry that would exceed safe model window`() = runBlocking {
+        val repo = tempCompactionRepo()
+        val sequencer = InMemorySequencer()
+        var cursor: TimelineCursor? = null
+        // 倒数第二条约 850 token（超 safeWindow=800），最新一条约 100 token（未超 workingWindow=200）
+        val seq1 = sequencer.next()
+        val seq2 = sequencer.next()
+        val allEntries = listOf(
+            CursorEntry(TimelineCursor.of(seq1), TextEntry(seq1, "GIANT-PREV " + "g".repeat(3390))),
+            CursorEntry(TimelineCursor.of(seq2), TextEntry(seq2, "LATEST-SMALL " + "h".repeat(380))),
+        )
+        val timeline = AppendOnlyTimeline(
+            key = "ext",
+            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
+            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
+        )
+
+        val calls = CopyOnWriteArrayList<LlmCall>()
+        val llm = scriptedLlm { _, call ->
+            calls += call
+            if (call.flattenedText().contains("COMPACT_NOW")) {
+                listOf(LlmOutputContent.Text("SUMMARY_WITHOUT_GIANT"))
+            } else {
+                listOf(LlmOutputContent.Text("MAIN_OK"))
+            }
+        }
+
+        val agent = assembleAgent(
+            id = "a-giant-working",
+            llm = llm,
+            timeline = timeline,
+            compactionRepo = repo,
+            spec = AgentCompactionSpec(
+                maxContextTokens = 400,
+                workingWindowTokens = 200,
+                retryDelay = Duration.ZERO,
+            ),
+            contextWindowTokens = 1_000,
+            sequencer = sequencer,
+        )
+
+        try {
+            val result = agent.runAndAwait()
+            assertEquals(RunEndReason.COMPLETED, result.reason)
+            assertEquals(2, calls.size)
+            val mainCall = calls[1]
+            assertTrue(mainCall.flattenedText().contains("SUMMARY_WITHOUT_GIANT"))
+            assertTrue(mainCall.flattenedText().contains("LATEST-SMALL"))
+            assertFalse(mainCall.flattenedText().contains("GIANT-PREV"), "倒数第二条超大条目不应卡在保留窗口里")
+            assertTrue(
+                TokenEstimator.estimateContext(mainCall.system, mainCall.messages) <= safeContextWindow(1_000),
+            )
+        } finally {
+            agent.close()
+        }
+    }
+}

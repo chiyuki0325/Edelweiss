@@ -3,13 +3,15 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.LlmTool
 
 /**
  * 轻量本地 token 估算器。
  *
- * 用于两个场景：
- * 1. 模型提供商未返回 `usage.inputTokens`（为 0）时，作为触发自动压缩的回落估算；
- * 2. 压缩切片时估算尾部 `workingWindowTokens` 应保留多少条近期消息与 step。
+ * 用于三个场景：
+ * 1. 发请求前和 step 结束时估算上下文占用（含工具 schema），判断是否触达压缩或物理窗口红线；
+ * 2. 模型提供商未返回 `usage.inputTokens`（为 0）时，作为触发自动压缩的回落估算；
+ * 3. 压缩切片时估算保留窗口 `workingWindowTokens` 以及超窗掐头后的前缀预算。
  */
 object TokenEstimator {
     private const val MESSAGE_OVERHEAD_TOKENS = 4L
@@ -19,6 +21,17 @@ object TokenEstimator {
         var total = if (system.isNullOrEmpty()) 0L else MESSAGE_OVERHEAD_TOKENS + estimateText(system)
         for (message in messages) {
             total += estimateMessage(message)
+        }
+        return total
+    }
+
+    fun estimateTools(tools: List<LlmTool>): Long {
+        var total = 0L
+        for (tool in tools) {
+            total += MESSAGE_OVERHEAD_TOKENS +
+                estimateText(tool.name) +
+                (tool.description?.let(::estimateText) ?: 0L) +
+                estimateText(tool.parameters.toString())
         }
         return total
     }

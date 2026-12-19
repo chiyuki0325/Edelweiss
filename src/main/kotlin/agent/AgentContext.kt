@@ -240,16 +240,21 @@ class AgentContext(
      * 把各时间线切出的前缀按 [compactableTimelines] 的顺序归并、渲染成压缩请求的 messages。
      *
      * [entriesByTimeline] 必须与 [compactableTimelines] 一一对应；本次未切出条目的源传空列表。
-     * 上一轮摘要固定置顶，与 [snapshot] 的组装方式一致。
+     * 上一轮摘要固定置顶，与 [snapshot] 的组装方式一致；[trimmedOlderHistory] 为 true 时在摘要与
+     * 保留段之间插一条简短的断层提示，说明更早的未压缩历史已因超窗跳过。
      */
     internal fun buildCompactionPrefix(
         entriesByTimeline: List<List<TimelineEntry>>,
         previous: CompactionCheckpoint?,
+        trimmedOlderHistory: Boolean = false,
     ): List<LlmMessage> {
         val merged = buildList {
             val summary = previous?.summary?.takeIf { it.isNotBlank() }
             if (summary != null) {
                 add(SummaryTimelineEntry(previous.cutoffSeq, summary))
+            }
+            if (trimmedOlderHistory) {
+                add(TrimmedHistoryTimelineEntry(previous?.cutoffSeq ?: 0L))
             }
             addAll(mergeTimelines(entriesByTimeline))
         }
@@ -346,6 +351,15 @@ class AgentContext(
         const val DEFAULT_SYSTEM_PROMPT =
             "You are Edelweiss, an assistant participating in a chat. " +
                     "Use the available tools when they are necessary."
+
+        private const val TRIMMED_HISTORY_NOTICE =
+            "<history-trimmed>Some earlier uncompacted history was omitted because it exceeded the context window.</history-trimmed>"
+
+        fun estimateSummaryTokens(summary: String): Long =
+            TokenEstimator.estimateEntry(SummaryTimelineEntry(0L, summary))
+
+        fun trimmedHistoryNoticeTokens(): Long =
+            TokenEstimator.estimateEntry(TrimmedHistoryTimelineEntry(0L))
     }
 
     private class SummaryTimelineEntry(
@@ -356,6 +370,14 @@ class AgentContext(
             LlmMessage.User(
                 listOf(LlmInputContent.Text("<conversation-summary>\n$summary\n</conversation-summary>")),
             ),
+        )
+    }
+
+    private class TrimmedHistoryTimelineEntry(
+        override val seq: Long,
+    ) : TimelineEntry {
+        override fun toMessages(): List<LlmMessage> = listOf(
+            LlmMessage.User(listOf(LlmInputContent.Text(TRIMMED_HISTORY_NOTICE))),
         )
     }
 }

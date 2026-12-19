@@ -79,11 +79,13 @@ interface TimelineEntry {
 
 ## 触发时机
 
-压缩在每个 step 落盘之后触发，在后台执行。
+压缩分两条线：日常在每个 step 落盘之后后台异步触发，物理窗口红线在发请求之前同步兜底。
 
 ![一次运行里的切点](images/compaction-cut-point.svg)
 
-一次运行由若干 step 组成，每个 step 是「调一次模型，把 assistant 消息和工具结果作为一个整体写进 journal」。step 落盘后，`AgentLoop` 进入不可打断的 `AFTER_STEP` 状态，把这一步的结果交给 `ContextBudgetHook`。hook 估算上下文占用，到水位就把压缩派发到后台，本次运行不等它，直接回到推理跑下一个 step。压缩完成后的游标替换和取快照互斥，运行中的 step 看到的要么是替换前的上下文，要么是替换后的。
+一次运行由若干 step 组成，每个 step 是「调一次模型，把 assistant 消息和工具结果作为一个整体写进 journal」。日常对话中，step 落盘后 `AgentLoop` 进入不可打断的 `AFTER_STEP` 状态，把这一步的结果交给 `ContextBudgetHook`。hook 估算上下文占用，超过 `maxContextTokens` 就把压缩派发到后台，本次运行不等它，直接回到推理跑下一个 step；只有估算已经超过模型物理窗口的安全上限（`contextWindowTokens` 的 80%）时才同步等它跑完。压缩完成后的游标替换和取快照互斥，运行中的 step 看到的要么是替换前的上下文，要么是替换后的。
+
+当 bot 离线很久或程序停机重启后一次性涌进大量积压事件时，第一轮还没来得及跑到 `AFTER_STEP` 就可能直接撞穿模型窗口。因此每次 `snapshot()` 之后、发模型请求之前，`AgentLoop` 还会经过 `AgentHook.beforeStep`（此时仍处于可打断的 `REASONING`，不新增状态）：如果快照加上工具 schema 已经超过模型物理窗口的 80%，`ContextBudgetHook` 会先同步等待压缩完成，再让 `AgentLoop` 重新取一次快照并循环复查（最多连续刷新 3 次，防止压缩期间持续涌入新消息导致死循环）；若压缩失败或超过刷新上限，本次运行直接以 `STOPPED` 收尾，不向提供商发出注定超窗的请求。压缩任务跑在 `Agent.backgroundScope` 上且全局去重，等待期间就算收到新消息打断了 `AgentLoop`，后台压缩本身不会被取消，下一轮拉起会直接复用到同一个在飞任务。
 
 切点选在这里有三个原因：
 
@@ -102,10 +104,10 @@ interface TimelineEntry {
 ```kotlin
 val estimated = completion.usage.inputTokens.takeIf { it > 0L }
     ?.plus(TokenEstimator.estimateEntry(completion.step))
-    ?: completion.snapshot.estimatedTokens
+    ?: (completion.snapshot.estimatedTokens + toolsTokens)
 ```
 
-举个例子：这一步并行跑了三个 `bash`，带回 30 KB 输出，模型报的上一次输入是 100k token。按 100k 判「还很宽裕」就错了，下一次请求会直接撞上提供商的硬上限。加上这 30 KB 的估算之后，才知道该压了。模型没报数（报错、或者用量字段缺失）时退回快照自带的估算值。
+举个例子：这一步并行跑了三个 `bash`，带回 30 KB 输出，模型报的上一次输入是 100k token。按 100k 判「还很宽裕」就错了，下一次请求会直接撞上提供商的硬上限。加上这 30 KB 的估算之后，才知道该压了。模型没报数（报错、或者用量字段缺失）时退回快照自带的估算值并补上工具 schema。
 
 ### 三档结论
 
@@ -145,12 +147,20 @@ val estimated = completion.usage.inputTokens.takeIf { it > 0L }
 
 从最新往前累加：700、900、9.9k，到这里已经超过 8k，停下。保留窗口是最后三条（200 + 700 + 9k），被压掉的是前面两条（300 + 800）。切点映射回来源：聊天事件的游标停在「群友的三句闲聊」，step journal 的游标停在「我回复其中一句」。
 
-两个细节：
+三个细节：
 
 - **至少保留最新一条。** 哪怕最新那一条自己就超过了预算，也把它留在窗口里、只压前面的历史。否则刚跑完的工具结果会在下一步要消费它之前被压没。
+- **保留窗口不撑破模型安全上限。** 从第 2 条起，如果把下一条划进保留窗口会让累计体积超过模型物理窗口的 80%（扣掉 system 和 tools），就在它之前停住，把它划进待压前缀，避免保留窗口自身超窗而压不下来。
 - **全部条目都装得进窗口时不压。** 这时切点落在最前面，按 `NothingToCompact` 跳过，不算失败。
 
 两个预算量的不是同一件事：`maxContextTokens` 量的是整次请求的总输入（system、上一轮摘要、所有消息和本步增量），`workingWindowTokens` 只量压完后尾部保留多少条原件。
+
+### 超出模型物理窗口时的掐头裁剪
+
+`ContextCompactor` 切出保留窗口之前的所有待压前缀后，会按模型物理窗口的 80%（`safeWindow`，扣掉 system、tools schema、上一轮摘要与压缩指令的固定开销）核算本次压缩能装下的前缀预算：
+
+- 积压量没超过预算时一字不丢，一次全部压进摘要（例如 `maxContextTokens = 128k` 但模型实际窗口是 1M，离线积压 400k 时一次就能完整压完）；
+- 积压量连模型物理窗口的 80% 都装不下时，从保留窗口起点往前倒推，划出能装进预算的最新一段前缀，更早的远古条目被跳过（通过 `CompactionSession.slice(upTo, skipUpTo)` 推进各时间线游标；聊天时间线会先把跳过段重放一遍投影，保住最新的群名与成员表，再从该状态重放保留段）。压缩请求的上一轮摘要与保留段之间会插一条 `<history-trimmed>` 断层提示，随后发一次模型请求生成新摘要并原子落盘检查点。
 
 ## 可压缩时间线
 
@@ -245,8 +255,8 @@ data class CompactionCheckpoint(
 
 | 部件 | 拿到什么 |
 | --- | --- |
-| `ContextBudgetHook` | `ContextCompactor?`、模型窗口、`Agent.backgroundScope`、用满时的回调 |
-| `ContextCompactor` | `AgentContext`、主模型的 `LlmApi`、工具 schema、`AgentCompactionSpec`、不带参数的提示词闭包、repository |
+| `ContextBudgetHook` | `ContextCompactor?`、模型窗口、工具 schema 估算、`Agent.backgroundScope`、用满时的回调 |
+| `ContextCompactor` | `AgentContext`、主模型的 `LlmApi`、工具 schema、`AgentCompactionSpec`、模型窗口、不带参数的提示词闭包、repository |
 | `AgentContext` | 外部时间线、journal、提示词 provider、repository |
 
 配方里和压缩有关的字段：

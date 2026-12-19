@@ -32,8 +32,13 @@ interface CompactionSession {
     /** 本次会话起点之后所有还没压缩的记录及其 token 估算（按游标从早到晚排）。 */
     val candidates: List<TimelineSliceCandidate>
 
-    /** 切点定好后，切出会话起点之后到 [upTo]（含）之间的条目，以及切点那一刻需要保留的状态。 */
-    fun slice(upTo: TimelineCursor): PreparedTimelineSlice
+    /**
+     * 切出会话起点之后到 [upTo]（含）之间的条目，以及切点那一刻需要保留的状态。
+     *
+     * 传入 [skipUpTo] 时，游标和累计状态仍推进到 [upTo]，但只返回 `(skipUpTo, upTo]` 之间的条目；
+     * 待压缩前缀超过模型物理窗口时，用它跳过最旧的一段历史而不丢失状态连续性。
+     */
+    fun slice(upTo: TimelineCursor, skipUpTo: TimelineCursor? = null): PreparedTimelineSlice
 }
 
 /**

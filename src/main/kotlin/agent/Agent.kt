@@ -51,10 +51,11 @@ data class AgentSpec(
     val compaction: AgentCompactionSpec? = null,
 
     /**
-     * 模型的上下文窗口（token 数）；为 null 时由 [AgentRegistry] 取模型配置里的值。
+     * 模型的物理上下文窗口（token 数）；为 null 时由 [AgentRegistry] 取模型配置里的值。
      *
-     * 只有没配 [compaction] 的 agent 用它：这类 agent 的历史本来就不需要保留，超过窗口即视为用满，
-     * 由 [AgentRegistry] 摘除。配了压缩的 agent 会一直压下去，不看这个数。
+     * 没配 [compaction] 的 agent 超过窗口即视为用满并由 [AgentRegistry] 摘除；
+     * 配了压缩的 agent 用它的 80%（[safeContextWindow]）作为发请求前同步压缩的红线，
+     * 以及待压缩前缀超窗时掐头保留的预算上限。
      */
     val contextWindowTokens: Long? = null,
 

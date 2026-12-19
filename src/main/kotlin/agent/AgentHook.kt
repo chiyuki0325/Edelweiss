@@ -16,7 +16,7 @@ enum class RunEndReason {
     /** 跑满 `maxSteps` 时还有 `stillWorking` 的工具调用等待后续跟进。 */
     MAX_STEPS,
 
-    /** 有 [AgentHook] 在 step 完成后要求停下，如上下文用满。 */
+    /** 有 [AgentHook] 在 step 前或 step 完成后要求停下，如上下文用满或前置压缩失败。 */
     STOPPED,
 
     /** 循环里抛出了未捕获异常。 */
@@ -54,6 +54,18 @@ sealed interface AgentEvent {
         val toolName: String,
         val stillWorking: Boolean,
     ) : AgentEvent
+}
+
+/** [AgentHook.beforeStep] 对即将发起的这一步的处置结果。 */
+sealed interface PreStepDecision {
+    /** 直接用当前快照发起模型请求。 */
+    data object Proceed : PreStepDecision
+
+    /** 切点内更新了上下文（例如前置压缩推进了游标），需重新取一次快照后再发请求。 */
+    data object RefreshSnapshot : PreStepDecision
+
+    /** 本次运行到此为止，不发起这一步的模型请求。 */
+    data object Stop : PreStepDecision
 }
 
 /** [AgentHook.onLlmEvent] 对流式事件的处置结果。 */
@@ -105,6 +117,14 @@ data class StepCompletion(
 interface AgentHook {
     /** 运行启动之后、第一个 step 之前调用。 */
     fun onRunStart() {}
+
+    /**
+     * 每次取完上下文快照、发起模型请求之前调用，此时 [AgentLoop] 处于可打断的 [AgentState.REASONING]。
+     *
+     * 返回 [PreStepDecision.RefreshSnapshot] 时循环会重新取一次快照再发请求；
+     * 返回 [PreStepDecision.Stop] 时本次运行就此收尾，不发起模型请求。
+     */
+    suspend fun beforeStep(snapshot: AgentContext.Snapshot): PreStepDecision = PreStepDecision.Proceed
 
     /** 在每次发起模型请求前调用（包括同一步内的重试），可以返回调整后的请求。 */
     suspend fun beforeLlmCall(call: LlmCall, attempt: Int): LlmCall = call

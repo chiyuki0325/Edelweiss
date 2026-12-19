@@ -741,20 +741,22 @@ class ChatSession(
                 override val candidates: List<TimelineSliceCandidate> =
                     estimateCandidates(stored, projectionState)
 
-                override fun slice(upTo: TimelineCursor): PreparedTimelineSlice {
-                    val projector = newProjector(projectionState.chatTitle, projectionState.users)
-                    for (event in stored) {
-                        if (event.seq > upTo.seq) break
-                        val redacted = blockedUsers.redact(event.event) ?: continue
-                        projector.accept(redacted, event.seq)
-                    }
-                    val snapshot = projector.snapshot()
+                override fun slice(upTo: TimelineCursor, skipUpTo: TimelineCursor?): PreparedTimelineSlice {
+                    val result = sliceChatEvents(
+                        newProjector = ::newProjector,
+                        renderer = renderer,
+                        stored = stored,
+                        initialState = projectionState,
+                        upTo = upTo,
+                        skipUpTo = skipUpTo,
+                        redact = blockedUsers::redact,
+                    )
                     return PreparedTimelineSlice(
                         newCursor = upTo,
-                        entries = renderer.render(snapshot).nodes,
+                        entries = result.entries,
                         state = projectionJson.encodeToJsonElement(
                             ChatProjectionState.serializer(),
-                            ChatProjectionState(chatTitle = snapshot.chatTitle, users = snapshot.users),
+                            result.state,
                         ),
                     )
                 }
@@ -879,10 +881,57 @@ class ChatSession(
 
 /** 聊天投影在压缩切点时刻的状态；只用于让重建后的 Projector 接上群名与改名检测。 */
 @Serializable
-private data class ChatProjectionState(
+internal data class ChatProjectionState(
     val chatTitle: String? = null,
     val users: Map<String, ContextUser> = emptyMap(),
 )
+
+internal data class SlicedChatEvents(
+    val entries: List<TimelineEntry>,
+    val state: ChatProjectionState,
+)
+
+/**
+ * 按切点 [upTo] 切出待摘要的聊天渲染条目与切点时刻的群名/成员表。
+ *
+ * 传入 [skipUpTo] 时，先重放 `<= skipUpTo` 保住群名和成员表，再从这份状态起干净投影器重放 `(skipUpTo, upTo]`，
+ * 只把保留段渲染给摘要模型。
+ */
+internal fun sliceChatEvents(
+    newProjector: (String?, Map<String, ContextUser>) -> Projector,
+    renderer: Renderer,
+    stored: List<StoredChatEvent>,
+    initialState: ChatProjectionState,
+    upTo: TimelineCursor,
+    skipUpTo: TimelineCursor? = null,
+    redact: (ChatEvent) -> ChatEvent? = { it },
+): SlicedChatEvents {
+    var index = 0
+    val baseState = if (skipUpTo == null) {
+        initialState
+    } else {
+        val skippedProjector = newProjector(initialState.chatTitle, initialState.users)
+        while (index < stored.size && stored[index].seq <= skipUpTo.seq) {
+            val event = stored[index++]
+            val redacted = redact(event.event) ?: continue
+            skippedProjector.accept(redacted, event.seq)
+        }
+        val skipped = skippedProjector.snapshot()
+        ChatProjectionState(chatTitle = skipped.chatTitle, users = skipped.users)
+    }
+
+    val keptProjector = newProjector(baseState.chatTitle, baseState.users)
+    while (index < stored.size && stored[index].seq <= upTo.seq) {
+        val event = stored[index++]
+        val redacted = redact(event.event) ?: continue
+        keptProjector.accept(redacted, event.seq)
+    }
+    val snapshot = keptProjector.snapshot()
+    return SlicedChatEvents(
+        entries = renderer.render(snapshot).nodes,
+        state = ChatProjectionState(chatTitle = snapshot.chatTitle, users = snapshot.users),
+    )
+}
 
 /** 逐条把聊天事件折叠进 [projector]，按每个改动节点相对上一次写入的 token 差归因到当前事件。 */
 internal fun estimateChatEventCandidates(

@@ -241,6 +241,9 @@ models:
     primary:
       use: [openai]
       model: "gpt-6.1-terra"
+      # 模型真实的物理上下文窗口（token 数），不写时默认 128_000。
+      # 前置超窗保护与超窗掐头压缩都按它的 80% 算安全上限；1M 模型务必在这里配出真实窗口，避免按 128k 提前裁剪。
+      contextWindowTokens: 1_000_000
 
     vision:
       use: [openai, vision]

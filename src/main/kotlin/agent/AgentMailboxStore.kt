@@ -150,10 +150,14 @@ private class AgentInboxTimeline(
                 )
             }
 
-            override fun slice(upTo: TimelineCursor): PreparedTimelineSlice = PreparedTimelineSlice(
-                newCursor = upTo,
-                entries = entries.takeWhile { it.seq <= upTo.seq },
-            )
+            override fun slice(upTo: TimelineCursor, skipUpTo: TimelineCursor?): PreparedTimelineSlice =
+                PreparedTimelineSlice(
+                    newCursor = upTo,
+                    entries = entries.filter {
+                        val entryCursor = TimelineCursor.of(it.seq)
+                        entryCursor.isAfter(skipUpTo) && entryCursor <= upTo
+                    },
+                )
         }
     }
 

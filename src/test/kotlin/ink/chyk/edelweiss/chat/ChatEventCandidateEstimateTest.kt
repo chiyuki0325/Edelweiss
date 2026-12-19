@@ -3,14 +3,20 @@ package ink.chyk.edelweiss.chat
 import ink.chyk.edelweiss.adapter.models.ChatContent
 import ink.chyk.edelweiss.adapter.models.ChatEvent
 import ink.chyk.edelweiss.adapter.models.ChatEventPayload
+import ink.chyk.edelweiss.adapter.models.ChatServiceAction
+import ink.chyk.edelweiss.adapter.models.ChatUser
 import ink.chyk.edelweiss.adapter.models.StoredChatEvent
+import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.agent.TokenEstimator
+import ink.chyk.edelweiss.llm.LlmInputContent
+import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.projector.AppendOnlyProjector
 import ink.chyk.edelweiss.projector.FragileProjector
 import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.renderer.Renderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -68,5 +74,40 @@ class ChatEventCandidateEstimateTest {
         val prefixes = prefixTokens(AppendOnlyProjector(chatId), events)
         assertEquals(prefixes, candidates.runningFold(0L) { sum, c -> sum + c.estimatedTokens }.drop(1))
         assertTrue(candidates[1].estimatedTokens > 0)
+    }
+
+    @Test
+    fun sliceChatEventsWithSkipUpToPreservesTitleAndUserState() {
+        val aliceOld = ChatUser(id = "u1", displayName = "AliceOld", isBot = false, username = "alice")
+        val aliceNew = ChatUser(id = "u1", displayName = "AliceNew", isBot = false, username = "alice")
+        val events = listOf(
+            stored(1, ChatEventPayload.Service(ChatServiceAction.ChatRenamed("New Group Name"))),
+            stored(2, ChatEventPayload.Message(messageId = "m1", sender = aliceOld, content = listOf(ChatContent.Text("very old")))),
+            stored(3, ChatEventPayload.Message(messageId = "m2", sender = aliceNew, content = listOf(ChatContent.Text("still skipped")))),
+            stored(4, ChatEventPayload.Message(messageId = "m3", sender = aliceNew, content = listOf(ChatContent.Text("kept for summary")))),
+            stored(5, ChatEventPayload.Message(messageId = "m4", sender = aliceNew, content = listOf(ChatContent.Text("working window")))),
+        )
+
+        val sliced = sliceChatEvents(
+            newProjector = { title, users -> FragileProjector(chatId, title, users) },
+            renderer = renderer,
+            stored = events,
+            initialState = ChatProjectionState(chatTitle = "Old Group Name"),
+            upTo = TimelineCursor.of(4),
+            skipUpTo = TimelineCursor.of(3),
+        )
+
+        val rendered = sliced.entries.flatMap { it.toMessages() }
+            .filterIsInstance<LlmMessage.User>()
+            .flatMap { it.content }
+            .filterIsInstance<LlmInputContent.Text>()
+            .joinToString("\n") { it.text }
+
+        assertFalse(rendered.contains("very old"))
+        assertFalse(rendered.contains("still skipped"))
+        assertTrue(rendered.contains("kept for summary"))
+        assertFalse(rendered.contains("working window"))
+        assertEquals("New Group Name", sliced.state.chatTitle)
+        assertEquals("AliceNew", sliced.state.users["u1"]?.user?.displayName)
     }
 }

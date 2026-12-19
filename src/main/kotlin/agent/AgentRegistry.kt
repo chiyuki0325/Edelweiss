@@ -229,6 +229,8 @@ class AgentRegistry(
             trimStaleSteps = spec.trimStaleSteps,
             currentModelName = llm.config.model,
         )
+        val llmTools = tools.map { it.toLlmTool() }
+        val contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens
         val compactor = spec.compaction?.let { compactionSpec ->
             val repository = requireNotNull(compactionRepository) {
                 "Compaction requires AgentRegistry.compactionRepository"
@@ -237,15 +239,17 @@ class AgentRegistry(
                 context = context,
                 compactionLlm = llm,
                 chatId = spec.chatId,
-                tools = tools.map { it.toLlmTool() },
+                tools = llmTools,
                 spec = compactionSpec,
                 instructionPrompt = { compactionSpec.instructionPrompt(agent) },
                 repository = repository,
+                contextWindowTokens = contextWindowTokens,
             )
         }
         val budgetHook = ContextBudgetHook(
             compactor = compactor,
-            contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens,
+            contextWindowTokens = contextWindowTokens,
+            toolsTokens = TokenEstimator.estimateTools(llmTools),
             backgroundScope = agent.backgroundScope,
             onOverflow = { reason -> tearDown(agent, reason) },
         )

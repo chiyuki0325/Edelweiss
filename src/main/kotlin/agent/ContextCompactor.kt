@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.llm.LlmApi
@@ -65,9 +66,13 @@ class ContextCompactor(
     /** 附在待压缩记录后面的提示词；由 [AgentRegistry] 从配方里取出来、包成不带参数的闭包。 */
     private val instructionPrompt: suspend () -> String,
     private val repository: AgentCompactionRepository,
+    /** 模型物理上下文窗口（token 数）；待压缩前缀超过其安全上限时从最旧处掐头跳过。 */
+    private val contextWindowTokens: Long = ModelConfig.DEFAULT_CONTEXT_WINDOW_TOKENS,
     private val clock: Clock = Clock.System,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
+    private val safeWindowTokens: Long = safeContextWindow(contextWindowTokens)
+    private val toolsTokens: Long = TokenEstimator.estimateTools(tools)
 
     /**
      * FORCE 下借来承载摘要的工具；工具列表里没有它，或者它没有声明携载参数时为 null。
@@ -82,6 +87,17 @@ class ContextCompactor(
     }
 
     init {
+        require(contextWindowTokens > 0) { "contextWindowTokens must be positive" }
+        if (spec.maxContextTokens > safeWindowTokens) {
+            logger.warn(
+                "Compaction maxContextTokens ({}) exceeds model safe context window ({} of {}): " +
+                    "pre-step sync compaction will trigger before maxContextTokens; check model contextWindowTokens: agentId={}",
+                spec.maxContextTokens,
+                safeWindowTokens,
+                contextWindowTokens,
+                context.agentId,
+            )
+        }
         if (compactionLlm.config.toolChoice == ToolChoice.FORCE && summaryTool == null) {
             logger.error(
                 "Compaction cannot succeed under tool choice FORCE: no usable forcedSummaryTool " +
@@ -201,15 +217,26 @@ class ContextCompactor(
             throw NothingToCompactException("no uncompacted entries")
         }
 
+        val system = context.systemPrompt()
+        val systemTokens = TokenEstimator.estimateContext(system, emptyList())
+        val workingWindowCeiling = (safeWindowTokens - systemTokens - toolsTokens).coerceAtLeast(0L)
+
         // cut[i] 是第 i 条时间线保留窗口的起点（含）；初值等于长度，表示这条线全都进前缀。
         val cut = IntArray(candidates.size) { candidates[it].size }
         // 序号全局唯一；仍以来源下标兜底，保证比较器是全序。
         val newest = compareBy<Int>({ candidates[it][cut[it] - 1].cursor.seq }, { it })
         var retainedTokens = 0L
-        // 保留窗口：每轮挑全局最新的一条划进窗口，累计 token 超过预算就停，让累计超标的这条也留在窗口里。
+        var retainedCount = 0
+        // 保留窗口：至少保留最新一条；后续条目累计超过 workingWindowTokens 时连同超标那条一起留住，
+        // 但若纳入该条会直接撑破模型安全窗口，则在此之前停下，把它划进待压前缀。
         while (true) {
             val best = cut.indices.filter { cut[it] > 0 }.maxWithOrNull(newest) ?: break
-            retainedTokens += candidates[best][cut[best] - 1].estimatedTokens
+            val entryTokens = candidates[best][cut[best] - 1].estimatedTokens
+            if (retainedCount > 0 && retainedTokens.coerceAtLeast(0L) + entryTokens.coerceAtLeast(0L) > workingWindowCeiling) {
+                break
+            }
+            retainedTokens += entryTokens
+            retainedCount++
             cut[best]--
             if (retainedTokens > spec.workingWindowTokens) break
         }
@@ -219,6 +246,55 @@ class ContextCompactor(
         val cutoffSeq = cut.indices
             .filter { cut[it] > 0 }
             .maxOf { i -> candidates[i][cut[i] - 1].cursor.seq }
+
+        val instruction = instructionPrompt().trim() + summaryTool?.let(::forcedSummaryInstruction).orEmpty()
+        val instructionMessage = LlmMessage.User(listOf(LlmInputContent.Text(instruction)))
+
+        // 按模型物理窗口的安全上限核算本次压缩能装下的前缀预算；
+        // 日常积压落在预算内时一字不丢，离线/重启积压超窗时从最旧处掐头跳过，保住最近一整个真实窗口。
+        val previousSummaryTokens = previous?.summary?.takeIf { it.isNotBlank() }
+            ?.let(AgentContext::estimateSummaryTokens) ?: 0L
+        val fixedOverhead = systemTokens +
+            toolsTokens +
+            previousSummaryTokens +
+            TokenEstimator.estimateMessage(instructionMessage)
+        val prefixBudget = (safeWindowTokens - fixedOverhead).coerceAtLeast(0L)
+
+        var totalPrefixTokens = 0L
+        for (i in candidates.indices) {
+            for (j in 0 until cut[i]) {
+                totalPrefixTokens += candidates[i][j].estimatedTokens
+            }
+        }
+
+        val trimmedOlderHistory = totalPrefixTokens > prefixBudget
+        val start = if (!trimmedOlderHistory) {
+            IntArray(candidates.size) { 0 }
+        } else {
+            val effectiveBudget = (prefixBudget - AgentContext.trimmedHistoryNoticeTokens()).coerceAtLeast(0L)
+            val keptStart = cut.copyOf()
+            val newestPrefix = compareBy<Int>({ candidates[it][keptStart[it] - 1].cursor.seq }, { it })
+            var keptPrefixTokens = 0L
+            while (true) {
+                val best = keptStart.indices.filter { keptStart[it] > 0 }.maxWithOrNull(newestPrefix) ?: break
+                // 投影模式下编辑/撤回的估算增量可能为负，反向配额按非负计，避免被跳过段改写抵消预算。
+                val itemTokens = candidates[best][keptStart[best] - 1].estimatedTokens.coerceAtLeast(0L)
+                if (keptPrefixTokens + itemTokens > effectiveBudget) break
+                keptPrefixTokens += itemTokens
+                keptStart[best]--
+            }
+            logger.warn(
+                "Compaction prefix exceeded safe model window; skipping oldest uncompacted entries: " +
+                    "agentId={} totalPrefixTokens={} keptPrefixTokens={} prefixBudget={} contextWindowTokens={} skippedEntries={}",
+                context.agentId,
+                totalPrefixTokens,
+                keptPrefixTokens,
+                effectiveBudget,
+                contextWindowTokens,
+                keptStart.sum(),
+            )
+            keptStart
+        }
 
         val cursors = LinkedHashMap(previous?.cursors.orEmpty())
         val states = LinkedHashMap(previous?.states.orEmpty())
@@ -232,7 +308,9 @@ class ContextCompactor(
                 entriesByTimeline.add(emptyList())
                 continue
             }
-            val slice = session.slice(cursor)
+            val skipUpTo = start[index].takeIf { position -> position > 0 }
+                ?.let { position -> candidates[index][position - 1].cursor }
+            val slice = session.slice(cursor, skipUpTo)
             if (slice.newCursor != cursors[key]) advanced = true
             cursors[key] = slice.newCursor
             if (slice.state != null) {
@@ -244,11 +322,14 @@ class ContextCompactor(
         }
         if (!advanced) throw NothingToCompactException("no timeline cursor advanced")
 
-        val messages = context.buildCompactionPrefix(entriesByTimeline, previous)
-        val instruction = instructionPrompt().trim() + summaryTool?.let(::forcedSummaryInstruction).orEmpty()
-        val fullMessages = messages + LlmMessage.User(listOf(LlmInputContent.Text(instruction)))
+        val messages = context.buildCompactionPrefix(
+            entriesByTimeline = entriesByTimeline,
+            previous = previous,
+            trimmedOlderHistory = trimmedOlderHistory,
+        )
+        val fullMessages = messages + instructionMessage
 
-        val assistant = execute(LlmCall(messages = fullMessages, system = context.systemPrompt(), tools = tools))
+        val assistant = execute(LlmCall(messages = fullMessages, system = system, tools = tools))
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
         val summary = summaryTool?.let { extractFromToolCall(assistant, it) } ?: extractPlainText(assistant)
 

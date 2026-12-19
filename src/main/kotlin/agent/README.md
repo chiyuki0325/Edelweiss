@@ -33,8 +33,9 @@
 
 `AgentLoop` 将「改写执行流的拦截」和「只读的事后通知」拆成两套机制：
 
-1. **静态切点（`AgentHook`）**：通过 `AgentSpec.hooks` 在构造期静态装配，顺序固定、不热插拔，在运行协程里同步执行，抛出的异常只记日志、不中断运行（取消信号例外）。切点有五个：
+1. **静态切点（`AgentHook`）**：通过 `AgentSpec.hooks` 在构造期静态装配，顺序固定、不热插拔，在运行协程里同步执行，抛出的异常只记日志、不中断运行（取消信号例外）。切点有六个：
    - `onRunStart()`：运行启动后、第一个 step 之前；
+   - `beforeStep(snapshot)`：每次取完快照、发模型请求之前（仍处于可打断的 `REASONING`），可返回 `RefreshSnapshot` 要求重取快照或 `Stop` 直接停下；
    - `beforeLlmCall(call, attempt)`：每次发起模型请求前，可以改写请求；
    - `onLlmEvent(call, event, attempt)`：流式接收每个事件时，早于状态切到 `ACTING`，可以要求中断并重试；
    - `afterLlmCall(call, result, attempt)`：模型完整返回后、落 journal 和执行工具之前，可以丢弃本次输出在当前 step 内重试；
@@ -153,16 +154,16 @@ PENDING 行在工具执行前就存在，因此工具副作用有对应的意图
 
 每个 step 落盘后由 `decideContextBudget` 给出结论：有压缩策略的只有 `WithinBudget` / `Compact` 两档，没有的只有 `WithinBudget` / `Overflow` 两档。占用按本步增量算——`usage.inputTokens`（提供商未返回时用本地估算）加上刚落盘 step 的 `TokenEstimator.estimateEntry`。
 
-`ContextBudgetHook` 把压缩派发到 `Agent.backgroundScope` 后台执行，本次运行不等它；只有估算超过模型窗口时才等它跑完。同一时间只有一个压缩任务，压缩失败后本轮剩余的 step 不再发起压缩，等下一轮 run 重新判断。这期间上下文照样增长，请求也照样发出去，压缩失败本身不会让 agent 停下。
+`ContextBudgetHook` 分两条线工作：日常在每个 step 落盘后超过 `maxContextTokens` 时把压缩派发到 `Agent.backgroundScope` 后台执行，本次运行不等它；当估算超过模型物理窗口的 80%（安全窗口）时，在 `beforeStep` 发请求前同步等压缩完成并要求刷新快照，或在 `onStepComplete` 里等它跑完。同一时间只有一个压缩任务，压缩失败后本轮剩余的 step 不再发起压缩，等下一轮 run 重新判断；`beforeStep` 同步压缩失败时直接停止本轮运行，避免向提供商发出超窗请求。
 
 `Agent.compact()` 是手动压缩入口，和自动压缩共用同一个在飞任务，等它跑完再返回结果。
 
 切片规则不在 hook 里，而在 `ContextCompactor`：
 
 1. 对每条 `CompactableTimeline` 调 `prepareCompaction` 打开只读会话（数据只加载一次），各会话的 `candidates` 各自按游标有序；
-2. 各线末尾各放一个指针，每轮取序号最大的一条划进保留窗口，累计超过 `workingWindowTokens` 就停，至少保留最新一条；覆盖住全部条目时按 `NothingToCompact` 跳过；
-3. 指针停在哪儿，这条线就压到哪儿；在同一个会话上调 `slice(upTo)` 拿到待摘要条目与切点状态种子；
-4. 用与 `snapshot()` 相同的归并/渲染组装前缀，末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
+2. 各线末尾各放一个指针，每轮取序号最大的一条划进保留窗口，累计超过 `workingWindowTokens` 就停，至少保留最新一条；从第 2 条起若纳入该条会超过模型物理窗口的 80%（扣掉 system 和 tools）则在此之前停住；覆盖住全部条目时按 `NothingToCompact` 跳过；
+3. 指针停在哪儿，这条线就压到哪儿；若待压前缀整体超过模型物理窗口的 80%（扣掉 system、tools schema、上一轮摘要和压缩指令），从保留窗口起点往前倒推只保留装得进预算的最新一段，更早的条目通过 `slice(upTo, skipUpTo)` 跳过并保住时间线状态；
+4. 用与 `snapshot()` 相同的归并/渲染组装前缀（跳过旧历史时附带 `<history-trimmed>` 提示），末尾独立追加 `instructionPrompt()`（默认是 Codex 那份「交接摘要」提示词，聊天覆盖成群聊摘要模板），直接发一次 `LlmCall`；
 5. 摘要落盘到 `agent_compactions` 后调 `AgentContext.applyCompaction`，只推进 `(cursor, state)` 变化了的源。
 
 摘要始终由主模型写，`system`、`tools` 与 `tool_choice` 保持与刚才的 step 一致以命中前缀 KV 缓存。主模型配了 `ToolChoice.FORCE` 时提供商不允许纯文本，压缩器改为借用调用方在 `AgentCompactionSpec.forcedSummaryTool` 里指定的工具与参数承载摘要（聊天指定 `stay_silent` 的 `reason`）。两种情况下都不经过工具执行循环，工具调用没有副作用。
