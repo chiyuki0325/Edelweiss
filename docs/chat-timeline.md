@@ -133,8 +133,8 @@ seq       聊天时间线
 |---|---|
 | 锁内，SQLite 事务中 | 会话通过 `Write.archive()` 归档平台事件，再调用 `ChatProjector.project()`。投影器每追加一个条目就调用一次 `Write.nextSeq()`。这次只替换第 1 条，不领号 |
 | 同一事务中 | `Write.apply()` 把变更写入 `chat_timeline`，一并保存涉及的群名和成员信息。OneBot 在这里移除对应的原始收件箱记录 |
-| 锁内，提交成功后 | 会话调用 `ChatTimeline.apply()` 更新内存中的条目和索引，再用 `ChatMutation.messageSeq` 构造通知 |
-| 释放锁后 | 会话将通知投到自己的有界队列，按入队顺序处理命令和触发条件 |
+| 锁内，提交成功后 | 会话调用 `ChatTimeline.apply()` 更新内存中的条目和索引，通过 `ChatMutation.newMessage` 取得本次新增的普通消息 |
+| 释放锁后 | 只有新增的外部普通消息才以 `ChatNode.Message` 进入调度队列 `schedulingQueue`。会话按顺序处理命令和触发条件。这次编辑只替换原文，跳过队列 |
 
 `ChatMutation` 的 `appended` 和 `replaced` 保存新条目和替换后的条目，`removed` 保存要移除的序号。`user` 和 `title` 分别携带这次变化涉及的成员信息和群名。
 

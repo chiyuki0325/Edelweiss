@@ -10,9 +10,9 @@
 
 ## 收发流程
 
-平台 Client 转换入站事件后，`EdelweissApp` 按 `chatId` 查找会话。`ChatSession.accept()` 在历史锁内归档、投影并更新内存，释放锁后将通知投到本会话的有界队列。Telegram 的输入状态通过单独的回调交给 `ChatSession.onTyping()`。
+平台 Client 转换入站事件后，`EdelweissApp` 按 `chatId` 查找会话。`ChatSession.accept()` 在历史锁内归档、投影并更新内存，释放锁后只将新增的外部普通消息投到本会话的有界队列。Telegram 的输入状态通过单独的回调交给 `ChatSession.onTyping()`。
 
-启动时先恢复各会话的历史，再建立平台连接。关闭时先停止平台客户端，再排空各会话的通知队列。
+启动时先恢复各会话的历史，再建立平台连接。关闭时先停止平台客户端，再排空各会话的调度队列。
 
 平台Client在媒体处理和入库前按该chat配置的`blockedUserIds`处理入站事件：被屏蔽发送者的普通消息转换为`BlockedMessage`占位，编辑和反应丢弃，媒体不归档也不转文字；历史查询返回的事件同样按名单脱敏。恢复历史时按当前名单再次脱敏，并忽略被屏蔽用户的typing信号。
 
@@ -20,6 +20,6 @@
 
 ## 当前边界
 
-通知队列满时，历史已经提交并进入内存。通知不会自动补投。
+调度队列满时，历史已经提交并进入内存。通知不会自动补投。
 
 各平台将消息转换成[统一聊天模型](../chat/model/README.md)。平台细节见 [Telegram](telegram/README.md) 和 [OneBot](onebot/README.md)。

@@ -5,7 +5,7 @@
 ```text
 平台事件 → ChatSession.accept()
                ├─ 历史锁内 → 归档、投影、更新 ChatTimeline
-               └─ 释放锁后 → 会话通知队列 → 处理命令或通知调度器
+               └─ 释放锁后 → 新增的外部消息进入 schedulingQueue → 处理命令或通知调度器
 
 输入状态 → ChatSession.onTyping() → ChatAgentScheduler
 ```

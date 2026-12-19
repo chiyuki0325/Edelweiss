@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.adapter.onebot.persistence
 
-import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -21,7 +20,6 @@ import org.jetbrains.exposed.v1.jdbc.update
 /** 保存尚未完成转换的OneBot原始事件，重启后仍能补齐成员信息和合并转发内容。 */
 class OneBotInboxRepository(
     private val database: Database,
-    private val accept: suspend (ChatEvent, () -> Unit) -> Unit,
 ) {
     data class Pending(
         val id: Long,
@@ -76,15 +74,10 @@ class OneBotInboxRepository(
         }
     }
 
-    /**
-     * 将原始事件交接为统一事件。
-     *
-     * 移除收件箱记录与保存转换结果共用事务，写入失败时仍能从原始数据恢复。
-     */
-    suspend fun commit(id: Long, event: ChatEvent) =
-        accept(event) {
-            check(OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id } == 1)
-        }
+    /** 在写入聊天投影的事务内移除原始事件，交接失败时两边一起回滚。 */
+    fun deleteInTransaction(id: Long) {
+        check(OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id } == 1)
+    }
 
     suspend fun discard(id: Long) = withContext(Dispatchers.IO) {
         transaction(database) { OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id } }

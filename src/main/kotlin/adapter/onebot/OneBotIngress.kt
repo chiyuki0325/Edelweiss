@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory
 internal class OneBotIngress(
     private val chatIds: Set<String>,
     private val inbox: OneBotInboxRepository,
+    private val accept: suspend (event: ChatEvent, acknowledge: () -> Unit) -> Unit,
     private val transform: suspend (JsonObject, Instant) -> ChatEvent?,
     /** 不发起平台查询、不归档媒体的转换；纯本地处理，原始事件按自带的字段入库。 */
     private val transformDegraded: suspend (JsonObject, Instant) -> ChatEvent?,
@@ -82,7 +83,7 @@ internal class OneBotIngress(
                     inbox.discard(item.id)
                     continue
                 }
-                inbox.commit(item.id, event)
+                accept(event) { inbox.deleteInTransaction(item.id) }
                 // 发送API只返回消息ID，主动补入的消息与NapCat自报消息会在这里相遇。
                 if (event.payload is ChatEventPayload.Message) {
                     seen += event.payload.messageId

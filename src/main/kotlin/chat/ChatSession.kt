@@ -22,7 +22,6 @@ import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
-import ink.chyk.edelweiss.chat.model.StoredChatEvent
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
@@ -70,7 +69,7 @@ private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 /**
  * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
  *
- * 聊天投影在主 agent 的历史锁中提交。会话队列只处理已提交的命令和通知。
+ * 聊天投影在主 agent 的历史锁中提交。调度队列只处理新增的外部消息。
  */
 class ChatSession(
     val adapter: Adapter,
@@ -98,7 +97,7 @@ class ChatSession(
         val agent: Agent,
         val scheduler: ChatAgentScheduler,
         val scope: CoroutineScope,
-        val eventQueue: Channel<StoredChatEvent>,
+        val schedulingQueue: Channel<ChatNode.Message>,
         val notices: Channel<String>,
         val compacting: AtomicBoolean,
         val consumerJob: Job,
@@ -263,7 +262,7 @@ class ChatSession(
         val running = lifecycleMutex.withLock {
             val currentState = state ?: return
             state = null
-            currentState.eventQueue.close()
+            currentState.schedulingQueue.close()
             currentState
         }
         try {
@@ -278,7 +277,7 @@ class ChatSession(
     override fun close() {
         val running = state ?: return
         state = null
-        running.eventQueue.close()
+        running.schedulingQueue.close()
         tearDown(running)
     }
 
@@ -296,17 +295,17 @@ class ChatSession(
         } else {
             agent.addEventListener { event -> handleTypingEvent(typingIndicator, event) }
         }
-        val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
+        val schedulingQueue = Channel<ChatNode.Message>(chatConfig.eventQueueCapacity)
         val notices = Channel<String>(Channel.UNLIMITED)
         lateinit var running: RunningState
         val consumerJob = scope.launch(start = CoroutineStart.LAZY) {
-            for (event in eventQueue) handleEventSafely(running, event)
+            for (node in schedulingQueue) handleMessageSafely(running, node)
         }
         running = RunningState(
             agent = agent,
             scheduler = scheduler,
             scope = scope,
-            eventQueue = eventQueue,
+            schedulingQueue = schedulingQueue,
             notices = notices,
             compacting = AtomicBoolean(false),
             consumerJob = consumerJob,
@@ -397,99 +396,81 @@ class ChatSession(
         state?.scheduler?.onTyping(userId)
     }
 
-    /** 平台按群串行提交。OneBot 在同一事务中确认原始收件箱记录，通知在释放历史锁后入队。 */
-    suspend fun accept(event: ChatEvent, onCommit: () -> Unit = {}): StoredChatEvent {
+    /** 平台按群串行提交已脱敏的事件。OneBot 在同一事务中确认原始收件箱记录。 */
+    suspend fun accept(event: ChatEvent, acknowledge: () -> Unit = {}) {
         val running = requireNotNull(state) { "Chat session stopped: $chatId" }
         val context = running.agent.context
-        val stored = context.withHistoryLock {
-            val (id, mutation) = repository.write {
-                val id = archive(event)
-                val mutation = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
-                apply(chatId, mutation, timeline.compactedTitle)
-                onCommit()
-                id to mutation
+        val node = context.withHistoryLock {
+            val mutation = repository.write {
+                archive(event)
+                val changes = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
+                apply(chatId, changes, timeline.compactedTitle)
+                acknowledge()
+                changes
             }
             timeline.apply(mutation)
-            StoredChatEvent(id, event, mutation.messageSeq)
+            mutation.newMessage
         }
-        val result = running.eventQueue.trySend(stored)
+
+        // 即使第一条入站事件是反应或编辑，也可以提前查询自身身份，供后续 @ 判定使用。
+        triggerSelfUserRefresh(running)
+        if (node == null || node.message.isMyself || node.message.isSelfSent) return
+        val result = running.schedulingQueue.trySend(node)
         if (result.isFailure) {
             logger.error(
-                "Chat event queue {}: chatId={} eventId={} receivedAt={}; event remains in the event store",
-                if (result.isClosed) "closed" else "full", chatId, stored.id, event.receivedAt,
+                "Chat scheduling queue {}: chatId={} seq={} messageId={} receivedAt={}; message remains in history",
+                if (result.isClosed) "closed" else "full", chatId, node.seq, node.message.messageId, node.receivedAt,
             )
         }
-        return stored
     }
 
-    private suspend fun handleEventSafely(
-        running: RunningState,
-        stored: StoredChatEvent,
-    ) {
+    private suspend fun handleMessageSafely(running: RunningState, node: ChatNode.Message) {
         try {
-            handleEvent(running, stored)
+            handleMessage(running, node)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             logger.error(
-                "Chat session update failed: chatId={} eventId={} receivedAt={}; event remains in the event store",
-                chatId, stored.id, stored.event.receivedAt, error,
+                "Chat message handling failed: chatId={} seq={} messageId={} receivedAt={}; message remains in history",
+                chatId, node.seq, node.message.messageId, node.receivedAt, error,
             )
         }
     }
 
-    private suspend fun handleEvent(
-        running: RunningState,
-        stored: StoredChatEvent,
-    ) {
-        val event = blockedUsers.redact(stored.event) ?: return
-        // 平台已产生实时事件时在后台异步预热自身身份缓存，绝不在串行事件循环里同步等待网络 RPC。
-        if (cachedSelfUser == null) {
-            triggerSelfUserRefresh(running)
+    private suspend fun handleMessage(running: RunningState, node: ChatNode.Message) {
+        val payload = node.message
+        if (logger.isInfoEnabled) {
+            val text = payload.content.plainText()
+            val preview = if (text.length > 100) text.take(100) + "..." else text
+            val sender = payload.sender
+            logger.info(
+                "New chat message: chatId={} seq={} messageId={} senderId={} senderName={} senderUsername={} senderIsBot={} text={} length={}",
+                chatId, node.seq, payload.messageId, sender?.id, sender?.displayName, sender?.username, sender?.isBot,
+                Json.encodeToString(preview), text.length,
+            )
         }
-        val payload = event.payload
-        if (payload is ChatEventPayload.Message && stored.messageSeq != null) {
-            if (logger.isInfoEnabled) {
-                val text = payload.content.plainText()
-                val preview = if (text.length > 100) text.take(100) + "..." else text
-                val sender = payload.sender
+        val command = payload.content.firstOrNull() as? ChatContent.Command
+        if (command != null) {
+            if (!isAddressedToMe(command)) {
                 logger.info(
-                    "New chat message: chatId={} messageId={} senderId={} senderName={} senderUsername={} senderIsBot={} isMyself={} isSelfSent={} text={} length={}",
-                    chatId, payload.messageId, sender?.id, sender?.displayName, sender?.username, sender?.isBot,
-                    payload.isMyself, payload.isSelfSent,
-                    Json.encodeToString(preview), text.length,
+                    "Ignoring command addressed to another bot: chatId={} messageId={} command=/{} target={}",
+                    chatId, payload.messageId, command.name, command.target,
                 )
-            }
-            if (payload.isSelfSent || payload.isMyself) {
-                logger.info(
-                    "Ignoring own message: chatId={} messageId={} isMyself={} isSelfSent={}",
-                    chatId, payload.messageId, payload.isMyself, payload.isSelfSent,
-                )
+            } else if (handleCommand(running, command)) {
                 return
             }
-            val command = payload.content.firstOrNull() as? ChatContent.Command
-            if (command != null) {
-                if (!isAddressedToMe(command)) {
-                    logger.info(
-                        "Ignoring command addressed to another bot: chatId={} messageId={} command=/{} target={}",
-                        chatId, payload.messageId, command.name, command.target,
-                    )
-                } else if (handleCommand(running, command)) {
-                    return
-                }
-            }
-            val triggers = classifyTriggers(running, payload, stored.messageSeq)
-            logger.info(
-                "Chat message triggers: chatId={} messageId={} mentioned={} replied={} associatedChannelPost={} offline={}",
-                chatId, payload.messageId, triggers.isMentioned, triggers.isReplied,
-                triggers.isAssociatedChannelPost, running.scheduler.isOffline,
-            )
-            // 离线时只有被 @ 或被回复才唤醒：先回到在线，再照常拉起这一轮
-            if (running.scheduler.isOffline && (triggers.isMentioned || triggers.isReplied)) {
-                setOffline(running, offline = false)
-            }
-            running.scheduler.onMessage(triggers)
         }
+        val triggers = classifyTriggers(running, node)
+        logger.info(
+            "Chat message triggers: chatId={} messageId={} mentioned={} replied={} associatedChannelPost={} offline={}",
+            chatId, payload.messageId, triggers.isMentioned, triggers.isReplied,
+            triggers.isAssociatedChannelPost, running.scheduler.isOffline,
+        )
+        // 离线时只有被 @ 或被回复才唤醒：先回到在线，再照常拉起这一轮
+        if (running.scheduler.isOffline && (triggers.isMentioned || triggers.isReplied)) {
+            setOffline(running, offline = false)
+        }
+        running.scheduler.onMessage(triggers)
     }
 
     /**
@@ -586,18 +567,15 @@ class ChatSession(
 
     //region 触发判定（Mention / 回复自己 / 关联频道帖）
 
-    private suspend fun classifyTriggers(
-        running: RunningState,
-        message: ChatEventPayload.Message,
-        seq: Long,
-    ): ChatTrigger.Message {
+    private suspend fun classifyTriggers(running: RunningState, node: ChatNode.Message): ChatTrigger.Message {
+        val message = node.message
         val isReplied = isReplyingToMe(message.replyToMessageId, running.agent)
         val isMentioned = isMentioningMe(running, message)
         return ChatTrigger.Message(
             isMentioned = isMentioned,
             isReplied = isReplied,
             isAssociatedChannelPost = message.isAssociatedChannelPost,
-            seq = seq,
+            seq = node.seq,
         )
     }
 

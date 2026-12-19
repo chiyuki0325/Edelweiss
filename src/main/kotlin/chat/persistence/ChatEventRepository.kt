@@ -47,13 +47,15 @@ class ChatEventRepository(
     }
 
     inner class Write internal constructor() {
-        fun archive(event: ChatEvent): Long = ChatEventsTable.insert {
-            it[chatId] = event.chatId
-            it[messageId] = event.payload.messageIdOrNull()
-            it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
-            it[occurredAtMs] = event.occurredAt.toEpochMilliseconds()
-            it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
-        }[ChatEventsTable.id]
+        fun archive(event: ChatEvent) {
+            ChatEventsTable.insert {
+                it[chatId] = event.chatId
+                it[messageId] = event.payload.messageIdOrNull()
+                it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
+                it[occurredAtMs] = event.occurredAt.toEpochMilliseconds()
+                it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
+            }
+        }
 
         fun nextSeq(): Long = sequences.nextInTransaction()
 

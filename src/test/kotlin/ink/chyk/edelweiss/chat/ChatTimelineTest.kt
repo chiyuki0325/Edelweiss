@@ -152,11 +152,11 @@ class ChatTimelineTest {
         val message = msg("A", "echo")
         s.post(message)
         val snapshot = s.context.snapshot()
-        assertNull(s.post(message.copy(isMyself = true, isSelfSent = true)).messageSeq)
+        assertNull(s.post(message.copy(isMyself = true, isSelfSent = true)).newMessage)
         assertContains(snapshot.text(), "echo")
         assertTrue(s.context.snapshot().messages.isEmpty())
         s.context.applyCompaction(CompactionCheckpoint("chat:room", 1, "summary", now))
-        assertNotNull(s.post(message).messageSeq)
+        assertNotNull(s.post(message).newMessage)
     }
 
     @Test
@@ -216,29 +216,34 @@ class ChatTimelineTest {
     }
 
     @Test
-    fun `a committed command is drained on shutdown and a duplicate cannot undo it`(): Unit = runBlocking {
+    fun `edits duplicates and own messages cannot undo a queued offline command`(): Unit = runBlocking {
         withSession { app, session ->
-            val inbox = app.oneBotInbox
-            val id = inbox.append(chatId, buildJsonObject {}, now)
-            val offline = ChatEvent(chatId, now, now, Message("A", listOf(Command("offline")), alice))
-            inbox.commit(id, offline)
-            session.accept(offline.copy(payload = Message("A", listOf(Command("online")), alice)))
+            val offline = Message("A", listOf(Command("offline")), alice)
+            val online = offline.copy(content = listOf(Command("online")))
+            fun event(payload: ChatEventPayload) = ChatEvent(chatId, now, now, payload)
+
+            session.accept(event(offline))
+            session.accept(event(Edit("A", online.content, emptyList(), alice)))
+            session.accept(event(online))
+            session.accept(event(online.copy(messageId = "B", isMyself = true)))
+            session.accept(event(online.copy(messageId = "C", isSelfSent = true)))
             app.chatSessionRegistry.stop()
             assertTrue(app.chatModes.load(chatId))
+            assertEquals(5, app.chatEvents.load(chatId).size)
         }
     }
 
     @Test
-    fun `a rename and message share one notification pointing to the message`(): Unit = runBlocking {
-        withSession { _, session ->
+    fun `a message following a rename still delivers its command`(): Unit = runBlocking {
+        withSession { app, session ->
             session.accept(ChatEvent(chatId, now, now, msg("A", "早")))
-            val renamed = msg("B", "再见").copy(sender = alice.copy(displayName = "Alicia"))
-            val event = ChatEvent(chatId, now, now, renamed)
-            val stored = session.accept(event)
+            val renamed = Message("B", listOf(Command("offline")), alice.copy(displayName = "Alicia"))
+            session.accept(ChatEvent(chatId, now, now, renamed))
             val history = session.recentHistory()
             assertIs<ChatNode.UserRenamed>(history[1])
-            assertEquals(assertIs<ChatNode.Message>(history[2]).seq, stored.messageSeq)
-            assertNull(session.accept(event).messageSeq)
+            assertEquals(renamed, assertIs<ChatNode.Message>(history[2]).message)
+            app.chatSessionRegistry.stop()
+            assertTrue(app.chatModes.load(chatId))
         }
     }
 
@@ -248,10 +253,15 @@ class ChatTimelineTest {
             val inbox = app.oneBotInbox
             val id = inbox.append(chatId, buildJsonObject {}, now)
             val event = ChatEvent(chatId, now, now, msg("A", "上海"))
-            assertFailsWith<IllegalStateException> { inbox.commit(id + 1, event) }
+            assertFailsWith<IllegalStateException> {
+                session.accept(event) {
+                    inbox.deleteInTransaction(id)
+                    error("rollback after acknowledgement")
+                }
+            }
             assertEquals(id, inbox.head(chatId)?.id)
             assertTrue(session.recentHistory().isEmpty())
-            inbox.commit(id, event)
+            session.accept(event) { inbox.deleteInTransaction(id) }
             assertEquals(1L, session.recentHistory().single().seq)
             assertNull(inbox.head(chatId))
             session.accept(event.copy(payload = msg("B", "同去").copy(replyToMessageId = "A")))

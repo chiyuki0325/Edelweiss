@@ -5,7 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * 平台转换后的对话事件，也是事件仓库保存和消费者接收的单位。
+ * 平台转换后的对话事件，供归档和投影使用。
  * 一条消息后续的编辑、撤回和反应会产生各自的事件，通过chatId和消息ID关联。
  */
 @Serializable
@@ -17,13 +17,6 @@ data class ChatEvent(
     val receivedAt: Instant, // Kotlin收到平台帧的时间，早于成员信息等异步补全操作
     val occurredAt: Instant, // 平台提供的事件发生时间；编辑事件使用编辑时间，平台缺失时间时可回退到接收时间
     val payload: ChatEventPayload,
-)
-
-/** messageSeq 只在本次投影新增普通消息时有值，供提交后的聊天通知使用。 */
-data class StoredChatEvent(
-    val id: Long,
-    val event: ChatEvent,
-    val messageSeq: Long?,
 )
 
 @Serializable
