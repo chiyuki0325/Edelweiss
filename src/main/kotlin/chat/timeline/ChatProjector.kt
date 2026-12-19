@@ -30,7 +30,7 @@ class ChatProjector(private val nextSeq: () -> Long) {
             is ChatEventPayload.Reaction -> ChatMutation(listOf(ChatNode.Reaction(nextSeq(), at, time, payload)))
             is ChatEventPayload.Service -> {
                 val action = payload.action
-                val pinned = (action as? ChatServiceAction.MessagePinned)?.let { timeline.preview(it.messageId) }
+                val pinned = (action as? ChatServiceAction.MessagePinned)?.let { timeline.currentMessage(it.messageId) }
                 ChatMutation(
                     appended = listOf(ChatNode.Service(nextSeq(), at, time, payload, pinned)),
                     title = (action as? ChatServiceAction.ChatRenamed)?.newTitle,
@@ -85,7 +85,7 @@ class ChatProjector(private val nextSeq: () -> Long) {
                 previous, sender, message.isMyself)
         }
         nodes += ChatNode.Message(nextSeq(), event.receivedAt, event.occurredAt, message,
-            message.replyToMessageId?.let(timeline::preview))
+            message.replyToMessageId?.let(timeline::currentMessage))
         return ChatMutation(nodes, user = sender?.takeIf { it != previous })
     }
 }

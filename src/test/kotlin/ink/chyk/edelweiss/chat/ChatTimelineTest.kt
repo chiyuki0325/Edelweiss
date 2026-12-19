@@ -21,6 +21,7 @@ import ink.chyk.edelweiss.chat.model.ChatEventPayload.Message
 import ink.chyk.edelweiss.chat.model.ChatEventPayload.Service
 import ink.chyk.edelweiss.chat.model.ChatServiceAction.ChatRenamed
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.timeline.ChatNode
@@ -158,6 +159,29 @@ class ChatTimelineTest {
         assertTrue(s.context.snapshot().messages.isEmpty())
         s.context.applyCompaction(CompactionCheckpoint("chat:room", 1, "summary", now))
         assertNotNull(s.post(message).newMessage)
+    }
+
+    @Test
+    fun `review sees current text in original order and skips withdrawn messages without advancing receipts`(): Unit = runBlocking {
+        val s = Session()
+        s.post(msg("older", "早上好"))
+        s.post(msg("A", "上海"))
+        s.post(msg("B", "周末"))
+        s.post(msg("C", "出发"))
+        s.post(msg("echo", "回声").copy(isSelfSent = true))
+        val frozen = s.context.snapshot()
+        s.post(edit("北京"))
+        fun recent() = s.timeline.recentExternalMessages(3).map { it.content.plainText() }
+
+        assertEquals("北京", s.timeline.currentMessage("A")?.content?.plainText())
+        assertEquals(listOf("北京", "周末", "出发"), recent())
+        assertContains(frozen.text(), "上海")
+        assertEquals(frozen.readUpToSeq, s.context.readUpToSeq)
+
+        s.context.snapshot()
+        s.post(Delete("A"))
+        assertNull(s.timeline.currentMessage("A"))
+        assertEquals(listOf("早上好", "周末", "出发"), recent())
     }
 
     @Test

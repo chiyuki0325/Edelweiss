@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.chat.model.plainText
-import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.SystemOneQuestion
 import kotlinx.serialization.json.JsonPrimitive
@@ -144,13 +144,16 @@ class RigidContrastGuard : SendMessageHook {
  */
 class DefensiveWritingGuard(
     private val systemOne: SystemOneClient,
-    private val readHistory: suspend () -> List<ChatNode>,
+    private val readMessages: suspend (replyToMessageId: String?, limit: Int) -> List<MessageSnapshot>,
 ) : SendMessageHook {
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
         if (context.inFocus || context.wasFlagged(FLAGGED)) return SendMessageDecision.Allow
         if (!GATE_REGEX.containsMatchIn(context.text)) return SendMessageDecision.Allow
 
-        val reviewContext = selectReviewContext(readHistory(), context.replyToMessageId)
+        val reviewContext = readMessages(context.replyToMessageId, CONTEXT_MESSAGE_LIMIT)
+            .mapNotNull { it.content.plainText().trim().take(CONTEXT_TEXT_LIMIT).takeIf(String::isNotEmpty) }
+            .joinToString("\n")
+            .takeIf(String::isNotEmpty)
         val defensiveInstructions = if (reviewContext != null) {
             "$DEFENSIVE_WRITING_INSTRUCTIONS\n\n$DRAFT_ONLY_INSTRUCTIONS"
         } else {
@@ -183,27 +186,6 @@ class DefensiveWritingGuard(
         } else {
             SendMessageDecision.Reject(buildDefensiveRejection(context.canReact, context.replyToMessageId))
         }
-    }
-
-    private fun selectReviewContext(
-        nodes: List<ChatNode>,
-        replyToMessageId: String?,
-    ): String? {
-        val candidates = if (replyToMessageId != null) {
-            nodes
-                .filterIsInstance<ChatNode.Message>()
-                .filter { it.deletedAt == null && it.message.messageId == replyToMessageId }
-                .takeLast(1)
-        } else {
-            nodes
-                .filterIsInstance<ChatNode.Message>()
-                .filter { it.deletedAt == null && !it.message.isMyself && !it.message.isSelfSent }
-                .takeLast(CONTEXT_MESSAGE_LIMIT)
-        }
-        val joined = candidates
-            .mapNotNull { node -> node.message.content.plainText().trim().take(CONTEXT_TEXT_LIMIT).takeIf { it.isNotEmpty() } }
-            .joinToString("\n")
-        return joined.takeIf { it.isNotEmpty() }
     }
 
     private fun buildUninvitedRejection(canReact: Boolean, replyTo: String?): String {
