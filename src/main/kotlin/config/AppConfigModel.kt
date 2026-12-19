@@ -99,10 +99,10 @@ data class ChatConfig(
     /** 使用的模型配置项名，对应AppConfig.models的key。 */
     val model: String = "primary",
     /**
-     * 系统提示词入口模板名，相对 prompts 文件夹（先 `./prompts` 再 classpath `prompts/`）。
-     * 不配置时使用内置的一句话默认提示词。
+     * 本 chat 的提示词覆盖文件夹，相对工作目录；不配置时默认是 `./prompts`。
+     * 该 chat 用到的提示词模板按「本文件夹 → classpath `prompts/`」查找同名文件。
      */
-    val systemPrompt: String? = null,
+    val promptOverrideDir: String? = null,
     /** 系统提示词里 `You are {{ identityName }}.` 用的名字。 */
     val identityName: String = "Edelweiss",
     val skills: SkillsConfig = SkillsConfig(),
@@ -175,6 +175,9 @@ data class ChatConfig(
 ) {
     init {
         require(eventQueueCapacity > 0) { "chat.eventQueueCapacity必须为正数" }
+        require(promptOverrideDir == null || promptOverrideDir.isNotBlank()) {
+            "chat.promptOverrideDir不能为空"
+        }
     }
 }
 

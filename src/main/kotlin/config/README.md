@@ -21,3 +21,7 @@
 `mediaCache.ttlDays`是全局媒体缓存策略，不按chat区分。缓存按媒体内容hash存放原文件，最近访问超过该天数的条目会被清理。
 
 完整配置示例见[config.example.yaml](../../../../config.example.yaml)，IM装配边界见[adapter](../adapter/README.md)。
+
+## 提示词覆盖文件夹
+
+每个 chat 可以用 `promptOverrideDir` 指定自己的提示词覆盖文件夹（相对工作目录），不配置时默认是 `./prompts`。该 chat 的系统提示词、尾部提示词、压缩提示词、子代理提示词与媒体描述提示词都按「chat 覆盖文件夹 → classpath `prompts/`」查找同名文件；入口模板 `include` 的文件也走同一顺序。

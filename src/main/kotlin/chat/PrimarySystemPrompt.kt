@@ -1,14 +1,13 @@
 package ink.chyk.edelweiss.chat
 
-import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.skills.SkillCatalog
 
 /**
  * 渲染主聊天 agent 的系统提示词。
  *
- * [templateName] 是 prompts 文件夹里的入口模板名（先 `./prompts` 再 classpath `prompts/`），
- * 入口模板用 `{% include "xxx.md" %}` 内联其它文件，被 include 的文件同样走两级查找。
+ * 入口模板固定为 `primary-system.peb.md`，[prompts] 按该 chat 的覆盖文件夹（默认 `./prompts`）、
+ * classpath `prompts/` 的顺序查找；入口模板用 `{% include "xxx.md" %}` 内联其它文件，被 include 的文件同样走这套顺序。
  * 模板可用的变量：`chatId`、`chatName`、`identityName`、`modelName`、`currentChannel`、
  * `toolChoice`（`force` / `local-force` / `none` / `local-none`，未配置时为空串）、`projectionEnabled`、
  * `tools`（工具名到 `true` 的 map，模板里用 `{% if tools.react_message %}` 判断某个工具是否装配）、
@@ -17,7 +16,7 @@ import ink.chyk.edelweiss.skills.SkillCatalog
  * 每次取快照都重新渲染：会变的只有群名，skill 目录启动时扫描、工具装配时定死。
  */
 internal fun renderPrimarySystemPrompt(
-    templateName: String?,
+    prompts: PromptRenderer,
     chatId: String,
     chatName: String,
     identityName: String,
@@ -28,9 +27,8 @@ internal fun renderPrimarySystemPrompt(
     tools: List<String>,
     skillCatalog: SkillCatalog,
 ): String {
-    if (templateName == null) return AgentContext.DEFAULT_SYSTEM_PROMPT
-    return PromptRenderer.renderVerbatim(
-        templateName = templateName,
+    return prompts.renderVerbatim(
+        templateName = PRIMARY_SYSTEM_PROMPT_TEMPLATE,
         variables = mapOf(
             "chatId" to chatId,
             "chatName" to chatName,
@@ -47,3 +45,5 @@ internal fun renderPrimarySystemPrompt(
         ),
     )
 }
+
+private const val PRIMARY_SYSTEM_PROMPT_TEMPLATE = "primary-system.peb.md"

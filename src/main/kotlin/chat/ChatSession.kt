@@ -136,6 +136,7 @@ class ChatSession(
 
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
+    private val prompts: PromptRenderer = PromptRenderer.forChat(chatConfig.promptOverrideDir)
     /** 保护内存投影器与 [lastAppliedSeq]，并作为聊天时间线快照与串行事件循环之间的同步栅栏。 */
     private val projectionMutex = Mutex()
     private val selfUserRefreshInFlight = AtomicBoolean(false)
@@ -196,7 +197,7 @@ class ChatSession(
             val subagentSpec = chatConfig.subagents?.takeIf { it.enabled }?.let { config ->
                 SubagentSpec(
                     model = config.model,
-                    systemPrompt = { PromptRenderer.render(SUBAGENT_SYSTEM_PROMPT_TEMPLATE) },
+                    systemPrompt = { prompts.render(SUBAGENT_SYSTEM_PROMPT_TEMPLATE) },
                     tools = { childAgent ->
                         chatToolGroups(
                             agent = childAgent,
@@ -229,7 +230,7 @@ class ChatSession(
                     chatId = chatId,
                     systemPrompt = { agent ->
                         renderPrimarySystemPrompt(
-                            templateName = chatConfig.systemPrompt,
+                            prompts = prompts,
                             chatId = chatId,
                             chatName = current.chatTitle.orEmpty(),
                             identityName = chatConfig.identityName,
@@ -263,7 +264,7 @@ class ChatSession(
                     compaction = AgentCompactionSpec(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
-                        instructionPrompt = { PromptRenderer.render(COMPACTION_PROMPT_TEMPLATE) },
+                        instructionPrompt = { prompts.render(COMPACTION_PROMPT_TEMPLATE) },
                         forcedSummaryTool = if (chatConfig.tools.staySilent.recordReason) {
                             ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT)
                         } else {
@@ -408,6 +409,7 @@ class ChatSession(
                 )
             }
         return renderPrimaryTrailingPrompt(
+            prompts = prompts,
             now = clock.now(),
             zone = zone,
             toolChoice = toolChoice,

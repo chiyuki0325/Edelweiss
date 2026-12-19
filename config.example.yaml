@@ -69,9 +69,9 @@ chats:
       # models.entries里的key；不写时用primary
       model: primary
 
-      # 系统提示词入口模板名，相对 prompts 文件夹：先找 ./prompts（外部，可覆盖内置），再找 jar 内置的 prompts/。
-      # 入口模板里用 {% include "xxx.md" %} 内联其它文件；不写时使用内置的一句话默认提示词。
-      systemPrompt: primary-system.peb.md
+      # 在该文件夹中放置 markdown 文件，以在该 chat 中替换掉内建的各个提示词。不写时默认是 ./prompts。
+      # 参见 https://github.com/chiyuki0325/Edelweiss/tree/next/src/main/resources/prompts 以查看所有提示词的文件名及默认内容。
+      # promptOverrideDir: ./prompts/my-chat
 
       identityName: "Edelweiss"  # 系统提示词里 You are {{identityName}}. 用的名字
 

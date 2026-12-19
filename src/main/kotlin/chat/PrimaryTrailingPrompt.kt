@@ -16,6 +16,7 @@ import kotlin.time.Instant
  * 不落盘也不破坏前方上下文的 KV 缓存。
  */
 internal fun renderPrimaryTrailingPrompt(
+    prompts: PromptRenderer,
     now: Instant,
     zone: ZoneId = ZoneId.systemDefault(),
     toolChoice: ToolChoice? = null,
@@ -30,7 +31,7 @@ internal fun renderPrimaryTrailingPrompt(
     val requireStaySilent = toolChoice == ToolChoice.FORCE || toolChoice == ToolChoice.LOCAL_FORCE
     val backgroundTasksXml = renderActiveBackgroundTasksXml(activeBackgroundTasks, zone)
 
-    return PromptRenderer.render(
+    return prompts.render(
         templateName = PRIMARY_TRAILING_TEMPLATE,
         variables = mapOf(
             "timeNow" to timeNow,

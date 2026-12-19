@@ -41,6 +41,7 @@ import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.VisionAgentRunner
+import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
@@ -152,9 +153,13 @@ class EdelweissApp(
                 outputLimiter = outputLimiter,
             )
             visionAgentRunner = VisionAgentRunner(agentRegistry)
+            val promptRenderers = config.chats.mapValues { (_, chat) ->
+                PromptRenderer.forChat(chat.promptOverrideDir)
+            }
             mediaDescriber = MediaDescriber(
                 visionAgentRunner = visionAgentRunner,
                 descriptions = mediaDescriptions,
+                promptRenderers = promptRenderers,
             )
             inboundMediaProcessor = InboundMediaProcessor(
                 chats = config.chats,

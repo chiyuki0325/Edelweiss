@@ -81,6 +81,8 @@ class ImageSource(
 class MediaDescriber(
     private val visionAgentRunner: VisionAgentRunner,
     private val descriptions: MediaDescriptionRepository,
+    /** 按 chatId 取该 chat 的提示词渲染器；找不到时沿用全局查找顺序。 */
+    private val promptRenderers: Map<String, PromptRenderer> = emptyMap(),
     private val clock: Clock = Clock.System,
 ) {
     //region 场景
@@ -168,6 +170,7 @@ class MediaDescriber(
 
         return describeCached(cacheKey?.takeIf { it.isNotBlank() }, detail.dbValue, normalizedSetName) {
             val prompt = prepareImagePrompt(
+                prompts = promptsFor(chatId),
                 detail = detail,
                 pixelBudget = pixelBudget,
                 scene = scene,
@@ -242,7 +245,7 @@ class MediaDescriber(
                 ?.takeIf { it.isNotEmpty() }
                 ?.joinToString(", ") { "${formatSeconds(it)}s" }
 
-            val systemPrompt = PromptRenderer.render(
+            val systemPrompt = promptsFor(chatId).render(
                 scene.templateName,
                 mapOf(
                     "frameCount" to extracted.frames.size,
@@ -298,7 +301,12 @@ class MediaDescriber(
 
         // 已有该详略的描述就直接复用：命中入站 low 描述时不预先建会话，追问发现会话不在时再按种子重建。
         val description = describeCached(descriptionId, detail.dbValue, fallbackSetName = null) {
-            val prompt = prepareImagePrompt(detail = detail, pixelBudget = pixelBudget, bytes = source.readBytes())
+            val prompt = prepareImagePrompt(
+                prompts = promptsFor(chatId),
+                detail = detail,
+                pixelBudget = pixelBudget,
+                bytes = source.readBytes(),
+            )
             MediaDescription(
                 text = visionAgentRunner.describe(
                     chatId = chatId,
@@ -331,7 +339,7 @@ class MediaDescriber(
             agentId = visionAgentId(chatId, descriptionId),
             model = model,
             question = question,
-            rebuildSeed = { rebuildSeed(descriptionId, pixelBudget, source, detail) },
+            rebuildSeed = { rebuildSeed(descriptionId, pixelBudget, source, detail, promptsFor(chatId)) },
         )
         return ImageReadingResult(answer.text, detail, answer.historyReset)
     }
@@ -350,12 +358,18 @@ class MediaDescriber(
         pixelBudget: Int?,
         source: ImageSource,
         detail: ImageDetail,
+        prompts: PromptRenderer,
     ): VisionSeed {
         val description = findCached(descriptionId, detail.dbValue, fallbackSetName = null)?.text
             ?: throw ImageReadingException(
                 "This image has not been described yet. Read it once before you ask about it.",
             )
-        val prompt = prepareImagePrompt(detail = detail, pixelBudget = pixelBudget, bytes = source.readBytes())
+        val prompt = prepareImagePrompt(
+            prompts = prompts,
+            detail = detail,
+            pixelBudget = pixelBudget,
+            bytes = source.readBytes(),
+        )
         return VisionSeed(
             systemPrompt = prompt.systemPrompt,
             messages = listOf(
@@ -371,6 +385,7 @@ class MediaDescriber(
 
     /** 按清晰度渲染静图的系统提示词与首条用户消息，不调用模型。 */
     private suspend fun prepareImagePrompt(
+        prompts: PromptRenderer,
         detail: ImageDetail,
         pixelBudget: Int? = ImagePreprocessor.DEFAULT_IMAGE_PIXEL_BUDGET,
         scene: ImageScene = ImageScene.IMAGE,
@@ -383,7 +398,7 @@ class MediaDescriber(
         val image = withContext(Dispatchers.Default) {
             ImagePreprocessor.prepareForVision(bytes, pixelBudget)
         }
-        val systemPrompt = PromptRenderer.render(
+        val systemPrompt = prompts.render(
             scene.templateName,
             mapOf(
                 "detail" to detail.dbValue,
@@ -442,6 +457,9 @@ class MediaDescriber(
 
     private fun imageSeed(prompt: PreparedImagePrompt): VisionSeed =
         VisionSeed(prompt.systemPrompt, listOf(LlmMessage.User(prompt.content)))
+
+    private fun promptsFor(chatId: String): PromptRenderer =
+        promptRenderers[chatId] ?: PromptRenderer.default
 
     /** 描述表里静图的缓存键；`low` 与 `high` 共用这一个 id，靠 `detail` 列分行。 */
     private fun imageDescriptionId(sha256: String): String = "img_$sha256"
