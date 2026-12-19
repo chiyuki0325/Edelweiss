@@ -31,7 +31,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
 
 /** 一次自动压缩尝试的结果。 */
@@ -78,17 +77,20 @@ class ContextCompactor(
     private val safeWindowTokens: Long = safeContextWindow(contextWindowTokens)
     private val toolsTokens: Long = TokenEstimator.estimateTools(tools)
 
-    /**
-     * FORCE 下借来承载摘要的工具；工具列表里没有它，或者它没有声明携载参数时为 null。
-     *
-     * 为 null 时只能走纯文本，而 FORCE 下纯文本永远出不来，压缩会一直失败。
-     */
-    private val summaryTool: ForcedSummaryTool? = spec.forcedSummaryTool?.takeIf { candidate ->
-        tools.any { tool ->
-            tool.name == candidate.name &&
-                tool.parameters["properties"]?.jsonObject?.containsKey(candidate.argument) == true
+    /** 只有提供商强制调用工具时才改变摘要的返回格式。 */
+    private val summaryTool: ForcedSummaryTool? = if (compactionLlm.config.toolChoice == ToolChoice.FORCE) {
+        val carrier = requireNotNull(spec.forcedSummaryTool) {
+            "Compaction with tool choice FORCE requires forcedSummaryTool: agentId=${context.agentId}"
         }
-    }
+        val tool = tools.singleOrNull { it.name == carrier.name }
+        val properties = tool?.parameters?.get("properties") as? JsonObject
+        val argument = properties?.get(carrier.argument) as? JsonObject
+        require(argument?.get("type") == JsonPrimitive("string")) {
+            "Compaction with tool choice FORCE requires a string parameter ${carrier.name}.${carrier.argument} " +
+                "in the configured tools: agentId=${context.agentId}"
+        }
+        carrier
+    } else null
 
     init {
         require(contextWindowTokens > 0) { "contextWindowTokens must be positive" }
@@ -99,15 +101,6 @@ class ContextCompactor(
                 spec.maxContextTokens,
                 safeWindowTokens,
                 contextWindowTokens,
-                context.agentId,
-            )
-        }
-        if (compactionLlm.config.toolChoice == ToolChoice.FORCE && summaryTool == null) {
-            logger.error(
-                "Compaction cannot succeed under tool choice FORCE: no usable forcedSummaryTool " +
-                    "(declared={}, tools={}): agentId={}",
-                spec.forcedSummaryTool,
-                tools.map { it.name },
                 context.agentId,
             )
         }
