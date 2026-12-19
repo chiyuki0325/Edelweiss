@@ -4,31 +4,31 @@ import ink.chyk.edelweiss.adapter.AttachmentSource
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
-import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
+import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.PlatformApiException
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.downloadUrl
 import ink.chyk.edelweiss.adapter.markdown.PlainTextSegment
 import ink.chyk.edelweiss.adapter.markdown.renderPlainTextSegments
-import ink.chyk.edelweiss.adapter.models.*
+import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
 import ink.chyk.edelweiss.adapter.redactPlatformApiResult
 import ink.chyk.edelweiss.adapter.redactSecrets
 import ink.chyk.edelweiss.adapter.rejectSensitivePlatformApiParams
+import ink.chyk.edelweiss.chat.model.*
 import ink.chyk.edelweiss.config.OneBotConfig
-import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.Url
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
-import java.io.ByteArrayOutputStream
-import java.util.Base64
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.minutes
 
 /** 合并转发内容取不到时写进消息的占位文本；历史回放和降级入站共用。 */
 private const val FORWARD_UNAVAILABLE_TEXT = "[合并转发内容不可用]"

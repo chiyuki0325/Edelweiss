@@ -2,7 +2,16 @@
 
 这里放长期存在的 agent 执行循环、外部世界时间线、step journal 和上下文组装。核心单位是 **AgentLoop** 和 **step**。
 
-## 不再以 turn 为回合单位
+| 子包 | 职责 |
+|---|---|
+| [timeline](timeline) | 时间线接口、逻辑时钟接口、step 与日志 |
+| [compaction](compaction) | 上下文预算、摘要生成和压缩检查点 |
+| [subagent](subagent) | 子代理管理、收件箱和通信工具 |
+| [background](background) | 后台任务、进度和完成记录 |
+| [tool](tool) | 工具契约、参数定义、输出限制和工具选择策略 |
+| [persistence](persistence) | 各类仓库、持久化 step 日志和后台任务存储 |
+
+## 一次运行和一次模型调用
 
 旧 Edelweiss 用 turn 表示一次「收到消息、回复完成」的回合。Next 不再引入这个单位，AgentLoop 更像一个开关：
 

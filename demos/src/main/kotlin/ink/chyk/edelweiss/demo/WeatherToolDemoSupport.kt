@@ -1,9 +1,9 @@
 package ink.chyk.edelweiss.demo
 
-import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.ToolExecutionLane
-import ink.chyk.edelweiss.agent.ToolOutcome
-import ink.chyk.edelweiss.agent.ToolRecoveryPolicy
+import ink.chyk.edelweiss.agent.tool.AgentTool
+import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
+import ink.chyk.edelweiss.agent.tool.ToolOutcome
+import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
@@ -12,6 +12,8 @@ import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmTool
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,8 +22,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.nio.file.Files
-import java.nio.file.Path
 
 private const val MAX_TOOL_ROUNDS = 5
 

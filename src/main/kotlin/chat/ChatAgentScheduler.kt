@@ -5,8 +5,9 @@ import ink.chyk.edelweiss.agent.AgentScheduler
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.HoldReason
 import ink.chyk.edelweiss.agent.RunTrigger
+import ink.chyk.edelweiss.chat.tools.FOCUS_MODE
 import ink.chyk.edelweiss.config.DebounceConfig
-import ink.chyk.edelweiss.tools.FOCUS_MODE
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,7 +16,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
-import kotlin.time.Duration.Companion.milliseconds
 
 //region 触发原因
 

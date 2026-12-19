@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.adapter
 
-import ink.chyk.edelweiss.adapter.models.StoredChatEvent
+import ink.chyk.edelweiss.chat.model.StoredChatEvent
 import kotlinx.coroutines.flow.SharedFlow
 
 /** 账号／连接级资源，由应用统一启停，同一平台的 chat 共享一个实例。 */

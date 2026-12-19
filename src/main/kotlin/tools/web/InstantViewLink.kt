@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss.tools.web
 
 import ink.chyk.edelweiss.adapter.InstantViewAdapter
-import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
+import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 
 /**
  * 责任链的中间一环：Telegram 有这个地址的 Instant View 就直接用，没有就交给下一环。

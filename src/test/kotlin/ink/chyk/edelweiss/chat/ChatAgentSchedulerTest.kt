@@ -3,11 +3,11 @@ package ink.chyk.edelweiss.chat
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.GatedLlm
-import ink.chyk.edelweiss.agent.InMemorySequencer
-import ink.chyk.edelweiss.agent.SubagentStarted
 import ink.chyk.edelweiss.agent.gatedTool
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.scriptedLlm
+import ink.chyk.edelweiss.agent.subagent.SubagentStarted
+import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.config.DebounceConfig
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.CopyOnWriteArrayList

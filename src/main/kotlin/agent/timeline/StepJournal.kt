@@ -1,0 +1,43 @@
+package ink.chyk.edelweiss.agent.timeline
+
+import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.LlmUsage
+import kotlin.time.Instant
+
+/**
+ * 一个 `AgentLoop` 的内部世界：记录已完成的 step 和进行中的 step。
+ *
+ * 聊天等长期 agent 使用 `PersistentStepJournal` 持久化到数据库；
+ * 媒体识别等临时 agent 使用 [TemporaryStepJournal] 仅保存在内存中。
+ */
+interface StepJournal : Timeline {
+    val agentId: String
+
+    /** 冷启动时恢复历史记录；纯内存实现为空操作，重复调用幂等。 */
+    suspend fun restore(cutoffSeq: Long)
+
+    /** 当前可参与上下文组装的 step，按 seq 升序。 */
+    override fun entries(): List<AgentStep>
+
+    /** 供后续恢复逻辑使用；当前不参与上下文组装。 */
+    suspend fun pendingSteps(): List<AgentStep>
+
+    /** 工具执行前记录一条 PENDING step，返回带 ID 的记录。 */
+    suspend fun begin(
+        seq: Long,
+        stepStartedAt: Instant,
+        modelName: String,
+        assistant: List<LlmOutputContent>,
+        usage: LlmUsage,
+    ): AgentStep
+
+    /** 补齐工具结果并把 step 标记为 COMPLETED。 */
+    suspend fun complete(
+        step: AgentStep,
+        toolResults: List<StepEntry.ToolResult>,
+        committedAt: Instant,
+    ): AgentStep
+
+    /** 放弃一个尚未完成的 step。 */
+    suspend fun abort(step: AgentStep, committedAt: Instant)
+}

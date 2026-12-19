@@ -1,9 +1,9 @@
 package ink.chyk.edelweiss.adapter.telegram
 
-import ink.chyk.edelweiss.adapter.models.ChatAttachmentType
-import ink.chyk.edelweiss.adapter.models.ChatContent
-import ink.chyk.edelweiss.adapter.models.ChatServiceAction
-import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.chat.model.ChatAttachmentType
+import ink.chyk.edelweiss.chat.model.ChatContent
+import ink.chyk.edelweiss.chat.model.ChatServiceAction
+import ink.chyk.edelweiss.chat.model.ChatUser
 import kotlinx.serialization.Serializable
 
 @Serializable

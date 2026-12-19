@@ -6,49 +6,49 @@ import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.TypingAdapter
 import ink.chyk.edelweiss.adapter.TypingPollAdapter
 import ink.chyk.edelweiss.adapter.chatPlatform
-import ink.chyk.edelweiss.adapter.models.ChatContent
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload
-import ink.chyk.edelweiss.adapter.models.ChatUser
-import ink.chyk.edelweiss.adapter.models.StoredChatEvent
-import ink.chyk.edelweiss.adapter.models.plainText
+import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
-import ink.chyk.edelweiss.agent.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
-import ink.chyk.edelweiss.agent.AgentTool
-import ink.chyk.edelweiss.agent.ToolOutputLimiter
-import ink.chyk.edelweiss.agent.CompactionOutcome
-import ink.chyk.edelweiss.agent.ForcedSummaryTool
-import ink.chyk.edelweiss.agent.MESSAGE_AGENT_TOOL_NAME
-import ink.chyk.edelweiss.agent.SubagentSpec
+import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
+import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
+import ink.chyk.edelweiss.agent.compaction.ForcedSummaryTool
+import ink.chyk.edelweiss.agent.subagent.MESSAGE_AGENT_TOOL_NAME
+import ink.chyk.edelweiss.agent.subagent.SubagentSpec
+import ink.chyk.edelweiss.agent.tool.AgentTool
+import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
+import ink.chyk.edelweiss.chat.model.ChatContent
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.model.StoredChatEvent
+import ink.chyk.edelweiss.chat.model.plainText
+import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
+import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
+import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
+import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
+import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.chat.timeline.ChatRenderer
+import ink.chyk.edelweiss.chat.timeline.ChatTimeline
+import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
+import ink.chyk.edelweiss.chat.tools.STAY_SILENT_TOOL_NAME
+import ink.chyk.edelweiss.chat.tools.sendmessage.HumanLikenessTracker
+import ink.chyk.edelweiss.chat.tools.sendmessage.SEND_MESSAGE_TOOL_NAME
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ToolChoice
-import ink.chyk.edelweiss.database.repos.ChatEventRepository
-import ink.chyk.edelweiss.database.repos.ChatModeRepository
-import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
+import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
-import ink.chyk.edelweiss.integrations.mcp.McpClientManager
-import ink.chyk.edelweiss.projector.ChatTimeline
-import ink.chyk.edelweiss.projector.ContextNode
-import ink.chyk.edelweiss.projector.IntermediateContext
 import ink.chyk.edelweiss.prompt.PromptRenderer
-import ink.chyk.edelweiss.renderer.Renderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.skills.scanSkills
-import ink.chyk.edelweiss.tools.chatTools
-import ink.chyk.edelweiss.tools.chatToolGroups
-import ink.chyk.edelweiss.tools.STAY_SILENT_REASON_ARGUMENT
-import ink.chyk.edelweiss.tools.STAY_SILENT_TOOL_NAME
-import ink.chyk.edelweiss.tools.sendmessage.HumanLikenessTracker
-import ink.chyk.edelweiss.tools.sendmessage.SEND_MESSAGE_TOOL_NAME
 import io.ktor.client.HttpClient
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -63,7 +63,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
-import kotlin.time.Duration.Companion.milliseconds
 
 private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 
@@ -79,7 +78,7 @@ class ChatSession(
     private val repository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
     private val agentRegistry: AgentRegistry,
-    val renderer: Renderer = Renderer(nicknameOverride = chatConfig.nicknameOverride),
+    renderer: ChatRenderer = ChatRenderer(nicknameOverride = chatConfig.nicknameOverride),
     private val workspaceRuntime: WorkspaceRuntime,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
@@ -124,12 +123,13 @@ class ChatSession(
 
     val chatId: String get() = adapter.chatId
     val agentId: String get() = "chat:$chatId"
-    suspend fun current(): IntermediateContext =
-        requireNotNull(agent).context.withHistoryLock { timeline.snapshot() }
     val agent: Agent? get() = state?.agent
     val scheduler: ChatAgentScheduler? get() = state?.scheduler
     val tools: List<AgentTool> get() = state?.agent?.tools.orEmpty()
     val events: ChatEventRepository get() = repository
+
+    internal suspend fun recentHistory(): List<ChatNode> =
+        requireNotNull(agent).context.withHistoryLock { timeline.snapshot() }
 
     //region 生命周期
 
@@ -588,7 +588,7 @@ class ChatSession(
     private suspend fun isReplyingToMe(replyToId: String?, owner: Agent): Boolean {
         if (replyToId == null) return false
         val local = owner.context.withHistoryLock { timeline.original(replyToId) }
-        return if (local is ContextNode.Message) local.message.isMyself
+        return if (local is ChatNode.Message) local.message.isMyself
         else repository.isMessageFromMyself(chatId, replyToId)
     }
 

@@ -1,16 +1,16 @@
 package ink.chyk.edelweiss.adapter.onebot
 
-import ink.chyk.edelweiss.adapter.models.ChatEvent
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload
-import ink.chyk.edelweiss.adapter.models.StoredChatEvent
-import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
+import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
+import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.model.StoredChatEvent
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlin.time.TimeSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
 import org.slf4j.LoggerFactory
-import kotlin.time.Clock
-import kotlin.time.Instant
-import kotlin.time.TimeSource
 
 /**
  * 按chat将持久化收件箱中的OneBot原始事件转换、入库并发布。

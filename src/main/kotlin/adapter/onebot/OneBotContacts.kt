@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.adapter.onebot
 
-import ink.chyk.edelweiss.adapter.models.ChatUser
+import ink.chyk.edelweiss.chat.model.ChatUser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.*
 

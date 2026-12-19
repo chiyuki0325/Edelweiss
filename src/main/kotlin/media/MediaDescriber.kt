@@ -1,12 +1,12 @@
 package ink.chyk.edelweiss.media
 
-import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
-import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository.Companion.HIGH
-import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository.Companion.LOW
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
+import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository.Companion.HIGH
+import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository.Companion.LOW
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import java.util.Locale
 import kotlin.time.Clock

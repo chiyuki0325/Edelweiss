@@ -1,6 +1,27 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.config.ToolChoice
+import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
+import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
+import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
+import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
+import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
+import ink.chyk.edelweiss.agent.compaction.ContextCompactor
+import ink.chyk.edelweiss.agent.compaction.safeContextWindow
+import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
+import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
+import ink.chyk.edelweiss.agent.subagent.AgentMailbox
+import ink.chyk.edelweiss.agent.subagent.AgentMessage
+import ink.chyk.edelweiss.agent.subagent.AgentMessageType
+import ink.chyk.edelweiss.agent.subagent.SubagentManager
+import ink.chyk.edelweiss.agent.subagent.SubagentSpec
+import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
+import ink.chyk.edelweiss.agent.timeline.Sequencer
+import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
+import ink.chyk.edelweiss.agent.timeline.Timeline
+import ink.chyk.edelweiss.agent.tool.AgentTool
+import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
+import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
+import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -139,59 +160,6 @@ data class AgentSpec(
 
     companion object {
         const val DEFAULT_MAX_CONCURRENT_TOOL_CALLS = 8
-    }
-}
-
-/**
- * 子代理能力的配方，由持有者声明。
- *
- * 管理器创建时记下持有者配方的 [AgentSpec.model] 和 [AgentSpec.backgroundThreshold]；
- * 这里的 [model] / [backgroundThreshold] 为 null 时沿用记下的值。
- */
-data class SubagentSpec(
-    /** 子代理用的模型；null 时用持有者配方的 model。 */
-    val model: String? = null,
-    /** 子代理的系统提示词。 */
-    val systemPrompt: suspend (Agent) -> String,
-    /** 子代理的工具，不含通信工具。 */
-    val tools: (Agent) -> List<AgentTool>,
-    val maxSteps: Int = 32,
-    /** 这棵子树最多有几层子代理；1 表示只有直接子代理。 */
-    val maxDepth: Int = 1,
-    /** 子代理的上下文压缩策略，必填。 */
-    val compaction: AgentCompactionSpec,
-    /** 允许转后台的工具的前台等待阈值；null 时用持有者的。 */
-    val backgroundThreshold: Duration? = null,
-    val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
-    val maxConcurrentToolCalls: Int = AgentSpec.DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
-) {
-    init {
-        require(model == null || model.isNotBlank()) { "model must not be blank" }
-        require(maxSteps > 0) { "maxSteps must be positive" }
-        require(maxDepth > 0) { "maxDepth must be positive" }
-        require(backgroundThreshold == null || backgroundThreshold.isPositive()) {
-            "backgroundThreshold must be positive"
-        }
-        require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
-        require(maxConcurrentToolCalls > 0) { "maxConcurrentToolCalls must be positive" }
-    }
-}
-
-/** [AgentSpec.localToolChoice] 的取值，决定一个 agent 是否拦截本地工具选择。 */
-sealed interface LocalToolChoicePolicy {
-    /** 跟随 [ink.chyk.edelweiss.config.ModelConfig.toolChoice]，只对 `LOCAL_FORCE` / `LOCAL_NONE` 生效。 */
-    data object Inherit : LocalToolChoicePolicy
-
-    /** 不挂载本地拦截。 */
-    data object Disabled : LocalToolChoicePolicy
-
-    /** 覆盖本次 agent 的本地策略。 */
-    data class Override(val toolChoice: ToolChoice) : LocalToolChoicePolicy {
-        init {
-            require(toolChoice == ToolChoice.LOCAL_FORCE || toolChoice == ToolChoice.LOCAL_NONE) {
-                "Override only accepts LOCAL_FORCE or LOCAL_NONE, got $toolChoice"
-            }
-        }
     }
 }
 

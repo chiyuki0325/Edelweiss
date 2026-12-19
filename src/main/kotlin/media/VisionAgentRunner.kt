@@ -3,11 +3,11 @@ package ink.chyk.edelweiss.media
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
-import ink.chyk.edelweiss.agent.InMemorySequencer
-import ink.chyk.edelweiss.agent.RecordTimeline
 import ink.chyk.edelweiss.agent.RunEndReason
-import ink.chyk.edelweiss.agent.Sequencer
-import ink.chyk.edelweiss.agent.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
+import ink.chyk.edelweiss.agent.timeline.RecordTimeline
+import ink.chyk.edelweiss.agent.timeline.Sequencer
+import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent

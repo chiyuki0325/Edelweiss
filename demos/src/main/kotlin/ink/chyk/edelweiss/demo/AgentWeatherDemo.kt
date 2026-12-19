@@ -3,14 +3,14 @@ package ink.chyk.edelweiss.demo
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentState
-import ink.chyk.edelweiss.agent.RecordTimeline
-import ink.chyk.edelweiss.agent.PersistentStepJournal
 import ink.chyk.edelweiss.agent.TemporaryStates
-import ink.chyk.edelweiss.agent.TimelineEntry
-import ink.chyk.edelweiss.database.repos.SequenceRepository
+import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
+import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
+import ink.chyk.edelweiss.agent.persistence.SequenceRepository
+import ink.chyk.edelweiss.agent.timeline.RecordTimeline
+import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
-import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmJson
@@ -18,11 +18,9 @@ import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.llmHttpClient
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
+import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import java.util.UUID
-import kotlin.time.Clock
-import kotlin.time.Instant
 
 /**
  * 用 `config.yaml` 里的默认模型跑一次 AgentContext + AgentLoop。

@@ -1,12 +1,11 @@
 package ink.chyk.edelweiss.demo
 
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
+import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
-import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
-import ink.chyk.edelweiss.database.repos.AgentStepRepository
-import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
-import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.llmHttpClient
@@ -15,6 +14,7 @@ import ink.chyk.edelweiss.media.ImagePreprocessor
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.VisionAgentRunner
+import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import ink.chyk.edelweiss.media.visionAgentId
 import java.nio.file.Files
 import java.nio.file.Path
