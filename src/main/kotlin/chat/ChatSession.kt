@@ -31,6 +31,7 @@ import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
+import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_TOOL_NAME
 import ink.chyk.edelweiss.chat.tools.sendmessage.HumanLikenessTracker
@@ -130,6 +131,12 @@ class ChatSession(
 
     internal suspend fun recentHistory(): List<ChatNode> =
         requireNotNull(agent).withHistoryLock { timeline.snapshot() }
+
+    internal suspend fun reviewMessages(replyToMessageId: String?, limit: Int): List<MessageSnapshot> =
+        requireNotNull(agent).withHistoryLock {
+            if (replyToMessageId != null) listOfNotNull(timeline.currentMessage(replyToMessageId))
+            else timeline.recentExternalMessages(limit)
+        }
 
     //region 生命周期
 

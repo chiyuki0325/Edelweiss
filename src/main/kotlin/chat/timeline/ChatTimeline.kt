@@ -24,7 +24,8 @@ class ChatTimeline(
     fun latestChange(id: String): ChatNode? = changes[id]?.let(nodes::get)?.node
     fun user(id: String): ChatUser? = users[id]
 
-    fun preview(id: String): MessageSnapshot? {
+    /** 当前窗口内仍可见的消息正文。已读后的变更独立存放，原消息保留模型读过的版本。 */
+    fun currentMessage(id: String): MessageSnapshot? {
         val node = original(id) as? ChatNode.Message ?: return null
         if (node.deletedAt != null) return null
         val latest = latestChange(id)?.takeIf { it.seq > node.seq }
@@ -32,6 +33,17 @@ class ChatTimeline(
         val edit = latest as? ChatNode.MessageEdited
         return MessageSnapshot(node.message.sender, edit?.content ?: node.message.content)
     }
+
+    /** 按原消息的发送顺序选最近的外部消息。编辑改变正文，撤回让出名额。 */
+    fun recentExternalMessages(limit: Int): List<MessageSnapshot> =
+        nodes.sequencedValues().reversed().asSequence()
+            .map { it.node }
+            .filterIsInstance<ChatNode.Message>()
+            .filterNot { it.message.isMyself || it.message.isSelfSent }
+            .mapNotNull { currentMessage(it.message.messageId) }
+            .take(limit)
+            .toList()
+            .asReversed()
 
     fun snapshot(): List<ChatNode> = nodes.values.map { it.node }
 

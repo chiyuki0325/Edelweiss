@@ -197,7 +197,7 @@ private fun buildSendMessageHooks(
     if (humanCfg.rejectConcession) add(ConcessionGuard())
     if (humanCfg.rejectRigidContrast) add(RigidContrastGuard())
     if (humanCfg.rejectDefensiveWriting && systemOneClient != null) {
-        add(DefensiveWritingGuard(systemOneClient, session::recentHistory))
+        add(DefensiveWritingGuard(systemOneClient, session::reviewMessages))
     }
     add(session.humanLikenessTracker)
 }
