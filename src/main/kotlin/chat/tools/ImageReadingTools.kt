@@ -258,7 +258,7 @@ class ChatImageLoader(
         val (messageId, index) = parseFileId(fileId)
             ?: throw ImageReadingException("file_id must look like messageId:index.")
         val attachments = events.loadMessageAttachments(chatId, messageId)
-            ?: throw ImageReadingException("Message $messageId is not in this chat's event history.")
+            ?: throw ImageReadingException("Message $messageId is unavailable in this chat.")
         val attachment = attachments.getOrNull(index)
             ?: throw ImageReadingException(
                 "Message $messageId has ${attachments.size} attachment(s); index $index is out of range.",

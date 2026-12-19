@@ -76,7 +76,7 @@ fun downloadAttachmentTool(
 ) { args ->
     val (messageId, index) = requireNotNull(parseFileId(args.fileId)) { "file_id must look like messageId:index" }
     val attachments = events.loadMessageAttachments(chatId, messageId)
-        ?: return@typedTool ToolOutcome.error("Message $messageId is not in this chat's event history.")
+        ?: return@typedTool ToolOutcome.error("Message $messageId is unavailable in this chat.")
     val attachment = attachments.getOrNull(index)
         ?: return@typedTool ToolOutcome.error(
             "Message $messageId has ${attachments.size} attachment(s); index $index is out of range.",

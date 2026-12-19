@@ -11,6 +11,8 @@ import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
+import ink.chyk.edelweiss.chat.model.ChatAttachment
+import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.model.ChatContent.Command
 import ink.chyk.edelweiss.chat.model.ChatContent.Text
 import ink.chyk.edelweiss.chat.model.ChatEvent
@@ -28,6 +30,7 @@ import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
+import ink.chyk.edelweiss.chat.tools.ChatImageLoader
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.DatabaseConfig
@@ -41,6 +44,7 @@ import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmUsage
 import java.nio.file.Path
 import java.sql.DriverManager
+import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -58,6 +62,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 
 class ChatTimelineTest {
@@ -74,7 +79,7 @@ class ChatTimelineTest {
     private inner class Session(render: suspend () -> Unit = {}) {
         val db = openDatabase(path)
         private val sequences = SequenceRepository(db)
-        private val events = ChatEventRepository(db, sequences)
+        val events = ChatEventRepository(db, sequences)
         val timeline = ChatTimeline("room")
         val inbox = AgentInboxTimeline("chat:room", null, AgentMessageRepository(db))
         val context = AgentContext(
@@ -100,6 +105,7 @@ class ChatTimelineTest {
         suspend fun post(payload: ChatEventPayload) = context.withHistoryLock {
             val event = ChatEvent(timeline.chatId, now, now, payload)
             val mutation = events.write {
+                archive(event)
                 val changes = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
                 apply(timeline.chatId, changes, timeline.compactedTitle)
                 changes
@@ -270,6 +276,73 @@ class ChatTimelineTest {
             app.chatSessionRegistry.stop()
             assertTrue(app.chatModes.load(chatId))
         }
+    }
+
+    @Test
+    fun `duplicate delivery cannot revert edited attachments for downloads or image reading`(): Unit = runBlocking {
+        withSession { app, session ->
+            suspend fun photo(text: String) = ChatAttachment(
+                type = ChatAttachmentType.PHOTO,
+                mediaId = app.mediaCache.put(text.encodeToByteArray()).value,
+            )
+            val original = ChatEvent(chatId, now, now, msg("A", "photo").copy(attachments = listOf(photo("first"))))
+            val replacement = photo("edited")
+            session.accept(original)
+            session.accept(original.copy(payload = edit("changed").copy(attachments = listOf(replacement))))
+            session.accept(original)
+            session.accept(original.copy(payload = ChatEventPayload.Reaction("A", "👍", 1, alice)))
+
+            val path = dir.resolve("download")
+            val download = session.tools.single { it.name == "download_attachment" }
+            val result = download.execute(buildJsonObject {
+                put("file_id", "A:0")
+                put("path", path.toString())
+            })
+            assertFalse(result.isError)
+            assertEquals("edited", path.readText())
+
+            val loader = ChatImageLoader(
+                chatId, session.adapter, app.chatEvents, app.mediaCache, app.workspaceRuntime,
+                instantView = null, instantViewImages = app.instantViewImages,
+            )
+            val image = loader.load("A:0", null, null)
+            assertEquals(replacement.mediaId, image.sha256())
+            assertEquals("edited", image.readBytes().decodeToString())
+        }
+    }
+
+    @Test
+    fun `attachment lookup follows the projected version across reads and compaction`(): Unit = runBlocking {
+        val s = Session()
+        val original = ChatAttachment(ChatAttachmentType.DOCUMENT, fileName = "original")
+        val edited = original.copy(fileName = "edited")
+        val message = msg("A", "file").copy(attachments = listOf(original))
+        s.post(message)
+        s.context.snapshot()
+        s.post(edit("changed").copy(attachments = listOf(edited)))
+        s.post(message.copy(isMyself = true))
+        assertEquals(listOf(edited), s.events.loadMessageAttachments("room", "A"))
+        assertNull(s.events.loadMessageAttachments("another-room", "A"))
+
+        val read = s.context.snapshot()
+        s.context.applyCompaction(CompactionCheckpoint("chat:room", read.readUpToSeq, "summary", now))
+        assertTrue(s.nodes().isEmpty())
+        assertEquals(listOf(edited), s.events.loadMessageAttachments("room", "A"))
+        s.post(edit("no attachments"))
+        assertEquals(emptyList(), s.events.loadMessageAttachments("room", "A"))
+    }
+
+    @Test
+    fun `withdrawn attachments are unavailable on both sides of the read boundary`(): Unit = runBlocking {
+        val s = Session()
+        val files = listOf(ChatAttachment(ChatAttachmentType.PHOTO, fileName = "photo"))
+        s.post(msg("A", "read").copy(attachments = files))
+        s.context.snapshot()
+        s.post(msg("B", "unread").copy(attachments = files))
+        s.post(Delete("A"))
+        s.post(Delete("B"))
+        assertNull(s.events.loadMessageAttachments("room", "A"))
+        assertNull(s.events.loadMessageAttachments("room", "B"))
     }
 
     @Test

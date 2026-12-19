@@ -20,11 +20,13 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
@@ -132,6 +134,29 @@ class ChatEventRepository(
         )
     }
 
+    /** file-id 指向当前投影中的附件。重复投递可能只更新原消息标志，事件入库顺序无法表示附件版本。 */
+    suspend fun loadMessageAttachments(
+        chatId: String,
+        messageId: String,
+    ): List<ChatAttachment>? = withContext(Dispatchers.IO) {
+        val payload = transaction(database) {
+            Nodes.select(Nodes.payload)
+                .where {
+                    (Nodes.chatId eq chatId) and (Nodes.messageId eq messageId) and
+                        (Nodes.kind inList listOf("message", "message_edited", "message_deleted", "blocked_message"))
+                }
+                .orderBy(Nodes.seq to SortOrder.DESC)
+                .limit(1)
+                .singleOrNull()?.get(Nodes.payload)
+        } ?: return@withContext null
+
+        when (val node = json.decodeFromString<ChatNode>(payload)) {
+            is ChatNode.Message -> node.message.attachments.takeIf { node.deletedAt == null }
+            is ChatNode.MessageEdited -> node.attachments
+            else -> null
+        }
+    }
+
     //endregion
 
     //region 事件档案查询
@@ -176,34 +201,6 @@ class ChatEventRepository(
         payloads.any { raw ->
             val decoded = json.decodeFromString<ChatEventPayload>(raw)
             decoded is ChatEventPayload.Message && decoded.isMyself
-        }
-    }
-
-    /**
-     * 取指定消息最后一次出现的附件列表，供 `download_attachment` 按 file-id 定位附件。
-     *
-     * 编辑事件会替换附件列表，所以按事件顺序取最后一个带附件的消息或编辑事件。
-     * 消息不存在时返回 null；同一 `messageId` 跨 chat 可能重复，查询必须带 [chatId]。
-     */
-    suspend fun loadMessageAttachments(
-        chatId: String,
-        messageId: String,
-    ): List<ChatAttachment>? = withContext(Dispatchers.IO) {
-        val payloads = transaction(database) {
-            ChatEventsTable.selectAll()
-                .where {
-                    (ChatEventsTable.chatId eq chatId) and
-                        (ChatEventsTable.messageId eq messageId)
-                }
-                .orderBy(ChatEventsTable.id to SortOrder.DESC)
-                .map { it[ChatEventsTable.payload] }
-        }
-        payloads.firstNotNullOfOrNull { raw ->
-            when (val decoded = json.decodeFromString<ChatEventPayload>(raw)) {
-                is ChatEventPayload.Message -> decoded.attachments
-                is ChatEventPayload.Edit -> decoded.attachments
-                else -> null
-            }
         }
     }
 
