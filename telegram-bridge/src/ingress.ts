@@ -35,7 +35,7 @@ export class TelegramIngress {
         existing.attachments = message.attachments;
         existing.sender = message.sender;
       }
-      existing.linkPreview ??= message.linkPreview;
+      if (message.linkPreview) this.completeLinkPreview(message);
       return;
     }
     this.messages.set(key, message);
@@ -43,13 +43,27 @@ export class TelegramIngress {
     this.publish({ type: 'event', name: 'message', data: message });
   }
 
-  edit(message: TelegramMessage) {
+  previewTarget(message: TelegramMessage): Readonly<TelegramMessage> | undefined {
+    const existing = this.messages.get(`${message.chatId}:${message.messageId}`);
+    if (!existing || existing.isMyself || existing.linkPreview || existing.text !== message.text
+      || (existing.editDateMs ?? 0) > (message.editDateMs ?? 0)) return;
+    return existing;
+  }
+
+  completeLinkPreview(message: TelegramMessage) {
+    const existing = this.previewTarget(message);
+    if (!existing || !message.linkPreview) return;
+    this.edit({ ...existing, linkPreview: message.linkPreview });
+  }
+
+  edit(message: TelegramMessage, { previewKnown = true } = {}) {
     if (!this.chats.has(message.chatId)) return;
     const key = `${message.chatId}:${message.messageId}`;
     const previous = this.messages.get(key);
     if (previous && previous.text === message.text
       && JSON.stringify(previous.entities) === JSON.stringify(message.entities)
-      && JSON.stringify(previous.attachments) === JSON.stringify(message.attachments)) return;
+      && JSON.stringify(previous.attachments) === JSON.stringify(message.attachments)
+      && (!previewKnown || JSON.stringify(previous.linkPreview) === JSON.stringify(message.linkPreview))) return;
     this.messages.set(key, message);
     if (this.messages.size > 10_000) this.messages.delete(this.messages.keys().next().value!);
     this.publish({ type: 'event', name: 'edit', data: message });

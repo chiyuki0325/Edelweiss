@@ -64,7 +64,7 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 - 对外chat ID采用现有`telegram:-100...`形式；Node DTO使用Telegram原始ID，所有ID为字符串。
 - Node按聊天顺序处理入站消息，不同聊天互不阻塞。
 - 新消息按`chatId + messageId`去重，保留最近10000条消息的有界内存索引。Bot迟到时补充索引中的文件ID，供下载使用。
-- 首个到达的入口决定已发布消息的内容，不人为等待另一路。迟到的链接预览等元数据不回写已持久化的事件；`getMessages`可以重新查询完整的UserBot视图。
+- 首个到达的入口立即发布消息。UserBot 后到并补全链接预览时，桥接端补发一条带预览的 `edit` 事件。网页仍在生成预览时，桥接端会回查原消息。
 - Bot发送成功后，由Node发布带`isMyself`、`isSelfSent`的消息事件，再返回RPC结果。UserBot看到自身Bot的消息时不再次发布。调用方不要根据RPC结果再次写入消息事件。
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
 - Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换和媒体处理完成后，由会话在同一个事务里保存事件和投影。每个新增条目单独领号。
@@ -90,7 +90,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 
 ### 编辑、删除、反应
 
-- 处理Bot和UserBot编辑，过滤无编辑时间的MTProto元数据更新和已缓存的相同内容。
+- 处理Bot和UserBot编辑，过滤已缓存的相同内容。没有编辑时间的MTProto更新只用于补全缺失的链接预览。
 - 接收能明确定位频道／超级群的UserBot删除。没有明确chat ID的删除记录诊断并跳过，不猜测聊天。
 - Bot和UserBot的服务消息都转换为现有加入、退出、改名、改头像、置顶等`ChatServiceAction`，其余服务动作丢弃。
 - 普通emoji的实名反应更新按用户旧／新集合生成增减事件。`Reaction.count`在此Adapter中表示增量：添加`+1`、撤销`-1`，不是总量。

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Bot, GrammyError, InputFile } from 'grammy';
 import type { Message as BotMessage, ReactionType, ReactionTypeEmoji } from 'grammy/types';
 import { Api, TelegramClient } from 'telegram';
@@ -11,7 +12,7 @@ import { chatIdsFromEnv, requiredEnv, userbotConfig } from './config.js';
 import { downloadInstantViewPhoto, fetchInstantView } from './instant-view.js';
 import { TelegramIngress } from './ingress.js';
 import {
-  botChat, botUser, fromBot as mapFromBot, fromGram as mapFromGram, fromGramService, gramUser, peerId,
+  botChat, botUser, fromBot as mapFromBot, fromGram as mapFromGram, fromGramService, gramLinkPreview, gramUser, peerId,
 } from './mapping.js';
 import { TelegramReactions, type ReactionActor } from './reactions.js';
 import { createTypingPollManager } from './typing-poll.js';
@@ -460,7 +461,9 @@ bot.on(['message', 'channel_post'], async context => {
 bot.on(['edited_message', 'edited_channel_post'], async context => {
   const message = context.editedMessage ?? context.editedChannelPost;
   if (!message) return;
-  await ingress.enqueue(String(message.chat.id), async () => { ingress.edit(await fromBot(message)); });
+  await ingress.enqueue(String(message.chat.id), async () => {
+    ingress.edit(await fromBot(message), { previewKnown: false });
+  });
 });
 bot.on('message_reaction', async context => {
   const update = context.messageReaction;
@@ -483,6 +486,42 @@ bot.on('message_reaction_count', async context => {
 });
 bot.catch(() => { process.stderr.write('Bot update processing failed\n'); });
 
+const refreshPendingPreview = async (message: TelegramMessage, pending: Api.WebPagePending) => {
+  const generation = wantedGeneration;
+  const target = ingress.previewTarget(message);
+  if (!generation || !target) return;
+  const stillPending = () => generation === wantedGeneration && ingress.previewTarget(message) === target;
+  for (const waitMs of [1_000, 3_000, 6_000]) {
+    await delay(waitMs, undefined, { ref: false });
+    if (!stillPending()) return;
+    const [current] = await userbot.getMessages(message.chatId, { ids: [Number(message.messageId)] });
+    if (!(current instanceof Api.Message) || !(current.media instanceof Api.MessageMediaWebPage)) return;
+    const page = current.media.webpage;
+    if (!(page instanceof Api.WebPagePending || page instanceof Api.WebPage)
+      || page.id.toString() !== pending.id.toString()) return;
+    if (page instanceof Api.WebPagePending) continue;
+    await ingress.enqueue(message.chatId, async () => {
+      if (stillPending()) ingress.completeLinkPreview({ ...message, linkPreview: gramLinkPreview(page) });
+    });
+    return;
+  }
+};
+
+const ingestGramMessage = async (message: Api.Message, edited: boolean) => {
+  const page = message.media instanceof Api.MessageMediaWebPage ? message.media.webpage : undefined;
+  if (edited && !message.editDate && !(page instanceof Api.WebPage)) return;
+  const mapped = await fromGram(message);
+  if (!edited) ingress.message(mapped, 'userbot');
+  else if (!message.editDate) ingress.completeLinkPreview(mapped);
+  else ingress.edit(mapped, { previewKnown: !(page instanceof Api.WebPagePending) });
+
+  if (page instanceof Api.WebPagePending && mapped.sender?.id !== botUserId) {
+    void refreshPendingPreview(mapped, page).catch(() => {
+      process.stderr.write('Failed to refresh pending Telegram link preview\n');
+    });
+  }
+};
+
 userbot.addEventHandler(event => {
   // NewMessage 的类型只声明了 Api.Message，运行时也会投递 Api.MessageService。
   const message = event.message as Api.Message | Api.MessageService;
@@ -495,17 +534,13 @@ userbot.addEventHandler(event => {
     return;
   }
   if (!(message instanceof Api.Message)) return;
-  void ingress.enqueue(peerId(message.peerId), async () => {
-    ingress.message(await fromGram(message), 'userbot');
-  }).catch(() => {});
+  void ingress.enqueue(peerId(message.peerId), () => ingestGramMessage(message, false)).catch(() => {});
 }, new NewMessage({}));
 userbot.addEventHandler(event => {
-  if (!(event.message instanceof Api.Message) || !event.message.editDate) return;
+  if (!(event.message instanceof Api.Message)) return;
   const message = event.message;
   if (message.peerId instanceof Api.PeerUser) return;
-  void ingress.enqueue(peerId(message.peerId), async () => {
-    ingress.edit(await fromGram(message));
-  }).catch(() => {});
+  void ingress.enqueue(peerId(message.peerId), () => ingestGramMessage(message, true)).catch(() => {});
 }, new EditedMessage({}));
 userbot.addEventHandler(event => {
   if (!(event.peer instanceof Api.PeerChannel)) {

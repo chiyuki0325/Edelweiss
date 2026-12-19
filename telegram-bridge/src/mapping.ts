@@ -118,6 +118,11 @@ const gramSender = async (message: Api.Message | Api.MessageService): Promise<Te
   return sender;
 };
 
+export const gramLinkPreview = (page: Api.WebPage): TelegramMessage['linkPreview'] => ({
+  url: page.url, displayUrl: page.displayUrl, siteName: page.siteName,
+  title: page.title, description: page.description, kind: page.type,
+});
+
 export const fromGram = async (message: Api.Message): Promise<TelegramMessage> => {
   const sender = await gramSender(message);
   const attachments: TelegramAttachment[] = [];
@@ -171,10 +176,7 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
       fromUserId: forward.fromId instanceof Api.PeerUser ? peerId(forward.fromId) : undefined,
       fromChatId: forward.fromId && !(forward.fromId instanceof Api.PeerUser) ? peerId(forward.fromId) : undefined,
     } : undefined,
-    linkPreview: webpage ? {
-      url: webpage.url, displayUrl: webpage.displayUrl, siteName: webpage.siteName,
-      title: webpage.title, description: webpage.description, kind: webpage.type,
-    } : undefined,
+    linkPreview: webpage ? gramLinkPreview(webpage) : undefined,
   };
 };
 
