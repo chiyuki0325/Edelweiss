@@ -27,7 +27,7 @@
 `MediaDescriber` 统一承接普通静图、普通动图、静态/动态贴纸与静态/动态 Custom Emoji，共用同一套 `media_descriptions` 持久化缓存，视觉模型统一经 `VisionAgentRunner` 按稳定 agent id 跑：普通静图跑完留着会话供追问，其余跑完即摘。视频附件不转文字，模型要原文件时用 `download_attachment` 取回。
 
 - `describeImage`：经 `ImagePreprocessor` 缩放并铺白底转 PNG 后识图，服务普通静图、静态贴纸与静态 Custom Emoji。
-- `describeAnimation`：经 `FrameExtractor` 等距抽帧后描述，服务普通动图、动态贴纸与动态 Custom Emoji（`.tgs` / `.webm` / GIF）。`.tgs` 走 Skottie 离屏渲染，不需要 `ffmpeg`，因此 `FrameExtractor` 把 `ffmpeg`/`ffprobe` 可用性校验推迟到首次抽取视频/GIF 帧时执行。
+- `describeAnimation`：经 `FrameExtractor` 按实际播放时间抽帧，拼成一张图交给视觉模型描述，服务普通动图、动态贴纸与动态 Custom Emoji（`.tgs` / `.webm` / GIF）。`.tgs` 走 Skottie 离屏渲染，不需要 `ffmpeg`，因此 `FrameExtractor` 把 `ffmpeg`/`ffprobe` 可用性校验推迟到首次抽取视频/GIF 帧时执行。
 - `read` / `ask`：`read_image` / `ask_about_image` 背后的多轮读图策略，与一次性识图共用描述缓存。
 
 `media_descriptions` 的主键按媒体类型加前缀：

@@ -75,7 +75,7 @@ class ImageSource(
  *   同一张图在同一 chat 里只有一条会话，身份是 `(chatId, sha256)`；不同 chat 发了同一张图，
  *   虽然共享底层的 `media_cache` 与 `media_descriptions`，读图会话彼此独立。
  *
- * 静图经 [ImagePreprocessor] 预处理，动图与 `.tgs` 经 [FrameExtractor] 抽帧。
+ * 静图经 [ImagePreprocessor] 预处理，动图与 `.tgs` 经 [FrameExtractor] 按播放时间抽帧，拼成一张图后交给视觉模型。
  * 静图的 `low` 与 `high` 描述分别落盘，精读结果不覆盖入站渲染用的 `low` 行。
  */
 class MediaDescriber(
@@ -242,8 +242,7 @@ class MediaDescriber(
             )
             val formattedDuration = extracted.durationSec?.let(::formatSeconds)
             val formattedTimestamps = extracted.frameTimestampsSec
-                ?.takeIf { it.isNotEmpty() }
-                ?.joinToString(", ") { "${formatSeconds(it)}s" }
+                .joinToString(", ") { "${formatSeconds(it)}s" }
 
             val systemPrompt = promptsFor(chatId).render(
                 scene.templateName,
@@ -255,12 +254,16 @@ class MediaDescriber(
                     "fallbackEmoji" to normalizedFallbackEmoji,
                 ),
             )
-            val content = buildList<LlmInputContent>(extracted.frames.size + 1) {
-                add(LlmInputContent.Text(scene.userPrompt))
-                for (frame in extracted.frames) {
-                    add(LlmInputContent.Image(url = frame.toDataUrl(), detail = ImageDetail.LOW))
-                }
+            val image = withContext(Dispatchers.Default) {
+                ImagePreprocessor.stitchFrames(extracted.frames)
             }
+            val content = listOf(
+                LlmInputContent.Text(scene.userPrompt),
+                LlmInputContent.Image(
+                    url = image.toDataUrl(),
+                    detail = if (extracted.frames.size > 1) ImageDetail.HIGH else ImageDetail.LOW,
+                ),
+            )
             MediaDescription(
                 text = visionAgentRunner.describe(
                     chatId = chatId,
@@ -472,7 +475,7 @@ class MediaDescriber(
         }
 
     private fun formatSeconds(seconds: Double): String =
-        String.format(Locale.US, "%.1f", seconds)
+        String.format(Locale.US, "%.3f", seconds).trimEnd('0').trimEnd('.')
 
     companion object {
         const val IMAGE_PROMPT_TEMPLATE = "image-to-text-system.peb.md"
