@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 287" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">来信先落盘，step 仍排在它前面</title>
+<desc id="description">快照预留 10，随后来信领到 11。step 最后才完成，仍然使用 10。恢复时从切点 4 后读取 6、7、9、10、11。</desc>
+<style>
+.b,.n,.line,.arrow,.blue{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.n{rx:10}
+.n,.blue{stroke:#3b82c4;stroke-width:1.7}
+.n{stroke-dasharray:6 5}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:15px;fill:#1f2328}
+.s{font-size:14px;fill:#59636e}
+.k{font-size:14px;fill:#2f6fb3}
+.arrow{marker-end:url(#g)}
+.blue{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.line,.arrow{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+<text class="t" x="18" y="32">实际发生的顺序</text>
+<rect class="n" x="18" y="48" width="296" height="68"/>
+<text class="m" x="35" y="76">快照占号 10</text>
+<text class="k" x="35" y="100">读到第 9 条，开始推理</text>
+<path class="arrow" d="M314 82H350"/>
+<rect class="b" x="352" y="48" width="288" height="68"/>
+<text class="m" x="369" y="76">子代理来信领到 11</text>
+<text class="s" x="369" y="100">信件先写入收件箱</text>
+<path class="arrow" d="M640 82H676"/>
+<rect class="b" x="678" y="48" width="304" height="68"/>
+<text class="m" x="695" y="76">step 完成，沿用 10</text>
+<text class="s" x="695" y="100">本轮正常结束，已处理至 9</text>
+<text class="t" x="18" y="160">重启后按序号归并</text>
+<g text-anchor="middle">
+  <rect class="b" x="18" y="181" width="154" height="60"/>
+  <text class="s" x="95" y="206">摘要</text><text class="m" x="95" y="228">截至 4</text>
+  <rect class="b" x="200" y="181" width="127" height="60"/>
+  <text class="s" x="263" y="206">6</text><text class="m" x="263" y="228">Carol 发言</text>
+  <rect class="b" x="337" y="181" width="157" height="60"/>
+  <text class="s" x="415" y="206">7</text><text class="m" x="415" y="228">A 改成杭州</text>
+  <rect class="b" x="504" y="181" width="131" height="60"/>
+  <text class="s" x="569" y="206">9</text><text class="m" x="569" y="228">撤回 A</text>
+  <rect class="n" x="663" y="181" width="151" height="60"/>
+  <text class="k" x="738" y="206">10</text><text class="m" x="738" y="228">agent 的 step</text>
+  <rect class="b" x="824" y="181" width="158" height="60"/>
+  <text class="s" x="903" y="206">11</text><text class="m" x="903" y="228">子代理来信</text>
+  <path class="blue" d="M186 170V250"/>
+  <path class="blue" d="M649 170V250"/>
+  <text class="k" x="186" y="273">压缩至 4</text>
+  <text class="k" x="649" y="273">已读至 9，已处理至 9</text>
+</g>
+</svg>

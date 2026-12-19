@@ -17,7 +17,7 @@ Node统一维护Telegram客户端、登录会话、实体解析、双入口去�
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
-`TelegramClient`管理平台连接和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession`持有该聊天最新的`IntermediateContext`，启动时从SQLite恢复，运行时由`ChatSessionRegistry`顺序投递事件更新。
+`TelegramClient`管理平台连接和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession` 在主 agent 的历史锁内更新 `ChatTimeline`，启动时从 SQLite 恢复。
 
 ## 运行
 
@@ -76,9 +76,9 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 - 首个到达的入口决定已发布消息的内容，不人为等待另一路。迟到的链接预览等元数据不回写已持久化的事件；`getMessages`可以重新查询完整的UserBot视图。
 - Bot发送成功后，由Node发布带`isMyself`、`isSelfSent`的消息事件，再返回RPC结果。UserBot看到自身Bot的消息时不再次发布。调用方不要根据RPC结果再次写入消息事件。
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
-- Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换（包括异步媒体处理）完成后先持久化，在 `INSERT INTO chat_events` 的同一事务里从全局时钟领取时间线序号，再发布带该序号的`events`；订阅者应利用`isMyself/isSelfSent`避免自我触发。
+- Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换和媒体处理完成后，由会话在同一个事务里保存事件和投影。每个新增条目单独领号，更新内存后再发布通知。
 - `events`是实时Flow，不是历史回放接口。历史从事件仓库读取。
-- 分发器按chat顺序更新会话，不同chat独立处理。队列默认容量为256，可通过chat配置的`eventQueueCapacity`调整。队列满或更新失败时，事件仍保存在数据库，下次启动会重放；运行期间不会自动补投。
+- 分发器按chat顺序更新会话，不同chat独立处理。队列默认容量为256，可通过chat配置的`eventQueueCapacity`调整。通知入队时投影已经提交。队列满可能丢失通知，历史仍然可见。
 - typing是实时临时信号，经`typing` Flow提供，不写事件表。
 - 机器人运行期间，会话在第一个 step 之后若循环还会继续，就通过 `TypingAdapter.sendTyping` 每 5 秒续一次 `typing`；`send_message` 开始执行时暂停发送，带 `still_working` 结束时恢复，运行结束或会话关闭时停止。Telegram 服务端一次 typing 驻留 5 秒，桥接端只负责转发 `sendTyping`，无需高频调用。桥接端不把机器人自己的 typing 更新转发为入站 typing 信号，避免聊天防抖把机器人自己当成对方仍在输入。
 - Bot私聊与UserBot私聊不是同一个对话，即使对方用户ID相同也不能合并。因此UserBot只接入群和频道，历史和按ID查询也只支持群和频道。Bot私聊可以独立收发。

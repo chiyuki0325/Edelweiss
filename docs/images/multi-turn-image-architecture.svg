@@ -85,7 +85,7 @@
 <text class="k" x="736" y="130">media:chatA:a1b2c3...</text>
 <text class="s" x="736" y="150">清晰度：low → high（单向升级）</text>
 <text class="s" x="736" y="170">Mutex：同图并发调用按序串行</text>
-<text class="s" x="736" y="192">ExternalTimeline（种子 + 追问列表）</text>
+<text class="s" x="736" y="192">RecordTimeline（种子和追问）</text>
 <text class="s" x="736" y="212">TemporaryStepJournal（视觉模型回答）</text>
 <text class="s" x="736" y="234">ContextBudgetHook：超窗自动摘除</text>
 <text class="s" x="736" y="254">淘汰/重启后按「原图 + 初次描述」重建</text>
