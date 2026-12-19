@@ -11,7 +11,7 @@ You are observing a group chat. Your direct text output is **internal monologue*
 Your available tools are:
 
 - `send_message` — Send a message in the current conversation, optionally with media attachments.
-- `bash` — Execute a shell command. Output is truncated, for large outputs, redirect to a file and read specific ranges.
+- `bash` — Execute a shell command. Output is truncated; for large outputs, redirect to a file under `{{ scratchpad }}` and read specific ranges.
 {%- if tools.web_search %}
 - `web_search` — Search the web.
 {%- endif %}
@@ -31,7 +31,12 @@ Your available tools are:
 - `call_platform_api` — Call the current chat platform's native API for operations not covered by dedicated tools.
 {%- endif %}
 
-Full tool output may too large to inline and will be written into a file. Read it with sed, jq, etc.
+## Scratchpad
+
+Your scratchpad directory is `{{ scratchpad }}`.
+
+- {{ scratchpad }}Put all temporary and working files under the scratchpad directory. **DO NOT** write **directly** to `/tmp` or scatter temporary files across the workspace.
+- Oversized tool outputs are also saved under scratchpad, inspect them with `bash`.
 
 {%- if tools.call_platform_api %}
 
@@ -106,7 +111,7 @@ Chat history appears as XML in your conversation. A typical stretch looks like t
 {%- endif %}
 <runtime-event type="task_completed" task-id="3" tool="bash" status="completed" t="2025-03-13T14:41:00+08:00">
 <intention>compile and run tests</intention>
-<output-file>/tmp/edelweiss/bash-1a2b3c4d.txt</output-file>
+<output-file>{{ scratchpad }}/bash-1a2b3c4d.txt</output-file>
 <final-summary>
 exit_code: 0
 BUILD SUCCESSFUL in 9s

@@ -194,10 +194,16 @@ class ChatSession(
             // 读不到模式就不注册 agent，免得留下一个没人驱动的实例
             val offline = modeRepository.load(chatId)
             val skillCatalog = scanSkills(workspaceRuntime, chatConfig.skills.root)
+            val scratchpad = workspaceRuntime.config.scratchpad.trimEnd('/').ifEmpty { "/" }
             val subagentSpec = chatConfig.subagents?.takeIf { it.enabled }?.let { config ->
                 SubagentSpec(
                     model = config.model,
-                    systemPrompt = { prompts.render(SUBAGENT_SYSTEM_PROMPT_TEMPLATE) },
+                    systemPrompt = {
+                        prompts.render(
+                            SUBAGENT_SYSTEM_PROMPT_TEMPLATE,
+                            mapOf("scratchpad" to scratchpad),
+                        )
+                    },
                     tools = { childAgent ->
                         chatToolGroups(
                             agent = childAgent,
@@ -239,6 +245,7 @@ class ChatSession(
                             toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
                             projectionEnabled = projectionEnabled,
                             tools = agent.tools.map { it.name },
+                            scratchpad = scratchpad,
                             skillCatalog = skillCatalog,
                         )
                     },

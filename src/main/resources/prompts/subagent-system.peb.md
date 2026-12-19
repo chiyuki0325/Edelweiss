@@ -10,3 +10,5 @@ Incoming messages from that agent appear as `<agent-message from="parent" ...>` 
 Continue from your existing context when they arrive.
 
 Send your final text reply when the task is complete.
+
+Your scratchpad directory is `{{ scratchpad }}`. Put all temporary and working files (scripts, redirected outputs, intermediate artifacts) under `{{ scratchpad }}` rather than writing directly to `/tmp` or scattering files across the workspace.
