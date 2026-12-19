@@ -21,7 +21,7 @@ class PreparedImage(
 }
 
 /**
- * 基于 Skia（Skiko）的静图预处理。
+ * 基于 Skia（Skiko）的图片预处理。
  *
  * 按像素预算等比缩小（不放大），铺白底消除透明通道对识图的干扰，再编码为 PNG。
  * 原图字节完整保存在 [MediaCache] 中；缩放只在送往视觉模型前按需执行。
@@ -53,14 +53,41 @@ object ImagePreprocessor {
                     paint = null,
                     strict = true,
                 )
-                val encoded = surface.makeImageSnapshot().use { snapshot ->
-                    snapshot.encodeToData(EncodedImageFormat.PNG)
-                        ?: error("Failed to encode image as PNG")
-                }
-                val pngBytes = encoded.use { it.bytes }
-                PreparedImage(pngBytes = pngBytes, width = targetWidth, height = targetHeight)
+                surface.toPreparedImage()
             }
         }
+    }
+
+    internal fun stitchFrames(frames: List<PreparedImage>): PreparedImage {
+        if (frames.size == 1) return frames.single()
+
+        val cellWidth = frames.maxOf { it.width }
+        val cellHeight = frames.maxOf { it.height }
+        val gap = 4
+        fun rows(columns: Int) = (frames.size - 1) / columns + 1
+        val columns = (frames.size downTo 1).minBy { cols ->
+            cols.toLong() * (cellWidth + gap) + rows(cols).toLong() * (cellHeight + gap)
+        }
+        val width = Math.multiplyExact(columns, cellWidth + gap) - gap
+        val height = Math.multiplyExact(rows(columns), cellHeight + gap) - gap
+        return Surface.makeRasterN32Premul(width, height).use { surface ->
+            surface.canvas.clear(0xFFE0E0E0.toInt())
+            frames.forEachIndexed { index, frame ->
+                val x = index % columns * (cellWidth + gap) + (cellWidth - frame.width) / 2
+                val y = index / columns * (cellHeight + gap) + (cellHeight - frame.height) / 2
+                Image.makeFromEncoded(frame.pngBytes).use { image ->
+                    surface.canvas.drawImage(image, x.toFloat(), y.toFloat())
+                }
+            }
+            surface.toPreparedImage()
+        }
+    }
+
+    private fun Surface.toPreparedImage(): PreparedImage {
+        val encoded = makeImageSnapshot().use { snapshot ->
+            snapshot.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode image as PNG")
+        }
+        return PreparedImage(encoded.use { it.bytes }, width, height)
     }
 
     internal fun scaledDimensions(
