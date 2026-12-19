@@ -34,8 +34,7 @@ class VisionAnswer(
  * 视觉 agent 的唯一运行入口：按调用方给的稳定 id 跑视觉模型，跑完决定留不留会话。
  *
  * 会话是 [AgentRegistry] 里的普通可淘汰 [Agent]：`maxSteps = 1`、无工具、不落盘、不压缩。
- * 外部时间线有两条——种子（建会话时定下）与追问（每轮追加），模型的回答由 step journal 记在对应
- * 序号上，下次追问时由 [ink.chyk.edelweiss.agent.AgentContext] 按序号归并成完整的多轮对话。
+ * 种子和后续追问共用一条时间线，模型的回答由 step journal 记录。每次取快照时按序号归并成多轮对话。
  *
  * 留会话是为了让后续追问接着原图和前面的问答继续；不留的就是一次性识图（动图、贴纸、表情），
  * 跑完即从注册表摘除。留着的会话会被 LRU 淘汰、超窗时由 `ContextBudgetHook` 摘除，重启也会消失，
@@ -65,8 +64,9 @@ class VisionAgentRunner(
         seed: VisionSeed,
         retain: Boolean,
     ): String = withSessionLock(agentId) {
-        discard(agentId)
-        runOnce(create(chatId, agentId, model, seed), retain)
+        agentRegistry.remove(agentId)
+        val (agent, _) = create(chatId, agentId, model, seed)
+        runOnce(agent, retain)
     }
 
     /**
@@ -81,20 +81,26 @@ class VisionAgentRunner(
         rebuildSeed: suspend () -> VisionSeed,
     ): VisionAnswer = withSessionLock(agentId) {
         val existing = agentRegistry.find(agentId)
-        if (existing == null) {
-            val seed = rebuildSeed()
-            val agent = create(chatId, agentId, model, seed)
-            agent.context.withHistoryLock { questions.getValue(agentId).append(question) }
-            VisionAnswer(runOnce(agent, retain = true), historyReset = true)
+        val questionsForAgent = questions[agentId]
+        val reset = existing == null || existing.isClosing || questionsForAgent == null
+        val (agent, timeline) = if (reset) {
+            if (existing != null) agentRegistry.remove(agentId)
+            create(chatId, agentId, model, rebuildSeed())
         } else {
-            existing.context.withHistoryLock { questions.getValue(agentId).append(question) }
-            VisionAnswer(runOnce(existing, retain = true), historyReset = false)
+            existing to questionsForAgent
         }
+        agent.context.withHistoryLock { timeline.append(question) }
+        VisionAnswer(runOnce(agent, retain = true), historyReset = reset)
     }
 
     //region 会话
 
-    private suspend fun create(chatId: String, agentId: String, model: String, seed: VisionSeed): Agent {
+    private suspend fun create(
+        chatId: String,
+        agentId: String,
+        model: String,
+        seed: VisionSeed,
+    ): Pair<Agent, QuestionTimeline> {
         val memorySequencer = InMemorySequencer()
         val seedEntry = StaticEntry(memorySequencer.next(), seed.messages)
         val timeline = QuestionTimeline(memorySequencer, seedEntry)
@@ -112,7 +118,9 @@ class VisionAgentRunner(
             )
         }
         questions[agentId] = timeline
-        return agent
+        // LRU 淘汰、超窗和显式关闭都要释放原图。旧会话的回调只移除自己的时间线。
+        agent.addCloseListener { questions.remove(agentId, timeline) }
+        return agent to timeline
     }
 
     private suspend fun runOnce(agent: Agent, retain: Boolean): String {
@@ -127,18 +135,11 @@ class VisionAgentRunner(
                     "The vision model returned no text (run ended: ${result.reason.describe()}).",
                 )
         } catch (error: Throwable) {
-            discard(agent.id)
+            agentRegistry.remove(agent.id)
             throw error
         }
-        // 超窗时 ContextBudgetHook 已经把这条会话摘出注册表，追问历史也随之作废。
-        if (!retain || agentRegistry.find(agent.id) !== agent) discard(agent.id)
+        if (!retain) agentRegistry.remove(agent.id)
         return text
-    }
-
-    /** 摘掉这条会话，追问时间线一并作废。 */
-    private fun discard(agentId: String) {
-        agentRegistry.remove(agentId)
-        questions.remove(agentId)
     }
 
     private suspend fun <T> withSessionLock(agentId: String, block: suspend () -> T): T =

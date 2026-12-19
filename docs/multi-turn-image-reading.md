@@ -141,7 +141,7 @@ question  string  必填    "A focused follow-up question about the image."
 - `evictable = true`：受默认池 LRU 上限管理，长时间不用的图片会话自动淘汰，不常驻占用内存；
 - `persistJournal = false`：使用 `TemporaryStepJournal`，追问轮次不落盘；
 - `maxSteps = 1`、`tools = { emptyList() }`、无 `compaction`；
-- `RecordTimeline` 在内存里保存会话种子和后续提问。每次追问在该 agent 的历史锁内领号并追加，模型回答进入 `TemporaryStepJournal`。两者共用会话自己的 `InMemorySequencer`，下一次快照按序号归并。
+- `RecordTimeline` 在内存里保存会话种子和后续提问。每次追问在该 agent 的历史锁内领号并追加，模型回答进入 `TemporaryStepJournal`。两者共用会话自己的 `InMemorySequencer`，下一次快照按序号归并。会话关闭时，`VisionAgentRunner` 通过关闭回调移除对应的时间线，释放对原图和追问的引用。
 
 ### 为什么不压缩，而是直接退化重建
 
