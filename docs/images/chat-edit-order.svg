@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 327" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">同一次编辑，快照可能读到两个版本</title>
+<desc id="description">编辑先取得锁时，第 1 条替换为北京。快照先取得锁时，第 1 条上海冻结，另加第 5 条编辑。</desc>
+<style>
+.b,.n,.line,.arrow,.blue{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.n{rx:10}
+.n,.blue{stroke:#3b82c4;stroke-width:1.7}
+.n{stroke-dasharray:6 5}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:15px;fill:#1f2328}
+.s{font-size:14px;fill:#59636e}
+.k{font-size:14px;fill:#2f6fb3}
+.arrow{marker-end:url(#g)}
+.blue{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.line,.arrow{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+<text class="t" x="18" y="32">时钟停在 3，第 1 条是「明天去上海」</text>
+<path class="line" d="M18 49H982"/>
+<text class="s" x="18" y="78">先后顺序</text>
+<text class="s" x="164" y="78">第一次取得锁</text>
+<text class="s" x="430" y="78">第二次取得锁</text>
+<text class="s" x="696" y="78">两次操作结束后，A 留下的记录</text>
+<text class="t" x="18" y="141">编辑先</text>
+<rect class="b" x="164" y="94" width="220" height="82"/>
+<text class="m" x="181" y="126">原地改成北京</text>
+<text class="s" x="181" y="154">仍在第 1 条，时钟不动</text>
+<path class="arrow" d="M384 135H428"/>
+<rect class="n" x="430" y="94" width="220" height="82"/>
+<text class="m" x="447" y="126">快照读到北京</text>
+<text class="k" x="447" y="154">占号 4，已读至 3</text>
+<path class="blue" d="M650 135H694"/>
+<rect class="b" x="696" y="94" width="286" height="82"/>
+<text class="m" x="715" y="141">1　原消息「明天去北京」</text>
+<text class="t" x="18" y="253">快照先</text>
+<rect class="n" x="164" y="206" width="220" height="82"/>
+<text class="m" x="181" y="238">快照读到上海</text>
+<text class="k" x="181" y="266">占号 4，已读至 3</text>
+<path class="arrow" d="M384 247H428"/>
+<rect class="b" x="430" y="206" width="220" height="82"/>
+<text class="m" x="447" y="238">追加改成北京的记录</text>
+<text class="s" x="447" y="266">原消息已读，编辑领到 5</text>
+<path class="blue" d="M650 247H694"/>
+<rect class="b" x="696" y="206" width="286" height="82"/>
+<text class="m" x="715" y="238">1　原消息「明天去上海」</text>
+<text class="k" x="715" y="266">5　编辑为「明天去北京」</text>
+<text class="s" x="18" y="316">第 2 条是 Bob 的消息，第 3 条是天气结果。两种顺序下快照都看到了它们。</text>
+</svg>

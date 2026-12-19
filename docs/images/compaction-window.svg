@@ -22,7 +22,7 @@
 <rect class="b" x="136" y="44" width="150" height="50"/>
 <text class="s" x="211.0" y="74" text-anchor="middle">上一轮摘要</text>
 <rect class="b" x="292" y="44" width="330" height="50"/>
-<text class="s" x="457.0" y="74" text-anchor="middle">远期历史：聊天消息、step、后台任务</text>
+<text class="s" x="457.0" y="74" text-anchor="middle">待压缩的聊天、来信、step 和任务结果</text>
 <rect class="b" x="628" y="44" width="220" height="50"/>
 <text class="s" x="738.0" y="74" text-anchor="middle">近期原件（保留窗口）</text>
 <rect class="b" x="854" y="44" width="130" height="50"/>
@@ -43,6 +43,6 @@
 <rect class="b" x="674" y="174" width="90" height="50"/>
 <text class="s" x="719.0" y="204" text-anchor="middle">trailing</text>
 <path class="old" d="M486 199 L510 199"/>
-<text class="s" x="800" y="190">远期历史整段换成一条摘要</text>
-<text class="s" x="800" y="212">保留窗口里的原件一个字节都没动</text>
+<text class="s" x="800" y="190">早期历史换成一条摘要</text>
+<text class="s" x="800" y="212">近期条目仍按原序排列</text>
 </svg>

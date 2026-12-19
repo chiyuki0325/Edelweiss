@@ -5,8 +5,10 @@
 ## 数据约定
 
 - `clock`：全局逻辑时钟，只有 `id = 1` 一行，`last_seq` 记录已经发放的最大序号。
-- `chat_events`：追加式统一事件历史。`id`为本地记录ID；`seq`为进入时间线的序号，在插入事务里领取；`message_id`为平台消息ID，同一消息可以对应多条事件，因此`(chat_id, message_id)`索引不唯一。服务通知的消息ID为空。另有`(chat_id, seq)`索引支持chat历史读取和游标过滤。
-- `chat_modes`：每个 chat 一行的运行模式。`chat_id`为主键，`offline`记录离线开关。
+- `chat_events` 按本地记录 ID 保存原始事件，同一消息可有多条事件。
+- `chat_timeline` 以 `seq` 为主键，保存结构化投影及可空的检索正文。消息索引包含聊天 ID、消息 ID、类型和序号。
+- `chats` 按聊天保存离线开关、稳定群名和最新群名。`chat_users` 以聊天 ID 和用户 ID 联合定位成员。
+- `agent_progress` 按 agent 保存已读和已处理位置，`agent_compactions` 保存摘要与 `cutoff_seq`。
 - `onebot_inbox`：尚未完成转换的原始事件。保存接收时间、下次重试时间、失败次数和最近异常类名，成功交接后删除。
 - `agent_steps`：agent step journal。`id`是自增记录ID；`seq`是快照预先占好的时间线序号；`status`为`PENDING`、`COMPLETED`或`ABORTED`；`entries`保存assistant和toolResult的JSON。`(agent_id, seq)`索引支持按序号加载。
 - `background_tasks`：后台任务记录。`completed_seq`在任务进入终态时与终态更新一起写入，`(agent_id, completed_seq)`索引支持完成时间线读取；运行中的任务该列为空。

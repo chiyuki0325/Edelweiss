@@ -8,15 +8,13 @@
 
 它和主 agent 跑的是同一个 `AgentLoop`，区别只在配方：不同的 agent id、不同的工具列表、不同的系统提示词。它从被唤醒到回到空闲叫一轮；一轮里可以跑很多个 step。
 
-旧版 Edelweiss 的子代理要显式调用 `finalize_subagent` 才算结束，没调就一直占着名额。Codex multi-agent v2 不是这样：一轮跑完就算交回了结果，线程继续留在后台，之后还能接着给它派活。这里照 v2 的做法。
-
-**「能开子代理」是一种能力。** 它和「能跑后台任务」一样写在配方里，由内核装配。配方里配了它的 agent，内核给它一个私有的信箱和子代理管理器，并自动附上通信工具。所以子代理不专属于聊天：今天只有聊天 agent 配了它，以后任何 agent 都能配，包括子代理自己。
+一个 agent 通过配方中的 `subagents` 获得创建子代理的能力。子代理本轮完成后把结果寄回，仍可带着原有历史接受后续消息。
 
 ## 组成
 
 先约定三个称呼。**持有者**是配方里配了子代理能力的 agent，它拥有自己的信箱和子代理管理器。**父代理**是一个子代理的创建者。**子代理**是被创建出来的 agent。顶层 agent 是持有者但没有父代理；聊天里它就是主 agent。
 
-`agent` 包里新增三样东西：
+这三个对象负责通信和管理。
 
 - **收件箱的读写 `AgentMailboxStore`**：每个 agent 一个收件箱，就是 `agent_messages` 表里 `to_agent` 等于它 id 的那些行；收件箱时间线按 agent id 从这里取。
 - **信箱 `AgentMailbox`**：一个持有者一个，是往持有者收件箱投信的入口。子代理拿到的是这个对象的引用；持有者手里是子代理的 id。子代理自己也能开子代理时，它就成为持有者，有自己的信箱。信箱的树和 agent 的树同形。
@@ -24,9 +22,9 @@
 
 ![持有者与子代理的对象归属和数据流](images/subagent-architecture.svg)
 
-## `agent` 包要改的地方
+## 配方与装配
 
-**配方里的能力字段。** 参照 `backgroundThreshold`：
+持有者通过 `AgentSpec.subagents` 声明子代理使用的模型、工具、步数上限和压缩策略。
 
 ```kotlin
 data class AgentSpec(
@@ -84,7 +82,7 @@ class Agent internal constructor(
         private set
 
     /** 自己的收件箱时间线；既没有父代理也没有子代理时为 null。 */
-    var inbox: CompactableTimeline? = null
+    var inbox: AgentInboxTimeline? = null
         private set
 
     /** 子代理发来的新消息，replay = 0；没有子代理时为空。 */
@@ -102,46 +100,24 @@ class Agent internal constructor(
 - `close()` 的顺序是先调关闭回调，再关循环和后台任务，最后关 `subagents`。回调先调，是因为持有调度器的外部组件要在循环关闭之前收到通知。
 - 关闭是幂等的：`close()` 和 `closeIfIdle()` 用同一把锁串行化，重复关闭等第一次完成后再返回，回调只触发一次。注册表的关机、淘汰和级联关闭可能同时关到同一个 agent。
 - `closeIfIdle()` 的判定是「循环空闲、没有后台任务、`subagents?.hasActiveChildren != true`、没有否决条件反对」；成功后和 `close()` 一样调关闭回调、关 `subagents`。否决条件只在淘汰时问，`close()` 不问。
-- `hasActiveChildren` 为 true 的情形：常驻的子代理还在跑、有后台任务、它的子树里有人活动，或者自己的信箱里还有没被读过的信。
+- `hasActiveChildren` 为 true 的情形：常驻的子代理还在跑、有后台任务、它的子树里有人活动，或者自己的信箱里还有未处理的来信。
 - 关闭回调的用处：注册表淘汰或移除一个 agent 时，持有它调度器的管理器从这里得知，然后关掉那个调度器，并注销它在这个 agent 上登记的回调。
 - `subagents.close()` 收子树：先关每个常驻子代理的调度器，再 `registry.remove(childId)`，由注册表摘除并关闭它，它自己的管理器接着收它的子树。注册表只有 `remove(id)` 会摘掉条目；只关不摘的话，已关闭的实例会留在映射里，下一次 `getOrCreate` 拿到它，池子计数也不降。
 - 管理器不用锁。`closed` 是原子标记，常驻子代理放在并发映射里；创建和投递结束时复查 `closed`，期间被关闭就自己收拾：关调度器、`registry.remove(childId)`。关闭回调也不取锁。注册表的 `getOrCreate` 和 `remove` 会同步触发别的 agent 的关闭回调，持锁调用注册表会把两把管理器的锁按相反顺序叠起来。
 - 这些属性由注册表在 `createAgent` 里设置；信箱和管理器在调用配方的 `tools(agent)` 之前就位，工具工厂因此拿得到 `agent.subagents`。
 
-**`AgentRegistry` 按配方装配。** `createAgent` 里做这几件事：
+### 哪些 agent 拥有收件箱
 
-- 构造参数多一个 `mailboxStore: AgentMailboxStore?`。
-- `parentMailbox != null` 或 `spec.subagents != null`：外部时间线加 `mailboxStore.inbox(id, parentMailbox?.ownerId)`。
-- `spec.subagents` 非空：创建信箱和管理器，工具附 `spawn_agent` 和 `message_agent`，`arrivals` 取 `subagents.mailbox.arrivals`。
-- `parentMailbox != null`：工具附 `message_agent`，挂上回合结算的 `onRunEnd` 钩子（见「生命周期」）。
-- 子代理由管理器调 `getOrCreate(id, parentMailbox) { 子代理配方 }` 创建，落在 `subagent` 池里。
+`AgentRegistry.createAgent` 先装配收件箱和管理器，再调用 `tools(agent)`。有父代理或能创建子代理的 agent 都挂载一条 `AgentInboxTimeline`。两种身份可以同时存在，收件箱只需一条。
 
-**基类调度器自动订阅来信。** `AgentScheduler` 初始化时已经 `wakeOn(agent.backgroundTaskCompletions)`，再加一句 `wakeOn(agent.arrivals)`。`arrivals` 是持有者自己的信箱收到的信，来自它的子代理；没有子代理时为空。父代理发给子代理的信由父管理器显式拉起（见「信箱」）。
+| 身份 | 创建或取得的对象 | 附加工具 |
+|---|---|---|
+| 持有者 | 自己的 `AgentMailbox` 和 `SubagentManager` | `spawn_agent`、`message_agent` |
+| 子代理 | 指向父代理信箱的 `parentMailbox` 和收尾钩子 | `message_agent` |
 
-**`AgentHook` 多一个收尾切点。** `suspend fun onRunEnd(result: RunResult) {}`：运行收尾时、状态切回 IDLE 之前，在运行协程里调用。正常收尾、跑满 `maxSteps`、循环出错都会调；被打断或取消时不调。`RunResult` 多一个 `error`，`FAILED` 时是循环里抛出的异常；`AgentLoop` 的 catch 分支把异常放进 `RunResult` 再调钩子。
+`AgentScheduler` 订阅 `agent.arrivals` 接收子代理的来信通知，也订阅 `agent.backgroundTaskCompletions` 接收任务完成通知。父代理写给子代理的信由父管理器显式请求运行。
 
-回合结算挂在这个切点上，写完信才回到 IDLE。同一轮的结果因此先于下一轮的消息进父信箱；结算期间子代理也不空闲，持有者不会在这个间隙里淘汰它。
-
-钩子抛出的异常由 `AgentLoop` 记日志后忽略。所以结算的写库失败要在钩子里自己重试（3 次，间隔递增）；仍失败就记 error 日志，日志里带上最终答复原文。
-
-**池子。** 现在所有 `evictable` 的 agent 共用一个 `maxEvictable`；改成按池子分别设上限，agent 在配方里声明自己属于哪个池子：
-
-```kotlin
-class AgentRegistry(
-    // ...
-    /** 池子名 -> 可淘汰 agent 的常驻上限。 */
-    private val pools: Map<String, Int> = mapOf(DEFAULT_POOL to DEFAULT_MAX_EVICTABLE),
-)
-
-data class AgentSpec(
-    // ...
-    val evictable: Boolean = false,
-    /** 所属池子；evictable = true 时受该池子的上限约束。 */
-    val pool: String = DEFAULT_POOL,
-)
-```
-
-淘汰按池子算：`evictOverflow` 只数同一个池子里的可淘汰 agent。识图会话留在默认池，子代理用 `subagent` 池。
+子代理通过 [`onRunEnd`](agent-hooks-and-events.md) 在回到空闲状态之前寄回结果。投递最多尝试三次，两次重试前分别等待 100 毫秒和 200 毫秒。取消信号会继续向上抛出。
 
 ## 消息与信箱表
 
@@ -178,11 +154,10 @@ object AgentMessagesTable : Table("agent_messages") {
 ```
 
 - `from_agent` / `to_agent` 存 agent id：根持有者是 `chat:{chatId}`，子代理是 `sa-{n}`。主键全局自增，子代理 id 本身就唯一，归属由 `task` 行表达，消息表不需要 `chat_id` 列。
-- 仓库层与 `BackgroundTaskRepository` 对称：`insert` 在同一事务里从全局时钟领取 `seq` 并返回自增主键，`loadAfter(toAgent, cursor)` 按序号游标读。游标不进表：按 `to_agent` 存在内存里，压缩检查点落盘或冷启动恢复时推进，和 `PersistentBackgroundTaskStore` 一样。
-- `seq` 与 `TimelineCursor` 的单值序号对齐，是唯一的排序键。
-- `at_ms` 是写入时的墙上时间，不参与排序和游标，只用于渲染和排查。`agent_steps` 和 `background_tasks` 也是序号和毫秒时间都留。
+- `insert` 在写入消息的同一事务里从全局时钟领取 `seq`，并返回自增主键。`seq` 是唯一的排序键。
+- 按[统一切点规则](context-and-compaction.md#为什么一个切点就够了)，收件箱和收件人的其他时间线共用该 agent 的 `cutoffSeq`。父子两个 agent 各有自己的切点。子代理压缩了自己的历史，不会改变持有者能读到哪些来信。
+- `at_ms` 是写入时的墙上时间，不参与排序和切点判断，只用于渲染和排查。`agent_steps` 和 `background_tasks` 也是序号和毫秒时间都留。
 - `(from_agent, type)` 索引给「持有者名下的子代理 id」查询用。
-- 新表加进 `openDatabase` 的 `SchemaUtils.create` 列表；`SchemaMigrator` 只迁移旧结构，不用动。
 
 子代理的 id 是 `sa-{task 消息的主键}`。写入时 `to_agent` 还写不出来（号就在这一行上），所以先插占位行，拿到主键后回填 `to_agent`，两步在同一个事务里，这就是 `AgentMailboxStore.insertTask`。占位行里 `to_agent` 写空串，同一事务里回填，外面读不到占位值。号来自持久化的自增主键，所以重启后不会撞上旧任务：journal 按 agent id 落盘，同一个 id 会直接继承旧任务的历史。
 
@@ -198,67 +173,18 @@ object AgentMessagesTable : Table("agent_messages") {
 
 ## 信箱
 
-收件箱按 `to_agent` 读，是表的性质。每个 agent 恰好一个收件箱：
+`AgentMailboxStore` 负责读写信件。`AgentInboxTimeline` 保存收件人近期的来信，冷启动按 `to_agent` 和统一切点恢复。创建子代理时，第一封任务信在分配子代理 ID 时写入。子代理首次恢复就能读到这封信。
 
-```kotlin
-interface AgentMailboxStore {
-    /** 写一行并返回；seq 由全局时钟在同一事务里发放。 */
-    suspend fun insert(from: String, to: String, type: AgentMessageType, content: String): AgentMessage
+后续来信通过收件人的 `Agent.receive()` 进入历史。收件方在自己的历史锁内领号、保存信件并更新内存，释放锁后再通知调度器。投递方无需拿着自己的历史锁等收件人。
 
-    /** 写 task 行：先插占位行拿到主键，回填 to_agent，同一事务；返回新子代理的 id。 */
-    suspend fun insertTask(from: String, content: String): String
+| 方向 | 谁能写信 | 谁请求运行 |
+|---|---|---|
+| 子代理给持有者 | `parentMailbox.post()` 检查发送者属于持有者的子代理集合 | 持有者的调度器订阅 `arrivals`，绕过聊天防抖，不打断当前推理 |
+| 持有者给子代理 | `SubagentManager.sendMessage()` 核对子代理 ID，投递期间阻止收件人被淘汰 | 管理器确认写入成功后显式调用收件人的 `requestRun()` |
 
-    /** 某个 agent 的收件箱时间线；parentId 是它的父代理，渲染 from 时用。 */
-    fun inbox(agentId: String, parentId: String?): CompactableTimeline
+持有者的子代理集合首次从任务信读出，此后每次创建子代理时追加。若最新一封子代理来信的序号超过持有者的 `handledUpToSeq`，这封信还没有被正常结束的一轮处理完，持有者暂时不能被淘汰。
 
-    /** 某个持有者名下的子代理 id：from_agent = ownerId 且 type = task 的那些 to_agent。 */
-    suspend fun childIds(ownerId: String): Set<String>
-}
-```
-
-信箱是往持有者收件箱投信的入口：
-
-```kotlin
-class AgentMailbox internal constructor(
-    val ownerId: String,
-    private val store: AgentMailboxStore,
-) {
-    /** 发给持有者的新消息，replay = 0；持有者的调度器订阅它。 */
-    val arrivals: Flow<AgentMessage>
-
-    /** 持有者名下的子代理 id；第一次调用时读库，之后常驻内存。 */
-    suspend fun childIds(): Set<String>
-
-    /** 登记一个新子代理；写在 task 行之后。 */
-    fun addChild(childId: String)
-
-    /** 是否有写进来还没被持有者 COMPLETED 运行读完的信；为 true 时持有者不可淘汰。 */
-    val hasUnreadArrivals: Boolean
-
-    /** 持有者以 COMPLETED 结算一轮后推进已读水位（闭区间）。 */
-    fun markReadUpTo(seq: Long)
-
-    /** 投一封信给持有者；from 必须是持有者的某个子代理。先写表，再发热流。 */
-    suspend fun post(from: String, type: AgentMessageType, content: String): AgentMessage
-}
-```
-
-- **一个 agent 一个收件箱**。时间线从 `AgentMailboxStore` 按 agent id 取，信箱对象不持有收件箱，所以既是子代理又是持有者的 agent 也只有一条收件箱时间线。同一个 `AgentContext` 里两条同 key 的时间线会在构造时直接失败。
-- **只认自己这一家**。`post` 校验 `from` 在持有者的子代理 id 集合里，否则拒绝。集合是 `from_agent = ownerId 且 type = 'task'` 的那些 `to_agent`，第一次用到时读一次库，之后常驻内存，创建子代理时由 `addChild` 追加。`getOrCreate` 是同步函数，装配时不能读库，所以集合是惰性加载的。
-- **没读过的信**。`post` 写完表后推进 `latestPostedSeq`，持有者以 `COMPLETED` 结算一轮时按该轮已完成 step 见到的收件箱水位推进已读水位。`latestPostedSeq > settledReadSeq` 时持有者不可淘汰：子代理把 result 写进信箱到持有者真正读完并结算之间，持有者不会在间隙里被淘汰，也不会在多步运行顺带读完后永久泄漏未读状态。
-- **落盘接口在 `agent` 包**。`AgentMailboxStore` 的实现用 `database` 里的仓库，和 `BackgroundTaskStore` 一样。
-
-**数据面**是 `inbox(agentId, parentId)`：把 `to_agent` 等于这个 id 的行包成 `AppendOnlyTimeline`（key 为 `agent_messages`），作为外部时间线交给 `AgentContext`。它只读，不 flush，也不记「已投递」：`snapshot()` 每次取最新，序号不小于快照占号的消息自然落到下一个 step。游标按 `to_agent` 存在内存里，随压缩检查点推进。
-
-**调度面**分两个方向，责任各归各的：
-
-- **子代理 → 持有者**。发送方只有信箱引用，所以 `post` 写完表就往 `arrivals` 上发；持有者的调度器订阅了它，被唤醒后一定读得到这条消息。持有者正在跑时，调度器把带 `seq` 的原因排进待跑队列：如果本轮后续 step 已经读到并正常结算（`COMPLETED`），结算时按时间线水位清掉该原因，不再空跑一轮；若本轮最后一个 step 没来得及读到（或本轮异常/打断/跑满步数结束），结算后再跑一轮。聊天里的根持有者也一样：来信直接提交运行，绕过防抖，不打断正在跑的那一轮。
-- **持有者 → 子代理**。管理器的 `spawn_agent` 和 `message_agent` 走同一条路：给子代理上钉 → 确保常驻并有调度器（不在内存就按配方重建）→ 写表 → `scheduler.requestRun(...)` → 拔钉。钉住的子代理不可淘汰（`addCloseGuard`），所以写表和拉起之间不会被淘汰。
-
-热流是 replay = 0 的，不为后来的订阅者重放。「有人跑」靠的是上面两条责任：
-
-- 子代理只在持有者常驻时运行：持有者被关闭或淘汰时子树一起收；子树里还有东西可能跑、或者有信没读过时，持有者不可淘汰。
-- 进程重启后只有根持有者被应用重建，子树是休眠的。根的收件箱在它下一轮被读到；休眠子代理的残留消息在根再发消息、它被重建时读到。不做跨重启恢复：没有人会为残留消息主动拉起谁。
+`arrivals` 只发布新通知。重启后，持有者下一次取快照时可以读到未压缩的来信。休眠的子代理在持有者再次给它发消息时重建，旧通知不会自动触发运行。
 
 ## 两边各自看到什么
 
@@ -271,26 +197,27 @@ class AgentMailbox internal constructor(
 | 后台任务完成记录 | `background_tasks` | 基类调度器自动 `wakeOn` |
 | 压缩摘要 | `agent_compactions` | 子代理必配压缩 |
 
-持有者的上下文多一条自己的收件箱时间线（子代理的来信），与它的业务时间线、自己的 journal 一起做 k 路归并。聊天 agent 的业务时间线是 `chat_events`；子代理没有这一条。
+持有者的快照包含自己的收件箱、工作记录以及挂载的业务时间线。主聊天 agent 在启动时从 `chat_timeline` 恢复[聊天历史](chat-timeline.md)，运行时从内存读取。子代理没有这条聊天时间线。
 
-收件箱内部按 `seq` 升序，满足 `ExternalTimeline` 的排序要求；跨时间线的序号由全局时钟统一发放。
+收件箱内部按 `seq` 升序，满足 `Timeline` 的排序要求；跨时间线的序号由全局时钟统一发放。
 
 子代理的来信在持有者眼里是一次性进入历史的消息，不是每轮重新渲染的提示。模型要知道「有哪些子代理、现在什么状态」，靠的是 `spawn_agent` 返回的 `agent_id` 和来往信件。
 
 ## 子代理池
 
-子代理的配方声明 `pool = "subagent"`、`evictable = true`、`persistJournal = true`，压缩配置取 `SubagentSpec.compaction`。池子上限取顶层配置 `agentPoolSize.subagent`。
+子代理和识图会话使用不同的池。子代理的配方声明 `pool = "subagent"`、`evictable = true`、`persistJournal = true`，压缩配置取 `SubagentSpec.compaction`。池子上限取顶层配置 `agentPoolSize.subagent`。
 
-池子超出上限时，按 `lastActiveAt` 淘汰最久未活跃的、空闲的子代理。还在跑、有后台任务、或者正被管理器投递（钉住）的子代理不会被淘汰；子树里还有东西可能跑、或者有信没读过的持有者也不会，它被淘汰时子树一起收。被淘汰的子代理只是从注册表摘出，持有者的子代理 id 集合里仍然留着它的 id。
+池子超出上限时，按 `lastActiveAt` 淘汰最久未活跃的、空闲的子代理。还在跑、有后台任务、或者正被管理器投递（钉住）的子代理不会被淘汰；子树里还有东西可能跑、或者有信未处理的持有者也不会，它被淘汰时子树一起收。被淘汰的子代理只是从注册表摘出，持有者的子代理 id 集合里仍然留着它的 id。
 
-淘汰之后还能无损重建，因为子代理的上下文全部在盘上：
+重建时，各条时间线按子代理自己的切点加载后续记录。
 
 | 状态 | 落在哪 | 重建时 |
 | --- | --- | --- |
 | step journal | `agent_steps` | `PersistentStepJournal.restore()` 按 agentId 读回 |
-| 压缩检查点与各时间线游标 | `agent_compactions` | `AgentContext.restore()` 分发给每条时间线 |
+| 压缩检查点 | `agent_compactions` | 按 agent ID 恢复摘要和压缩位置 |
 | 后台任务记录 | `background_tasks` | `PersistentBackgroundTaskStore` 按 agentId 读回 |
-| 收件箱 | `agent_messages` | `mailboxStore.inbox(id, parentId)` 按 `to_agent` 读回 |
+| 收件箱 | `agent_messages` | `AgentInboxTimeline.restore()` 按收件人加载 |
+| 已读、已处理位置 | `agent_progress` | 按 agent ID 恢复 |
 | 父子关系 | `agent_messages` 的 `task` 行 | 子代理 id 由持有者的管理器查回；父信箱引用由重建它的管理器传进去 |
 | 运行期状态（`tempStates`、调度器、协程作用域） | 不落盘 | 重建时为空 |
 
@@ -305,7 +232,7 @@ class AgentMailbox internal constructor(
 
 ## 工具
 
-两个工具，没有 finalize。谁拿到哪个由内核决定：持有者两个都有；子代理只有 `message_agent`。
+持有者有两个工具。深度用尽的子代理只保留 `message_agent`。
 
 | 工具 | 装配给 | 入参 | 返回 | `stillWorking` |
 | --- | --- | --- | --- | --- |
@@ -349,7 +276,7 @@ class AgentMailbox internal constructor(
 - `MAX_STEPS`：投 `error`，内容是跑满的步数。
 - `FAILED`：投 `error`，内容是循环里抛出的异常（类名与消息）。
 - `INTERRUPTED`：只有持有者被关闭会打断子代理，钩子不调，不投。
-- `STOPPED`：子代理必须配压缩，不会出现。
+- `STOPPED` 时不投递。比如发出模型请求前压缩失败或快照刷新次数用尽。
 
 **再唤醒**。持有者调 `message_agent(to = 子代理 id)`。管理器确认这个 id 在自己的子代理集合里，给子代理上钉，确保它常驻（不在就按配方重建），写表，显式拉起，拔钉。子代理在下一个 `snapshot()` 里看到消息，接着原有上下文继续。
 
@@ -373,9 +300,9 @@ t0    [持有者 step N] 模型调用 spawn_agent(task = "查一下 X 的定价"
 t0+   [子代理 run #1] snapshot()：收件箱里只有那条 task → 模型调 bash / web_search …
 
 t0+   [持有者] 模型调用 message_agent(to = "sa-417", message = "顺便看下 Y")
-      ├─ INSERT agent_messages(type = message, to_agent = sa-417)
+      ├─ sa-417 在历史锁内保存信件并更新内存
       ├─ scheduler.requestRun(MessageArrived(id, seq))；子代理正在跑：原因进待跑队列
-      │     （若 run #1 后续 step 的 snapshot 已读到它并 COMPLETED 结算，则按水位去重，不再跑 run #2；
+      │     （若 run #1 后续 step 的 snapshot 已读到它并 COMPLETED 结算，则按已处理位置去重，不再跑 run #2；
       │       若 run #1 最后一个 step 没读到它，则结算后自动拉起 run #2）
       └─ 工具返回 { ok: true }
 

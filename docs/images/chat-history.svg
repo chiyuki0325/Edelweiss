@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">一个 agent 的内存历史和快照</title>
+<desc id="description">四种来源通过同一把历史锁更新内存。SQLite 保存历史和读取位置，快照取得记录后在锁外渲染。</desc>
+<style>
+.b,.n,.line,.arrow,.blue{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.n{rx:10}
+.n,.blue{stroke:#3b82c4;stroke-width:1.7}
+.n{stroke-dasharray:6 5}
+.t{font-size:18px;font-weight:650;fill:#1f2328}
+.m{font-size:15px;fill:#1f2328}
+.s{font-size:14px;fill:#59636e}
+.k{font-size:14px;fill:#2f6fb3}
+.arrow{marker-end:url(#g)}
+.blue{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.line,.arrow{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+<text class="t" x="18" y="36">记录从哪里来</text>
+<g text-anchor="middle">
+  <rect class="b" x="18" y="58" width="174" height="44"/>
+  <text class="m" x="105" y="86">聊天平台事件</text>
+  <rect class="b" x="18" y="122" width="174" height="44"/>
+  <text class="m" x="105" y="150">子代理来信</text>
+  <rect class="b" x="18" y="186" width="174" height="44"/>
+  <text class="m" x="105" y="214">后台任务结果</text>
+  <rect class="b" x="18" y="250" width="174" height="44"/>
+  <text class="m" x="105" y="278">agent 的工作记录</text>
+</g>
+<path class="arrow" d="M192 80H241"/>
+<path class="arrow" d="M192 144H241"/>
+<path class="arrow" d="M192 208H241"/>
+<path class="arrow" d="M192 272H241"/>
+<rect class="b" x="244" y="12" width="396" height="304"/>
+<text class="t" x="265" y="43">AgentContext</text>
+<text class="s" x="617" y="42" text-anchor="end">每个 agent 一把历史锁</text>
+<rect class="n" x="265" y="62" width="354" height="233"/>
+<text class="k" x="285" y="92">内存中正在使用的历史</text>
+<text class="m" x="285" y="132">各条时间线的近期记录</text>
+<text class="m" x="285" y="171">旧历史的摘要和压缩切点</text>
+<text class="m" x="285" y="210">已读位置和已处理位置</text>
+<path class="line" d="M285 236H599"/>
+<text class="s" x="285" y="269">写入历史和取得快照在这里排出先后</text>
+<path class="arrow" d="M640 79H784"/>
+<path class="arrow" d="M786 131H642"/>
+<path class="blue" d="M640 232H784"/>
+<g text-anchor="middle">
+  <text class="s" x="713" y="68">提交变更</text>
+  <text class="s" x="713" y="120">启动时恢复</text>
+  <text class="k" x="713" y="218">snapshot()</text>
+  <rect class="b" x="787" y="43" width="196" height="115"/>
+  <text class="t" x="885" y="78">SQLite</text>
+  <text class="s" x="885" y="108">保存事件和投影结果</text>
+  <text class="s" x="885" y="134">以及摘要、位置等状态</text>
+  <rect class="b" x="787" y="200" width="196" height="64"/>
+  <text class="m" x="885" y="227">本步的结构化快照</text>
+  <text class="s" x="885" y="249">锁外渲染</text>
+  <path class="blue" d="M885 264V286"/>
+  <text class="m" x="885" y="308">模型</text>
+</g>
+</svg>

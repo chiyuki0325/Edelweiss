@@ -18,14 +18,14 @@
 </defs>
 <rect class="b" x="16" y="20" width="560" height="560"/>
 <text class="t" x="32" y="48">Agent</text>
-<text class="s" x="104" y="48">先建壳，再由 AgentRegistry 补全</text>
+<text class="s" x="104" y="48">由 AgentRegistry 按配方装配</text>
 <rect class="b" x="32" y="66" width="528" height="60"/>
 <text class="m" x="48" y="92">tools</text>
-<text class="s" x="48" y="112">send_message · enter_focus · bash · stay_silent · kill_task</text>
+<text class="s" x="48" y="112">send_message、enter_focus、bash、stay_silent、kill_task</text>
 <rect class="n" x="32" y="140" width="528" height="66"/>
 <text class="m" x="48" y="166">tempStates</text>
 <text class="k" x="150" y="166">每次启动清空</text>
-<text class="k" x="48" y="190">focus_mode · guard 标记</text>
+<text class="k" x="48" y="190">focus_mode、guard 标记</text>
 <rect class="b" x="32" y="220" width="528" height="220"/>
 <text class="m" x="48" y="246">AgentLoop</text>
 <text class="s" x="136" y="246">状态机 IDLE / REASONING / ACTING / AFTER_STEP</text>
@@ -33,27 +33,27 @@
 <text class="m" x="64" y="284">hooks</text>
 <rect class="b" x="64" y="296" width="250" height="112"/>
 <text class="m" x="78" y="320">ContextBudgetHook</text>
-<text class="s" x="78" y="340">到水位压一次，超窗就停</text>
+<text class="s" x="78" y="340">检查请求体积和压缩预算</text>
 <rect class="b" x="78" y="352" width="222" height="44"/>
 <text class="s" x="90" y="379">ContextCompactor</text>
 <rect class="b" x="326" y="296" width="202" height="48"/>
 <text class="s" x="338" y="325">LocalToolChoiceHook</text>
 <rect class="b" x="326" y="356" width="202" height="48"/>
-<text class="s" x="338" y="385">ChatSession 的 hook</text>
+<text class="s" x="338" y="385">业务钩子</text>
 <rect class="b" x="32" y="454" width="250" height="110"/>
 <text class="m" x="48" y="480">AgentContext</text>
-<text class="s" x="48" y="504">journal · 外部时间线 · checkpoint</text>
-<text class="s" x="48" y="526">systemPrompt · trailingPrompt</text>
+<text class="s" x="48" y="504">时间线、历史锁、摘要和位置</text>
+<text class="s" x="48" y="526">snapshot()、applyCompaction()</text>
 <rect class="b" x="298" y="454" width="262" height="110"/>
 <text class="m" x="314" y="480">BackgroundTaskManager</text>
-<text class="s" x="314" y="504">store · 活动任务</text>
+<text class="s" x="314" y="504">活动任务和完成记录</text>
 <text class="s" x="314" y="526">kill_task 进了 tools</text>
 <rect class="b" x="610" y="20" width="374" height="250"/>
 <text class="m" x="626" y="48">AgentRegistry</text>
-<text class="s" x="626" y="76">getOrCreate 时按配方装配：</text>
-<text class="s" x="626" y="102">1  建壳：id + tempStates</text>
-<text class="s" x="626" y="124">2  tools(agent)</text>
-<text class="s" x="626" y="146">3  journal · BackgroundTaskManager</text>
+<text class="s" x="626" y="76">getOrCreate 的装配顺序</text>
+<text class="s" x="626" y="102">1  创建 Agent</text>
+<text class="s" x="626" y="124">2  日志、后台任务和收件箱</text>
+<text class="s" x="626" y="146">3  tools(agent)</text>
 <text class="s" x="626" y="168">4  AgentContext</text>
 <text class="s" x="626" y="190">5  ContextCompactor → ContextBudgetHook</text>
 <text class="s" x="626" y="212">6  AgentLoop（装 hooks）</text>
@@ -65,12 +65,12 @@
 <text class="m" x="642" y="358">ChatAgentScheduler</text>
 <text class="s" x="642" y="378">读 agent.tempStates["focus_mode"]</text>
 <rect class="b" x="626" y="402" width="342" height="56"/>
-<text class="m" x="642" y="426">触发信号 · humanLikenessTracker</text>
-<text class="s" x="642" y="446">跨 run，留在原地</text>
+<text class="m" x="642" y="426">ChatTimeline</text>
+<text class="s" x="642" y="446">保存聊天条目和成员信息</text>
 <rect class="b" x="626" y="470" width="342" height="94"/>
-<text class="m" x="642" y="496">配方：tools / hooks / 提示词</text>
+<text class="m" x="642" y="496">主 agent 的配方</text>
 <text class="s" x="642" y="518">tools = { agent -> chatTools(agent, …) }</text>
-<text class="s" x="642" y="540">hooks = { listOf(lifecycle) }</text>
+<text class="s" x="642" y="540">锁内捕获群名，锁外渲染提示词</text>
 <path class="old" d="M610 160 L578 160"/>
 <path class="old" d="M610 400 L578 400"/>
 <text class="s" x="594" y="152" text-anchor="middle">装配</text>

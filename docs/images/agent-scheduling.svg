@@ -19,8 +19,8 @@
 <marker id="inh" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto"><path d="M1 1L11 6L1 11z" fill="none" stroke="#3b82c4" stroke-width="1.6"/></marker>
 </defs>
 
-<text class="s" x="24" y="24">package agent（通用层，零聊天依赖；可直接驱动 codex-like 子代理）</text>
-<text class="s" x="584" y="24">package chat（聊天业务层，单向依赖 agent）</text>
+<text class="s" x="24" y="24">agent 包（通用运行与调度）</text>
+<text class="s" x="584" y="24">chat 包（聊天会话和防抖）</text>
 
 <rect class="b" x="20" y="38" width="500" height="412"/>
 <text class="t" x="36" y="64">Agent</text>
@@ -46,47 +46,47 @@
 
 <rect class="b" x="36" y="328" width="228" height="108"/>
 <text class="m" x="50" y="352">AgentContext</text>
-<text class="s" x="50" y="374">externalTimelines（只读）</text>
-<text class="s" x="50" y="396">StepJournal, Checkpoint</text>
-<text class="s" x="50" y="418">systemPrompt, trailingPrompt</text>
+<text class="s" x="50" y="374">历史锁和各条时间线</text>
+<text class="s" x="50" y="396">摘要、切点和读取位置</text>
+<text class="s" x="50" y="418">snapshot() 在锁内取得记录</text>
 
 <rect class="b" x="276" y="328" width="228" height="108"/>
 <text class="m" x="290" y="352">BackgroundTaskManager</text>
-<text class="s" x="290" y="374">store, 活动任务</text>
-<text class="s" x="290" y="396">completedTimeline（只读）</text>
+<text class="s" x="290" y="374">活动任务和持久化存储</text>
+<text class="s" x="290" y="396">完成结果写入内存时间线</text>
 <text class="s" x="290" y="418">backgroundTaskCompletions</text>
 
 <rect class="n" x="20" y="510" width="500" height="172"/>
 <text class="t" x="36" y="536">AgentScheduler</text>
-<text class="k" x="186" y="536">per-agent, open class, 无防抖和 typing</text>
+<text class="k" x="186" y="536">按已处理位置去重</text>
 <text class="s" x="36" y="562">原因：pendingReasons / activeRunReasons / carriedOverReasons</text>
 <text class="s" x="36" y="584">控制：holds / interruptedBySelf（不进 Agent 实体）</text>
 <text class="s" x="36" y="608">入口：requestRun() / wake() / wakeOn(flow) / interrupt() / hold()</text>
 <text class="s" x="36" y="632">protected：canInterrupt / onRunStarted / onRunSettled / onHeld / onReleased</text>
-<text class="k" x="36" y="654">初始化自动 wakeOn(agent.backgroundTaskCompletions)</text>
-<text class="k" x="36" y="672">可单独驱动 codex-like 子代理（接信箱流或定时唤醒）</text>
+<text class="k" x="36" y="654">订阅后台任务结果和子代理来信</text>
+<text class="k" x="36" y="672">运行结束时检查仍需处理的请求</text>
 
 <rect class="b" x="580" y="38" width="460" height="412"/>
 <text class="t" x="596" y="64">ChatSession</text>
 <text class="s" x="714" y="64">持有本聊天的 Agent 与 ChatAgentScheduler</text>
 
 <rect class="b" x="596" y="78" width="428" height="92"/>
-<text class="m" x="610" y="102">ChatEventTimeline + Projector</text>
-<text class="s" x="610" y="124">纯只读数据面，写表和投影绝不唤起 Agent</text>
-<text class="s" x="610" y="146">作为 externalTimelines 之一装配进 AgentContext</text>
+<text class="m" x="610" y="102">ChatSession.accept()</text>
+<text class="s" x="610" y="124">持有历史锁，归档事件并写入投影</text>
+<text class="s" x="610" y="146">提交后把同一份变更应用到 ChatTimeline</text>
 
 <rect class="b" x="596" y="182" width="428" height="114"/>
-<text class="m" x="610" y="206">串行事件循环（runActorLoop）</text>
-<text class="s" x="610" y="228">事件入投影，拦截 /offline /online /compact</text>
-<text class="s" x="610" y="250">新消息 / @ / 回复发给调度器；reaction 和编辑不触发</text>
-<text class="s" x="610" y="272">不再手写后台任务订阅胶水（由 AgentScheduler 托管）</text>
+<text class="m" x="610" y="206">已提交事件的通知队列</text>
+<text class="s" x="610" y="228">处理 /offline、/online 和 /compact</text>
+<text class="s" x="610" y="250">需要回复的新消息交给调度器</text>
+<text class="s" x="610" y="272">编辑、撤回和表情反应不触发运行</text>
 
 <rect class="b" x="596" y="308" width="428" height="128"/>
 <text class="m" x="610" y="332">尾部提示词与跨 run 状态</text>
 <text class="s" x="610" y="356">buildTrailingPrompt 直接读 scheduler.activeRunReasons</text>
 <text class="s" x="610" y="378">同时读 agent.activeBackgroundTasks 和 humanLikenessTracker</text>
-<text class="s" x="610" y="400">不再用 AgentHook.onRunStart() 搬运触发原因</text>
-<text class="s" x="610" y="422">不再维护重复的 pendingTriggers / activeRunTriggers</text>
+<text class="s" x="610" y="400">运行中的新请求可影响后续 step 的尾部提示词</text>
+<text class="s" x="610" y="422">触发原因由调度器持有</text>
 
 <rect class="n" x="580" y="510" width="460" height="172"/>
 <text class="t" x="596" y="536">ChatAgentScheduler</text>

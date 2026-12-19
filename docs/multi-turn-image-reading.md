@@ -127,7 +127,7 @@ question  string  必填    "A focused follow-up question about the image."
 
 ### 当前的已知取舍
 
-读图会话和其他可淘汰 agent 共用 [AgentRegistry] 的 `maxEvictable`（默认 64）预算，长会话里图片多了会频繁淘汰，追问退回「重建 + `history_reset: true`」。给读图会话单独配额是后续的权衡项，暂不实现。
+读图会话使用 `AgentRegistry` 的默认池，默认上限为 64。子代理使用单独的 `subagent` 池。读图会话被淘汰后再次追问，会从原图和初次描述重建，并返回 `history_reset: true`。
 
 ---
 
@@ -138,10 +138,10 @@ question  string  必填    "A focused follow-up question about the image."
 每条多轮读图会话对应 `AgentRegistry` 中的一个普通 `Agent`：
 
 - `agentId`：`media:${chatId}:img_${sha256}`；
-- `evictable = true`：受 `AgentRegistry.maxEvictable` LRU 上限管理，长时间不用的图片会话自动淘汰，不常驻占用内存；
+- `evictable = true`：受默认池 LRU 上限管理，长时间不用的图片会话自动淘汰，不常驻占用内存；
 - `persistJournal = false`：使用 `TemporaryStepJournal`，追问轮次不落盘；
 - `maxSteps = 1`、`tools = { emptyList() }`、无 `compaction`；
-- 外部时间线为极薄的内存 `ExternalTimeline`：首条放入种子（`[User(描述指令 + Image(dataUrl, detail)), Assistant(初次描述)]`），每次 `ask_about_image` 追加一条 `User(question)`，模型的回答自动记入 `TemporaryStepJournal`。种子、追问和 step 共用该会话自己的 `InMemorySequencer`，不访问数据库；下一次追问时由 `AgentContext` 按序号归并成完整多轮对话。
+- `RecordTimeline` 在内存里保存会话种子和后续提问。每次追问在该 agent 的历史锁内领号并追加，模型回答进入 `TemporaryStepJournal`。两者共用会话自己的 `InMemorySequencer`，下一次快照按序号归并。
 
 ### 为什么不压缩，而是直接退化重建
 

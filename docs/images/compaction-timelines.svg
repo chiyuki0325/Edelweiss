@@ -1,46 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 370" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 308" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">压缩开始和结束时短暂持锁</title>
+<desc id="description">在锁内读取历史和已读位置，在锁外选择切点并生成摘要，期间可接收新消息。最后在锁内提交检查点并释放旧条目。</desc>
 <style>
-.b{fill:none;stroke:#8a8f98;stroke-width:1.5;rx:10}
-.n{fill:none;stroke:#3b82c4;stroke-width:1.6;stroke-dasharray:6 5;rx:10}
+.b,.n,.line,.arrow,.blue{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.n{rx:10}
+.n,.blue{stroke:#3b82c4;stroke-width:1.7}
+.n{stroke-dasharray:6 5}
 .t{font-size:18px;font-weight:650;fill:#1f2328}
-.m{font-size:14px;fill:#1f2328}
-.s{font-size:13px;fill:#59636e}
-.k{font-size:12.5px;fill:#2f6fb3}
-.old{fill:none;stroke:#8a8f98;stroke-width:1.5;marker-end:url(#g)}
-.new{fill:none;stroke:#3b82c4;stroke-width:1.8;marker-end:url(#p)}
+.m{font-size:15px;fill:#1f2328}
+.s{font-size:14px;fill:#59636e}
+.k{font-size:14px;fill:#2f6fb3}
+.arrow{marker-end:url(#g)}
+.blue{marker-end:url(#p)}
 @media (prefers-color-scheme: dark){
-.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.old{stroke:#6e7681}
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.line,.arrow{stroke:#6e7681}
 }
 </style>
 <defs>
 <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
 <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
 </defs>
-<rect class="b" x="16" y="20" width="640" height="330"/>
-<text class="t" x="32" y="48">AgentContext</text>
-<text class="s" x="170" y="48">顺序与 snapshot 的归并顺序一致</text>
-<rect class="b" x="32" y="66" width="608" height="80"/>
-<text class="m" x="48" y="92">外部时间线</text>
-<text class="k" x="150" y="92">chat_events · 带状态</text>
-<text class="s" x="48" y="116">聊天事件 → 投影器 → 渲染。切点处要重放一遍，拿到当时的群名和成员表</text>
-<rect class="b" x="32" y="158" width="608" height="80"/>
-<text class="m" x="48" y="184">后台任务完成记录</text>
-<text class="k" x="216" y="184">background_tasks · 追加式</text>
-<text class="s" x="48" y="208">AppendOnlyTimeline 包装，切点直接截取</text>
-<rect class="b" x="32" y="250" width="608" height="80"/>
-<text class="m" x="48" y="276">step journal</text>
-<text class="k" x="170" y="276">agent_steps · 追加式</text>
-<text class="s" x="48" y="300">AppendOnlyTimeline 包装，切点直接截取</text>
-<rect class="b" x="680" y="20" width="304" height="330"/>
-<text class="m" x="696" y="48">CompactableTimeline</text>
-<text class="k" x="696" y="84">prepareCompaction</text>
-<text class="s" x="696" y="104">打开只读会话，数据只加载一次</text>
-<text class="s" x="696" y="124">会话持有 candidates 和 slice(upTo)</text>
-<text class="k" x="696" y="164">applyCheckpoint</text>
-<text class="s" x="696" y="184">检查点落盘或冷启动时推进游标</text>
-<text class="s" x="696" y="230">会话只读数据，</text>
-<text class="s" x="696" y="252">真正改内存状态只在 applyCheckpoint</text>
-<path class="old" d="M640 106 L678 106"/>
-<path class="old" d="M640 198 L678 198"/>
-<path class="old" d="M640 290 L678 290"/>
+<text class="t" x="18" y="34">一次压缩</text>
+<rect class="n" x="18" y="58" width="259" height="127"/>
+<text class="k" x="36" y="85">持有历史锁</text>
+<text class="t" x="36" y="115">取出历史</text>
+<text class="s" x="36" y="143">复制近期记录的引用</text>
+<text class="s" x="36" y="165">记下旧摘要、切点和已读位置</text>
+<path class="arrow" d="M277 120H325"/>
+<rect class="b" x="327" y="58" width="346" height="127"/>
+<text class="s" x="346" y="85">释放历史锁</text>
+<text class="t" x="346" y="115">选择切点，生成摘要</text>
+<text class="s" x="346" y="143">按序号归并，计算保留窗口</text>
+<text class="s" x="346" y="165">只把已读范围内的旧历史交给模型</text>
+<path class="arrow" d="M673 120H721"/>
+<rect class="n" x="723" y="58" width="259" height="127"/>
+<text class="k" x="741" y="85">重新取得历史锁</text>
+<text class="t" x="741" y="115">应用检查点</text>
+<text class="s" x="741" y="143">保存摘要、切点和稳定群名</text>
+<text class="s" x="741" y="165">释放内存中的旧前缀</text>
+<path class="line" d="M327 200V226H673V200" stroke-dasharray="5 4"/>
+<path class="blue" d="M500 226V250"/>
+<text class="m" x="500" y="274" text-anchor="middle">这段时间仍可接收消息、取快照和执行工具。</text>
+<text class="s" x="500" y="297" text-anchor="middle">新消息留在切点之后，下一次快照会读到它们。</text>
 </svg>
