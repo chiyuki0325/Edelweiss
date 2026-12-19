@@ -22,9 +22,7 @@
 
 `AgentCompactionRepository`保存每个 agent 一条压缩检查点；检查点里的 `cutoffSeq` 和各时间线游标都是序号。
 
-## 媒体缓存与描述
-
-`MediaCacheRepository`按内容 `sha256` 读写`media_cache`。`put`在行已存在时只刷新最近访问时间；`get`读取字节并刷新时间；`deleteAccessedBefore`按时间删除长期未访问的行。hash计算和TTL判断由`MediaCache`负责，仓库只接收已经算好的`sha256`和时间。
+## 媒体描述与引用
 
 `MediaDescriptionRepository`按带前缀的描述主键读写`media_descriptions`，提供单条读取、批量查询和覆盖写入。
 

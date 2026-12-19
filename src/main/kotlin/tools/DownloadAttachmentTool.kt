@@ -136,7 +136,7 @@ private suspend fun fetchBytes(
         } catch (error: Exception) {
             return FetchResult.Failed("Reading the local media cache failed: ${error.describe()}")
         }
-        if (cached != null) return FetchResult.Bytes(cached.bytes)
+        if (cached != null) return FetchResult.Bytes(cached)
     }
 
     val fileRef = attachment.fileRef

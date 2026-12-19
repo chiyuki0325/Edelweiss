@@ -18,7 +18,7 @@
 
 主聊天模型只处理文本。chat配置里的`imageToText.model`和`animationToText.model`分别引用识图和动图描述用的模型；配置对象存在即启用，不配置时附件只保留元数据。识图在入站阶段同步完成，消息进入投影前已经带上描述。
 
-`mediaCache.ttlDays`是全局媒体缓存策略，不按chat区分。缓存按媒体内容hash存放原文件，最近访问超过该天数的条目会被清理。
+`mediaCache`是全局媒体缓存配置，不按chat区分：`dir`指定本地缓存目录（默认`./data/media_cache`），按媒体内容hash分桶存放原文件；`ttlDays`控制最近访问超过该天数的文件会被清理。
 
 完整配置示例见[config.example.yaml](../../../../config.example.yaml)，IM装配边界见[adapter](../adapter/README.md)。
 

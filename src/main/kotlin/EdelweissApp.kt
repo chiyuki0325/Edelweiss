@@ -24,7 +24,6 @@ import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import ink.chyk.edelweiss.database.repos.ChatModeRepository
-import ink.chyk.edelweiss.database.repos.MediaCacheRepository
 import ink.chyk.edelweiss.database.repos.MediaDescriptionRepository
 import ink.chyk.edelweiss.database.repos.ModelUsageRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
@@ -54,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.io.path.Path
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -71,13 +71,12 @@ class EdelweissApp(
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    val database: Database = openDatabase(config.database)
+    val database: Database = openDatabase(config.database, Path(config.mediaCache.dir))
     val sequences: SequenceRepository = SequenceRepository(database)
     val chatEvents: ChatEventRepository = ChatEventRepository(database, sequences)
     val chatModes: ChatModeRepository = ChatModeRepository(database)
     val agentSteps: AgentStepRepository = AgentStepRepository(database)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, chatEvents)
-    val mediaCacheRepository: MediaCacheRepository = MediaCacheRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
@@ -141,7 +140,7 @@ class EdelweissApp(
                 httpClient = mcpHttpClient,
             )
 
-            mediaCache = MediaCache(mediaCacheRepository, config.mediaCache.ttl)
+            mediaCache = MediaCache(Path(config.mediaCache.dir), config.mediaCache.ttl)
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,

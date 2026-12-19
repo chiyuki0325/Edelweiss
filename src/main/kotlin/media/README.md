@@ -6,21 +6,21 @@
 
 直接把聊天记录里的图片塞进主对话上下文会导致请求体巨大，而且很多模型有最大图片数限制。因此 Edelweiss 采用「主模型只收文本描述 + 需要原文件时用 `download_attachment` 取回工作区」的设计：图片、贴纸、动图和自定义表情在入站阶段先转成文字进入聊天上下文，原文件单独缓存起来供后续按需回查。
 
-## 为什么把原文件和描述拆成两张表
+## 为什么把原文件和描述拆开存储
 
-原文件缓存（`MediaCache` -> `media_cache`）与文字描述持久化（`MediaDescriber` -> `media_descriptions`）彻底解耦，互不依赖，由 `InboundMediaProcessor` 在入站阶段分别协调：
+原文件缓存（`MediaCache` -> 本地缓存目录）与文字描述持久化（`MediaDescriber` -> `media_descriptions` 表）彻底解耦，互不依赖，由 `InboundMediaProcessor` 在入站阶段分别协调：
 
-- `media_cache` 存原始媒体字节，按全局 `mediaCache.ttlDays` 定期清理，控制磁盘占用；
+- `MediaCache` 按内容哈希落盘原始媒体字节，按全局 `mediaCache.ttlDays` 定期删除过期文件，控制磁盘占用，同时不拖大 SQLite 主库；
 - `media_descriptions` 永久保存转文字结果，不随原文件 TTL 过期，避免同一张图、贴纸或表情过期后重复调用视觉模型。
 
 ## 原文件缓存（`MediaCache`）
 
 平台下载引用可能过期（尤其 OneBot），`MediaCache` 是 `download_attachment` 取回原文件时优先查的来源；缓存里已经没有这份字节时，工具再按平台引用回平台现取。
 
-- `MediaId` 直接存储媒体字节的 64 位小写十六进制 SHA-256，跨 chat 共享，同一份字节在 `media_cache` 里只存一行。入站归档时把 `sha256` 写进 `ChatAttachment.mediaId` 随事件持久化；`mediaId` 是永久的，字节按 TTL 清理，有 `mediaId` 不等于字节还在。
+- `MediaId` 直接存储媒体字节的 64 位小写十六进制 SHA-256，跨 chat 共享，按前两位分桶存为 `<mediaCache.dir>/<sha256前2位>/<sha256>`，同一份字节只存一个文件。入站归档时把 `sha256` 写进 `ChatAttachment.mediaId` 随事件持久化；`mediaId` 是永久的，文件按 TTL 清理，有 `mediaId` 不等于字节还在。
 - 缓存里只存原始字节，送往视觉模型前再按像素预算按需缩放，保留原图清晰度供后续精读。
-- `MediaCache` 是无状态单例：`put` 计算 SHA-256 并写库，`get` 读取并刷新 `last_accessed_at_ms`，`cleanup` 按这个时间清理长期未访问条目；应用启动时由 `EdelweissApp.start()` 自动执行一次清理。
-- Custom Emoji 体积小且没有原图追问需求，不写入 `media_cache`。
+- `MediaCache` 以文件 `mtime` 记录最近访问时间：`put` 计算 SHA-256 原子落盘（已存在时只刷新 `mtime`），`get` 读取字节并刷新 `mtime`，`cleanup` 扫描分桶目录删除长期未访问的文件；应用启动时由 `EdelweissApp.start()` 自动执行一次清理。
+- Custom Emoji 体积小且没有原图追问需求，不写入 `MediaCache`。
 
 ## 视觉转文字与描述持久化（`MediaDescriber`）
 

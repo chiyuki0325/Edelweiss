@@ -14,9 +14,7 @@
 
 `background_tasks`保存转后台的任务及终态摘要；`completed_seq` 是任务进入终态时在同一事务里领取的排名序号，只对已完成任务有值。
 
-`media_cache`是全局媒体原文件缓存。主键`sha256`是媒体内容的 64 位小写十六进制 SHA-256，保存原始字节、MIME 类型和最近访问时间。最近访问时间既在读取命中时刷新，也用于按 TTL 清理。
-
-`media_descriptions`是媒体转文字描述的永久表，不随`media_cache` TTL 过期。主键`id`按媒体类型加前缀（`img_<sha256>`、`sticker_<sha256>`、`animation_<sha256>`、`emoji_<customEmojiId>`），保存文字描述、可选的贴纸包名与更新时间。
+`media_descriptions`是媒体转文字描述的永久表，不随原文件缓存 TTL 过期。主键`id`按媒体类型加前缀（`img_<sha256>`、`sticker_<sha256>`、`animation_<sha256>`、`emoji_<customEmojiId>`），保存文字描述、可选的贴纸包名与更新时间。媒体原文件本身存储在独立的文件系统缓存目录（见[media](../media/README.md)），不存进 SQLite。
 
 `model_usage_hourly`按 `(chat_id, hour_start_ms, model_key)` 保存模型调用用量的 UTC 小时桶，只累加不保留明细：调用次数、总输入/输出 token、缓存命中量，以及参与缓存率计算的已上报输入量和调用数。每次 `LlmApi` 收到完整的 `Completed` 事件就向上层上报一次，仓库在单个事务里原子累加；中途取消或失败、没有 usage 的请求不产生记录。缓存率不落盘，读取时用命中量除以已上报输入量。
 
@@ -41,13 +39,15 @@ ORDER BY seq;
 
 ## 旧库迁移
 
-引入全局序号之前的库没有 `seq`（`background_tasks` 是 `completed_seq`，`agent_compactions` 是 `cutoff_seq`）。`openDatabase` 在连接 Exposed 之前调用 `SchemaMigrator`，在一个事务里重建相关表：
+`openDatabase` 在连接 Exposed 之前调用 `SchemaMigrator`，按 `PRAGMA user_version` 顺序升级：
 
-- 按旧归并顺序 `(at_ms, 来源下标, id)` 给聊天事件、后台任务完成通知和 step 重新编号，来源下标依次是聊天 0、后台任务 1、step 2；写入后把 `clock.last_seq` 设为最大序号。
-- 旧压缩游标的 `{ atMs, id }` 按 `(来源, id)` 查映射改成 `{ seq }`，并校验时间一致；`cutoff_seq` 取转换后游标的最大值。找不到对应行或遇到未知时间线 key 时整次迁移失败。
-- 仍在 `RUNNING` 的后台任务不分配完成序号，留给启动时的中断处理；迁移会保留原有 `id`、字段内容和自增序列值。
+1. **v0 → v1（引入全局序号）**：针对没有 `seq`（`background_tasks` 是 `completed_seq`，`agent_compactions` 是 `cutoff_seq`）的旧库，在一个事务里重建相关表：
+   - 按旧归并顺序 `(at_ms, 来源下标, id)` 给聊天事件、后台任务完成通知和 step 重新编号，来源下标依次是聊天 0、后台任务 1、step 2；写入后把 `clock.last_seq` 设为最大序号。
+   - 旧压缩游标的 `{ atMs, id }` 按 `(来源, id)` 查映射改成 `{ seq }`，并校验时间一致；`cutoff_seq` 取转换后游标的最大值。找不到对应行或遇到未知时间线 key 时整次迁移失败。
+   - 仍在 `RUNNING` 的后台任务不分配完成序号，留给启动时的中断处理；迁移会保留原有 `id`、字段内容和自增序列值。
+2. **v1 → v2（迁出 `media_cache` 表）**：若库中存在旧 `media_cache` 表，则逐行把原始字节原子导出到 `mediaCache.dir` 目录（保留 `last_accessed_at_ms` 作为文件 `mtime`），随后 `DROP TABLE media_cache` 并推进版本号；提交后执行 `VACUUM`（WAL 模式下再执行 `PRAGMA wal_checkpoint(TRUNCATE)`）真正归还磁盘空间。
 
-迁移成功后写入 `PRAGMA user_version = 1`，之后打开直接跳过。新结构与旧结构混合或版本号更高时直接报错，不会做部分迁移。当前只维护这一条迁移，其他表结构变更仍不做历史数据回填。
+全部完成后写入 `PRAGMA user_version = 2`，之后打开直接跳过。新结构与旧结构混合或版本号更高时直接报错，不会做部分迁移。
 
 默认数据库路径为`./data/edelweiss.db`，可通过配置修改。OneBot待转换原始事件也保存在数据库中，转换完成后移除。
 

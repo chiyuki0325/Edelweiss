@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.database
 
+import ink.chyk.edelweiss.media.MediaCache
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
@@ -11,15 +12,18 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
 
 /**
- * 把引入 `clock` 表和全局 `seq` 之前的数据库迁移到当前结构。
+ * 数据库结构启动迁移入口，按 `PRAGMA user_version` 顺序升级。
  *
- * 迁移只做两件事：按旧的归并顺序给历史条目重新编号，并把压缩检查点里的旧游标换成序号。
- * 整个迁移在一个事务里完成，失败时数据库保持原样。
+ * - v0 -> v1：引入 `clock` 表和全局 `seq`，按旧归并顺序给历史条目重新编号，并迁移压缩检查点游标。
+ * - v1 -> v2：将旧 `media_cache` 表里的原始媒体字节流式导出到本地缓存目录（保留 `last_accessed_at_ms` 作为文件 `mtime`），
+ *   随后删除 `media_cache` 表并执行 `VACUUM` 回收磁盘空间。
  */
 internal object SchemaMigrator {
-    private const val SCHEMA_VERSION = 1
+    private val logger = LoggerFactory.getLogger(javaClass)
+    private const val SCHEMA_VERSION = 2
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(
@@ -57,26 +61,44 @@ internal object SchemaMigrator {
         val updatedAtMs: Long,
     )
 
-    fun migrateIfNeeded(path: Path) {
+    private val legacyMediaCacheColumns = setOf("sha256", "bytes", "last_accessed_at_ms")
+
+    fun migrateIfNeeded(path: Path, mediaCacheDir: Path? = null) {
         DriverManager.getConnection("jdbc:sqlite:$path").use { connection ->
             connection.autoCommit = false
-            try {
-                migrate(connection)
+            val shouldVacuum = try {
+                val vacuum = migrate(connection, mediaCacheDir)
                 connection.commit()
+                vacuum
             } catch (error: Throwable) {
                 connection.rollback()
                 throw error
             }
+            if (shouldVacuum) {
+                reclaimSpace(connection)
+            }
         }
     }
 
-    private fun migrate(connection: Connection) {
-        val version = connection.queryInt("PRAGMA user_version")
+    private fun migrate(connection: Connection, mediaCacheDir: Path?): Boolean {
+        var version = connection.queryInt("PRAGMA user_version")
         check(version <= SCHEMA_VERSION) {
             "Database schema version $version is newer than supported $SCHEMA_VERSION"
         }
-        if (version == SCHEMA_VERSION) return
+        if (version == SCHEMA_VERSION) return false
 
+        if (version < 1) {
+            migrateToV1(connection)
+            version = 1
+        }
+        var shouldVacuum = false
+        if (version < 2) {
+            shouldVacuum = migrateToV2(connection, mediaCacheDir)
+        }
+        return shouldVacuum
+    }
+
+    private fun migrateToV1(connection: Connection) {
         val tables = connection.tableNames()
         val present = timelineMarkers.keys.filter { it in tables }
         val legacy = present.filter { timelineMarkers.getValue(it) !in connection.columnNames(it) }
@@ -85,7 +107,7 @@ internal object SchemaMigrator {
             "Database has a mix of legacy and current timeline tables: legacy=$legacy current=$current"
         }
         if (legacy.isEmpty()) {
-            connection.execute("PRAGMA user_version = $SCHEMA_VERSION")
+            connection.execute("PRAGMA user_version = 1")
             return
         }
         check(present.size == timelineMarkers.size) {
@@ -99,7 +121,61 @@ internal object SchemaMigrator {
         }
 
         migrateLegacy(connection)
-        connection.execute("PRAGMA user_version = $SCHEMA_VERSION")
+        connection.execute("PRAGMA user_version = 1")
+    }
+
+    /**
+     * 把旧 `media_cache` 表里的字节逐行导出到文件系统缓存目录，然后删表并推进版本号。
+     *
+     * 导出走原子写入且按内容寻址：若中途中断，重新启动时会跳过已落盘的文件，不会丢数据或留下半截文件。
+     */
+    private fun migrateToV2(connection: Connection, mediaCacheDir: Path?): Boolean {
+        if ("media_cache" !in connection.tableNames()) {
+            connection.execute("PRAGMA user_version = 2")
+            return false
+        }
+
+        val actualColumns = connection.columnNames("media_cache")
+        check(actualColumns.containsAll(legacyMediaCacheColumns)) {
+            "Unsupported legacy schema for media_cache: missing=${legacyMediaCacheColumns - actualColumns}"
+        }
+
+        var exported = 0
+        var resolvedDir: Path? = null
+        connection.prepareStatement(
+            "SELECT sha256, bytes, last_accessed_at_ms FROM media_cache",
+        ).use { statement ->
+            statement.executeQuery().use { result ->
+                while (result.next()) {
+                    val targetDir = resolvedDir ?: requireNotNull(mediaCacheDir) {
+                        "Cannot migrate non-empty media_cache table without mediaCacheDir"
+                    }.toAbsolutePath().also { resolvedDir = it }
+
+                    val sha256 = result.getString(1)
+                    val bytes = result.getBytes(2) ?: ByteArray(0)
+                    val lastAccessedAtMs = result.getLong(3)
+                    MediaCache.writeEntry(targetDir, sha256, bytes, lastAccessedAtMs)
+                    exported++
+                }
+            }
+        }
+        if (exported > 0) {
+            logger.info("Exported {} media_cache row(s) to {}", exported, resolvedDir)
+        }
+        connection.execute("DROP TABLE media_cache")
+        connection.execute("PRAGMA user_version = 2")
+        return true
+    }
+
+    /** 删掉大 BLOB 表后立刻 `VACUUM` 归还磁盘空间；WAL 模式下再顺手截断 `-wal`。 */
+    private fun reclaimSpace(connection: Connection) {
+        connection.autoCommit = true
+        logger.info("Running VACUUM to reclaim space after dropping media_cache...")
+        connection.execute("VACUUM")
+        if (connection.queryString("PRAGMA journal_mode").equals("wal", ignoreCase = true)) {
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        }
+        logger.info("VACUUM completed after media_cache migration")
     }
 
     private fun migrateLegacy(connection: Connection) {
@@ -398,6 +474,14 @@ internal object SchemaMigrator {
             statement.executeQuery(sql).use { result ->
                 check(result.next()) { "Query returned no row: $sql" }
                 result.getInt(1)
+            }
+        }
+
+    private fun Connection.queryString(sql: String): String =
+        createStatement().use { statement ->
+            statement.executeQuery(sql).use { result ->
+                check(result.next()) { "Query returned no row: $sql" }
+                result.getString(1)
             }
         }
 

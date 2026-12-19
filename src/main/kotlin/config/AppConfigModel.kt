@@ -640,13 +640,15 @@ data class SkillsConfig(
 /**
  * 全局媒体缓存配置。
  *
- * 缓存以媒体内容 hash 为键，跨 chat 共享，所以放在全局而不是单个 chat 下面。
- * [ttlDays] 按最近访问时间计算；超过这个天数没有再次被读取的条目会被清理。
+ * 缓存以媒体内容 hash 为键落在 [dir] 目录下，跨 chat 共享，所以放在全局而不是单个 chat 下面。
+ * [ttlDays] 按最近访问时间计算；超过这个天数没有再次被读取的文件会被清理。
  */
 data class MediaCacheConfig(
+    val dir: String = "./data/media_cache",
     val ttlDays: Int = 30,
 ) {
     init {
+        require(dir.isNotBlank()) { "mediaCache.dir不能为空" }
         require(ttlDays > 0) { "mediaCache.ttlDays必须为正数" }
     }
 

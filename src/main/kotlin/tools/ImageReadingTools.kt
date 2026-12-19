@@ -292,7 +292,7 @@ class ChatImageLoader(
             } catch (error: Exception) {
                 throw ImageReadingException("Reading the local media cache failed: ${error.describe()}", error)
             }
-            if (cached != null) return cached.bytes
+            if (cached != null) return cached
         }
 
         val fileRef = attachment.fileRef ?: throw ImageReadingException(
@@ -321,7 +321,7 @@ class ChatImageLoader(
             } catch (error: Exception) {
                 throw ImageReadingException("Reading the local media cache failed: ${error.describe()}", error)
             }
-            if (cached != null) return cached.bytes
+            if (cached != null) return cached
         }
 
         val loader = instantView

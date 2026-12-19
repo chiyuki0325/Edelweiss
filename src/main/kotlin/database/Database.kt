@@ -8,7 +8,6 @@ import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatModesTable
 import ink.chyk.edelweiss.database.tables.ClockTable
-import ink.chyk.edelweiss.database.tables.MediaCacheTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.ModelUsageTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
@@ -22,13 +21,14 @@ import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
 
 /** 打开 SQLite 数据库，必要时迁移旧结构，并确保所有业务表已创建。 */
-fun openDatabase(config: DatabaseConfig): Database = openDatabase(config.path)
+fun openDatabase(config: DatabaseConfig, mediaCacheDir: java.nio.file.Path? = null): Database =
+    openDatabase(config.path, mediaCacheDir)
 
 /** 按路径打开 SQLite 数据库，必要时迁移旧结构，并确保所有业务表已创建。 */
-fun openDatabase(path: String): Database {
+fun openDatabase(path: String, mediaCacheDir: java.nio.file.Path? = null): Database {
     val resolvedPath = Path(path).toAbsolutePath()
     resolvedPath.parent.createDirectories()
-    SchemaMigrator.migrateIfNeeded(resolvedPath)
+    SchemaMigrator.migrateIfNeeded(resolvedPath, mediaCacheDir)
     enableWal(resolvedPath)
     val database = Database.connect(
         url = "jdbc:sqlite:$resolvedPath",
@@ -41,7 +41,6 @@ fun openDatabase(path: String): Database {
             ChatModesTable,
             OneBotInboxTable,
             AgentStepsTable,
-            MediaCacheTable,
             MediaDescriptionsTable,
             ModelUsageTable,
             AgentCompactionsTable,

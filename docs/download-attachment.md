@@ -66,16 +66,12 @@ Telegram 的 `messageId` 服务端持久，事后按消息回取可靠，所以�
 
 QQ 的平台回退全都压在 NapCat 进程内的两张表上。一张管消息：`message_id` 是 `md5(msgId|chatType|peerUid)` 前 4 字节的确定性哈希，但哈希反查（shortId → msgId + peer）存在内存里，5000 条上限、按插入顺序淘汰、重启即失，`get_msg` 查不到就直接报「消息不存在」，没有回退。另一张管文件句柄：`file` / `file_id` 要在内存里解出 (peer, msgId, elementId) 才能让 QQ 内核重新下载，这张表 5000 条、24 小时滑动过期、重启即失。消息段里的 `url` 是解析时当场签的：图片带 `rkey`（有效期由服务端给的 `ttl` 决定，`get_rkey` 的示例是 3600 秒），非 NT v2 图片是按 md5 拼的不带令牌的地址，语音、视频、文件按 fileUuid 现签，源码没写时效。原始 NT msgId 在普通消息事件里不外露，入站时存不下一个跨重启的消息坐标。
 
-所以入站当下把字节拿到手是唯一不依赖 NapCat 进程内状态的办法，这就是「归档」：入站当下下载附件字节，按内容 sha256 存进 `media_cache`，并把 sha256 记到附件的 `mediaId` 上。事后先读本地缓存，捞不回再按 `fileRef` 回平台试那几条路。
+所以入站当下把字节拿到手是唯一不依赖 NapCat 进程内状态的办法，这就是「归档」：入站当下下载附件字节，按内容 sha256 存进本地缓存目录 `MediaCache`，并把 sha256 记到附件的 `mediaId` 上。事后先读本地缓存，捞不回再按 `fileRef` 回平台试那几条路。
 
-`media_cache` 的结构：
+`MediaCache` 的落盘结构：
 
-| 列 | 含义 |
-|---|---|
-| `sha256` | 主键，附件内容的 sha256 |
-| `mime_type` | 可空 |
-| `bytes` | 原始字节 |
-| `last_accessed_at_ms` | 最近访问时间，按 `mediaCache.ttlDays` 清理 |
+- 文件路径：`<mediaCache.dir>/<sha256前2位>/<sha256>`，内容为原始字节；
+- 最近访问时间：直接用文件 `mtime` 记录，命中时刷新，按 `mediaCache.ttlDays` 清理过期文件。
 
 归档的规则：
 

@@ -146,7 +146,7 @@ class InboundMediaProcessor(
 
         // 写缓存失败时内存里还有字节，识图照常进行，只是之后要回平台取。
         try {
-            val id = mediaCache.put(bytes, attachment.mimeType)
+            val id = mediaCache.put(bytes)
             return Archived(attachment.copy(mediaId = id.value), bytes)
         } catch (error: CancellationException) {
             throw error
