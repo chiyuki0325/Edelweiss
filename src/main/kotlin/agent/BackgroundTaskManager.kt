@@ -48,6 +48,7 @@ class BackgroundTaskManager(
     private val store: BackgroundTaskStore,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val clock: Clock = Clock.System,
+    private val owner: Agent? = null,
 ) : AutoCloseable {
 
     //region 内部状态与对外属性
@@ -241,7 +242,7 @@ class BackgroundTaskManager(
                     maxBytes = managed.outputMaxBytes,
                 )
                 val completedAt = clock.now()
-                val record = store.recordFinished(
+                suspend fun finish() = store.recordFinished(
                     taskId = managed.id,
                     toolName = managed.toolName,
                     intention = managed.intention,
@@ -251,6 +252,9 @@ class BackgroundTaskManager(
                     finalSummary = limitedSummary,
                     outputPath = outputPath,
                 )
+                val record = owner?.context?.withHistoryLock {
+                    finish().also(timeline::append)
+                } ?: finish()
                 activeTasks.remove(managed.id)
                 logger.info(
                     "Background task finished: id={} agentId={} tool={} status={}",
@@ -282,7 +286,7 @@ class BackgroundTaskManager(
 
     //endregion
 
-    //region 状态查询与时间线游标
+    //region 状态查询与时间线恢复
 
     /** 当前仍在运行的后台任务快照，供尾部提示词展示。 */
     fun activeTasks(): List<ActiveBackgroundTask> = activeTasks.values
@@ -298,20 +302,14 @@ class BackgroundTaskManager(
             )
         }
 
-    /** 返回当前压缩游标之后的已完成任务时间线。 */
-    suspend fun completedTimeline(): List<BackgroundTaskRecord> = store.completedTimeline()
+    internal val timeline = RecordTimeline<BackgroundTaskRecord>()
 
-    /** 压缩检查点落盘后推进游标，丢弃已经折进 summary 的旧任务。 */
-    suspend fun advanceCursor(cutoff: TimelineCursor) = store.advanceCursor(cutoff)
+    internal suspend fun restore(cutoff: Long) {
+        timeline.restore(store.loadCompleted(cutoff))
+    }
 
-    /** 已完成后台任务的可压缩时间线，由 [AgentRegistry] 接入 [AgentContext] 的外部时间线。 */
-    val timeline: CompactableTimeline = AppendOnlyTimeline(
-        key = BACKGROUND_TASKS_TIMELINE_KEY,
-        read = {
-            store.completedTimeline().map { CursorEntry(TimelineCursor.of(it.seq), it) }
-        },
-        advance = store::advanceCursor,
-    )
+    suspend fun completedTimeline(): List<BackgroundTaskRecord> =
+        owner?.context?.withHistoryLock { timeline.entries() } ?: store.loadCompleted(0)
 
     //endregion
 

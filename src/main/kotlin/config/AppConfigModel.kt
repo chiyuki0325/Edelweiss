@@ -108,6 +108,7 @@ data class ChatConfig(
     val skills: SkillsConfig = SkillsConfig(),
     // 按事件条数限制待消费队列；队列满时记录错误并跳过本次消费，事件已保存在数据库中。
     val eventQueueCapacity: Int = 256,
+    /** 兼容旧配置。仅在升级旧库时选择存量历史的还原方式。 */
     val projectionEnabled: Boolean = true,
     /** 为 true 时，agent 推理阶段（REASONING）收到新消息会打断重来；进入工具动作阶段（ACTING）后不再打断。 */
     val interruptInFlight: Boolean = true,

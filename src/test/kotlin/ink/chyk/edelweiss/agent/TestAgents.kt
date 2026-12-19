@@ -72,7 +72,7 @@ internal fun gatedTool(
 internal fun newTestAgent(
     id: String,
     llm: LlmApi,
-    externalTimelines: List<ExternalTimeline> = emptyList(),
+    externalTimelines: List<Timeline> = emptyList(),
     tools: List<AgentTool> = emptyList(),
     hooks: List<AgentHook> = emptyList(),
     sequencer: Sequencer = InMemorySequencer(),
@@ -80,7 +80,10 @@ internal fun newTestAgent(
     trailingPrompt: suspend () -> String? = { null },
 ): Agent {
     val agent = Agent(id)
+    val inbox = externalTimelines.filterIsInstance<AgentInboxTimeline>().singleOrNull()
+    agent.attachSubagentSupport(inbox, null, kotlinx.coroutines.flow.emptyFlow())
     val context = AgentContext(
+        restoreSources = { cutoff -> inbox?.restore(cutoff) },
         agentId = agent.id,
         externalTimelines = externalTimelines,
         journal = TemporaryStepJournal(agent.id),

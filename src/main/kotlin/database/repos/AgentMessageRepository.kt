@@ -2,7 +2,6 @@ package ink.chyk.edelweiss.database.repos
 
 import ink.chyk.edelweiss.agent.AgentMessage
 import ink.chyk.edelweiss.agent.AgentMessageType
-import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.database.tables.AgentMessagesTable
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -11,6 +10,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -86,12 +86,12 @@ class AgentMessageRepository(
     /** 读某个 agent 的收件箱里 `seq` 大于 [after] 的消息，按 `seq` 升序。 */
     suspend fun loadAfter(
         toAgent: String,
-        after: TimelineCursor? = null,
+        after: Long = 0,
     ): List<AgentMessage> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
             AgentMessagesTable.selectAll()
                 .where { AgentMessagesTable.toAgent eq toAgent }
-                .andAfterCursor(AgentMessagesTable.seq, after)
+                .andWhere { AgentMessagesTable.seq greater after }
                 .orderBy(AgentMessagesTable.seq to SortOrder.ASC)
                 .toList()
         }

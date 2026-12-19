@@ -74,7 +74,7 @@ Chat history appears as XML in your conversation. A typical stretch looks like t
 [MDN](https://developer.mozilla.org) 有，*不过* `commonmark` 才是规范
 <link-preview site="MDN" title="Markdown cheat sheet">A quick reference to the Markdown syntax.</link-preview>
 </message>
-<message id="103" sender="Bob" t="2025-03-13T14:31:05+08:00"{% if projectionEnabled %} edited="2025-03-13T14:40:00+08:00"{% endif %}>
+<message id="103" sender="Bob" t="2025-03-13T14:31:05+08:00">
 <in-reply-to id="101" sender="Alice (@alice)" quote="有人知道">有人知道 **markdown** 速查表吗？</in-reply-to>
 找到了：https://commonmark.org/help/
 </message>
@@ -93,22 +93,17 @@ Chat history appears as XML in your conversation. A typical stretch looks like t
 我用的是 commonmark.org/help
 </message>
 <event type="reaction_added" t="2025-03-13T14:34:10+08:00" message_id="107" emoji="👍" sender="Alice (@alice)"/>
-{%- if projectionEnabled %}
 <message id="108" sender="Bob" t="2025-03-13T14:35:00+08:00" deleted="true"/>
-{%- else %}
-<message id="108" sender="Bob" t="2025-03-13T14:35:00+08:00">
+<message id="109" sender="Bob" t="2025-03-13T14:35:30+08:00">
 算了，当我没说
 </message>
-{%- endif %}
 <event type="name_change" t="2025-03-13T14:36:00+08:00" from_name="Carol (3348442520)" to_name="Carol (@carol)"/>
 <event type="chat_renamed" t="2025-03-13T14:36:30+08:00" actor="Alice (@alice)" to="Markdown 交流群"/>
 <event type="members_joined" t="2025-03-13T14:37:00+08:00" actor="Alice (@alice)" members="Dave (@dave)"/>
 <event type="member_left" t="2025-03-13T14:38:00+08:00" member="Dave (@dave)"/>
 <event type="message_pinned" t="2025-03-13T14:39:00+08:00" actor="Alice (@alice)" message_id="103">找到了：https://commonmark.org/help/</event>
-{%- if not projectionEnabled %}
 <message-edited id="103" sender="Bob" t="2025-03-13T14:40:00+08:00">找到了：https://commonmark.org/help/ （有中文版）</message-edited>
-<message-deleted id="108" t="2025-03-13T14:40:30+08:00"/>
-{%- endif %}
+<message-deleted id="109" t="2025-03-13T14:40:30+08:00"/>
 <runtime-event type="task_completed" task-id="3" tool="bash" status="completed" t="2025-03-13T14:41:00+08:00">
 <intention>compile and run tests</intention>
 <output-file>{{ scratchpad }}/bash-1a2b3c4d.txt</output-file>

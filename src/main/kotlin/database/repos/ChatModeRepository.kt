@@ -1,6 +1,6 @@
 package ink.chyk.edelweiss.database.repos
 
-import ink.chyk.edelweiss.database.tables.ChatModesTable
+import ink.chyk.edelweiss.database.tables.ChatsTable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.eq
@@ -20,22 +20,22 @@ class ChatModeRepository(
 ) {
     suspend fun load(chatId: String): Boolean = withContext(Dispatchers.IO) {
         transaction(database) {
-            ChatModesTable.selectAll()
-                .where { ChatModesTable.chatId eq chatId }
+            ChatsTable.selectAll()
+                .where { ChatsTable.chatId eq chatId }
                 .singleOrNull()
-                ?.get(ChatModesTable.offline)
+                ?.get(ChatsTable.offline)
         } ?: false
     }
 
     suspend fun save(chatId: String, offline: Boolean) {
         withContext(Dispatchers.IO) {
             transaction(database) {
-                ChatModesTable.insertIgnore {
-                    it[ChatModesTable.chatId] = chatId
-                    it[ChatModesTable.offline] = offline
+                ChatsTable.insertIgnore {
+                    it[ChatsTable.chatId] = chatId
+                    it[ChatsTable.offline] = offline
                 }
-                ChatModesTable.update({ ChatModesTable.chatId eq chatId }) {
-                    it[ChatModesTable.offline] = offline
+                ChatsTable.update({ ChatsTable.chatId eq chatId }) {
+                    it[ChatsTable.offline] = offline
                 }
             }
         }

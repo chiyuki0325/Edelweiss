@@ -83,10 +83,6 @@ chats:
 
       eventQueueCapacity: 256
 
-      # true: 编辑/撤回直接改写原消息，bot看不到编辑/撤回前消息，但会破坏缓存
-      # false：在上下文中追加编辑/撤回事件，缓存友好，bot看得到原消息，适合预算敏感情况
-      projectionEnabled: true
-
       # true: 推理阶段（尚未开始调工具）收到新消息会打断重来；false: 等待当前运行结束后再处理新消息
       interruptInFlight: true
 
@@ -209,7 +205,6 @@ chats:
   #     use: [default]
   #   "onebot:private:987654321":
   #     use: [default]
-  #     projectionEnabled: false
 
 models:
   profiles:

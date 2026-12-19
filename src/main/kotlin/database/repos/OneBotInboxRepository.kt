@@ -22,7 +22,7 @@ import kotlin.time.Instant
 /** 保存尚未完成转换的OneBot原始事件，重启后仍能补齐成员信息和合并转发内容。 */
 class OneBotInboxRepository(
     private val database: Database,
-    private val events: ChatEventRepository,
+    private val accept: suspend (ChatEvent, () -> Unit) -> StoredChatEvent,
 ) {
     data class Pending(
         val id: Long,
@@ -83,12 +83,8 @@ class OneBotInboxRepository(
      * 移除收件箱记录与保存转换结果共用事务，写入失败时仍能从原始数据恢复。
      */
     suspend fun commit(id: Long, event: ChatEvent): StoredChatEvent =
-        withContext(Dispatchers.IO) {
-            transaction(database) {
-                val stored = events.insert(event)
-                OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id }
-                stored
-            }
+        accept(event) {
+            check(OneBotInboxTable.deleteWhere { OneBotInboxTable.id eq id } == 1)
         }
 
     suspend fun discard(id: Long) = withContext(Dispatchers.IO) {

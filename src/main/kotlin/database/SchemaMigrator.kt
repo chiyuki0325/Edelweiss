@@ -20,10 +20,11 @@ import org.slf4j.LoggerFactory
  * - v0 -> v1：引入 `clock` 表和全局 `seq`，按旧归并顺序给历史条目重新编号，并迁移压缩检查点游标。
  * - v1 -> v2：将旧 `media_cache` 表里的原始媒体字节流式导出到本地缓存目录（保留 `last_accessed_at_ms` 作为文件 `mtime`），
  *   随后删除 `media_cache` 表并执行 `VACUUM` 回收磁盘空间。
+ * - v2 -> v3：创建新表后由 [migrateChatHistory] 在事务里迁入聊天投影和已读位置。
  */
 internal object SchemaMigrator {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private const val SCHEMA_VERSION = 2
+    private const val SCHEMA_VERSION = 3
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(

@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * 单个 agent 后台任务的记录与压缩游标存储。
+ * 单个 agent 后台任务的持久化和恢复。
  *
  * 长期 agent 使用 [PersistentBackgroundTaskStore] 持久化到数据库；
  * `persistJournal = false` 的临时 agent 使用 [InMemoryBackgroundTaskStore] 仅保存在内存中。
@@ -34,11 +34,8 @@ interface BackgroundTaskStore {
         outputPath: String?,
     ): BackgroundTaskRecord
 
-    /** 返回当前压缩游标之后的已完成任务时间线，按完成序号升序。 */
-    suspend fun completedTimeline(): List<BackgroundTaskRecord>
-
-    /** 压缩检查点落盘后单调推进序号游标，语义与 [StepJournal.advanceCursor] 一致。 */
-    suspend fun advanceCursor(cutoff: TimelineCursor)
+    /** 返回指定切点之后的已完成任务时间线，按完成序号升序。 */
+    suspend fun loadCompleted(after: Long): List<BackgroundTaskRecord>
 }
 
 /**
@@ -48,9 +45,6 @@ class PersistentBackgroundTaskStore(
     override val agentId: String,
     private val repository: BackgroundTaskRepository,
 ) : BackgroundTaskStore {
-    private val cursorMutex = Mutex()
-    private var cursor: TimelineCursor? = null
-
     override suspend fun recordStarted(
         toolName: String,
         intention: String?,
@@ -93,15 +87,7 @@ class PersistentBackgroundTaskStore(
         )
     }
 
-    override suspend fun completedTimeline(): List<BackgroundTaskRecord> = cursorMutex.withLock {
-        repository.loadCompletedAfter(agentId, cursor)
-    }
-
-    override suspend fun advanceCursor(cutoff: TimelineCursor) {
-        cursorMutex.withLock {
-            cursor = TimelineCursor.advance(cursor, cutoff)
-        }
-    }
+    override suspend fun loadCompleted(after: Long) = repository.loadCompletedAfter(agentId, after)
 }
 
 /**
@@ -116,7 +102,6 @@ class InMemoryBackgroundTaskStore(
     private val nextTaskId = AtomicLong(0L)
     private val mutex = Mutex()
     private val completed = ArrayList<BackgroundTaskRecord>()
-    private var cursor: TimelineCursor? = null
 
     override suspend fun recordStarted(
         toolName: String,
@@ -152,23 +137,7 @@ class InMemoryBackgroundTaskStore(
         }
     }
 
-    override suspend fun completedTimeline(): List<BackgroundTaskRecord> = mutex.withLock {
-        completed
-            .filter { TimelineCursor.of(it.seq).isAfter(cursor) }
-            .sortedWith(COMPLETED_ORDER)
-    }
-
-    override suspend fun advanceCursor(cutoff: TimelineCursor) {
-        mutex.withLock {
-            val next = TimelineCursor.advance(cursor, cutoff)
-            if (next == cursor) return@withLock
-            cursor = next
-            // 纯内存模式没有数据库兜底，推进游标时顺手丢掉不会再被读到的记录
-            completed.removeAll { !TimelineCursor.of(it.seq).isAfter(cursor) }
-        }
+    override suspend fun loadCompleted(after: Long) = mutex.withLock {
+        completed.filter { it.seq > after }
     }
 }
-
-/** 与 `BackgroundTaskRepository.loadCompletedAfter` 的完成序号排序保持一致。 */
-private val COMPLETED_ORDER: Comparator<BackgroundTaskRecord> =
-    compareBy { it.seq }

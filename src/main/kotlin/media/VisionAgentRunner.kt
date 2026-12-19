@@ -3,8 +3,8 @@ package ink.chyk.edelweiss.media
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
-import ink.chyk.edelweiss.agent.ExternalTimeline
 import ink.chyk.edelweiss.agent.InMemorySequencer
+import ink.chyk.edelweiss.agent.RecordTimeline
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.Sequencer
 import ink.chyk.edelweiss.agent.TimelineEntry
@@ -84,10 +84,10 @@ class VisionAgentRunner(
         if (existing == null) {
             val seed = rebuildSeed()
             val agent = create(chatId, agentId, model, seed)
-            questions.getValue(agentId).append(question)
+            agent.context.withHistoryLock { questions.getValue(agentId).append(question) }
             VisionAnswer(runOnce(agent, retain = true), historyReset = true)
         } else {
-            questions.getValue(agentId).append(question)
+            existing.context.withHistoryLock { questions.getValue(agentId).append(question) }
             VisionAnswer(runOnce(existing, retain = true), historyReset = false)
         }
     }
@@ -97,17 +97,13 @@ class VisionAgentRunner(
     private suspend fun create(chatId: String, agentId: String, model: String, seed: VisionSeed): Agent {
         val memorySequencer = InMemorySequencer()
         val seedEntry = StaticEntry(memorySequencer.next(), seed.messages)
-        val timeline = QuestionTimeline(memorySequencer)
+        val timeline = QuestionTimeline(memorySequencer, seedEntry)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
                 model = model,
                 chatId = chatId,
-                systemPrompt = { seed.systemPrompt },
-                externalTimelines = listOf(
-                    // 种子的时刻在创建会话时定下，不能每次读时间线都取新的 now()。
-                    ExternalTimeline { listOf(seedEntry) },
-                    timeline,
-                ),
+                captureSystemPrompt = { { seed.systemPrompt } },
+                externalTimelines = listOf(timeline.entries),
                 tools = { emptyList() },
                 maxSteps = 1,
                 evictable = true,
@@ -148,19 +144,15 @@ class VisionAgentRunner(
     private suspend fun <T> withSessionLock(agentId: String, block: suspend () -> T): T =
         locks[(agentId.hashCode() and Int.MAX_VALUE) % locks.size].withLock { block() }
 
-    /** 一条会话的追问时间线；首条种子独立于它，写在 [create] 的另一个时间线里。 */
-    private class QuestionTimeline(private val sequencer: Sequencer) : ExternalTimeline {
-        private val entries = ArrayList<TimelineEntry>()
+    private class QuestionTimeline(private val sequencer: Sequencer, seed: StaticEntry) {
+        val entries = RecordTimeline<StaticEntry>().apply { append(seed) }
 
         suspend fun append(question: String) {
-            val entry = StaticEntry(
+            entries.append(StaticEntry(
                 seq = sequencer.next(),
                 messages = listOf(LlmMessage.User(listOf(LlmInputContent.Text(question)))),
-            )
-            synchronized(this) { entries += entry }
+            ))
         }
-
-        override suspend fun currentEntries(): List<TimelineEntry> = synchronized(this) { entries.toList() }
     }
 
     //endregion

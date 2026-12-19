@@ -211,6 +211,7 @@ class AgentLoop(
     private data class LoopResult(
         val reason: RunEndReason,
         val assistant: LlmMessage.Assistant,
+        val handledThrough: Long? = null,
     )
 
     // 写所有synchronized(同一个对象)的代码块都会被强制顺序执行，防止并发启动/关闭/打断导致状态混乱。
@@ -303,8 +304,10 @@ class AgentLoop(
 
     /** 执行一轮并调用收尾钩子；正常收尾、跑满步数和循环异常都经过这里，取消不经过。 */
     private suspend fun runToResult(): RunResult {
+        var handledThrough: Long? = null
         val result = try {
             val loopResult = runLoop()
+            handledThrough = loopResult.handledThrough
             RunResult(loopResult.assistant, loopResult.reason)
         } catch (error: CancellationException) {
             throw error
@@ -314,6 +317,10 @@ class AgentLoop(
         }
         for (hook in hooks) {
             runHook(hook) { it.onRunEnd(result) }
+        }
+        if (result.reason == RunEndReason.COMPLETED) {
+            currentCoroutineContext().ensureActive()
+            context.markHandled(requireNotNull(handledThrough))
         }
         return result
     }
@@ -376,16 +383,14 @@ class AgentLoop(
                 AgentEvent.StepCompleted(
                     stepNumber = stepCount,
                     willContinue = willContinue,
-                    seenWatermarks = snapshot.seenWatermarks,
                 ),
             )
             if (stopRequested) {
                 return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
             }
 
-            if (toolCalls.isEmpty()) return LoopResult(RunEndReason.COMPLETED, LlmMessage.Assistant(lastAssistant))
             if (toolResults.none { it.stillWorking }) {
-                return LoopResult(RunEndReason.COMPLETED, LlmMessage.Assistant(lastAssistant))
+                return LoopResult(RunEndReason.COMPLETED, LlmMessage.Assistant(lastAssistant), snapshot.readUpToSeq)
             }
         }
 

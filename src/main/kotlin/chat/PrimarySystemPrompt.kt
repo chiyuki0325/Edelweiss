@@ -9,8 +9,7 @@ import ink.chyk.edelweiss.skills.SkillCatalog
  * 入口模板固定为 `primary-system.peb.md`，[prompts] 按该 chat 的覆盖文件夹（默认 `./prompts`）、
  * classpath `prompts/` 的顺序查找；入口模板用 `{% include "xxx.md" %}` 内联其它文件，被 include 的文件同样走这套顺序。
  * 模板可用的变量：`chatId`、`chatName`、`identityName`、`modelName`、`currentChannel`、
- * `toolChoice`（`force` / `local-force` / `none` / `local-none`，未配置时为空串）、`projectionEnabled`、
- * `tools`（工具名到 `true` 的 map，模板里用 `{% if tools.react_message %}` 判断某个工具是否装配）、
+ * `toolChoice`、`tools`（工具名到 `true` 的 map，模板里用 `{% if tools.react_message %}` 判断某个工具是否装配）、
  * `scratchpad`（工作区临时文件目录，已去掉末尾 `/`）、
  * `skillsRoot`、`skills`（`name` / `description` / `path`）。
  *
@@ -24,7 +23,6 @@ internal fun renderPrimarySystemPrompt(
     modelName: String,
     currentChannel: String,
     toolChoice: String,
-    projectionEnabled: Boolean,
     tools: List<String>,
     scratchpad: String,
     skillCatalog: SkillCatalog,
@@ -38,7 +36,6 @@ internal fun renderPrimarySystemPrompt(
             "modelName" to modelName,
             "currentChannel" to currentChannel,
             "toolChoice" to toolChoice,
-            "projectionEnabled" to projectionEnabled,
             "tools" to tools.associateWith { true },
             "scratchpad" to scratchpad.trimEnd('/').ifEmpty { "/" },
             "skillsRoot" to skillCatalog.root,

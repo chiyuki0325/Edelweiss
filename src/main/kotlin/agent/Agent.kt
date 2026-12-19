@@ -26,11 +26,12 @@ data class AgentSpec(
     /** 发起这个 agent 的 chat；它的模型用量都记在这个 chat 名下。 */
     val chatId: String,
 
-    /**
-     * 每次 step 取快照时动态合成系统提示词。
-     * TODO：调研前缀是否稳定，是否改为单次合成
-     * */
-    val systemPrompt: suspend (Agent) -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
+    /** 锁内捕获稳定状态，返回锁外渲染函数。 */
+    val captureSystemPrompt: (Agent) -> suspend () -> String = { { AgentContext.DEFAULT_SYSTEM_PROMPT } },
+    /** 冷启动时恢复业务时间线切点之后的原文。 */
+    val restoreSources: suspend (Long) -> Unit = {},
+    /** 在写入摘要的同一个数据库事务里更新切点对应的业务状态。 */
+    val persistState: (Long) -> Unit = {},
 
     /**
      * 每次 step 取快照时动态拼在上下文末尾的尾部提示词（不落盘、不进入 journal）。
@@ -40,14 +41,8 @@ data class AgentSpec(
     val trailingPrompt: suspend (Agent) -> String? = { null },
 
     /** 外部世界提供的时间线来源；每条时间线需自行按 seq 升序排列。 */
-    val externalTimelines: List<ExternalTimeline> = emptyList(),
+    val externalTimelines: List<Timeline> = emptyList(),
 
-    /**
-     * 上下文压缩策略；为 null 时该 agent 不压缩。
-     *
-     * 非 null 时要求 [persistJournal] 为 true，且所有 [externalTimelines] 都实现 [CompactableTimeline]，
-     * 防止新增外部时间线忘了接游标而静默漏在上下文里。
-     */
     val compaction: AgentCompactionSpec? = null,
 
     /**
@@ -132,9 +127,6 @@ data class AgentSpec(
         }
         require(memorySequencer == null || !persistJournal) {
             "memorySequencer only applies to in-memory agents"
-        }
-        require(compaction == null || externalTimelines.all { it is CompactableTimeline }) {
-            "Every external timeline of a compactable agent must implement CompactableTimeline"
         }
         require(contextWindowTokens == null || contextWindowTokens > 0) {
             "contextWindowTokens must be positive"
@@ -237,14 +229,23 @@ class Agent internal constructor(
         private set
 
     /** 自己的收件箱时间线；既没有父代理也没有子代理时为 null。 */
-    var inbox: CompactableTimeline? = null
+    var inbox: AgentInboxTimeline? = null
         private set
 
     /** 子代理发来的新消息，replay = 0；没有子代理时为空。 */
     var arrivals: Flow<AgentMessage> = emptyFlow()
         private set
 
-    private lateinit var context: AgentContext
+    internal lateinit var context: AgentContext
+        private set
+    val readUpToSeq: Long get() = context.readUpToSeq
+    val handledUpToSeq: Long get() = context.handledUpToSeq
+
+    internal suspend fun receive(from: String, type: AgentMessageType, content: String): AgentMessage =
+        context.withHistoryLock {
+            requireNotNull(inbox).deliver(from, type, content)
+        }
+
     private lateinit var loop: AgentLoop
     private var compactor: ContextCompactor? = null
     private var backgroundTasks: BackgroundTaskManager? = null
@@ -268,7 +269,7 @@ class Agent internal constructor(
 
     /** 装配子代理支持；由 [AgentRegistry] 在调用配方的工具工厂之前设置。 */
     internal fun attachSubagentSupport(
-        inbox: CompactableTimeline?,
+        inbox: AgentInboxTimeline?,
         subagents: SubagentManager?,
         arrivals: Flow<AgentMessage>,
     ) {
@@ -354,14 +355,14 @@ class Agent internal constructor(
      */
     suspend fun runAndAwait(): RunResult = loop.runAndAwait()
 
-    /** 幂等的冷启动恢复：加载压缩检查点并分发给各时间线，再恢复 step journal。 */
+    /** 按统一切点恢复近期历史。 */
     suspend fun restore() = context.restore()
 
     /**
      * 手动压缩一次上下文并等它跑完；没配压缩策略时返回 null。
      *
      * 和自动压缩共用同一个在飞任务：正在自动压缩时就等它跑完，不会两边各压一遍。
-     * 游标替换与取快照互斥，所以调用时不需要等 agent 空闲。
+     * 应用切点与取快照互斥，所以调用时不需要等 agent 空闲。
      */
     suspend fun compact(): CompactionOutcome? = compactor?.compactionJob(backgroundScope)?.await()
 

@@ -20,20 +20,15 @@ import org.slf4j.LoggerFactory
  * [AgentScheduler] 只搬运，不解释它们的含义。
  */
 interface RunTrigger {
-    /** 该触发原因对应的外部时间线条目序号（闭区间）；与 [timelineKey] 同时非空时参与水位去重。 */
+    /** 对应条目的全局序号。无序号的显式请求始终保留。 */
     val seq: Long? get() = null
-
-    /** 该触发原因所属的外部时间线 key（仅对 [CompactableTimeline] 生效）；为 null 时不参与水位去重。 */
-    val timelineKey: String? get() = null
 }
 
 /** 后台任务结束，结果已落库并进入上下文，需要 agent 醒来看一眼。 */
 data class BackgroundTaskCompleted(
     val taskId: Long,
     override val seq: Long? = null,
-) : RunTrigger {
-    override val timelineKey: String get() = BACKGROUND_TASKS_TIMELINE_KEY
-}
+) : RunTrigger
 
 /**
  * 阻断调度器拉起新运行的原因。
@@ -86,18 +81,11 @@ open class AgentScheduler(
 
     private var runInFlight = false
 
-    /** 当前这一轮已完成 step 在各时间线上见到的最大序号（闭区间），仅在 `COMPLETED` 结算时提交。 */
-    private val runSeenWatermarks = WatermarkTracker()
-
-    /** 已经由 `COMPLETED` 运行结算过的各时间线最大序号（闭区间），用于去重与拦截迟到唤醒。 */
-    private val settledWatermarks = WatermarkTracker()
-
     @Volatile
     private var closed = false
 
     private val removeEventListener: () -> Unit = agent.addEventListener { event ->
         when (event) {
-            is AgentEvent.StepCompleted -> onStepCompleted(event)
             is AgentEvent.RunEnded -> onRunEnd(event)
             else -> Unit
         }
@@ -264,7 +252,7 @@ open class AgentScheduler(
     /** 调用方持有 [lock]。 */
     private fun evaluateLocked(interrupt: Boolean = false) {
         if (closed || holds.isNotEmpty() || pendingReasons.isEmpty()) return
-        if (agent.state.value == AgentState.IDLE) {
+        if (!runInFlight && agent.state.value == AgentState.IDLE) {
             startLocked()
             return
         }
@@ -289,29 +277,14 @@ open class AgentScheduler(
         logger.info("Run started: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
         pendingReasons = emptyList()
         carriedOverReasons = emptyList()
-        runSeenWatermarks.clear()
         runInFlight = true
         onRunStarted()
     }
 
-    /**
-     * 判断指定时间线上的 [seq] 是否已被一次 `COMPLETED` 运行覆盖。调用方需已持锁或在子类扩展点内调用。
-     */
-    protected fun isSettledLocked(timelineKey: String, seq: Long): Boolean =
-        settledWatermarks.covers(timelineKey, seq)
+    protected fun isSettledLocked(seq: Long) = seq <= agent.handledUpToSeq
 
-    private fun isSettledLocked(reason: RunTrigger): Boolean {
-        val seq = reason.seq ?: return false
-        val timelineKey = reason.timelineKey ?: return false
-        return settledWatermarks.covers(timelineKey, seq)
-    }
-
-    private fun onStepCompleted(event: AgentEvent.StepCompleted) {
-        withLock {
-            if (closed || !runInFlight) return
-            runSeenWatermarks.advanceAll(event.seenWatermarks)
-        }
-    }
+    private fun isSettledLocked(reason: RunTrigger): Boolean =
+        reason.seq?.let { isSettledLocked(it) } ?: false
 
     /**
      * 在调度器锁内执行一段子类逻辑。
@@ -338,10 +311,8 @@ open class AgentScheduler(
             startedRunReasons = emptyList()
             activeRunReasons = emptyList()
             if (event.reason == RunEndReason.COMPLETED) {
-                settledWatermarks.advanceAll(runSeenWatermarks)
                 pendingReasons = pendingReasons.filterNot(::isSettledLocked)
             }
-            runSeenWatermarks.clear()
             logger.info(
                 "Run ended: agentId={} reason={} interruptedBySelf={} pending={} carriedOver={}",
                 agent.id, event.reason, bySelf, pendingReasons.size, carriedOverReasons.size,
@@ -353,35 +324,4 @@ open class AgentScheduler(
     }
 
     //endregion
-}
-
-/** 按时间线 key 单调推进闭区间水位的辅助器；由调用方保证同步。 */
-internal class WatermarkTracker {
-    private val values = HashMap<String, Long>()
-
-    fun advance(key: String, seq: Long) {
-        val previous = values[key]
-        if (previous == null || seq > previous) {
-            values[key] = seq
-        }
-    }
-
-    fun advanceAll(watermarks: Map<String, Long>) {
-        for ((key, seq) in watermarks) {
-            advance(key, seq)
-        }
-    }
-
-    fun advanceAll(other: WatermarkTracker) {
-        advanceAll(other.values)
-    }
-
-    fun covers(key: String, seq: Long): Boolean {
-        val watermark = values[key] ?: return false
-        return seq <= watermark
-    }
-
-    fun clear() {
-        values.clear()
-    }
 }

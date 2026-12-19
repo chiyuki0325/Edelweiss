@@ -19,17 +19,10 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentTool
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
-import ink.chyk.edelweiss.agent.CompactableTimeline
 import ink.chyk.edelweiss.agent.CompactionOutcome
-import ink.chyk.edelweiss.agent.CompactionSession
 import ink.chyk.edelweiss.agent.ForcedSummaryTool
 import ink.chyk.edelweiss.agent.MESSAGE_AGENT_TOOL_NAME
-import ink.chyk.edelweiss.agent.PreparedTimelineSlice
 import ink.chyk.edelweiss.agent.SubagentSpec
-import ink.chyk.edelweiss.agent.TimelineEntry
-import ink.chyk.edelweiss.agent.TimelineCursor
-import ink.chyk.edelweiss.agent.TimelineSliceCandidate
-import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.ChatEventRepository
@@ -39,12 +32,9 @@ import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
-import ink.chyk.edelweiss.projector.AppendOnlyProjector
+import ink.chyk.edelweiss.projector.ChatTimeline
 import ink.chyk.edelweiss.projector.ContextNode
-import ink.chyk.edelweiss.projector.ContextUser
-import ink.chyk.edelweiss.projector.FragileProjector
 import ink.chyk.edelweiss.projector.IntermediateContext
-import ink.chyk.edelweiss.projector.Projector
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.renderer.Renderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
@@ -60,7 +50,6 @@ import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -69,27 +58,19 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.milliseconds
 
-internal const val CHAT_EVENTS_TIMELINE_KEY = "chat_events"
 private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 
 /**
  * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
  *
- * 构造函数零副作用，所有运行期资源（[Agent]、[ChatAgentScheduler]、协程与队列）都在 [start] 完成历史恢复后
- * 统一装配，并在 [stop] 时对称回收。运行期间由单条串行消费协程顺序处理入站 [StoredChatEvent] 与压缩检查点的投影切换，
- * 依靠事件序号游标避免重复投喂投影器。
- *
- * TODO：此文件等效于旧花的driver层，目前过于庞大（700行），有token了再拆
+ * 聊天投影在主 agent 的历史锁中提交。会话队列只处理已提交的命令和通知。
  */
 class ChatSession(
     val adapter: Adapter,
@@ -112,21 +93,12 @@ class ChatSession(
     private val clock: Clock = Clock.System,
     private val zone: ZoneId = ZoneId.systemDefault(),
 ) : AutoCloseable {
-    /** 按压缩游标从事件历史重放出来的新投影器，以及它已经覆盖到的最大事件序号。 */
-    private data class RebuiltProjection(val projector: Projector, val lastSeq: Long)
-
-    private data class CompactionCommand(
-        val projection: RebuiltProjection,
-        val done: CompletableDeferred<Unit>,
-    )
-
     // 把同生共死的运行期资源打成一个包，由 start/stop 原子切换，避免平铺多个可空字段造成状态撕裂。
     private class RunningState(
         val agent: Agent,
         val scheduler: ChatAgentScheduler,
         val scope: CoroutineScope,
         val eventQueue: Channel<StoredChatEvent>,
-        val compactionCommands: Channel<CompactionCommand>,
         val notices: Channel<String>,
         val compacting: AtomicBoolean,
         val consumerJob: Job,
@@ -137,26 +109,12 @@ class ChatSession(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val prompts: PromptRenderer = PromptRenderer.forChat(chatConfig.promptOverrideDir)
-    /** 保护内存投影器与 [lastAppliedSeq]，并作为聊天时间线快照与串行事件循环之间的同步栅栏。 */
-    private val projectionMutex = Mutex()
     private val selfUserRefreshInFlight = AtomicBoolean(false)
 
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
     val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness)
 
-    // 仅在 start 恢复与单条串行消费协程中读写：已喂入当前投影器的最大事件序号。
-    private var lastAppliedSeq: Long = 0L
-
-    private val projectionJson = Json {
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    }
-
-    @Volatile
-    private var projector: Projector = newProjector()
-
-    /** 聊天事件时间线；作为 AgentSpec 的外部时间线，也是压缩时切分聊天历史的唯一入口。 */
-    private val chatEventTimeline = ChatEventTimeline()
+    private val timeline = ChatTimeline(adapter.chatId, renderer)
 
     @Volatile
     private var cachedSelfUser: ChatUser? = null
@@ -166,8 +124,8 @@ class ChatSession(
 
     val chatId: String get() = adapter.chatId
     val agentId: String get() = "chat:$chatId"
-    val projectionEnabled: Boolean get() = chatConfig.projectionEnabled
-    val current: IntermediateContext get() = projector.snapshot()
+    suspend fun current(): IntermediateContext =
+        requireNotNull(agent).context.withHistoryLock { timeline.snapshot() }
     val agent: Agent? get() = state?.agent
     val scheduler: ChatAgentScheduler? get() = state?.scheduler
     val tools: List<AgentTool> get() = state?.agent?.tools.orEmpty()
@@ -175,18 +133,7 @@ class ChatSession(
 
     //region 生命周期
 
-    /**
-     * 注册并恢复本聊天的 [Agent]，随后启动调度器、串行事件循环与后台任务订阅。
-     *
-     * 恢复必须在进入运行态（`state != null`）之前同步完成：`ChatEventTimeline` 在 `state == null`
-     * 时直接在当前协程重建投影，保证首批实时消息进入投影和 `@mention` / 回复判定前 `Projector` 已就绪。
-     *
-     * 历史恢复失败时直接抛错，不注册 [Agent] 也不启动任何后台协程；重复调用无副作用。
-     *
-     * 离线状态跨启动保留：启动时从 [modeRepository] 读出来，静默恢复，不发通知。
-     *
-     * 系统提示词需要的 skill 目录在这里扫描：每个聊天用自己的根目录，进程内固定，刷新需要重启。
-     */
+    /** 先恢复内存历史，再接收入站事件。 */
     suspend fun start() {
         lifecycleMutex.withLock {
             if (state != null) return
@@ -234,23 +181,27 @@ class ChatSession(
                 AgentSpec(
                     model = chatConfig.model,
                     chatId = chatId,
-                    systemPrompt = { agent ->
-                        renderPrimarySystemPrompt(
-                            prompts = prompts,
-                            chatId = chatId,
-                            chatName = current.chatTitle.orEmpty(),
-                            identityName = chatConfig.identityName,
-                            modelName = modelName,
-                            currentChannel = chatPlatform(chatId),
-                            toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
-                            projectionEnabled = projectionEnabled,
-                            tools = agent.tools.map { it.name },
-                            scratchpad = scratchpad,
-                            skillCatalog = skillCatalog,
-                        )
+                    captureSystemPrompt = { agent ->
+                        val stableTitle = timeline.compactedTitle.orEmpty()
+                        suspend {
+                            renderPrimarySystemPrompt(
+                                prompts = prompts,
+                                chatId = chatId,
+                                chatName = stableTitle,
+                                identityName = chatConfig.identityName,
+                                modelName = modelName,
+                                currentChannel = chatPlatform(chatId),
+                                toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
+                                tools = agent.tools.map { it.name },
+                                scratchpad = scratchpad,
+                                skillCatalog = skillCatalog,
+                            )
+                        }
                     },
+                    restoreSources = { repository.restore(timeline, it, blockedUsers) },
+                    persistState = { repository.saveTitle(timeline, it) },
                     trailingPrompt = { agent -> buildTrailingPrompt(agent) },
-                    externalTimelines = listOf(chatEventTimeline),
+                    externalTimelines = listOf(timeline),
                     tools = { agent ->
                         chatTools(
                             agent = agent,
@@ -285,7 +236,6 @@ class ChatSession(
                 )
             }
             try {
-                // 此时 this.state 仍为 null，ChatEventTimeline 会在当前协程同步重建 Projector
                 agent.restore()
             } catch (error: Throwable) {
                 agentRegistry.remove(agentId)
@@ -336,18 +286,16 @@ class ChatSession(
             agent.addEventListener { event -> handleTypingEvent(typingIndicator, event) }
         }
         val eventQueue = Channel<StoredChatEvent>(chatConfig.eventQueueCapacity)
-        val compactionCommands = Channel<CompactionCommand>(Channel.UNLIMITED)
         val notices = Channel<String>(Channel.UNLIMITED)
         lateinit var running: RunningState
         val consumerJob = scope.launch(start = CoroutineStart.LAZY) {
-            runActorLoop(running)
+            for (event in eventQueue) handleEventSafely(running, event)
         }
         running = RunningState(
             agent = agent,
             scheduler = scheduler,
             scope = scope,
             eventQueue = eventQueue,
-            compactionCommands = compactionCommands,
             notices = notices,
             compacting = AtomicBoolean(false),
             consumerJob = consumerJob,
@@ -390,7 +338,6 @@ class ChatSession(
         humanLikenessTracker.clear()
         running.typingIndicator?.close()
         running.removeAgentEventListener()
-        cancelPendingCompactions(running)
         running.scope.cancel()
         running.scheduler.close()
         agentRegistry.remove(agentId)
@@ -449,60 +396,13 @@ class ChatSession(
 
     //endregion
 
-    //region 串行消费循环
+    //region 历史提交与通知
 
-    private suspend fun runActorLoop(running: RunningState) {
-        try {
-            while (true) {
-                val keepRunning = select {
-                    running.compactionCommands.onReceiveCatching { result ->
-                        val command = result.getOrNull() ?: return@onReceiveCatching false
-                        handleCompactionCommand(running, command)
-                        true
-                    }
-                    running.eventQueue.onReceiveCatching { result ->
-                        val stored = result.getOrNull() ?: return@onReceiveCatching false
-                        handleEventSafely(running, stored)
-                        true
-                    }
-                }
-                if (!keepRunning) break
-            }
-        } finally {
-            cancelPendingCompactions(running)
-        }
-    }
-
-    private fun cancelPendingCompactions(running: RunningState) {
-        running.compactionCommands.close()
-        val cause = CancellationException("ChatSession stopped: $chatId")
-        while (true) {
-            val pending = running.compactionCommands.tryReceive().getOrNull() ?: break
-            pending.done.cancel(cause)
-        }
-    }
-
-    private suspend fun handleCompactionCommand(
-        running: RunningState,
-        command: CompactionCommand,
-    ) {
-        try {
-            // 重建已在循环外完成，这里只换指针。读库之后才提交的事件 ID 一定更大，换完照常喂进新投影器；
-            // 读库之前提交的已经包含在新投影器里，由 lastAppliedSeq 挡掉，不会重复。
-            projectionMutex.withLock {
-                projector = command.projection.projector
-                lastAppliedSeq = command.projection.lastSeq
-            }
-            while (true) {
-                val queued = running.eventQueue.tryReceive().getOrNull() ?: break
-                handleEventSafely(running, queued)
-            }
-            command.done.complete(Unit)
-        } catch (error: CancellationException) {
-            command.done.cancel(error)
-            throw error
-        } catch (error: Throwable) {
-            command.done.completeExceptionally(error)
+    /** 平台完成转换和脱敏后调用。OneBot 在同一事务中确认原始收件箱记录。 */
+    suspend fun accept(event: ChatEvent, onCommit: () -> Unit = {}): StoredChatEvent {
+        val context = requireNotNull(agent) { "Chat session stopped: $chatId" }.context
+        return context.withHistoryLock {
+            repository.append(event, timeline, context.readUpToSeq, onCommit)
         }
     }
 
@@ -527,14 +427,12 @@ class ChatSession(
         stored: StoredChatEvent,
     ) {
         val event = blockedUsers.redact(stored.event) ?: return
-        val effective = if (event === stored.event) stored else stored.copy(event = event)
-        applyToProjection(effective)
         // 平台已产生实时事件时在后台异步预热自身身份缓存，绝不在串行事件循环里同步等待网络 RPC。
         if (cachedSelfUser == null) {
             triggerSelfUserRefresh(running)
         }
-        val payload = effective.event.payload
-        if (payload is ChatEventPayload.Message) {
+        val payload = event.payload
+        if (payload is ChatEventPayload.Message && stored.messageSeq != null) {
             if (logger.isInfoEnabled) {
                 val text = payload.content.plainText()
                 val preview = if (text.length > 100) text.take(100) + "..." else text
@@ -564,7 +462,7 @@ class ChatSession(
                     return
                 }
             }
-            val triggers = classifyTriggers(running, payload, current, effective.seq)
+            val triggers = classifyTriggers(running, payload, stored.messageSeq)
             logger.info(
                 "Chat message triggers: chatId={} messageId={} mentioned={} replied={} associatedChannelPost={} offline={}",
                 chatId, payload.messageId, triggers.isMentioned, triggers.isReplied,
@@ -641,10 +539,6 @@ class ChatSession(
         if (offline) running.scheduler.goOffline() else running.scheduler.goOnline()
     }
 
-    /**
-     * 手动压缩在会话协程里跑，不占用串行事件循环：聊天时间线的 `applyCheckpoint` 要投回同一个循环等结果。
-     * 压缩和取快照互斥，运行中的那一轮照常进行。
-     */
     private fun compactInBackground(running: RunningState) {
         running.scope.launch {
             if (!running.compacting.compareAndSet(false, true)) {
@@ -674,152 +568,14 @@ class ChatSession(
 
     //endregion
 
-    //region 外部世界投影
-
-    private suspend fun applyToProjection(stored: StoredChatEvent) {
-        projectionMutex.withLock {
-            if (stored.seq <= lastAppliedSeq) return@withLock
-            projector.accept(stored.event, stored.seq)
-            lastAppliedSeq = stored.seq
-        }
-    }
-
-    /** 读库并重放，不碰当前投影器；调用方决定什么时候换上。 */
-    private suspend fun buildProjection(
-        cursor: TimelineCursor?,
-        projectionState: ChatProjectionState?,
-    ): RebuiltProjection {
-        val restored = newProjector(
-            initialTitle = projectionState?.chatTitle,
-            initialUsers = projectionState?.users.orEmpty(),
-        )
-        val loaded = repository.loadAfter(chatId, cursor)
-        for (stored in loaded) {
-            val event = blockedUsers.redact(stored.event) ?: continue
-            restored.accept(event, stored.seq)
-        }
-        return RebuiltProjection(restored, maxOf(loaded.maxOfOrNull { it.seq } ?: 0L, cursor?.seq ?: 0L))
-    }
-
-    private fun newProjector(
-        initialTitle: String? = null,
-        initialUsers: Map<String, ContextUser> = emptyMap(),
-    ): Projector = if (projectionEnabled) {
-        FragileProjector(chatId, initialTitle, initialUsers)
-    } else {
-        AppendOnlyProjector(chatId, initialTitle, initialUsers)
-    }
-
-    //endregion
-
-    //region 聊天事件时间线
-
-    /**
-     * 聊天事件时间线。
-     *
-     * 实时投影器留在 [ChatSession]；这里只负责把事件游标映射成压缩候选、切出待摘要条目
-     * 和切点时刻的投影状态。候选估算按事件累计节点 token 的变化量：投影模式下的编辑
-     * 会原地改写原消息节点，估算把改动前后的差值记到编辑事件上，只追加模式则记在新增节点上。
-     * 这样每条事件估算的是它对渲染结果的增量，压缩切点落在原消息与编辑之间时前缀仍按原始内容计。
-     * 只对 accept 返回的改动节点渲染和估算，保持 O(N)。压缩会话把事件一次性读进内存，切片时在内存里重放，不再查库。
-     *
-     * 已知边界：状态里只有 `{ chatTitle, users }`，临时投影器的 `messagePositions` 为空，
-     * 因此回复/置顶切点之前旧消息的预览不会重放；这与压缩后重建投影的行为一致。
-     */
-    private inner class ChatEventTimeline : CompactableTimeline {
-        override val key: String get() = CHAT_EVENTS_TIMELINE_KEY
-
-        override suspend fun <T> withSnapshotBarrier(block: suspend () -> T): T =
-            projectionMutex.withLock { block() }
-
-        /** 调用方在 [withSnapshotBarrier] 内，[projectionMutex] 已持有。 */
-        override suspend fun currentEntries(): List<TimelineEntry> =
-            renderer.render(projector.snapshot()).nodes
-
-        /** 调用方在 [withSnapshotBarrier] 内，[projectionMutex] 已持有。 */
-        override suspend fun visibleWatermark(snapshotSeq: Long): Long =
-            minOf(lastAppliedSeq, snapshotSeq - 1)
-
-        override suspend fun prepareCompaction(
-            after: TimelineCursor?,
-            previousState: JsonElement?,
-        ): CompactionSession {
-            val stored = repository.loadAfter(chatId, after)
-            val projectionState = projectionStateOf(previousState)
-            return object : CompactionSession {
-                override val candidates: List<TimelineSliceCandidate> =
-                    estimateCandidates(stored, projectionState)
-
-                override fun slice(upTo: TimelineCursor, skipUpTo: TimelineCursor?): PreparedTimelineSlice {
-                    val result = sliceChatEvents(
-                        newProjector = ::newProjector,
-                        renderer = renderer,
-                        stored = stored,
-                        initialState = projectionState,
-                        upTo = upTo,
-                        skipUpTo = skipUpTo,
-                        redact = blockedUsers::redact,
-                    )
-                    return PreparedTimelineSlice(
-                        newCursor = upTo,
-                        entries = result.entries,
-                        state = projectionJson.encodeToJsonElement(
-                            ChatProjectionState.serializer(),
-                            result.state,
-                        ),
-                    )
-                }
-            }
-        }
-
-        /** 用一次临时投影逐条 accept，把每个改动节点相对该节点上次写入的 token 差记到当前事件上。 */
-        private fun estimateCandidates(
-            stored: List<StoredChatEvent>,
-            projectionState: ChatProjectionState,
-        ): List<TimelineSliceCandidate> {
-            if (stored.isEmpty()) return emptyList()
-            val projector = newProjector(projectionState.chatTitle, projectionState.users)
-            return estimateChatEventCandidates(projector, renderer, stored, blockedUsers::redact)
-        }
-
-        /**
-         * 读库重放在当前协程完成；冷启动（尚未进入运行态）直接换上，运行期只把换投影器这件事投给串行队列，
-         * 避免读库和重放占住事件消费。
-         */
-        override suspend fun applyCheckpoint(cursor: TimelineCursor?, state: JsonElement?) {
-            val projectionState = state?.let {
-                projectionJson.decodeFromJsonElement(ChatProjectionState.serializer(), it)
-            }
-            val rebuilt = buildProjection(cursor, projectionState)
-            val running = this@ChatSession.state
-            if (running == null) {
-                projectionMutex.withLock {
-                    projector = rebuilt.projector
-                    lastAppliedSeq = rebuilt.lastSeq
-                }
-                return
-            }
-            val done = CompletableDeferred<Unit>()
-            if (running.compactionCommands.trySend(CompactionCommand(rebuilt, done)).isFailure) return
-            done.await()
-        }
-
-        private fun projectionStateOf(state: JsonElement?): ChatProjectionState =
-            state?.let { projectionJson.decodeFromJsonElement(ChatProjectionState.serializer(), it) }
-                ?: ChatProjectionState()
-    }
-
-    //endregion
-
     //region 触发判定（Mention / 回复自己 / 关联频道帖）
 
     private suspend fun classifyTriggers(
         running: RunningState,
         message: ChatEventPayload.Message,
-        snapshot: IntermediateContext,
         seq: Long,
     ): ChatTrigger.Message {
-        val isReplied = isReplyingToMe(message.replyToMessageId, snapshot)
+        val isReplied = isReplyingToMe(message.replyToMessageId, running.agent)
         val isMentioned = isMentioningMe(running, message)
         return ChatTrigger.Message(
             isMentioned = isMentioned,
@@ -829,19 +585,11 @@ class ChatSession(
         )
     }
 
-    private suspend fun isReplyingToMe(
-        replyToId: String?,
-        snapshot: IntermediateContext,
-    ): Boolean {
+    private suspend fun isReplyingToMe(replyToId: String?, owner: Agent): Boolean {
         if (replyToId == null) return false
-        val inMemory = snapshot.nodes.firstOrNull { node ->
-            node is ContextNode.Message && node.message.messageId == replyToId
-        } as? ContextNode.Message
-        return if (inMemory != null) {
-            inMemory.message.isMyself
-        } else {
-            repository.isMessageFromMyself(chatId, replyToId)
-        }
+        val local = owner.context.withHistoryLock { timeline.original(replyToId) }
+        return if (local is ContextNode.Message) local.message.isMyself
+        else repository.isMessageFromMyself(chatId, replyToId)
     }
 
     private fun isMentioningMe(
@@ -885,86 +633,6 @@ class ChatSession(
         const val COMPACT_NOTHING_NOTICE = "没有可压缩的内容。"
         const val COMPACT_FAILED_NOTICE = "上下文压缩失败，详见日志。"
         const val COMPACT_BUSY_NOTICE = "已经在压缩了，请稍候。"
-    }
-}
-
-/** 聊天投影在压缩切点时刻的状态；只用于让重建后的 Projector 接上群名与改名检测。 */
-@Serializable
-internal data class ChatProjectionState(
-    val chatTitle: String? = null,
-    val users: Map<String, ContextUser> = emptyMap(),
-)
-
-internal data class SlicedChatEvents(
-    val entries: List<TimelineEntry>,
-    val state: ChatProjectionState,
-)
-
-/**
- * 按切点 [upTo] 切出待摘要的聊天渲染条目与切点时刻的群名/成员表。
- *
- * 传入 [skipUpTo] 时，先重放 `<= skipUpTo` 保住群名和成员表，再从这份状态起干净投影器重放 `(skipUpTo, upTo]`，
- * 只把保留段渲染给摘要模型。
- */
-internal fun sliceChatEvents(
-    newProjector: (String?, Map<String, ContextUser>) -> Projector,
-    renderer: Renderer,
-    stored: List<StoredChatEvent>,
-    initialState: ChatProjectionState,
-    upTo: TimelineCursor,
-    skipUpTo: TimelineCursor? = null,
-    redact: (ChatEvent) -> ChatEvent? = { it },
-): SlicedChatEvents {
-    var index = 0
-    val baseState = if (skipUpTo == null) {
-        initialState
-    } else {
-        val skippedProjector = newProjector(initialState.chatTitle, initialState.users)
-        while (index < stored.size && stored[index].seq <= skipUpTo.seq) {
-            val event = stored[index++]
-            val redacted = redact(event.event) ?: continue
-            skippedProjector.accept(redacted, event.seq)
-        }
-        val skipped = skippedProjector.snapshot()
-        ChatProjectionState(chatTitle = skipped.chatTitle, users = skipped.users)
-    }
-
-    val keptProjector = newProjector(baseState.chatTitle, baseState.users)
-    while (index < stored.size && stored[index].seq <= upTo.seq) {
-        val event = stored[index++]
-        val redacted = redact(event.event) ?: continue
-        keptProjector.accept(redacted, event.seq)
-    }
-    val snapshot = keptProjector.snapshot()
-    return SlicedChatEvents(
-        entries = renderer.render(snapshot).nodes,
-        state = ChatProjectionState(chatTitle = snapshot.chatTitle, users = snapshot.users),
-    )
-}
-
-/** 逐条把聊天事件折叠进 [projector]，按每个改动节点相对上一次写入的 token 差归因到当前事件。 */
-internal fun estimateChatEventCandidates(
-    projector: Projector,
-    renderer: Renderer,
-    stored: List<StoredChatEvent>,
-    redact: (ChatEvent) -> ChatEvent? = { it },
-): List<TimelineSliceCandidate> {
-    val nodeTokens = ArrayList<Long>()
-    return stored.map { event ->
-        var delta = 0L
-        val effective = redact(event.event)
-        if (effective != null) {
-            for (write in projector.accept(effective, event.seq)) {
-                while (nodeTokens.size <= write.index) nodeTokens += 0L
-                val tokens = renderer.renderNode(write.node)?.let(TokenEstimator::estimateEntry) ?: 0L
-                delta += tokens - nodeTokens[write.index]
-                nodeTokens[write.index] = tokens
-            }
-        }
-        TimelineSliceCandidate(
-            cursor = TimelineCursor.of(event.seq),
-            estimatedTokens = delta,
-        )
     }
 }
 

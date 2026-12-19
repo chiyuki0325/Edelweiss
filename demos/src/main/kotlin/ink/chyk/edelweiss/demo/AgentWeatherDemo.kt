@@ -3,7 +3,7 @@ package ink.chyk.edelweiss.demo
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentState
-import ink.chyk.edelweiss.agent.ExternalTimeline
+import ink.chyk.edelweiss.agent.RecordTimeline
 import ink.chyk.edelweiss.agent.PersistentStepJournal
 import ink.chyk.edelweiss.agent.TemporaryStates
 import ink.chyk.edelweiss.agent.TimelineEntry
@@ -67,8 +67,8 @@ private suspend fun runAgentWeatherDemo(
     val journal = PersistentStepJournal(agentId, repository)
 
     val promptSeq = sequences.next()
-    val timeline: suspend () -> List<TimelineEntry> = {
-        listOf(
+    val timeline = RecordTimeline<DemoUserMessage>().apply {
+        append(
             DemoUserMessage(
                 seq = promptSeq,
                 content = listOf(
@@ -79,9 +79,10 @@ private suspend fun runAgentWeatherDemo(
     }
     val context = AgentContext(
         agentId = agentId,
-        externalTimelines = listOf(ExternalTimeline { timeline() }),
+        externalTimelines = listOf(timeline),
         journal = journal,
         sequencer = sequences,
+        progress = sequences.progress,
         currentModelName = api.config.model,
     )
     val loop = AgentLoop(
@@ -96,7 +97,7 @@ private suspend fun runAgentWeatherDemo(
     check(loop.start()) { "AgentLoop 已经在运行" }
     loop.state.first { it == AgentState.IDLE }
 
-    val steps = journal.completedSteps()
+    val steps = journal.entries()
     check(steps.isNotEmpty()) {
         "AgentLoop 没有产生 completed step；模型请求可能失败了，检查日志"
     }
