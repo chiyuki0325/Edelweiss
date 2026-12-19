@@ -1,12 +1,14 @@
 package ink.chyk.edelweiss.agent.background
 
-import ink.chyk.edelweiss.agent.timeline.Sequencer
+import ink.chyk.edelweiss.agent.newTestAgent
+import ink.chyk.edelweiss.agent.scriptedLlm
+import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.llm.LlmInputContent
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -45,13 +47,22 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
 class BackgroundTaskManagerTest {
+    private val sequencer = InMemorySequencer()
+    private val owner = newTestAgent(
+        id = "agent-test",
+        llm = scriptedLlm { _, _ -> error("Unexpected model call") },
+        sequencer = sequencer,
+    )
+
+    @AfterTest
+    fun tearDown() = owner.close()
 
     //region 前台快速路径与基本终态分类
 
     @Test
     fun `completes within foregroundWait without touching store or activeTasks`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         try {
             val result = manager.runOrBackground(
@@ -79,7 +90,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `foreground exception returns error outcome without touching store`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
@@ -104,7 +115,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `background exception records FAILED status with error summary`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         val allowFail = CompletableDeferred<Unit>()
         try {
@@ -138,7 +149,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `killTask terminates running background task and records KILLED with live summary`(): Unit = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         val cleanedUp = CompletableDeferred<Unit>()
         try {
@@ -199,7 +210,7 @@ class BackgroundTaskManagerTest {
                 allowRecordStartedFinish.await()
             },
         )
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         try {
             val call = async {
@@ -255,7 +266,7 @@ class BackgroundTaskManagerTest {
                     allowRecordStartedFinish.await()
                 },
             )
-            val manager = BackgroundTaskManager(store)
+            val manager = BackgroundTaskManager(owner, store)
             val (completions, collector) = collectCompletions(manager)
             val stopAttacker = CompletableDeferred<Unit>()
             val attacker = launch(Dispatchers.Default) {
@@ -313,7 +324,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `cancelling caller during foregroundWait cancels tool without writing store`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val toolStarted = CompletableDeferred<Unit>()
         val toolCleanedUp = CompletableDeferred<Unit>()
         try {
@@ -349,7 +360,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `cancelling caller after promotion does not affect running background task`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         val allowFinish = CompletableDeferred<Unit>()
         try {
@@ -393,7 +404,7 @@ class BackgroundTaskManagerTest {
         val store = HookedBackgroundTaskStore(
             onRecordStarted = { throw IllegalStateException("db unavailable") },
         )
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         try {
             val error = assertFailsWith<IllegalStateException> {
                 manager.runOrBackground(
@@ -429,7 +440,7 @@ class BackgroundTaskManagerTest {
                 awaitCancellation()
             },
         )
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         try {
             val caller = launch {
                 manager.runOrBackground(
@@ -465,7 +476,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `close during foregroundWait fails fast without promoting dead task`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val toolStarted = CompletableDeferred<Unit>()
         val toolCleanedUp = CompletableDeferred<Unit>()
 
@@ -511,7 +522,7 @@ class BackgroundTaskManagerTest {
                 allowRecordStartedFinish.await()
             },
         )
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
 
         val call = async(Dispatchers.Default) {
             manager.runOrBackground(
@@ -544,7 +555,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `close during background execution drains tool cleanup without writing terminal status`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         var cleanedUp = false
         try {
@@ -580,7 +591,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `runOrBackground rejects new calls after close`(): Unit = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         withContext(Dispatchers.IO) { manager.close() }
 
         val invoked = AtomicBoolean(false)
@@ -608,7 +619,7 @@ class BackgroundTaskManagerTest {
     fun `concurrent promotions maintain sorted activeTasks snapshots with dynamic liveSummary and independent completion`(): Unit =
         runBlocking {
             val store = HookedBackgroundTaskStore()
-            val manager = BackgroundTaskManager(store)
+            val manager = BackgroundTaskManager(owner, store)
             val (completions, collector) = collectCompletions(manager)
             val allowFirstFinish = CompletableDeferred<Unit>()
             val allowSecondFinish = CompletableDeferred<Unit>()
@@ -688,7 +699,7 @@ class BackgroundTaskManagerTest {
                 throw IllegalStateException("disk full")
             },
         )
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         val allowFinish = CompletableDeferred<Unit>()
         try {
@@ -729,7 +740,7 @@ class BackgroundTaskManagerTest {
         runBlocking {
             val clock = MutableClock(Instant.fromEpochMilliseconds(1_000L))
             val store = HookedBackgroundTaskStore()
-            val manager = BackgroundTaskManager(store = store, clock = clock)
+            val manager = BackgroundTaskManager(owner, store, clock = clock)
             val (completions, collector) = collectCompletions(manager)
             val gates = List(3) { CompletableDeferred<Unit>() }
             try {
@@ -767,7 +778,7 @@ class BackgroundTaskManagerTest {
     @Test
     fun `killTaskTool validates task_id and returns expected json for killed and missing tasks`(): Unit = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(store)
+        val manager = BackgroundTaskManager(owner, store)
         val (completions, collector) = collectCompletions(manager)
         try {
             val tool = manager.killTaskTool
@@ -810,7 +821,7 @@ class BackgroundTaskManagerTest {
     fun `internal CancellationException inside background block records INTERRUPTED and cleans up activeTasks`(): Unit =
         runBlocking {
             val store = HookedBackgroundTaskStore()
-            val manager = BackgroundTaskManager(store)
+            val manager = BackgroundTaskManager(owner, store)
             val (completions, collector) = collectCompletions(manager)
             val triggerInternalCancel = CompletableDeferred<Unit>()
             try {
@@ -855,12 +866,8 @@ class BackgroundTaskManagerTest {
         }
     }
 
-    private class HookedBackgroundTaskStore(
-        private val delegate: InMemoryBackgroundTaskStore =
-            InMemoryBackgroundTaskStore(
-                "agent-test",
-                AtomicLong(0L).let { counter -> Sequencer { counter.incrementAndGet() } },
-            ),
+    private inner class HookedBackgroundTaskStore(
+        private val delegate: InMemoryBackgroundTaskStore = InMemoryBackgroundTaskStore(owner.id, sequencer),
         private val onRecordStarted: suspend () -> Unit = {},
         private val onRecordFinished: suspend () -> Unit = {},
     ) : BackgroundTaskStore by delegate {

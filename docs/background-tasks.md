@@ -91,7 +91,7 @@ t = 30.0s [AgentScheduler → AgentLoop]
 
 落盘的粒度是整个 step：`executeTools` 要收齐本 step 所有泳道的 `ToolResult` 才调 `context.completeStep`，所以上图中 `t = 10.0s` 到 `10.1s` 之间不会为单独的 bash 调用插一次落盘。
 
-完成记录在发出通知前已经进入内存。若当前运行的后续快照读到了它，并且本轮正常结束，调度器会按[已处理位置](chat-timeline.md#6-已读已处理和唤醒)消除这次唤醒。
+完成记录在发出通知前已经进入 `BackgroundTaskManager` 的内存时间线。纯内存 agent 只在这里保留完成记录。持久化 agent 恢复时从数据库加载压缩切点之后的记录。若当前运行的后续快照读到了它，并且本轮正常结束，调度器会按[已处理位置](chat-timeline.md#6-已读已处理和唤醒)消除这次唤醒。
 
 ## 后台任务的压缩切点
 

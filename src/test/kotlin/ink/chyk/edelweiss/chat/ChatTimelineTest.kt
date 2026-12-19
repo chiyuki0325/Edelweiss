@@ -25,6 +25,7 @@ import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.chat.timeline.ChatProjector
+import ink.chyk.edelweiss.chat.timeline.ChatRenderer
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.config.ChatConfig
@@ -267,10 +268,12 @@ class ChatTimelineTest {
             session.accept(event.copy(payload = msg("B", "同去").copy(replyToMessageId = "A")))
             session.accept(event.copy(payload = edit("北京")))
             session.accept(event.copy(payload = Delete("A")))
-            val input = assertNotNull(session.agent).context.snapshot()
-            assertEquals(3L, input.seq)
-            assertContains(input.text(), "上海")
-            assertFalse("北京" in input.text())
+            val history = session.recentHistory()
+            assertEquals(listOf(1L, 2L), history.map { it.seq })
+            val rendered = history.mapNotNull(ChatRenderer()::render).flatMap { it.content }
+                .filterIsInstance<LlmInputContent.Text>().joinToString { it.text }
+            assertContains(rendered, "上海")
+            assertFalse("北京" in rendered)
             assertEquals(4, app.chatEvents.load(chatId).size)
         }
         DriverManager.getConnection("jdbc:sqlite:$path").use { db ->

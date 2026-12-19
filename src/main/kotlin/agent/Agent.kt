@@ -204,13 +204,15 @@ class Agent internal constructor(
     var arrivals: Flow<AgentMessage> = emptyFlow()
         private set
 
-    internal lateinit var context: AgentContext
-        private set
+    private lateinit var context: AgentContext
     val readUpToSeq: Long get() = context.readUpToSeq
     val handledUpToSeq: Long get() = context.handledUpToSeq
 
+    /** 外部记录的提交和内存更新与本 agent 的快照共用一把锁。 */
+    internal suspend fun <T> withHistoryLock(block: suspend () -> T): T = context.withHistoryLock(block)
+
     internal suspend fun receive(from: String, type: AgentMessageType, content: String): AgentMessage =
-        context.withHistoryLock {
+        withHistoryLock {
             requireNotNull(inbox).deliver(from, type, content)
         }
 
