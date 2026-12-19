@@ -14,7 +14,8 @@
 |---|---|
 | [model](model/README.md) | 平台共用的事件、正文、用户和附件 |
 | [timeline](timeline/README.md) | 计算投影，持有近期条目，渲染模型输入 |
-| `persistence` | 事件归档、投影读写、离线状态和旧聊天记录的恢复 |
+| `persistence` | 事件归档、投影读写和离线状态 |
+| `migration` | 用旧事件及其原有序号重建聊天投影 |
 | `prompt` | 主聊天的系统提示词和尾部提示词。通用模板引擎在顶层 `prompt` 包 |
 | `tools` | 发消息、表态、读取附件等聊天工具及发送前检查 |
 

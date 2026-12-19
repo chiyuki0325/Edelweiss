@@ -29,6 +29,7 @@ import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
 import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
 import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
@@ -198,8 +199,8 @@ class ChatSession(
                             )
                         }
                     },
-                    restoreSources = { repository.restore(timeline, it, blockedUsers) },
-                    persistState = { repository.saveTitle(timeline, it) },
+                    restoreSources = ::restoreHistory,
+                    persistState = { cutoff -> repository.saveTitle(chatId, timeline.titleAt(cutoff)) },
                     trailingPrompt = { agent -> buildTrailingPrompt(agent) },
                     externalTimelines = listOf(timeline),
                     tools = { agent ->
@@ -245,6 +246,16 @@ class ChatSession(
             state = running
             if (offline) running.scheduler.goOffline()
         }
+    }
+
+    private suspend fun restoreHistory(cutoff: Long) {
+        val history = repository.loadHistory(chatId, cutoff)
+        timeline.restore(
+            history.nodes.mapNotNull { blockedUsers.redact(chatId, it) },
+            history.members,
+            history.compactedTitle,
+            history.currentTitle,
+        )
     }
 
     /** 停止接收新事件，等待队列在超时内排空后关闭协程、调度器并移除注册表中的 agent。 */
@@ -402,7 +413,15 @@ class ChatSession(
     suspend fun accept(event: ChatEvent, onCommit: () -> Unit = {}): StoredChatEvent {
         val context = requireNotNull(agent) { "Chat session stopped: $chatId" }.context
         return context.withHistoryLock {
-            repository.append(event, timeline, context.readUpToSeq, onCommit)
+            val (id, mutation) = repository.write {
+                val id = archive(event)
+                val mutation = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
+                apply(chatId, mutation, timeline.compactedTitle)
+                onCommit()
+                id to mutation
+            }
+            timeline.apply(mutation)
+            StoredChatEvent(id, event, mutation.messageSeq)
         }
     }
 

@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.TemporaryStates
+import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
@@ -46,6 +47,7 @@ fun main() = runBlocking {
         runAgentWeatherDemo(
             api = api,
             repository = AgentStepRepository(database),
+            progressRepository = AgentProgressRepository(database, sequences),
             sequences = sequences,
             modelName = model.model,
         )
@@ -58,6 +60,7 @@ private const val DEMO_DATABASE_PATH = "./data/agent-weather-demo.db"
 private suspend fun runAgentWeatherDemo(
     api: LlmApi,
     repository: AgentStepRepository,
+    progressRepository: AgentProgressRepository,
     sequences: SequenceRepository,
     modelName: String,
 ) {
@@ -80,7 +83,7 @@ private suspend fun runAgentWeatherDemo(
         externalTimelines = listOf(timeline),
         journal = journal,
         sequencer = sequences,
-        progress = sequences.progress,
+        progress = progressRepository,
         currentModelName = api.config.model,
     )
     val loop = AgentLoop(

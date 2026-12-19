@@ -9,4 +9,7 @@ data class ChatMutation(
     val removed: List<Long> = emptyList(),
     val user: ChatUser? = null,
     val title: String? = null,
-)
+) {
+    /** 同时追加改名和消息时，只有消息的序号用于调度。 */
+    val messageSeq: Long? get() = appended.singleOrNull { it is ChatNode.Message }?.seq
+}

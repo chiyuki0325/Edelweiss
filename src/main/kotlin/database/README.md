@@ -61,12 +61,12 @@ ORDER BY seq;
 
 ## 仓库归属
 
-[表定义](tables/README.md)集中在 `database.tables`。各业务包负责从表中读写自己的数据。`openDatabase` 统一编排结构迁移，旧聊天事件的投影恢复由 [LegacyChatProjection.kt](../chat/persistence/LegacyChatProjection.kt) 完成。
+[表定义](tables/README.md)集中在 `database.tables`。各业务包负责从表中读写自己的数据。`openDatabase` 统一编排结构迁移，旧聊天事件的投影恢复由 [LegacyChatProjection.kt](../chat/migration/LegacyChatProjection.kt) 完成。
 
 | 包 | 仓库与行为 |
 |---|---|
 | [agent.persistence](../agent/persistence) | `SequenceRepository` 发号，`AgentProgressRepository` 保存已读和已处理位置，`AgentCompactionRepository` 保存检查点。step、来信和后台任务结果也在这里持久化 |
-| [chat.persistence](../chat/persistence) | `ChatEventRepository` 在同一事务里归档事件、写入投影和相关聊天状态，提交后更新内存。`ChatModeRepository` 读写离线开关 |
+| [chat.persistence](../chat/persistence) | `ChatEventRepository.write` 提供归档、领号和写入投影的事务。`ChatSession` 在事务内调用投影器，提交后更新内存。`ChatModeRepository` 读写离线开关 |
 | [adapter.onebot.persistence](../adapter/onebot/persistence) | `OneBotInboxRepository` 保存待转换的原始事件。移除队头与提交投影共用一个事务，回滚后可以重试 |
 | [adapter.telegram.persistence](../adapter/telegram/persistence) | `TelegramInstantViewImageRepository` 登记 Instant View 图片引用并回填媒体 ID |
 | [media.persistence](../media/persistence) | `MediaDescriptionRepository` 按内容和详尽度读写媒体描述 |

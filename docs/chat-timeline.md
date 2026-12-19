@@ -127,13 +127,13 @@ seq       聊天时间线
 
 ### 一次变化只计算一次
 
-以 Alice 在首次已读前编辑 A 为例。`ChatSession.accept()` 在主 agent 的历史锁内调用 `ChatEventRepository.append()`。投影器根据内存里的 A 和已读位置，算出要把第 1 条的正文换成北京。它把这次操作记录在一份 `ChatMutation` 里。数据库和内存按同一份变更更新。
+以 Alice 在首次已读前编辑 A 为例。`ChatSession.accept()` 取得主 agent 的历史锁，通过 `ChatEventRepository.write` 开启事务。会话在事务内调用投影器。投影器根据内存里的 A 和已读位置，算出要把第 1 条的正文换成北京。它把这次操作记录在一份 `ChatMutation` 里。数据库和内存按同一份变更更新。
 
 | 执行范围 | 发生的事 |
 |---|---|
-| 锁内，SQLite 事务中 | 归档平台事件，调用 `ChatProjector.project()`。每个新增条目在这里领号。这次只替换第 1 条，不领号 |
-| 同一事务中 | 把变更写入 `chat_timeline`，一并保存涉及的群名和成员信息。OneBot 在这里移除对应的原始收件箱记录 |
-| 锁内，提交成功后 | 调用 `ChatTimeline.apply()` 更新内存中的条目和索引 |
+| 锁内，SQLite 事务中 | 会话通过 `Write.archive()` 归档平台事件，再调用 `ChatProjector.project()`。投影器每追加一个条目就调用一次 `Write.nextSeq()`。这次只替换第 1 条，不领号 |
+| 同一事务中 | `Write.apply()` 把变更写入 `chat_timeline`，一并保存涉及的群名和成员信息。OneBot 在这里移除对应的原始收件箱记录 |
+| 锁内，提交成功后 | 会话调用 `ChatTimeline.apply()` 更新内存中的条目和索引，再用 `ChatMutation.messageSeq` 构造通知 |
 | 释放锁后 | 平台客户端发布已提交的事件，会话处理命令和通知 |
 
 `ChatMutation` 的 `appended` 和 `replaced` 保存新条目和替换后的条目，`removed` 保存要移除的序号。`user` 和 `title` 分别携带这次变化涉及的成员信息和群名。

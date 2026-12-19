@@ -58,7 +58,7 @@
 <text class="m" x="177" y="113">消息事件（image / file 段）</text>
 <text class="k" x="352" y="160">下载字节，put(sha256)</text>
 <text class="s" x="352" y="188">全部类型，含群文件；超过 20M 的不归档</text>
-<text class="m" x="432" y="215">append(event)：附件带 mediaId，fileRef 保留</text>
+<text class="m" x="432" y="215">会话归档事件，附件保留 mediaId 和 fileRef</text>
 <text class="m" x="680" y="315">按 (chatId, messageId) 查</text>
 <text class="s" x="680" y="339">取第 index 个附件</text>
 <text class="m" x="600" y="377">先按 mediaId：get(mediaId)</text>

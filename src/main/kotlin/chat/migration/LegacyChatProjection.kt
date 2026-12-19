@@ -1,7 +1,9 @@
-package ink.chyk.edelweiss.chat.persistence
+package ink.chyk.edelweiss.chat.migration
 
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
+import ink.chyk.edelweiss.chat.persistence.messageIdOrNull
 import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
@@ -30,6 +32,8 @@ private fun migrateChat(
     cutoff: Long,
     appendOnly: Boolean,
 ) {
+    // 复用数据库迁移已开启的事务，旧事件沿用原有的序号。
+    val write = repo.Write()
     val timeline = ChatTimeline(chatId)
     val json = Json { ignoreUnknownKeys = true }
     var crossed = false
@@ -57,10 +61,10 @@ private fun migrateChat(
                 val change = ChatProjector { seq }.project(event, timeline, if (appendOnly) Long.MAX_VALUE else 0L)
                 // 旧记录只有一个位置，留给原消息，不给派生的改名记录重新编号。
                 val mutation = change.copy(appended = change.appended.filterNot { it is ChatNode.UserRenamed })
-                repo.apply(chatId, mutation, timeline.compactedTitle)
+                write.apply(chatId, mutation, timeline.compactedTitle)
                 timeline.apply(mutation)
             }
         }
     }
-    repo.saveTitle(timeline, cutoff)
+    repo.saveTitle(chatId, timeline.titleAt(cutoff))
 }

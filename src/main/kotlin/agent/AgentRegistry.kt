@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.agent.compaction.ContextBudgetHook
 import ink.chyk.edelweiss.agent.compaction.ContextCompactor
 import ink.chyk.edelweiss.agent.compaction.ContextOverflow
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.PersistentBackgroundTaskStore
@@ -55,6 +56,7 @@ import org.slf4j.LoggerFactory
 class AgentRegistry(
     llms: Map<String, LlmApi>,
     private val stepRepository: AgentStepRepository,
+    private val progressRepository: AgentProgressRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
     private val backgroundTaskRepository: BackgroundTaskRepository? = null,
     private val mailboxStore: AgentMailboxStore? = null,
@@ -248,7 +250,7 @@ class AgentRegistry(
             externalTimelines = externalTimelines,
             journal = journal,
             sequencer = agentSequencer,
-            progress = if (spec.persistJournal) sequencer.progress else null,
+            progress = if (spec.persistJournal) progressRepository else null,
             captureSystemPrompt = { spec.captureSystemPrompt(agent) },
             restoreSources = { cutoff ->
                 spec.restoreSources(cutoff)

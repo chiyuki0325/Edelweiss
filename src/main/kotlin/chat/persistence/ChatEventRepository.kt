@@ -1,16 +1,12 @@
 package ink.chyk.edelweiss.chat.persistence
 
-import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
-import ink.chyk.edelweiss.chat.model.StoredChatEvent
 import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.chat.timeline.ChatNode
-import ink.chyk.edelweiss.chat.timeline.ChatProjector
-import ink.chyk.edelweiss.chat.timeline.ChatTimeline
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatTimelineTable as Nodes
 import ink.chyk.edelweiss.database.tables.ChatUsersTable as Users
@@ -36,103 +32,103 @@ import org.jetbrains.exposed.v1.jdbc.upsert
 
 class ChatEventRepository(
     private val database: Database,
-    sequences: SequenceRepository = SequenceRepository(database),
+    private val sequences: SequenceRepository = SequenceRepository(database),
 ) {
     private val json = Json {
         encodeDefaults = true
         ignoreUnknownKeys = true
     }
 
-    private val projector = ChatProjector(sequences::nextInTransaction)
-
     //region 事件归档与投影
 
-    /** 调用者持有主 agent 的历史锁。OneBot 的收件箱记录在同一事务中交接。 */
-    suspend fun append(
-        event: ChatEvent,
-        timeline: ChatTimeline,
-        readUpToSeq: Long,
-        onCommit: () -> Unit = {},
-    ): StoredChatEvent = withContext(Dispatchers.IO) {
-        val (id, mutation) = transaction(database) {
-            val id = ChatEventsTable.insert {
-                it[chatId] = event.chatId
-                it[messageId] = event.payload.messageIdOrNull()
-                it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
-                it[occurredAtMs] = event.occurredAt.toEpochMilliseconds()
-                it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
-            }[ChatEventsTable.id]
-            val changes = projector.project(event, timeline, readUpToSeq)
-            apply(event.chatId, changes, timeline.compactedTitle)
-            onCommit()
-            id to changes
-        }
-        timeline.apply(mutation)
-        StoredChatEvent(id, event, mutation.appended.filterIsInstance<ChatNode.Message>().singleOrNull()?.seq)
+    /** 事件归档、领号、投影写入和 OneBot 收件箱交接共用一个事务。 */
+    suspend fun <T> write(block: Write.() -> T): T = withContext(Dispatchers.IO) {
+        transaction(database) { Write().block() }
     }
 
-    internal fun apply(id: String, mutation: ChatMutation, stableTitle: String?) {
-        for (seq in mutation.removed) {
-            check(Nodes.deleteWhere { Nodes.seq eq seq } == 1)
-        }
-        for (node in mutation.replaced) {
-            check(Nodes.update({ Nodes.seq eq node.seq }) {
-                it[text] = node.searchableText()
-                it[payload] = json.encodeToString<ChatNode>(node)
-            } == 1)
-        }
-        for (node in mutation.appended) {
-            Nodes.insert {
-                it[seq] = node.seq
-                it[chatId] = id
-                it[messageId] = node.relatedId
-                it[kind] = node.kind
-                it[receivedAtMs] = node.receivedAt.toEpochMilliseconds()
-                it[occurredAtMs] = node.occurredAt.toEpochMilliseconds()
-                it[text] = node.searchableText()
-                it[payload] = json.encodeToString<ChatNode>(node)
+    inner class Write internal constructor() {
+        fun archive(event: ChatEvent): Long = ChatEventsTable.insert {
+            it[chatId] = event.chatId
+            it[messageId] = event.payload.messageIdOrNull()
+            it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
+            it[occurredAtMs] = event.occurredAt.toEpochMilliseconds()
+            it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
+        }[ChatEventsTable.id]
+
+        fun nextSeq(): Long = sequences.nextInTransaction()
+
+        fun apply(id: String, mutation: ChatMutation, stableTitle: String?) {
+            for (seq in mutation.removed) {
+                check(Nodes.deleteWhere { Nodes.seq eq seq } == 1)
             }
-        }
-        mutation.user?.let { user ->
-            Users.upsert {
-                it[chatId] = id
-                it[userId] = user.id
-                it[displayName] = user.displayName
-                it[username] = user.username
-                it[isBot] = user.isBot
+            for (node in mutation.replaced) {
+                check(Nodes.update({ Nodes.seq eq node.seq }) {
+                    it[text] = node.searchableText()
+                    it[payload] = json.encodeToString<ChatNode>(node)
+                } == 1)
             }
-        }
-        mutation.title?.let { title ->
-            Chats.update({ Chats.chatId eq id }) {
-                it[currentTitle] = title
-                it[compactedTitle] = stableTitle ?: title
+            for (node in mutation.appended) {
+                Nodes.insert {
+                    it[seq] = node.seq
+                    it[chatId] = id
+                    it[messageId] = node.relatedId
+                    it[kind] = node.kind
+                    it[receivedAtMs] = node.receivedAt.toEpochMilliseconds()
+                    it[occurredAtMs] = node.occurredAt.toEpochMilliseconds()
+                    it[text] = node.searchableText()
+                    it[payload] = json.encodeToString<ChatNode>(node)
+                }
+            }
+            mutation.user?.let { user ->
+                Users.upsert {
+                    it[chatId] = id
+                    it[userId] = user.id
+                    it[displayName] = user.displayName
+                    it[username] = user.username
+                    it[isBot] = user.isBot
+                }
+            }
+            mutation.title?.let { title ->
+                Chats.update({ Chats.chatId eq id }) {
+                    it[currentTitle] = title
+                    it[compactedTitle] = stableTitle ?: title
+                }
             }
         }
     }
 
     /** 在保存摘要的事务内同步切点处的群名。 */
-    fun saveTitle(timeline: ChatTimeline, cutoff: Long) {
-        Chats.update({ Chats.chatId eq timeline.chatId }) {
-            it[compactedTitle] = timeline.titleAt(cutoff)
+    fun saveTitle(chatId: String, title: String?) {
+        Chats.update({ Chats.chatId eq chatId }) {
+            it[compactedTitle] = title
         }
     }
 
-    suspend fun restore(timeline: ChatTimeline, cutoff: Long, blocked: BlockedUserPolicy) =
-        withContext(Dispatchers.IO) {
-            val id = timeline.chatId
-            val (state, members, rows) = transaction(database) {
-                Chats.insertIgnore { it[chatId] = id }
-                val state = Chats.selectAll().where { Chats.chatId eq id }.single()
-                val members = Users.selectAll().where { Users.chatId eq id }.map {
-                    ChatUser(it[Users.userId], it[Users.displayName], it[Users.isBot], it[Users.username])
-                }
-                val rows = Nodes.selectAll().where { (Nodes.chatId eq id) and (Nodes.seq greater cutoff) }
-                    .orderBy(Nodes.seq).map { it[Nodes.payload] }
-                Triple(state, members, rows)
+    data class History(
+        val nodes: List<ChatNode>,
+        val members: List<ChatUser>,
+        val compactedTitle: String?,
+        val currentTitle: String?,
+    )
+
+    suspend fun loadHistory(chatId: String, cutoff: Long): History = withContext(Dispatchers.IO) {
+        val (state, members, rows) = transaction(database) {
+            Chats.insertIgnore { it[Chats.chatId] = chatId }
+            val state = Chats.selectAll().where { Chats.chatId eq chatId }.single()
+            val members = Users.selectAll().where { Users.chatId eq chatId }.map {
+                ChatUser(it[Users.userId], it[Users.displayName], it[Users.isBot], it[Users.username])
             }
-            val nodes = rows.mapNotNull { blocked.redact(id, json.decodeFromString<ChatNode>(it)) }
-            timeline.restore(nodes, members, state[Chats.compactedTitle], state[Chats.currentTitle])
+            val rows = Nodes.selectAll().where { (Nodes.chatId eq chatId) and (Nodes.seq greater cutoff) }
+                .orderBy(Nodes.seq).map { it[Nodes.payload] }
+            Triple(state, members, rows)
         }
+        History(
+            nodes = rows.map { json.decodeFromString<ChatNode>(it) },
+            members = members,
+            compactedTitle = state[Chats.compactedTitle],
+            currentTitle = state[Chats.currentTitle],
+        )
+    }
 
     //endregion
 
