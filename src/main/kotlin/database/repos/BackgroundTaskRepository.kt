@@ -2,13 +2,14 @@ package ink.chyk.edelweiss.database.repos
 
 import ink.chyk.edelweiss.agent.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.BackgroundTaskStatus
-import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
+import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
@@ -16,7 +17,6 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import kotlin.time.Instant
 
 /** 后台任务表的 DB 访问层，负责任务落库、终态更新、崩溃恢复与按完成序号加载时间线。 */
 class BackgroundTaskRepository(
@@ -102,13 +102,13 @@ class BackgroundTaskRepository(
      */
     suspend fun loadCompletedAfter(
         agentId: String,
-        after: TimelineCursor? = null,
+        after: Long = 0,
     ): List<BackgroundTaskRecord> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
             BackgroundTasksTable.selectAll()
                 .where { BackgroundTasksTable.agentId eq agentId }
                 .andWhere { BackgroundTasksTable.status neq BackgroundTaskStatus.RUNNING.name }
-                .andAfterCursor(BackgroundTasksTable.completedSeq, after)
+                .andWhere { BackgroundTasksTable.completedSeq greater after }
                 .orderBy(BackgroundTasksTable.completedSeq to SortOrder.ASC)
                 .toList()
         }

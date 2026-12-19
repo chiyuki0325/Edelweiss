@@ -723,7 +723,7 @@ class BackgroundTaskManagerTest {
     }
 
     @Test
-    fun `completedTimeline and advanceCursor follow completion sequence and stay monotonic`(): Unit =
+    fun `completed timeline follows completion order even if tasks started in another order`(): Unit =
         runBlocking {
             val clock = MutableClock(Instant.fromEpochMilliseconds(1_000L))
             val store = HookedBackgroundTaskStore()
@@ -756,18 +756,6 @@ class BackgroundTaskManagerTest {
                 withTimeout(2.seconds) { completions.receive() }
 
                 assertEquals(listOf(2L, 3L, 1L), manager.completedTimeline().map { it.id })
-
-                // 游标推进到任务 2 的完成序号，任务 3 和任务 1 都保留
-                manager.advanceCursor(TimelineCursor.of(1L))
-                assertEquals(listOf(3L, 1L), manager.completedTimeline().map { it.id })
-
-                // 传入更旧的游标不得回退
-                manager.advanceCursor(TimelineCursor.of(0L))
-                assertEquals(listOf(3L, 1L), manager.completedTimeline().map { it.id })
-
-                // 推进到最后一条之后时间线清空
-                manager.advanceCursor(TimelineCursor.of(3L))
-                assertTrue(manager.completedTimeline().isEmpty())
             } finally {
                 collector.cancel()
                 withContext(Dispatchers.IO) { manager.close() }

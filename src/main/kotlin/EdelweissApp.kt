@@ -5,14 +5,16 @@ import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.PlatformClient
 import ink.chyk.edelweiss.adapter.chatPlatform
+import ink.chyk.edelweiss.adapter.models.ChatEvent
+import ink.chyk.edelweiss.adapter.models.StoredChatEvent
 import ink.chyk.edelweiss.adapter.onebot.OneBotAdapter
 import ink.chyk.edelweiss.adapter.onebot.OneBotClient
 import ink.chyk.edelweiss.adapter.onebot.OneBotGroupAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
-import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentMailboxStore
+import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.PersistentAgentMailboxStore
 import ink.chyk.edelweiss.agent.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
@@ -29,14 +31,14 @@ import ink.chyk.edelweiss.database.repos.ModelUsageRepository
 import ink.chyk.edelweiss.database.repos.OneBotInboxRepository
 import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.database.repos.TelegramInstantViewImageRepository
+import ink.chyk.edelweiss.integrations.mcp.McpClientManager
+import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmUsageSink
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.llmHttpClient
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
-import ink.chyk.edelweiss.integrations.mcp.McpClientManager
-import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.VisionAgentRunner
@@ -44,6 +46,9 @@ import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
+import kotlin.io.path.Path
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,9 +58,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlin.io.path.Path
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.hours
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
 
@@ -71,12 +73,15 @@ class EdelweissApp(
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    val database: Database = openDatabase(config.database, Path(config.mediaCache.dir))
+    val database: Database = openDatabase(
+        config.database, Path(config.mediaCache.dir),
+        legacyAppendOnly = config.chats.filterValues { !it.projectionEnabled }.keys,
+    )
     val sequences: SequenceRepository = SequenceRepository(database)
     val chatEvents: ChatEventRepository = ChatEventRepository(database, sequences)
     val chatModes: ChatModeRepository = ChatModeRepository(database)
     val agentSteps: AgentStepRepository = AgentStepRepository(database)
-    val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, chatEvents)
+    val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database, ::acceptEvent)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
@@ -302,6 +307,10 @@ class EdelweissApp(
         }
     }
 
+    private suspend fun acceptEvent(event: ChatEvent, onCommit: () -> Unit = {}): StoredChatEvent =
+        requireNotNull(chatSessionRegistry.find(event.chatId)) { "Unknown chat: ${event.chatId}" }
+            .accept(event, onCommit)
+
     private fun buildPlatforms(): Pair<List<PlatformClient>, Map<String, Adapter>> {
         val clients = mutableListOf<PlatformClient>()
         val chatAdapters = LinkedHashMap<String, Adapter>(config.chats.size)
@@ -310,7 +319,7 @@ class EdelweissApp(
                 "telegram" -> {
                     val settings = requireNotNull(config.telegram) { "Telegram chats require telegram configuration" }
                     val client = TelegramClient(
-                        settings, chatIds.toSet(), chatEvents, blockedUsers, inboundMediaProcessor,
+                        settings, chatIds.toSet(), { acceptEvent(it) }, blockedUsers, inboundMediaProcessor,
                     )
                     clients += client
                     for (chatId in chatIds) {

@@ -48,7 +48,7 @@ class PreStepCompactionTest {
     private fun assembleAgent(
         id: String,
         llm: LlmApi,
-        timeline: CompactableTimeline,
+        timeline: Timeline,
         compactionRepo: AgentCompactionRepository,
         spec: AgentCompactionSpec,
         contextWindowTokens: Long,
@@ -60,7 +60,7 @@ class PreStepCompactionTest {
             externalTimelines = listOf(timeline),
             journal = TemporaryStepJournal(id),
             sequencer = sequencer,
-            systemPromptProvider = { "sys" },
+            captureSystemPrompt = { { "sys" } },
             compactionRepository = compactionRepo,
             currentModelName = llm.config.model,
         )
@@ -71,7 +71,6 @@ class PreStepCompactionTest {
             tools = emptyList(),
             spec = spec,
             instructionPrompt = { "COMPACT_NOW" },
-            repository = compactionRepo,
             contextWindowTokens = contextWindowTokens,
         )
         val budgetHook = ContextBudgetHook(
@@ -95,20 +94,15 @@ class PreStepCompactionTest {
     }
 
     @Test
-    fun `pre-step sync compaction trims oldest prefix beyond 80 percent model window before main call`() = runBlocking {
+    fun `pre-step sync compaction trims oldest prefix beyond 80 percent model window before main call`(): Unit = runBlocking {
         val repo = tempCompactionRepo()
         val sequencer = InMemorySequencer()
-        var cursor: TimelineCursor? = null
         // 每条约 150 token（600 ASCII 字符），共 10 条约 1500 token；模型窗口 1000 -> 安全上限 800
         val allEntries = (1..10).map { i ->
             val seq = sequencer.next()
-            CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "MSG-$i " + "a".repeat(590)))
+            TextEntry(seq, "MSG-$i " + "a".repeat(590))
         }
-        val timeline = AppendOnlyTimeline(
-            key = "ext",
-            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
-            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
-        )
+        val timeline = RecordTimeline<TextEntry>().apply { restore(allEntries) }
 
         val calls = CopyOnWriteArrayList<LlmCall>()
         val llm = scriptedLlm { _, call ->
@@ -164,17 +158,12 @@ class PreStepCompactionTest {
     fun `medium backlog above maxContextTokens but below 80 percent real window runs without trimming`() = runBlocking {
         val repo = tempCompactionRepo()
         val sequencer = InMemorySequencer()
-        var cursor: TimelineCursor? = null
         // 5 条共约 750 token：超过 maxContextTokens(400)，但低于模型 2000 窗口的 80%(1600)
         val allEntries = (1..5).map { i ->
             val seq = sequencer.next()
-            CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "MSG-$i " + "b".repeat(590)))
+            TextEntry(seq, "MSG-$i " + "b".repeat(590))
         }
-        val timeline = AppendOnlyTimeline(
-            key = "ext",
-            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
-            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
-        )
+        val timeline = RecordTimeline<TextEntry>().apply { restore(allEntries) }
 
         val calls = CopyOnWriteArrayList<LlmCall>()
         val compacted = CompletableDeferred<Unit>()
@@ -220,6 +209,7 @@ class PreStepCompactionTest {
             assertFalse(compactionText.contains("<history-trimmed>"))
             assertTrue(compactionText.contains("MSG-1 "))
             assertTrue(compactionText.contains("MSG-4 "))
+            assertFalse(compactionText.contains("MAIN_OK"), "刚完成的 step 还没被下一份快照读到")
         } finally {
             agent.close()
         }
@@ -229,16 +219,11 @@ class PreStepCompactionTest {
     fun `interrupting run while awaiting pre-step compaction keeps background compaction alive`() = runBlocking {
         val repo = tempCompactionRepo()
         val sequencer = InMemorySequencer()
-        var cursor: TimelineCursor? = null
         val allEntries = (1..8).map { i ->
             val seq = sequencer.next()
-            CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "MSG-$i " + "d".repeat(590)))
+            TextEntry(seq, "MSG-$i " + "d".repeat(590))
         }
-        val timeline = AppendOnlyTimeline(
-            key = "ext",
-            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
-            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
-        )
+        val timeline = RecordTimeline<TextEntry>().apply { restore(allEntries) }
 
         val compactionStarted = CompletableDeferred<Unit>()
         val releaseCompaction = CompletableDeferred<Unit>()
@@ -297,17 +282,12 @@ class PreStepCompactionTest {
     fun `re-checks snapshot after pre-step compaction when new flood arrives mid-compaction`() = runBlocking {
         val repo = tempCompactionRepo()
         val sequencer = InMemorySequencer()
-        var cursor: TimelineCursor? = null
-        val allEntries = CopyOnWriteArrayList<CursorEntry>()
+        val allEntries = mutableListOf<TextEntry>()
         repeat(8) { i ->
             val seq = sequencer.next()
-            allEntries += CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "WAVE1-$i " + "e".repeat(590)))
+            allEntries += TextEntry(seq, "WAVE1-$i " + "e".repeat(590))
         }
-        val timeline = AppendOnlyTimeline(
-            key = "ext",
-            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
-            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
-        )
+        val timeline = RecordTimeline<TextEntry>().apply { restore(allEntries) }
 
         val calls = CopyOnWriteArrayList<LlmCall>()
         var compactions = 0
@@ -319,7 +299,7 @@ class PreStepCompactionTest {
                     // 第一次压缩期间又涌进一批超窗消息，逼迫刷新后再次复查并触发第二次压缩
                     repeat(8) { i ->
                         val seq = sequencer.next()
-                        allEntries += CursorEntry(TimelineCursor.of(seq), TextEntry(seq, "WAVE2-$i " + "f".repeat(590)))
+                        timeline.append(TextEntry(seq, "WAVE2-$i " + "f".repeat(590)))
                     }
                 }
                 listOf(LlmOutputContent.Text("SUMMARY_ROUND_$compactions"))
@@ -362,19 +342,14 @@ class PreStepCompactionTest {
     fun `working window stops before a giant second-newest entry that would exceed safe model window`() = runBlocking {
         val repo = tempCompactionRepo()
         val sequencer = InMemorySequencer()
-        var cursor: TimelineCursor? = null
         // 倒数第二条约 850 token（超 safeWindow=800），最新一条约 100 token（未超 workingWindow=200）
         val seq1 = sequencer.next()
         val seq2 = sequencer.next()
         val allEntries = listOf(
-            CursorEntry(TimelineCursor.of(seq1), TextEntry(seq1, "GIANT-PREV " + "g".repeat(3390))),
-            CursorEntry(TimelineCursor.of(seq2), TextEntry(seq2, "LATEST-SMALL " + "h".repeat(380))),
+            TextEntry(seq1, "GIANT-PREV " + "g".repeat(3390)),
+            TextEntry(seq2, "LATEST-SMALL " + "h".repeat(380)),
         )
-        val timeline = AppendOnlyTimeline(
-            key = "ext",
-            read = { allEntries.filter { it.cursor.isAfter(cursor) } },
-            advance = { next -> cursor = TimelineCursor.advance(cursor, next) },
-        )
+        val timeline = RecordTimeline<TextEntry>().apply { restore(allEntries) }
 
         val calls = CopyOnWriteArrayList<LlmCall>()
         val llm = scriptedLlm { _, call ->

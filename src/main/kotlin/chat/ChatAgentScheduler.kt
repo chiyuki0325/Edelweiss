@@ -32,9 +32,7 @@ sealed interface ChatTrigger : RunTrigger {
         val isReplied: Boolean = false,
         val isAssociatedChannelPost: Boolean = false,
         override val seq: Long? = null,
-    ) : ChatTrigger {
-        override val timelineKey: String get() = CHAT_EVENTS_TIMELINE_KEY
-    }
+    ) : ChatTrigger
 }
 
 //endregion
@@ -110,7 +108,7 @@ class ChatAgentScheduler(
             agent.id, trigger.isMentioned, trigger.isReplied, trigger.isAssociatedChannelPost,
             agent.state.value, isHeld(HoldReason.OFFLINE),
         )
-        if (trigger.seq != null && isSettledLocked(CHAT_EVENTS_TIMELINE_KEY, trigger.seq)) {
+        if (trigger.seq != null && isSettledLocked(trigger.seq)) {
             logger.info("Scheduler message ignored (already settled): agentId={} seq={}", agent.id, trigger.seq)
             return@withLock
         }
@@ -183,7 +181,7 @@ class ChatAgentScheduler(
             interruptedAfterStepId = null
             clearBatch()
             val seq = pendingDebounceSeq
-            if (pendingDebounce && seq != null && isSettledLocked(CHAT_EVENTS_TIMELINE_KEY, seq)) {
+            if (pendingDebounce && seq != null && isSettledLocked(seq)) {
                 pendingDebounce = false
                 pendingDebounceSeq = null
             }

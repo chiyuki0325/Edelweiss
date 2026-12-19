@@ -80,9 +80,7 @@ class AgentSchedulerTest {
     fun `message read by a later step of the same run does not trigger a second run`() = runBlocking {
         val sequencer = InMemorySequencer()
         val store = InMemoryAgentMailboxStore(sequencer)
-        val mailbox = AgentMailbox("holder", store)
         val childId = store.insertTask("holder", "initial task")
-        mailbox.addChild(childId)
 
         val toolStarted = CompletableDeferred<Unit>()
         val releaseTool = CompletableDeferred<Unit>()
@@ -99,12 +97,12 @@ class AgentSchedulerTest {
         val agent = newTestAgent(
             id = "holder",
             llm = llm,
-            externalTimelines = listOf(store.inbox("holder", parentId = null)),
+            externalTimelines = listOf(AgentInboxTimeline("holder", null, store)),
             tools = listOf(tool),
-            hooks = listOf(SubagentMailboxReadHook(mailbox)),
             sequencer = sequencer,
         ).also { agents += it }
 
+        val mailbox = AgentMailbox(agent, store)
         val scheduler = AgentScheduler(agent)
         val ends = agent.trackRunEnds()
 
@@ -137,9 +135,7 @@ class AgentSchedulerTest {
     fun `message arriving after the last step snapshot still triggers a second run`() = runBlocking {
         val sequencer = InMemorySequencer()
         val store = InMemoryAgentMailboxStore(sequencer)
-        val mailbox = AgentMailbox("holder", store)
         val childId = store.insertTask("holder", "initial task")
-        mailbox.addChild(childId)
 
         val firstSnapshotDone = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()
@@ -155,11 +151,11 @@ class AgentSchedulerTest {
         val agent = newTestAgent(
             id = "holder",
             llm = llm,
-            externalTimelines = listOf(store.inbox("holder", parentId = null)),
-            hooks = listOf(SubagentMailboxReadHook(mailbox)),
+            externalTimelines = listOf(AgentInboxTimeline("holder", null, store)),
             sequencer = sequencer,
         ).also { agents += it }
 
+        val mailbox = AgentMailbox(agent, store)
         val scheduler = AgentScheduler(agent)
         val ends = agent.trackRunEnds()
 
@@ -182,9 +178,7 @@ class AgentSchedulerTest {
     fun `MAX_STEPS after reading a message keeps the pending wake and the unread watermark`() = runBlocking {
         val sequencer = InMemorySequencer()
         val store = InMemoryAgentMailboxStore(sequencer)
-        val mailbox = AgentMailbox("holder", store)
         val childId = store.insertTask("holder", "initial task")
-        mailbox.addChild(childId)
 
         val toolStarted = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()
@@ -207,13 +201,13 @@ class AgentSchedulerTest {
         val agent = newTestAgent(
             id = "holder",
             llm = llm,
-            externalTimelines = listOf(store.inbox("holder", parentId = null)),
+            externalTimelines = listOf(AgentInboxTimeline("holder", null, store)),
             tools = listOf(tool),
-            hooks = listOf(SubagentMailboxReadHook(mailbox)),
             sequencer = sequencer,
             maxSteps = 2,
         ).also { agents += it }
 
+        val mailbox = AgentMailbox(agent, store)
         val scheduler = AgentScheduler(agent)
         val ends = agent.trackRunEnds()
 
@@ -232,35 +226,6 @@ class AgentSchedulerTest {
         withTimeout(5_000) { while (ends.size < 2) delay(10.milliseconds) }
         assertEquals(RunEndReason.MAX_STEPS, ends[1].reason)
 
-        scheduler.close()
-    }
-
-    @Test
-    fun `mailbox hook without a mailbox timeline must not guess that mail was read`() = runBlocking {
-        val sequencer = InMemorySequencer()
-        val store = InMemoryAgentMailboxStore(sequencer)
-        val mailbox = AgentMailbox("holder", store)
-        val childId = store.insertTask("holder", "initial task")
-        mailbox.addChild(childId)
-        val message = mailbox.post(childId, AgentMessageType.RESULT, "never rendered")
-
-        // 故意不接入收件箱时间线：消息不在上下文里，不能被当成已读。
-        val agent = newTestAgent(
-            id = "holder",
-            llm = scriptedLlm { _, _ -> listOf(LlmOutputContent.Text("done")) },
-            externalTimelines = emptyList(),
-            hooks = listOf(SubagentMailboxReadHook(mailbox)),
-            sequencer = sequencer,
-            maxSteps = 2,
-        ).also { agents += it }
-
-        val scheduler = AgentScheduler(agent)
-        val ends = agent.trackRunEnds()
-
-        scheduler.requestRun(SubagentStarted("holder"))
-        withTimeout(5_000) { while (ends.isEmpty()) delay(10.milliseconds) }
-
-        assertTrue(mailbox.hasUnreadArrivals, "未进入上下文的消息 (seq=${message.seq}) 不应被标记为已读")
         scheduler.close()
     }
 }

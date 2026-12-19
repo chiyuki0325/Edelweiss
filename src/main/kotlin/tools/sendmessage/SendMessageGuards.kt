@@ -150,7 +150,7 @@ class DefensiveWritingGuard(
         if (context.inFocus || context.wasFlagged(FLAGGED)) return SendMessageDecision.Allow
         if (!GATE_REGEX.containsMatchIn(context.text)) return SendMessageDecision.Allow
 
-        val reviewContext = selectReviewContext(context.session.current, context.replyToMessageId)
+        val reviewContext = selectReviewContext(context.session.current(), context.replyToMessageId)
         val defensiveInstructions = if (reviewContext != null) {
             "$DEFENSIVE_WRITING_INSTRUCTIONS\n\n$DRAFT_ONLY_INSTRUCTIONS"
         } else {

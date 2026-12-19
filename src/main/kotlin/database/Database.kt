@@ -3,29 +3,39 @@ package ink.chyk.edelweiss.database
 import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
 import ink.chyk.edelweiss.database.tables.AgentMessagesTable
+import ink.chyk.edelweiss.database.tables.AgentProgressTable
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
-import ink.chyk.edelweiss.database.tables.ChatModesTable
+import ink.chyk.edelweiss.database.tables.ChatTimelineTable
+import ink.chyk.edelweiss.database.tables.ChatUsersTable
+import ink.chyk.edelweiss.database.tables.ChatsTable
 import ink.chyk.edelweiss.database.tables.ClockTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.ModelUsageTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import ink.chyk.edelweiss.database.tables.TelegramInstantViewImagesTable
+import java.sql.DriverManager
+import kotlin.io.path.Path
+import kotlin.io.path.createDirectories
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
-import java.sql.DriverManager
-import kotlin.io.path.Path
-import kotlin.io.path.createDirectories
 
 /** 打开 SQLite 数据库，必要时迁移旧结构，并确保所有业务表已创建。 */
-fun openDatabase(config: DatabaseConfig, mediaCacheDir: java.nio.file.Path? = null): Database =
-    openDatabase(config.path, mediaCacheDir)
+fun openDatabase(
+    config: DatabaseConfig,
+    mediaCacheDir: java.nio.file.Path? = null,
+    legacyAppendOnly: Set<String> = emptySet(),
+): Database = openDatabase(config.path, mediaCacheDir, legacyAppendOnly)
 
 /** 按路径打开 SQLite 数据库，必要时迁移旧结构，并确保所有业务表已创建。 */
-fun openDatabase(path: String, mediaCacheDir: java.nio.file.Path? = null): Database {
+fun openDatabase(
+    path: String,
+    mediaCacheDir: java.nio.file.Path? = null,
+    legacyAppendOnly: Set<String> = emptySet(),
+): Database {
     val resolvedPath = Path(path).toAbsolutePath()
     resolvedPath.parent.createDirectories()
     SchemaMigrator.migrateIfNeeded(resolvedPath, mediaCacheDir)
@@ -38,7 +48,10 @@ fun openDatabase(path: String, mediaCacheDir: java.nio.file.Path? = null): Datab
         SchemaUtils.create(
             ClockTable,
             ChatEventsTable,
-            ChatModesTable,
+            ChatsTable,
+            ChatUsersTable,
+            ChatTimelineTable,
+            AgentProgressTable,
             OneBotInboxTable,
             AgentStepsTable,
             MediaDescriptionsTable,
@@ -52,6 +65,9 @@ fun openDatabase(path: String, mediaCacheDir: java.nio.file.Path? = null): Datab
             it[id] = 1
             it[lastSeq] = 0
         }
+    }
+    transaction(database) {
+        migrateChatHistory(connection.connection as java.sql.Connection, database, legacyAppendOnly)
     }
     return database
 }

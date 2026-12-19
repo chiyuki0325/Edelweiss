@@ -21,7 +21,6 @@ import ink.chyk.edelweiss.adapter.redactPlatformApiResult
 import ink.chyk.edelweiss.adapter.redactSecrets
 import ink.chyk.edelweiss.adapter.rejectSensitivePlatformApiParams
 import ink.chyk.edelweiss.config.TelegramConfig
-import ink.chyk.edelweiss.database.repos.ChatEventRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -74,7 +73,7 @@ private val TELEGRAM_TARGETLESS_METHODS = setOf(
 class TelegramClient(
     private val config: TelegramConfig,
     private val allowedChats: Set<String>,
-    private val repository: ChatEventRepository,
+    private val accept: suspend (ChatEvent) -> StoredChatEvent,
     private val blockedUsers: BlockedUserPolicy,
     private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {
@@ -430,7 +429,7 @@ class TelegramClient(
                 resolveCustomEmojiSources(emojiFallbacks)
             },
         ) ?: accepted
-        mutableEvents.emit(repository.append(enriched))
+        mutableEvents.emit(accept(enriched))
     }
 
     /**

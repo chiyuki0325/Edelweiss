@@ -1,11 +1,29 @@
 package ink.chyk.edelweiss.database
 
-import ink.chyk.edelweiss.adapter.models.ChatEventPayload
 import ink.chyk.edelweiss.adapter.models.plainText
+import ink.chyk.edelweiss.projector.ContextNode
 
-/** 提取消息和编辑事件的正文，供SQL搜索；样式和结构仍以payload中的内容树为准。 */
-internal fun ChatEventPayload.searchableText(): String? = when (this) {
-    is ChatEventPayload.Message -> content.plainText().takeIf { it.isNotEmpty() }
-    is ChatEventPayload.Edit -> content.plainText().takeIf { it.isNotEmpty() }
+internal fun ContextNode.searchableText(): String? = when (this) {
+    is ContextNode.Message -> if (deletedAt == null) message.content.plainText() else null
+    is ContextNode.MessageEdited -> content.plainText()
+    else -> null
+}?.takeIf { it.isNotEmpty() }
+
+internal val ContextNode.kind: String get() = when (this) {
+    is ContextNode.Message -> "message"
+    is ContextNode.MessageEdited -> "message_edited"
+    is ContextNode.MessageDeleted -> "message_deleted"
+    is ContextNode.BlockedMessage -> "blocked_message"
+    is ContextNode.Reaction -> "reaction"
+    is ContextNode.Service -> "service"
+    is ContextNode.UserRenamed -> "user_renamed"
+}
+
+internal val ContextNode.relatedId: String? get() = when (this) {
+    is ContextNode.Message -> message.messageId
+    is ContextNode.MessageEdited -> messageId
+    is ContextNode.MessageDeleted -> messageId
+    is ContextNode.BlockedMessage -> messageId
+    is ContextNode.Reaction -> reaction.messageId
     else -> null
 }

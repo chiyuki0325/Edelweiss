@@ -3,8 +3,6 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmUsage
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.time.Instant
 
 /**
@@ -22,34 +20,22 @@ import kotlin.time.Instant
 class PersistentStepJournal(
     override val agentId: String,
     private val repository: AgentStepRepository,
-    initialCursor: TimelineCursor? = null,
 ) : StepJournal {
-    private val mutex = Mutex()
     private val completed = mutableListOf<AgentStep>()
     private val pending = mutableListOf<AgentStep>()
-    private var cursor: TimelineCursor? = initialCursor
-    private var restored = false
 
-    /** 冷启动时从盘重建内存；重复调用只生效一次。 */
-    override suspend fun restore() {
-        mutex.lock()
-        try {
-            if (restored) return
-            val rows = repository.load(agentId, after = cursor)
-            completed += rows.filter { it.status == StepStatus.COMPLETED }
-            pending += rows.filter { it.status == StepStatus.PENDING }
-            completed.sortWith(STEP_ORDER)
-            pending.sortWith(STEP_ORDER)
-            restored = true
-            // TODO(PENDING 恢复): 在这里把 pending 行按恢复策略转成 COMPLETED 或 ABORTED。
-        } finally {
-            mutex.unlock()
-        }
+    /** 从统一切点之后恢复已完成和待处理的 step。 */
+    override suspend fun restore(cutoffSeq: Long) {
+        val rows = repository.load(agentId, cutoffSeq)
+        completed.clear()
+        pending.clear()
+        rows.filterTo(completed) { it.status == StepStatus.COMPLETED }
+        rows.filterTo(pending) { it.status == StepStatus.PENDING }
     }
 
-    override suspend fun completedSteps(): List<AgentStep> = mutex.withLock { completed.toList() }
+    override fun entries(): List<AgentStep> = completed.toList()
 
-    override suspend fun pendingSteps(): List<AgentStep> = mutex.withLock { pending.toList() }
+    override suspend fun pendingSteps(): List<AgentStep> = pending.toList()
 
     /**
      * 插入 PENDING step，返回带数据库 ID 的记录。
@@ -63,7 +49,6 @@ class PersistentStepJournal(
         assistant: List<LlmOutputContent>,
         usage: LlmUsage,
     ): AgentStep {
-        restore()
         val step = AgentStep(
             seq = seq,
             agentId = agentId,
@@ -76,7 +61,7 @@ class PersistentStepJournal(
             modelName = modelName,
         )
         val stored = step.copy(id = repository.insertPending(step))
-        mutex.withLock { pending += stored }
+        pending += stored
         return stored
     }
 
@@ -96,27 +81,18 @@ class PersistentStepJournal(
             entries = step.entries + toolResults,
         )
         repository.complete(completedStep)
-        mutex.withLock {
-            pending.removeAll { it.id == step.id }
-            completed.removeAll { it.id == step.id }
-            completed += completedStep
-            completed.sortWith(STEP_ORDER)
-        }
+        pending.removeAll { it.id == step.id }
+        completed += completedStep
         return completedStep
     }
 
     /** 放弃一个尚未完成的 step；盘上保留 ABORTED 记录用于审计。 */
     override suspend fun abort(step: AgentStep, committedAt: Instant) {
         repository.abort(step.id, committedAt)
-        mutex.withLock { pending.removeAll { it.id == step.id } }
+        pending.removeAll { it.id == step.id }
     }
 
-    override suspend fun advanceCursor(cutoff: TimelineCursor) {
-        mutex.withLock {
-            val next = TimelineCursor.advance(cursor, cutoff)
-            if (next == cursor) return@withLock
-            cursor = next
-            completed.removeAll { !TimelineCursor.of(it.seq).isAfter(cursor) }
-        }
+    override fun compact(cutoffSeq: Long) {
+        completed.removeAll { it.seq <= cutoffSeq }
     }
 }

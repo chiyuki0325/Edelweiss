@@ -22,7 +22,7 @@ import kotlin.time.Instant
  * 把 [IntermediateContext] 渲染成外部世界时间线。
  *
  * 渲染只读投影器快照，不保存状态；相同输入和相同配置总是得到相同输出。
- * 节点顺序沿用投影器，[RenderedContextNode.seq] 取事件序号；XML 里的 `t` 仍显示事件发生时间。
+ * 节点顺序沿用投影器，[RenderedContextNode.seq] 取投影条目的序号；XML 里的 `t` 仍显示事件发生时间。
  *
  * 当前系统自己发送的 [ChatEventPayload.Message.isSelfSent] 消息会被丢弃。这类消息已经作为
  * send_message 工具结果进入 step journal，再按外部消息出现会让模型看到重复内容。
@@ -46,9 +46,6 @@ class Renderer(
 
     /**
      * 渲染单个上下文节点；机器人自己发送的回声（[ChatEventPayload.Message.isSelfSent]）返回 null。
-     *
-     * 压缩候选估算会按事件对应的节点区间单独调用它，因此这里必须与 [render] 共用同一套分支，
-     * 否则 XML 外壳、纯图片 `altText` 与回声过滤会算得和真实上下文不一致。
      */
     fun renderNode(node: ContextNode): RenderedContextNode? {
         val content: List<LlmInputContent>? = when (node) {
@@ -75,7 +72,6 @@ class Renderer(
             message.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
             if (message.isMyself) add("myself=\"true\"")
             add("t=\"${formatTimestamp(node.occurredAt)}\"")
-            node.editedAt?.let { add("edited=\"${formatTimestamp(it)}\"") }
             message.forwardInfo?.let {
                 add("forwarded_from=\"${escapeXmlAttr(formatForwardSource(it))}\"")
             }
@@ -103,7 +99,7 @@ class Renderer(
                 "t=\"${formatTimestamp(node.occurredAt)}\"/>"
 
     /**
-     * append only 模式下的编辑是一个独立节点，原消息仍然保留。
+     * 已读后的编辑是一个独立节点，原消息仍然保留。
      * 编辑后的正文用 message-edited 包起来，模型可以把它当作一条后续更新。
      */
     private fun renderEdited(node: ContextNode.MessageEdited): List<LlmInputContent> {
@@ -126,12 +122,13 @@ class Renderer(
 
     private fun addReplyPreview(message: ChatEventPayload.Message, target: MessageSnapshot?): String? {
         val replyToMessageId = message.replyToMessageId ?: return null
+        if (target == null) return "<in-reply-to id=\"${escapeXmlAttr(replyToMessageId)}\"/>"
         val attrs = buildList {
             add("id=\"${escapeXmlAttr(replyToMessageId)}\"")
-            target?.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
+            target.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
             message.replyQuoteText?.let { add("quote=\"${escapeXmlAttr(it)}\"") }
         }
-        val content = target?.content?.filterNot { it is ChatContent.LinkPreview }
+        val content = target.content.filterNot { it is ChatContent.LinkPreview }
         val preview = if (content.isNullOrEmpty()) {
             ""
         } else {

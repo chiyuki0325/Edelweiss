@@ -3,20 +3,21 @@ package ink.chyk.edelweiss.database.repos
 import ink.chyk.edelweiss.agent.AgentStep
 import ink.chyk.edelweiss.agent.StepEntry
 import ink.chyk.edelweiss.agent.StepStatus
-import ink.chyk.edelweiss.agent.TimelineCursor
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
+import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
-import kotlin.time.Instant
 
 /**
  * agent step journal 的 DB 访问层。
@@ -80,12 +81,12 @@ class AgentStepRepository(
     /** 按 `seq` 升序加载指定游标之后的 journal；[after] 为 null 时加载全部。 */
     suspend fun load(
         agentId: String,
-        after: TimelineCursor? = null,
+        after: Long = 0,
     ): List<AgentStep> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
             AgentStepsTable.selectAll()
                 .where { AgentStepsTable.agentId eq agentId }
-                .andAfterCursor(AgentStepsTable.seq, after)
+                .andWhere { AgentStepsTable.seq greater after }
                 .orderBy(AgentStepsTable.seq to SortOrder.ASC)
                 .toList()
         }

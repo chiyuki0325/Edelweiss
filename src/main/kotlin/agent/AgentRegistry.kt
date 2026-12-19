@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.repos.AgentCompactionRepository
 import ink.chyk.edelweiss.database.repos.AgentStepRepository
 import ink.chyk.edelweiss.database.repos.BackgroundTaskRepository
+import ink.chyk.edelweiss.database.repos.SequenceRepository
 import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ class AgentRegistry(
     private val compactionRepository: AgentCompactionRepository? = null,
     private val backgroundTaskRepository: BackgroundTaskRepository? = null,
     private val mailboxStore: AgentMailboxStore? = null,
-    private val sequencer: Sequencer,
+    private val sequencer: SequenceRepository,
     pools: Map<String, Int>? = null,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
@@ -142,7 +143,6 @@ class AgentRegistry(
     }
 
     private fun createAgent(id: String, spec: AgentSpec, parentMailbox: AgentMailbox?): Agent {
-        // 组装几大件：llm api, journal, context, loop
         val agent = Agent(id, spec.evictable, spec.pool, parentMailbox)
         val llm = requireNotNull(llms[spec.model]) { "Unknown model: ${spec.model}" }
         // 纯内存 agent 的序号只在它自己的上下文里有意义，不必每次取号都写数据库。
@@ -165,6 +165,7 @@ class AgentRegistry(
             }
             BackgroundTaskManager(
                 store = taskStore,
+                owner = agent,
                 outputLimiter = outputLimiter,
             )
         } else {
@@ -172,14 +173,14 @@ class AgentRegistry(
         }
         val resolvedMailboxStore = mailboxStore ?: parentMailbox?.store
         val inbox = if (parentMailbox != null || spec.subagents != null) {
-            requireNotNull(resolvedMailboxStore) {
+            AgentInboxTimeline(id, parentMailbox?.ownerId, requireNotNull(resolvedMailboxStore) {
                 "Agent $id requires AgentRegistry.mailboxStore"
-            }.inbox(id, parentMailbox?.ownerId)
+            })
         } else {
             null
         }
         val mailbox = spec.subagents?.let {
-            AgentMailbox(id, requireNotNull(resolvedMailboxStore) {
+            AgentMailbox(agent, requireNotNull(resolvedMailboxStore) {
                 "Agent $id requires AgentRegistry.mailboxStore to spawn subagents"
             })
         }
@@ -211,7 +212,6 @@ class AgentRegistry(
             tools = tools + backgroundTasks.killTaskTool
         }
 
-        // 后台任务完成记录在外部世界里就是一条普通时间线，只比别处多一点压缩时推进游标的动作。
         val externalTimelines = buildList {
             addAll(spec.externalTimelines)
             if (inbox != null) add(inbox)
@@ -223,7 +223,14 @@ class AgentRegistry(
             externalTimelines = externalTimelines,
             journal = journal,
             sequencer = agentSequencer,
-            systemPromptProvider = { spec.systemPrompt(agent) },
+            progress = if (spec.persistJournal) sequencer.progress else null,
+            captureSystemPrompt = { spec.captureSystemPrompt(agent) },
+            restoreSources = { cutoff ->
+                spec.restoreSources(cutoff)
+                inbox?.restore(cutoff)
+                backgroundTasks?.restore(cutoff)
+            },
+            persistState = spec.persistState,
             trailingPrompt = { spec.trailingPrompt(agent) },
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
             trimStaleSteps = spec.trimStaleSteps,
@@ -232,7 +239,7 @@ class AgentRegistry(
         val llmTools = tools.map { it.toLlmTool() }
         val contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens
         val compactor = spec.compaction?.let { compactionSpec ->
-            val repository = requireNotNull(compactionRepository) {
+            requireNotNull(compactionRepository) {
                 "Compaction requires AgentRegistry.compactionRepository"
             }
             ContextCompactor(
@@ -242,7 +249,6 @@ class AgentRegistry(
                 tools = llmTools,
                 spec = compactionSpec,
                 instructionPrompt = { compactionSpec.instructionPrompt(agent) },
-                repository = repository,
                 contextWindowTokens = contextWindowTokens,
             )
         }
@@ -255,7 +261,6 @@ class AgentRegistry(
         )
         val hooks = buildList {
             addAll(spec.hooks(agent))
-            if (mailbox != null) add(SubagentMailboxReadHook(mailbox))
             if (parentMailbox != null) add(SubagentResultHook(agent.id, parentMailbox, spec.maxSteps))
         }
         val loop = AgentLoop(

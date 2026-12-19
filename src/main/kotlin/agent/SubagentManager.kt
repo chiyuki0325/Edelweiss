@@ -97,7 +97,7 @@ class SubagentManager internal constructor(
                 cleanup(runtime)
                 error("Subagent manager is closed")
             }
-            val message = store.insert(mailbox.ownerId, childId, AgentMessageType.MESSAGE, content)
+            val message = runtime.agent.receive(mailbox.ownerId, AgentMessageType.MESSAGE, content)
             if (!isOpen()) {
                 cleanup(runtime)
                 error("Subagent manager is closed")
@@ -168,7 +168,7 @@ class SubagentManager internal constructor(
         return AgentSpec(
             model = spec.model ?: holderModel,
             chatId = holderChatId,
-            systemPrompt = spec.systemPrompt,
+            captureSystemPrompt = { agent -> { spec.systemPrompt(agent) } },
             trailingPrompt = { null },
             externalTimelines = emptyList(),
             compaction = spec.compaction,
@@ -221,29 +221,6 @@ private fun renderTask(task: String, context: String?, expectedOutput: String?):
     expectedOutput?.trim()?.takeIf { it.isNotEmpty() }?.let {
         append("\nExpected output: ")
         append(it)
-    }
-}
-
-/** 持有者正常结算一轮后推进信箱已读水位（闭区间），仅计入该轮已完成 step 实际见到的消息。 */
-internal class SubagentMailboxReadHook(private val mailbox: AgentMailbox) : AgentHook {
-    private var runSeenSeq: Long = Long.MIN_VALUE
-
-    override fun onRunStart() {
-        runSeenSeq = Long.MIN_VALUE
-    }
-
-    override suspend fun onStepComplete(completion: StepCompletion): StepDecision {
-        val seen = completion.snapshot.seenWatermarks[AGENT_MESSAGES_TIMELINE_KEY]
-            ?: return StepDecision.Continue
-        if (seen > runSeenSeq) runSeenSeq = seen
-        return StepDecision.Continue
-    }
-
-    override suspend fun onRunEnd(result: RunResult) {
-        if (result.reason == RunEndReason.COMPLETED && runSeenSeq != Long.MIN_VALUE) {
-            mailbox.markReadUpTo(runSeenSeq)
-        }
-        runSeenSeq = Long.MIN_VALUE
     }
 }
 
@@ -334,9 +311,7 @@ data class SubagentStarted(val childId: String) : RunTrigger
 data class AgentMessageArrived(
     val messageId: Long,
     override val seq: Long? = null,
-) : RunTrigger {
-    override val timelineKey: String get() = AGENT_MESSAGES_TIMELINE_KEY
-}
+) : RunTrigger
 
 typealias Started = SubagentStarted
 typealias MessageArrived = AgentMessageArrived

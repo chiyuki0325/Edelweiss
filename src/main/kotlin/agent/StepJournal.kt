@@ -10,14 +10,14 @@ import kotlin.time.Instant
  * 聊天等长期 agent 使用 [PersistentStepJournal] 持久化到数据库；
  * 媒体识别等临时 agent 使用 [TemporaryStepJournal] 仅保存在内存中。
  */
-interface StepJournal {
+interface StepJournal : Timeline {
     val agentId: String
 
     /** 冷启动时恢复历史记录；纯内存实现为空操作，重复调用幂等。 */
-    suspend fun restore()
+    suspend fun restore(cutoffSeq: Long)
 
     /** 当前可参与上下文组装的 step，按 seq 升序。 */
-    suspend fun completedSteps(): List<AgentStep>
+    override fun entries(): List<AgentStep>
 
     /** 供后续恢复逻辑使用；当前不参与上下文组装。 */
     suspend fun pendingSteps(): List<AgentStep>
@@ -40,10 +40,4 @@ interface StepJournal {
 
     /** 放弃一个尚未完成的 step。 */
     suspend fun abort(step: AgentStep, committedAt: Instant)
-
-    /** 压缩完成后单调推进游标，丢弃已折叠进 summary 的旧 step。 */
-    suspend fun advanceCursor(cutoff: TimelineCursor)
 }
-
-internal val STEP_ORDER: Comparator<AgentStep> =
-    compareBy { it.seq }
