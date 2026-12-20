@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.seconds
 
 data class SseFrame(
@@ -18,28 +19,63 @@ data class SseFrame(
 )
 
 class LlmHttpException(
+    val url: String,
     val status: Int,
+    val requestBytes: Int,
+    val responseHeaders: Map<String, String>,
     val responseBody: String,
-) : RuntimeException("LLM API returned HTTP $status: $responseBody")
+) : RuntimeException(
+    buildString {
+        append("LLM API returned HTTP ").append(status)
+        append(" for ").append(url)
+        append(" (request ").append(requestBytes).append(" bytes)")
+        if (responseHeaders.isNotEmpty()) {
+            append("; response headers: ")
+            append(responseHeaders.entries.joinToString(", ") { "${it.key}=${it.value}" })
+        }
+        if (responseBody.isEmpty()) {
+            append("; response body is empty")
+        } else {
+            append("; response body: ").append(responseBody.take(MAX_ERROR_BODY_CHARS))
+        }
+    },
+) {
+    private companion object {
+        const val MAX_ERROR_BODY_CHARS = 4096
+    }
+}
 
 class SseHttpTransport(
     private val httpClient: HttpClient,
 ) {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
     fun post(
         url: String,
         timeoutSec: Long?,
         headers: HeadersBuilder.() -> Unit,
         body: JsonObject,
     ): Flow<SseFrame> = flow {
+        val requestBody = body.toString()
+        val requestBytes = requestBody.encodeToByteArray().size
+        logger.info(
+            "LLM HTTP request: url={} bytes={} keys={}",
+            url, requestBytes, body.keys,
+        )
         val request = suspend {
             httpClient.preparePost(url) {
                 contentType(ContentType.Application.Json)
                 headers(headers)
-                setBody(body.toString())
+                setBody(requestBody)
             }.execute { response ->
                 if (response.status.value !in 200..299) {
+                    val responseHeaders = response.headers.entries()
+                        .associate { (name, values) -> name to values.joinToString(",") }
                     throw LlmHttpException(
+                        url = url,
                         status = response.status.value,
+                        requestBytes = requestBytes,
+                        responseHeaders = responseHeaders,
                         responseBody = response.bodyAsText(),
                     )
                 }
