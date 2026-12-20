@@ -25,6 +25,7 @@ import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
+import java.nio.file.Path
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
 import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
 import ink.chyk.edelweiss.chat.timeline.ChatNode
@@ -78,6 +79,7 @@ class ChatSession(
     private val blockedUsers: BlockedUserPolicy,
     private val repository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
+    internal val databasePath: Path,
     private val agentRegistry: AgentRegistry,
     renderer: ChatRenderer = ChatRenderer(nicknameOverride = chatConfig.nicknameOverride),
     private val workspaceRuntime: WorkspaceRuntime,
@@ -91,7 +93,7 @@ class ChatSession(
     private val toolChoice: ToolChoice? = null,
     private val mcpManager: McpClientManager,
     private val clock: Clock = Clock.System,
-    private val zone: ZoneId = ZoneId.systemDefault(),
+    internal val zone: ZoneId = ZoneId.systemDefault(),
 ) : AutoCloseable {
     // 把同生共死的运行期资源打成一个包，由 start/stop 原子切换，避免平铺多个可空字段造成状态撕裂。
     private class RunningState(
@@ -170,6 +172,7 @@ class ChatSession(
                             mediaDescriber = mediaDescriber,
                             systemOneClient = systemOneClient,
                             mcpManager = mcpManager,
+                            includeChatHistory = false,
                         ).shared
                     },
                     maxSteps = config.maxSteps,

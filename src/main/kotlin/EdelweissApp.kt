@@ -178,6 +178,7 @@ class EdelweissApp(
                 adapters = adapters,
                 eventRepository = chatEvents,
                 modeRepository = chatModes,
+                databasePath = Path(config.database.path),
                 agentRegistry = agentRegistry,
                 workspaceRuntime = workspaceRuntime,
                 outputLimiter = outputLimiter,

@@ -24,6 +24,7 @@ import ink.chyk.edelweiss.chat.tools.sendmessage.QueshiGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.RigidContrastGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.SendMessageHook
 import ink.chyk.edelweiss.chat.tools.sendmessage.sendMessageTool
+import ink.chyk.edelweiss.history.queryHistoryTool
 import ink.chyk.edelweiss.config.WebFetchBackendConfig
 import ink.chyk.edelweiss.config.WebSearchProviderConfig
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
@@ -98,6 +99,7 @@ fun chatToolGroups(
     mediaDescriber: MediaDescriber? = null,
     systemOneClient: SystemOneClient? = null,
     mcpManager: McpClientManager,
+    includeChatHistory: Boolean = true,
 ): ChatToolGroups {
     val toolsConfig = session.chatConfig.tools
     val instantView = session.adapter as? InstantViewAdapter
@@ -108,6 +110,15 @@ fun chatToolGroups(
             add(webFetchTool(buildWebFetchLinks(it, webHttpClient, instantView, instantViewImages)))
         }
         addAll(mcpTools(session.chatConfig.mcpServers, mcpManager, workspaceRuntime))
+        add(
+            queryHistoryTool(
+                agent = agent,
+                databasePath = session.databasePath,
+                chatId = if (includeChatHistory) session.chatId else null,
+                blockedUserIds = if (includeChatHistory) session.chatConfig.blockedUserIds else emptyList(),
+                zone = session.zone,
+            ),
+        )
     }
     val chatOnly = buildList {
         add(sendMessageTool(agent, session.adapter, workspaceRuntime, buildSendMessageHooks(session, systemOneClient)))

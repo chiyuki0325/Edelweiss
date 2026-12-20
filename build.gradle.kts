@@ -54,7 +54,7 @@ dependencies {
     // Exposed ORM + SQLite
     implementation("org.jetbrains.exposed:exposed-core:1.6.1")
     implementation("org.jetbrains.exposed:exposed-jdbc:1.6.1")
-    runtimeOnly("org.xerial:sqlite-jdbc:3.54.1.0")
+    implementation("org.xerial:sqlite-jdbc:3.54.1.0")
 
     // 提示词模板渲染
     implementation("io.pebbletemplates:pebble:4.2.0")

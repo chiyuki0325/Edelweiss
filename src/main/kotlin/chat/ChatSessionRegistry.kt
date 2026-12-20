@@ -14,6 +14,7 @@ import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import java.nio.file.Path
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,6 +27,7 @@ class ChatSessionRegistry(
     adapters: Map<String, Adapter>,
     private val eventRepository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
+    private val databasePath: Path,
     private val agentRegistry: AgentRegistry,
     private val workspaceRuntime: WorkspaceRuntime,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
@@ -58,6 +60,7 @@ class ChatSessionRegistry(
                 blockedUsers = blockedUsers,
                 repository = eventRepository,
                 modeRepository = modeRepository,
+                databasePath = databasePath,
                 agentRegistry = agentRegistry,
                 workspaceRuntime = workspaceRuntime,
                 outputLimiter = outputLimiter,
