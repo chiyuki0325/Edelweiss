@@ -79,7 +79,7 @@ class PreStepCompactionTest {
             externalTimelines = listOf(timeline),
             journal = TemporaryStepJournal(id),
             sequencer = sequencer,
-            captureSystemPrompt = { { "sys" } },
+            systemPrompt = "sys",
             compactionRepository = compactionRepo,
             currentModelName = llm.config.model,
         )

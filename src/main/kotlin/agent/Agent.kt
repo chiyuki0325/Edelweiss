@@ -18,6 +18,7 @@ import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
 import ink.chyk.edelweiss.agent.timeline.Timeline
+import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
 import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
@@ -47,8 +48,10 @@ data class AgentSpec(
     /** 发起这个 agent 的 chat；它的模型用量都记在这个 chat 名下。 */
     val chatId: String,
 
-    /** 锁内捕获稳定状态，返回锁外渲染函数。 */
-    val captureSystemPrompt: (Agent) -> suspend () -> String = { { AgentContext.DEFAULT_SYSTEM_PROMPT } },
+    /** 装配时渲染一次的系统提示词；整个 agent 生命周期内保持不变。 */
+    val systemPrompt: (Agent) -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
+    /** 锁内捕获、挂在窗口最前端的前置条目（如会话 `<meta>`），位于压缩摘要和正文时间线之前。 */
+    val leadingEntries: (Agent) -> List<TimelineEntry> = { emptyList() },
     /** 冷启动时恢复业务时间线切点之后的原文。 */
     val restoreSources: suspend (Long) -> Unit = {},
     /** 在写入摘要的同一个数据库事务里更新切点对应的业务状态。 */
@@ -246,6 +249,11 @@ class Agent internal constructor(
         this.inbox = inbox
         this.subagents = subagents
         this.arrivals = arrivals
+    }
+
+    /** 装配最终工具列表；由 [AgentRegistry] 在调用 [AgentSpec.systemPrompt] 之前设置。 */
+    internal fun attachTools(tools: List<AgentTool>) {
+        this.tools = tools
     }
 
     internal fun assemble(

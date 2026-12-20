@@ -8,17 +8,15 @@ import ink.chyk.edelweiss.skills.SkillCatalog
  *
  * 入口模板固定为 `primary-system.peb.md`，[prompts] 按该 chat 的覆盖文件夹（默认 `./prompts`）、
  * classpath `prompts/` 的顺序查找；入口模板用 `{% include "xxx.md" %}` 内联其它文件，被 include 的文件同样走这套顺序。
- * 模板可用的变量：`chatId`、`chatName`、`identityName`、`modelName`、`currentChannel`、
+ * 模板可用的变量：`identityName`、`modelName`、`currentChannel`、
  * `toolChoice`、`tools`（工具名到 `true` 的 map，模板里用 `{% if tools.react_message %}` 判断某个工具是否装配）、
  * `scratchpad`（工作区临时文件目录，已去掉末尾 `/`）、
  * `skillsRoot`、`skills`（`name` / `description` / `path`）。
  *
- * 每次取快照都重新渲染：会变的只有群名，skill 目录启动时扫描、工具装配时定死。
+ * 仅在装配 agent 时渲染一次：群 ID 与稳定群名走时间线头部 `<meta>`，系统提示词在整个会话生命周期内保持不变。
  */
 internal fun renderPrimarySystemPrompt(
     prompts: PromptRenderer,
-    chatId: String,
-    chatName: String,
     identityName: String,
     modelName: String,
     currentChannel: String,
@@ -30,8 +28,6 @@ internal fun renderPrimarySystemPrompt(
     return prompts.renderVerbatim(
         templateName = PRIMARY_SYSTEM_PROMPT_TEMPLATE,
         variables = mapOf(
-            "chatId" to chatId,
-            "chatName" to chatName,
             "identityName" to identityName,
             "modelName" to modelName,
             "currentChannel" to currentChannel,

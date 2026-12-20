@@ -21,6 +21,16 @@ class ChatRenderer(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val nicknameOverride: Map<String, String> = emptyMap(),
 ) {
+    fun renderMeta(chatId: String, chatName: String?): LlmMessage.User {
+        val attrs = buildList {
+            add("chat-id=\"${escapeXmlAttr(chatId)}\"")
+            chatName?.takeIf { it.isNotBlank() }?.let {
+                add("chat-name=\"${escapeXmlAttr(it)}\"")
+            }
+        }
+        return LlmMessage.User(listOf(LlmInputContent.Text("<meta ${attrs.joinToString(" ")}/>")))
+    }
+
     fun render(node: ChatNode): LlmMessage.User? {
         val content = when (node) {
             is ChatNode.Message -> {

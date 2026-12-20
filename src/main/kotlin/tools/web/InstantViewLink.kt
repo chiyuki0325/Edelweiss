@@ -20,6 +20,14 @@ class InstantViewLink(
             val image = images.getOrCreate(pageUrl = url, photoId = photo.photoId)
             content = content.replace(photo.token, "image-id:${image.id}")
         }
+        if (page.photos.isNotEmpty()) {
+            content = "$IMAGE_ID_NOTE\n\n$content"
+        }
         return WebFetchStep.Done(WebFetchResult(title = page.title, content = content))
+    }
+
+    private companion object {
+        const val IMAGE_ID_NOTE =
+            "Images in this page are marked as <image-id:N> (use the number N as image_id)."
     }
 }

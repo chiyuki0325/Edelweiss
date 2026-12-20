@@ -178,7 +178,7 @@ class SubagentManager internal constructor(
         return AgentSpec(
             model = spec.model ?: holderModel,
             chatId = holderChatId,
-            captureSystemPrompt = { agent -> { spec.systemPrompt(agent) } },
+            systemPrompt = spec.systemPrompt,
             trailingPrompt = { null },
             externalTimelines = emptyList(),
             compaction = spec.compaction,

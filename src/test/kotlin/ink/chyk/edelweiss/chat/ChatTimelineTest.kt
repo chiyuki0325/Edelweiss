@@ -85,12 +85,10 @@ class ChatTimelineTest {
         val context = AgentContext(
             "chat:room", listOf(timeline, inbox), PersistentStepJournal("chat:room", AgentStepRepository(db)),
             sequences, progress = AgentProgressRepository(db, sequences),
-            captureSystemPrompt = {
-                val title = timeline.compactedTitle.orEmpty()
-                suspend {
-                    render()
-                    title
-                }
+            leadingEntries = { timeline.leadingEntries() },
+            trailingPrompt = {
+                render()
+                null
             },
             compactionRepository = AgentCompactionRepository(db),
             restoreSources = {
@@ -162,7 +160,7 @@ class ChatTimelineTest {
         val snapshot = s.context.snapshot()
         assertNull(s.post(message.copy(isMyself = true, isSelfSent = true)).newMessage)
         assertContains(snapshot.text(), "echo")
-        assertTrue(s.context.snapshot().messages.isEmpty())
+        assertEquals("<meta chat-id=\"room\"/>", s.context.snapshot().text())
         s.context.applyCompaction(CompactionCheckpoint("chat:room", 1, "summary", now))
         assertNotNull(s.post(message).newMessage)
     }
@@ -403,7 +401,8 @@ class ChatTimelineTest {
         s.post(msg("A", "旧正文"))
         s.post(Service(ChatRenamed("B")))
         val input = s.context.snapshot()
-        assertEquals("A", input.system)
+        assertContains(input.text(), "<meta chat-id=\"room\" chat-name=\"A\"/>")
+        assertFalse("chat-name=\"B\"" in input.text())
         s.context.markHandled(input.readUpToSeq)
         s.post(Service(ChatRenamed("C")))
         s.context.applyCompaction(CompactionCheckpoint("chat:room", 3, "summary", now))
@@ -414,10 +413,14 @@ class ChatTimelineTest {
         restored.post(msg("B", "reply").copy(replyToMessageId = "A", replyQuoteText = "旧正文"))
         restored.post(edit("补充"))
         val next = restored.context.snapshot()
-        assertEquals("B", next.system)
-        assertFalse("旧正文" in next.text())
-        assertContains(next.text(), "补充")
-        assertContains(next.text(), "summary")
+        val nextText = next.text()
+        val metaIndex = nextText.indexOf("<meta chat-id=\"room\" chat-name=\"B\"/>")
+        val summaryIndex = nextText.indexOf("<conversation-summary>")
+        assertTrue(metaIndex >= 0 && summaryIndex > metaIndex)
+        assertFalse("chat-name=\"C\"" in nextText)
+        assertFalse("旧正文" in nextText)
+        assertContains(nextText, "补充")
+        assertContains(nextText, "summary")
         assertContains(next.text(), "<in-reply-to id=\"A\"/>")
     }
 

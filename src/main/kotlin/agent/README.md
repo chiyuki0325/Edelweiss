@@ -32,7 +32,7 @@
 
 聊天、视觉追问和后台任务通过 `Agent.withHistoryLock` 访问各自的历史。它们与模型快照共用 `AgentContext` 内的同一把锁。
 
-装配从壳开始：先建出只有 id、`evictable` 和 `tempStates` 的 `Agent`，再依次建工具、`AgentContext`、`ContextCompactor`、hook 和 `AgentLoop`，最后用 `Agent.assemble()` 补进壳里。配方中的工具和提示词工厂接收 `Agent`（`tools`、`hooks`、`captureSystemPrompt`、`trailingPrompt`、`compaction.instructionPrompt`），所以工具和 hook 在被建出来的那一刻就拿得到 agent。
+装配从壳开始：先建出只有 id、`evictable` 和 `tempStates` 的 `Agent`，再依次建工具、`AgentContext`、`ContextCompactor`、hook 和 `AgentLoop`，最后用 `Agent.assemble()` 补进壳里。配方中的工具和提示词工厂接收 `Agent`（`tools`、`hooks`、`systemPrompt`、`leadingEntries`、`trailingPrompt`、`compaction.instructionPrompt`），所以工具和 hook 在被建出来的那一刻就拿得到 agent。
 
 `AgentLoop` 是一个长期存在的 agent 执行循环，聊天、图片识别、后台任务都使用同一个类。差别只在它绑定的 `AgentContext`（外部时间线来源、系统提示词 provider 和 journal）和创建时装配的 `AgentTool`。
 

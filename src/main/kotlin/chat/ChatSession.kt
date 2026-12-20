@@ -188,23 +188,19 @@ class ChatSession(
                 AgentSpec(
                     model = chatConfig.model,
                     chatId = chatId,
-                    captureSystemPrompt = { agent ->
-                        val stableTitle = timeline.compactedTitle.orEmpty()
-                        suspend {
-                            renderPrimarySystemPrompt(
-                                prompts = prompts,
-                                chatId = chatId,
-                                chatName = stableTitle,
-                                identityName = chatConfig.identityName,
-                                modelName = modelName,
-                                currentChannel = chatPlatform(chatId),
-                                toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
-                                tools = agent.tools.map { it.name },
-                                scratchpad = scratchpad,
-                                skillCatalog = skillCatalog,
-                            )
-                        }
+                    systemPrompt = { agent ->
+                        renderPrimarySystemPrompt(
+                            prompts = prompts,
+                            identityName = chatConfig.identityName,
+                            modelName = modelName,
+                            currentChannel = chatPlatform(chatId),
+                            toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
+                            tools = agent.tools.map { it.name },
+                            scratchpad = scratchpad,
+                            skillCatalog = skillCatalog,
+                        )
                     },
+                    leadingEntries = { timeline.leadingEntries() },
                     restoreSources = ::restoreHistory,
                     persistState = { cutoff -> repository.saveTitle(chatId, timeline.titleAt(cutoff)) },
                     trailingPrompt = { agent -> buildTrailingPrompt(agent) },

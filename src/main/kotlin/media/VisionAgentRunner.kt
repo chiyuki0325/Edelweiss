@@ -108,7 +108,7 @@ class VisionAgentRunner(
             AgentSpec(
                 model = model,
                 chatId = chatId,
-                captureSystemPrompt = { { seed.systemPrompt } },
+                systemPrompt = { seed.systemPrompt },
                 externalTimelines = listOf(timeline.entries),
                 tools = { emptyList() },
                 maxSteps = 1,

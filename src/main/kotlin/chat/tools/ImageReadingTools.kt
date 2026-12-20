@@ -82,7 +82,7 @@ fun readImageTool(
         )
         string(
             name = "image_id",
-            description = "The image-id of an Instant View image from a web_fetch result.",
+            description = "The numeric ID from an <image-id:N> marker in a web_fetch result.",
         )
         string(
             name = "path",
@@ -151,7 +151,7 @@ fun askAboutImageTool(
         )
         string(
             name = "image_id",
-            description = "The image-id of an Instant View image from a web_fetch result.",
+            description = "The numeric ID from an <image-id:N> marker in a web_fetch result.",
         )
         string(
             name = "path",

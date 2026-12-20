@@ -193,10 +193,12 @@ class ContextCompactor(
     private suspend fun buildCheckpoint(): CompactionCheckpoint {
         val history = context.readForCompaction()
         val previous = history.checkpoint
+        val leading = history.leading
         val entries = history.entries
         val system = history.system
         val systemTokens = TokenEstimator.estimateContext(system, emptyList())
-        val ceiling = (safeWindowTokens - systemTokens - toolsTokens).coerceAtLeast(0L)
+        val leadingTokens = leading.sumOf(TokenEstimator::estimateEntry)
+        val ceiling = (safeWindowTokens - systemTokens - leadingTokens - toolsTokens).coerceAtLeast(0L)
         val sizes = entries.map(TokenEstimator::estimateEntry)
         var cut = entries.size
         var retainedTokens = 0L
@@ -219,6 +221,7 @@ class ContextCompactor(
         val previousSummaryTokens = previous?.summary?.takeIf { it.isNotBlank() }
             ?.let(AgentContext::estimateSummaryTokens) ?: 0L
         val fixedOverhead = systemTokens +
+            leadingTokens +
             toolsTokens +
             previousSummaryTokens +
             TokenEstimator.estimateMessage(instructionMessage)
@@ -237,7 +240,7 @@ class ContextCompactor(
                 context.agentId, start, prefixTokens, budget)
         }
 
-        val messages = context.buildPrefix(entries.subList(start, cut), previous, start > 0)
+        val messages = context.buildPrefix(leading, entries.subList(start, cut), previous, start > 0)
         val fullMessages = messages + instructionMessage
 
         val assistant = execute(LlmCall(messages = fullMessages, system = system, tools = tools))

@@ -27,7 +27,8 @@ class AgentContext(
     private val externalTimelines: List<Timeline>,
     private val journal: StepJournal,
     private val sequencer: Sequencer,
-    private val captureSystemPrompt: () -> suspend () -> String = { { DEFAULT_SYSTEM_PROMPT } },
+    private val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    private val leadingEntries: () -> List<TimelineEntry> = { emptyList() },
     private val trailingPrompt: suspend () -> String? = { null },
     private val compactionRepository: AgentCompactionRepository? = null,
     private val restoreSources: suspend (Long) -> Unit = {},
@@ -122,6 +123,7 @@ class AgentContext(
     internal data class History(
         val checkpoint: CompactionCheckpoint?,
         val readUpToSeq: Long,
+        val leading: List<TimelineEntry>,
         val entries: List<TimelineEntry>,
         val system: String,
     )
@@ -129,22 +131,22 @@ class AgentContext(
     private data class Captured(
         val checkpoint: CompactionCheckpoint?,
         val through: Long,
+        val leading: List<TimelineEntry>,
         val external: List<List<TimelineEntry>>,
         val steps: List<AgentStep>,
-        val renderSystem: suspend () -> String,
         val startedAt: Instant,
     )
 
     private suspend fun capture(forStep: Boolean): Captured = withHistoryLock {
+        val leading = leadingEntries()
         val external = externalTimelines.map { it.entries() }
         val steps = journal.entries()
-        val system = captureSystemPrompt()
         val now = clock.now()
         if (forStep) {
             val seq = progress?.reserveSnapshot(agentId) ?: sequencer.next()
             readUpToSeq = seq - 1
         }
-        Captured(checkpoint, readUpToSeq, external, steps, system, now)
+        Captured(checkpoint, readUpToSeq, leading, external, steps, now)
     }
 
     private fun merge(data: Captured): List<TimelineEntry> =
@@ -152,19 +154,18 @@ class AgentContext(
 
     internal suspend fun readForCompaction(): History {
         val data = capture(forStep = false)
-        return History(data.checkpoint, data.through, merge(data), data.renderSystem())
+        return History(data.checkpoint, data.through, data.leading, merge(data), systemPrompt)
     }
 
     suspend fun snapshot(): Snapshot {
         val data = capture(forStep = true)
-        val system = data.renderSystem()
-        val rendered = buildPrefix(merge(data), data.checkpoint)
+        val rendered = buildPrefix(data.leading, merge(data), data.checkpoint)
         val trailing = trailingPrompt()?.takeIf { it.isNotBlank() }
         val messages = if (trailing == null) rendered else {
             rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)))
         }
-        return Snapshot(data.through + 1, data.startedAt, system, messages,
-            TokenEstimator.estimateContext(system, messages))
+        return Snapshot(data.through + 1, data.startedAt, systemPrompt, messages,
+            TokenEstimator.estimateContext(systemPrompt, messages))
     }
 
     /**
@@ -195,10 +196,12 @@ class AgentContext(
     }
 
     internal fun buildPrefix(
+        leading: List<TimelineEntry>,
         entries: List<TimelineEntry>,
         previous: CompactionCheckpoint?,
         trimmedOlderHistory: Boolean = false,
     ): List<LlmMessage> = render(buildList {
+        addAll(leading)
         if (previous != null && previous.summary.isNotBlank()) {
             add(SummaryTimelineEntry(previous.cutoffSeq, previous.summary))
         }

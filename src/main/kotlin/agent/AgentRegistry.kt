@@ -233,6 +233,7 @@ class AgentRegistry(
         if (backgroundTasks != null && tools.none { it.name == KILL_TASK_TOOL_NAME }) {
             tools = tools + backgroundTasks.killTaskTool
         }
+        agent.attachTools(tools)
 
         val externalTimelines = buildList {
             addAll(spec.externalTimelines)
@@ -246,7 +247,8 @@ class AgentRegistry(
             journal = journal,
             sequencer = agentSequencer,
             progress = if (spec.persistJournal) progressRepository else null,
-            captureSystemPrompt = { spec.captureSystemPrompt(agent) },
+            systemPrompt = spec.systemPrompt(agent),
+            leadingEntries = { spec.leadingEntries(agent) },
             restoreSources = { cutoff ->
                 spec.restoreSources(cutoff)
                 inbox?.restore(cutoff)

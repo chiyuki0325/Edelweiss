@@ -17,7 +17,7 @@ data class SubagentSpec(
     /** 子代理用的模型；null 时用持有者配方的 model。 */
     val model: String? = null,
     /** 子代理的系统提示词。 */
-    val systemPrompt: suspend (Agent) -> String,
+    val systemPrompt: (Agent) -> String,
     /** 子代理的工具，不含通信工具。 */
     val tools: (Agent) -> List<AgentTool>,
     val maxSteps: Int = 32,

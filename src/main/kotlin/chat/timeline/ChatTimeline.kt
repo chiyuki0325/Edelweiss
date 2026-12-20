@@ -117,9 +117,21 @@ class ChatTimeline(
         }
     }
 
+    /** 当前窗口头部的元信息条目，携带会话 ID 与压缩切点处冻结的群名。 */
+    fun leadingEntries(): List<TimelineEntry> = listOf(MetaEntry(chatId, compactedTitle, renderer))
+
     override fun entries(): List<TimelineEntry> = nodes.values.filterNot {
         val node = it.node
         node is ChatNode.Message && node.message.isSelfSent
+    }
+
+    private class MetaEntry(
+        private val chatId: String,
+        private val chatName: String?,
+        private val renderer: ChatRenderer,
+    ) : TimelineEntry {
+        override val seq: Long = 0L
+        override fun toMessages(): List<LlmMessage> = listOf(renderer.renderMeta(chatId, chatName))
     }
 
     private class Entry(val node: ChatNode, val renderer: ChatRenderer) : TimelineEntry {
