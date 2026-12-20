@@ -16,7 +16,8 @@ internal val ChatNode.kind: String get() = when (this) {
     is ChatNode.BlockedMessage -> "blocked_message"
     is ChatNode.Reaction -> "reaction"
     is ChatNode.Service -> "service"
-    is ChatNode.UserRenamed -> "user_renamed"
+    is ChatNode.UserProfile -> "user_profile"
+    is ChatNode.UserUpdated -> "user_updated"
 }
 
 internal val ChatNode.relatedId: String? get() = when (this) {

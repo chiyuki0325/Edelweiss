@@ -59,8 +59,10 @@ private fun migrateChat(
                     (event.payload is ChatEventPayload.Edit || event.payload is ChatEventPayload.Delete)
                 ) continue
                 val change = ChatProjector { seq }.project(event, timeline, if (appendOnly) Long.MAX_VALUE else 0L)
-                // 旧记录只有一个位置，留给原消息，不给派生的改名记录重新编号。
-                val mutation = change.copy(appended = change.appended.filterNot { it is ChatNode.UserRenamed })
+                // 旧记录只有一个位置，留给原消息，不给派生的用户资料/变更记录重新编号。
+                val mutation = change.copy(
+                    appended = change.appended.filterNot { it is ChatNode.UserProfile || it is ChatNode.UserUpdated },
+                )
                 write.apply(chatId, mutation, timeline.compactedTitle)
                 timeline.apply(mutation)
             }

@@ -27,15 +27,35 @@ object OneBotEventMapper {
         return ChatEvent(chatId, receivedAt, occurredAt, payload)
     }
 
-    fun user(data: JsonObject, fallbackId: String, selfId: String? = null): ChatUser {
+    fun user(data: JsonObject, fallbackId: String, selfId: String? = null): ChatUser =
+        observeUser(data, fallbackId, selfId).first
+
+    private fun observeUser(
+        data: JsonObject,
+        fallbackId: String,
+        selfId: String? = null,
+    ): Pair<ChatUser, SenderObservation> {
         val id = data.text("user_id") ?: fallbackId
-        return ChatUser(
+        val role = when (data.text("role")?.trim()?.lowercase()) {
+            "owner" -> "owner"
+            "admin" -> "admin"
+            else -> null
+        }
+        val tag = data.text("title")?.trim()?.takeIf { it.isNotEmpty() }
+        val user = ChatUser(
             id = id,
             displayName = listOf("remark", "card", "nickname").firstNotNullOfOrNull { key ->
                 data.text(key)?.takeIf { it.isNotBlank() }
             } ?: id,
             isBot = id == selfId,
+            tag = tag,
+            role = role,
         )
+        val observation = SenderObservation(
+            tag = if ("title" in data) Observed.Known(tag) else Observed.Unknown,
+            role = if ("role" in data) Observed.Known(role) else Observed.Unknown,
+        )
+        return user to observation
     }
 
     private fun message(event: JsonObject): ChatEventPayload.Message {
@@ -50,14 +70,16 @@ object OneBotEventMapper {
         appendSegments(segments, content, attachments, 0, messageId)
         promoteLeadingCommand(content)
         val isMyself = senderId == event.text("self_id")
+        val (sender, senderObservation) = observeUser(senderData, senderId, event.text("self_id"))
         return ChatEventPayload.Message(
             messageId = messageId,
             content = content,
             attachments = attachments,
-            sender = user(senderData, senderId, event.text("self_id")),
+            sender = sender,
             replyToMessageId = segments.firstOrNull { it.type == "reply" }?.data?.text("id"),
             isMyself = isMyself,
             isSelfSent = isMyself && event.text("post_type") == "message_sent",
+            senderObservation = senderObservation,
         )
     }
 

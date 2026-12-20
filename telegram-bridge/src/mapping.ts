@@ -51,11 +51,14 @@ export const fromBot = (message: Message): TelegramMessage => {
           : message.delete_chat_photo ? { type: 'chat_photo_deleted' }
             : message.pinned_message ? { type: 'message_pinned', messageId: String(message.pinned_message.message_id) }
               : undefined;
+  const senderBase = message.sender_chat ? botChat(message.sender_chat) : message.from ? botUser(message.from) : undefined;
+  const senderTag = message.sender_tag?.trim() || null;
+  const sender = senderBase ? { ...senderBase, tag: senderTag } : undefined;
   return {
     chatId: String(message.chat.id), messageId: String(message.message_id),
     dateMs: message.date * 1000, editDateMs: message.edit_date ? message.edit_date * 1000 : undefined,
     text: message.text ?? message.caption ?? '',
-    sender: message.sender_chat ? botChat(message.sender_chat) : message.from ? botUser(message.from) : undefined,
+    sender,
     entities: (message.entities ?? message.caption_entities ?? []).map(entity => ({
       type: entity.type, offset: entity.offset, length: entity.length,
       url: 'url' in entity ? entity.url : undefined,

@@ -1,7 +1,13 @@
 package ink.chyk.edelweiss.adapter.telegram
 
 import ink.chyk.edelweiss.chat.model.*
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -29,13 +35,16 @@ object TelegramEventMapper {
                 },
             )
         }
+        val observedSender = message.sender?.let(::observeSender)
         val payload = when {
-            edited -> ChatEventPayload.Edit(message.messageId, content, attachments, message.sender)
-            message.service != null -> ChatEventPayload.Service(message.service, message.sender)
+            edited -> ChatEventPayload.Edit(
+                message.messageId, content, attachments, observedSender?.first, observedSender?.second,
+            )
+            message.service != null -> ChatEventPayload.Service(message.service, observedSender?.first)
             else -> ChatEventPayload.Message(
                 messageId = message.messageId,
                 content = content,
-                sender = message.sender,
+                sender = observedSender?.first,
                 attachments = attachments,
                 replyToMessageId = message.replyToMessageId,
                 replyQuoteText = message.replyQuoteText,
@@ -50,6 +59,7 @@ object TelegramEventMapper {
                 isMyself = message.isMyself,
                 isSelfSent = message.isSelfSent,
                 isAssociatedChannelPost = message.isAssociatedChannelPost,
+                senderObservation = observedSender?.second,
             )
         }
         return ChatEvent(
@@ -58,6 +68,27 @@ object TelegramEventMapper {
             occurredAt = Instant.fromEpochMilliseconds(if (edited) message.editDateMs ?: message.dateMs else message.dateMs),
             payload = payload,
         )
+    }
+
+    private fun observeSender(raw: JsonObject): Pair<ChatUser, SenderObservation> {
+        fun optionalText(key: String): String? =
+            (raw[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+        val tag = optionalText("tag")
+        val role = optionalText("role")
+        val user = ChatUser(
+            id = raw.getValue("id").jsonPrimitive.content,
+            displayName = raw.getValue("displayName").jsonPrimitive.content,
+            isBot = raw.getValue("isBot").jsonPrimitive.boolean,
+            username = optionalText("username"),
+            tag = tag,
+            role = role,
+        )
+        val observation = SenderObservation(
+            tag = if ("tag" in raw) Observed.Known(tag) else Observed.Unknown,
+            role = if ("role" in raw) Observed.Known(role) else Observed.Unknown,
+        )
+        return user to observation
     }
 
     fun content(text: String, entities: List<TelegramEntity>): List<ChatContent> {

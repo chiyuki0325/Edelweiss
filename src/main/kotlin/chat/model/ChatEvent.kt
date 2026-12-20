@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.chat.model
 import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * 平台转换后的对话事件，供归档和投影使用。
@@ -35,6 +36,9 @@ sealed interface ChatEventPayload {
         // Telegram由桥接端主动发送入口标记；OneBot由自身message_sent事件标记。
         val isSelfSent: Boolean = false,
         val isAssociatedChannelPost: Boolean = false,
+        /** 入站适配器对可选资料字段的三态观测；仅在内存投影边界生效，不参与序列化。 */
+        @Transient
+        val senderObservation: SenderObservation? = null,
     ) : ChatEventPayload
 
     @Serializable
@@ -50,6 +54,8 @@ sealed interface ChatEventPayload {
         val content: List<ChatContent>,
         val attachments: List<ChatAttachment>,
         val sender: ChatUser? = null,
+        @Transient
+        val senderObservation: SenderObservation? = null,
     ) : ChatEventPayload
 
     @Serializable
@@ -82,6 +88,20 @@ data class ChatUser(
     val displayName: String,
     val isBot: Boolean,
     val username: String? = null,
+    val tag: String? = null,
+    val role: String? = null,
+)
+
+/** 入站可选资料字段的三态观测值，只在内存边界区分「未观测」与「明确为空」。 */
+sealed interface Observed<out T> {
+    data object Unknown : Observed<Nothing>
+    data class Known<out T>(val value: T) : Observed<T>
+}
+
+/** 单条入站消息对发送者可选资料字段的观测结果；未显式给出的字段默认 [Observed.Unknown]。 */
+data class SenderObservation(
+    val tag: Observed<String?> = Observed.Unknown,
+    val role: Observed<String?> = Observed.Unknown,
 )
 
 /** 当前消息的转发来源；匿名或隐藏来源的转发可能只提供senderName。 */

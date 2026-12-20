@@ -3,6 +3,10 @@ export interface TelegramUser {
   displayName: string;
   isBot: boolean;
   username?: string;
+  /** `string`: 有头衔；`null`: 明确无头衔；`undefined`（缺键）: 未观测。 */
+  tag?: string | null;
+  /** `'owner' | 'admin'`: 群管理员身份；`null`: 明确为普通成员；`undefined`（缺键）: 未观测。 */
+  role?: string | null;
 }
 
 export interface TelegramEntity {

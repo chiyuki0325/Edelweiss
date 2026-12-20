@@ -3,12 +3,18 @@ import type { BridgeEvent, TelegramMessage } from './types.js';
 export class TelegramIngress {
   private readonly messages = new Map<string, TelegramMessage>();
   private readonly queues = new Map<string, Promise<void>>();
+  /** Bot API 的 `sender_tag` 为准（`string | null`）；userbot 路径缺此字段时有记录才回填，否则保持 `undefined`（缺键表示未观测）。 */
+  private readonly knownTags = new Map<string, string | null>();
 
   constructor(
     private readonly publish: (event: BridgeEvent) => void,
     private readonly chats: Set<string>,
     private readonly botId: string,
   ) {}
+
+  hasKnownTag(chatId: string, userId: string): boolean {
+    return this.knownTags.has(`${chatId}:${userId}`);
+  }
 
   enqueue(chatId: string, task: () => Promise<void>): Promise<void> {
     if (!this.chats.has(chatId)) return Promise.resolve();
@@ -23,8 +29,24 @@ export class TelegramIngress {
     return next;
   }
 
+  private syncTag(message: TelegramMessage, source: 'bot' | 'userbot' | 'send') {
+    const sender = message.sender;
+    if (!sender) return;
+    const userKey = `${message.chatId}:${sender.id}`;
+    if (source === 'bot') {
+      const tag = sender.tag?.trim() || null;
+      this.knownTags.delete(userKey);
+      this.knownTags.set(userKey, tag);
+      if (this.knownTags.size > 10_000) this.knownTags.delete(this.knownTags.keys().next().value!);
+      message.sender = { ...sender, tag };
+    } else if (source === 'userbot' && sender.tag === undefined && this.knownTags.has(userKey)) {
+      message.sender = { ...sender, tag: this.knownTags.get(userKey)! };
+    }
+  }
+
   message(message: TelegramMessage, source: 'bot' | 'userbot' | 'send') {
     if (!this.chats.has(message.chatId)) return;
+    this.syncTag(message, source);
     message.isMyself = message.sender?.id === this.botId;
     if (message.isMyself && source === 'userbot') return;
     message.isSelfSent = source === 'send';
@@ -56,8 +78,12 @@ export class TelegramIngress {
     this.edit({ ...existing, linkPreview: message.linkPreview });
   }
 
-  edit(message: TelegramMessage, { previewKnown = true } = {}) {
+  edit(
+    message: TelegramMessage,
+    { previewKnown = true, source }: { previewKnown?: boolean; source?: 'bot' | 'userbot' } = {},
+  ) {
     if (!this.chats.has(message.chatId)) return;
+    if (source) this.syncTag(message, source);
     const key = `${message.chatId}:${message.messageId}`;
     const previous = this.messages.get(key);
     if (previous && previous.text === message.text

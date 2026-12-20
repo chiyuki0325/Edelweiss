@@ -3,8 +3,8 @@ package ink.chyk.edelweiss.adapter.telegram
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
-import ink.chyk.edelweiss.chat.model.ChatUser
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class TelegramEntity(
@@ -47,7 +47,8 @@ data class TelegramMessage(
     val dateMs: Long,
     val editDateMs: Long? = null,
     val text: String,
-    val sender: ChatUser? = null,
+    /** 保留原始 JSON 对象，供映射层区分「缺键（未观测）」与 `null`（明确为空）。 */
+    val sender: JsonObject? = null,
     val entities: List<TelegramEntity> = emptyList(),
     val attachments: List<TelegramAttachment> = emptyList(),
     val replyToMessageId: String? = null,

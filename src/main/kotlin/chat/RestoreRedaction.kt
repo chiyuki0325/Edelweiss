@@ -13,7 +13,8 @@ internal fun BlockedUserPolicy.redact(chatId: String, node: ChatNode): ChatNode?
     }
     is ChatNode.MessageEdited -> node.takeUnless { isBlocked(chatId, it.sender?.id) }
     is ChatNode.Reaction -> node.takeUnless { isBlocked(chatId, it.reaction.sender?.id) }
-    is ChatNode.UserRenamed -> node.takeUnless { isBlocked(chatId, it.currentUser.id) }
+    is ChatNode.UserProfile -> node.takeUnless { isBlocked(chatId, it.user.id) }
+    is ChatNode.UserUpdated -> node.takeUnless { isBlocked(chatId, it.currentUser.id) }
     is ChatNode.Service -> if (isBlocked(chatId, node.pinnedMessage?.sender?.id)) {
         node.copy(pinnedMessage = null)
     } else node

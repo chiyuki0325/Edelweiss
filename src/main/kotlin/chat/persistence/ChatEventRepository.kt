@@ -90,6 +90,8 @@ class ChatEventRepository(
                     it[displayName] = user.displayName
                     it[username] = user.username
                     it[isBot] = user.isBot
+                    it[tag] = user.tag
+                    it[role] = user.role
                 }
             }
             mutation.title?.let { title ->
@@ -120,7 +122,14 @@ class ChatEventRepository(
             Chats.insertIgnore { it[Chats.chatId] = chatId }
             val state = Chats.selectAll().where { Chats.chatId eq chatId }.single()
             val members = Users.selectAll().where { Users.chatId eq chatId }.map {
-                ChatUser(it[Users.userId], it[Users.displayName], it[Users.isBot], it[Users.username])
+                ChatUser(
+                    id = it[Users.userId],
+                    displayName = it[Users.displayName],
+                    isBot = it[Users.isBot],
+                    username = it[Users.username],
+                    tag = it[Users.tag],
+                    role = it[Users.role],
+                )
             }
             val rows = Nodes.selectAll().where { (Nodes.chatId eq chatId) and (Nodes.seq greater cutoff) }
                 .orderBy(Nodes.seq).map { it[Nodes.payload] }

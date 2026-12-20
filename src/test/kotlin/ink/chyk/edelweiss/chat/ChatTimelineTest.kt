@@ -22,7 +22,10 @@ import ink.chyk.edelweiss.chat.model.ChatEventPayload.Edit
 import ink.chyk.edelweiss.chat.model.ChatEventPayload.Message
 import ink.chyk.edelweiss.chat.model.ChatEventPayload.Service
 import ink.chyk.edelweiss.chat.model.ChatServiceAction.ChatRenamed
+import ink.chyk.edelweiss.chat.model.ChatServiceAction.MembersJoined
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.model.Observed
+import ink.chyk.edelweiss.chat.model.SenderObservation
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
@@ -143,12 +146,12 @@ class ChatTimelineTest {
         s.context.markHandled(snapshot.readUpToSeq)
         val restored = Session()
         val history = restored.context.readForCompaction()
-        assertEquals(listOf(1L, 2L, 3L), history.entries.map { it.seq })
-        assertEquals(1L, history.readUpToSeq)
-        assertEquals(1L, restored.context.handledUpToSeq)
-        restored.context.applyCompaction(CompactionCheckpoint("chat:room", 1, "summary", now))
+        assertEquals(listOf(1L, 2L, 3L, 4L), history.entries.map { it.seq })
+        assertEquals(2L, history.readUpToSeq)
+        assertEquals(2L, restored.context.handledUpToSeq)
+        restored.context.applyCompaction(CompactionCheckpoint("chat:room", 2, "summary", now))
         val after = Session()
-        assertEquals(listOf(2L, 3L), after.context.readForCompaction().entries.map { it.seq })
+        assertEquals(listOf(3L, 4L), after.context.readForCompaction().entries.map { it.seq })
         assertContains(after.context.snapshot().text(), "answer")
     }
 
@@ -160,8 +163,8 @@ class ChatTimelineTest {
         val snapshot = s.context.snapshot()
         assertNull(s.post(message.copy(isMyself = true, isSelfSent = true)).newMessage)
         assertContains(snapshot.text(), "echo")
-        assertEquals("<meta chat-id=\"room\"/>", s.context.snapshot().text())
-        s.context.applyCompaction(CompactionCheckpoint("chat:room", 1, "summary", now))
+        assertFalse("echo" in s.context.snapshot().text())
+        s.context.applyCompaction(CompactionCheckpoint("chat:room", 2, "summary", now))
         assertNotNull(s.post(message).newMessage)
     }
 
@@ -210,15 +213,15 @@ class ChatTimelineTest {
             finish.complete(Unit)
         }
         assertContains(snapshot.await().text(), "北京")
-        assertEquals(listOf(1L, 4L, 5L), session.nodes().map { it.seq })
+        assertEquals(listOf(1L, 2L, 5L, 6L), session.nodes().map { it.seq })
         assertEquals(listOf(Text("杭州")), assertIs<ChatNode.MessageEdited>(session.nodes().last()).content)
         val restored = Session()
         restored.context.restore()
         assertEquals(session.nodes(), restored.nodes())
-        assertEquals(1L, restored.context.readUpToSeq)
+        assertEquals(2L, restored.context.readUpToSeq)
         assertEquals(0L, restored.context.handledUpToSeq)
         restored.post(Delete("A"))
-        assertEquals(listOf(1L, 4L, 6L), restored.nodes().map { it.seq })
+        assertEquals(listOf(1L, 2L, 5L, 7L), restored.nodes().map { it.seq })
         assertIs<ChatNode.MessageDeleted>(restored.nodes().last())
     }
 
@@ -269,8 +272,9 @@ class ChatTimelineTest {
             val renamed = Message("B", listOf(Command("offline")), alice.copy(displayName = "Alicia"))
             session.accept(ChatEvent(chatId, now, now, renamed))
             val history = session.recentHistory()
-            assertIs<ChatNode.UserRenamed>(history[1])
-            assertEquals(renamed, assertIs<ChatNode.Message>(history[2]).message)
+            assertIs<ChatNode.UserProfile>(history[0])
+            assertIs<ChatNode.UserUpdated>(history[2])
+            assertEquals(renamed, assertIs<ChatNode.Message>(history[3]).message)
             app.chatSessionRegistry.stop()
             assertTrue(app.chatModes.load(chatId))
         }
@@ -358,13 +362,13 @@ class ChatTimelineTest {
             assertEquals(id, inbox.head(chatId)?.id)
             assertTrue(session.recentHistory().isEmpty())
             session.accept(event) { inbox.deleteInTransaction(id) }
-            assertEquals(1L, session.recentHistory().single().seq)
+            assertEquals(listOf(1L, 2L), session.recentHistory().map { it.seq })
             assertNull(inbox.head(chatId))
             session.accept(event.copy(payload = msg("B", "同去").copy(replyToMessageId = "A")))
             session.accept(event.copy(payload = edit("北京")))
             session.accept(event.copy(payload = Delete("A")))
             val history = session.recentHistory()
-            assertEquals(listOf(1L, 2L), history.map { it.seq })
+            assertEquals(listOf(1L, 2L, 3L), history.map { it.seq })
             val rendered = history.mapNotNull(ChatRenderer()::render).flatMap { it.content }
                 .filterIsInstance<LlmInputContent.Text>().joinToString { it.text }
             assertContains(rendered, "上海")
@@ -372,7 +376,7 @@ class ChatTimelineTest {
             assertEquals(4, app.chatEvents.load(chatId).size)
         }
         DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
-            db.createStatement().executeQuery("SELECT text FROM chat_timeline WHERE seq=1").use {
+            db.createStatement().executeQuery("SELECT text FROM chat_timeline WHERE seq=2").use {
                 assertTrue(it.next())
                 assertNull(it.getString(1))
             }
@@ -405,10 +409,10 @@ class ChatTimelineTest {
         assertFalse("chat-name=\"B\"" in input.text())
         s.context.markHandled(input.readUpToSeq)
         s.post(Service(ChatRenamed("C")))
-        s.context.applyCompaction(CompactionCheckpoint("chat:room", 3, "summary", now))
+        s.context.applyCompaction(CompactionCheckpoint("chat:room", 4, "summary", now))
         val restored = Session()
         restored.context.restore()
-        assertEquals(3L, restored.context.handledUpToSeq)
+        assertEquals(4L, restored.context.handledUpToSeq)
         assertEquals("C", restored.timeline.currentTitle)
         restored.post(msg("B", "reply").copy(replyToMessageId = "A", replyQuoteText = "旧正文"))
         restored.post(edit("补充"))
@@ -457,6 +461,156 @@ class ChatTimelineTest {
         val again = Session()
         again.context.restore()
         assertEquals(s.nodes(), again.nodes())
+    }
+
+    @Test
+    fun `user profiles emit inline on participation, diff tag changes, and promote to leading across compaction and restart`(): Unit = runBlocking {
+        val s = Session()
+        val aliceV1 = ChatUser("1", "Alice", false, username = "alice", tag = "萌新", role = "admin")
+        val aliceV2 = aliceV1.copy(tag = "大佬")
+        val bob = ChatUser("2", "Bob", false, tag = "路人")
+
+        // 加群事件不发 user-profile，只有参与发言才发。
+        s.post(Service(MembersJoined(listOf(bob)), aliceV1))
+        assertTrue(s.timeline.leadingEntries().size == 1)
+        assertFalse("user-profile" in s.context.snapshot().text())
+
+        // 首次发言走行内 user-profile，头部保持不动；再次发言无变更不重复发。
+        s.post(Message("m1", listOf(Text("hi")), aliceV1))
+        s.post(Message("m2", listOf(Text("again")), aliceV1))
+        assertEquals(1, s.timeline.leadingEntries().size)
+        val snap1 = s.context.snapshot()
+        assertEquals(1, Regex("<user-profile\\b").findAll(snap1.text()).count())
+        assertContains(snap1.text(), "<user-profile uid=\"1\" name=\"Alice\" username=\"alice\" tag=\"萌新\" role=\"admin\" t=")
+
+        // 未观测到的字段（SenderObservation 默认 Unknown）不得覆盖已有 tag/role，也不应误发 user-updated。
+        val nodeCountBeforeUnknown = s.nodes().size
+        s.post(
+            Message(
+                "m2b",
+                listOf(Text("partial")),
+                aliceV1.copy(tag = null, role = null),
+                senderObservation = SenderObservation(),
+            ),
+        )
+        assertEquals(nodeCountBeforeUnknown + 1, s.nodes().size)
+        assertIs<ChatNode.Message>(s.nodes().last())
+        assertEquals("萌新", s.timeline.user("1")?.tag)
+        assertEquals("admin", s.timeline.user("1")?.role)
+        // 明确观测到 role 清空（Known(null)）而 tag 未知时，仅移除 role、保留 tag。
+        s.post(
+            Message(
+                "m2c",
+                listOf(Text("demoted")),
+                aliceV1.copy(tag = null, role = null),
+                senderObservation = SenderObservation(role = Observed.Known(null)),
+            ),
+        )
+        assertEquals("萌新", s.timeline.user("1")?.tag)
+        assertNull(s.timeline.user("1")?.role)
+        // 恢复 admin，后续断言沿用原有序列。
+        s.post(Message("m2d", listOf(Text("restored")), aliceV1))
+        // 编辑消息带上新头衔时同样更新资料并产生 user-updated。
+        s.post(Edit("m1", listOf(Text("hi edited")), emptyList(), aliceV1.copy(tag = "编辑头衔")))
+        assertEquals("编辑头衔", s.timeline.user("1")?.tag)
+        s.post(Message("m2e", listOf(Text("back to v1")), aliceV1))
+
+        // 头衔变化产生 user-updated，只输出变化的字段；新用户参与走行内 user-profile，仍不改头部。
+        s.post(Message("m3", listOf(Text("promoted")), aliceV2))
+        val bobProfileMutation = s.post(Message("m4", listOf(Text("hello")), bob))
+        s.post(Message("m5", listOf(Text("bob again")), bob))
+        assertEquals(1, s.timeline.leadingEntries().size)
+        val snap2 = s.context.snapshot()
+        assertContains(snap2.text(), "uid=\"1\"")
+        assertContains(snap2.text(), "from-tag=\"萌新\" to-tag=\"大佬\"/>")
+        assertFalse("from-name=" in snap2.text())
+        assertContains(snap2.text(), "<user-profile uid=\"2\" name=\"Bob\" tag=\"路人\" t=")
+
+        // 压缩切掉 Alice 的早期消息和 UserProfile，但保留她的 UserUpdated 以及 Bob 的行内 UserProfile。
+        val aliceUpdatedSeq = s.nodes().last { it is ChatNode.UserUpdated }.seq
+        val cutoff1 = aliceUpdatedSeq - 1
+        s.context.applyCompaction(CompactionCheckpoint("chat:room", cutoff1, "summary-1", now))
+
+        val afterCompact1 = s.context.snapshot().text()
+        val metaPos = afterCompact1.indexOf("<meta chat-id=\"room\"/>")
+        val leadingAlicePos = afterCompact1.indexOf("<user-profile uid=\"1\" name=\"Alice\" username=\"alice\" tag=\"萌新\" role=\"admin\"/>")
+        val summaryPos = afterCompact1.indexOf("<conversation-summary>")
+        assertTrue(metaPos in 0..<leadingAlicePos && leadingAlicePos < summaryPos)
+        // Bob 的行内 profile 仍在保留窗口内，不应重复出现在头部。
+        assertEquals(1, Regex("<user-profile uid=\"2\"").findAll(afterCompact1).count())
+        assertTrue(afterCompact1.indexOf("<user-profile uid=\"2\"") > summaryPos)
+
+        // 重启后头部和窗口重建与压缩后完全一致。
+        val restored = Session()
+        restored.context.restore()
+        assertEquals(afterCompact1, restored.context.snapshot().text())
+
+        // 再次压缩切掉 Alice 的全部记录和 Bob 的行内 UserProfile，只保留 Bob 的 m5。
+        val bobProfileSeq = bobProfileMutation.appended.first { it is ChatNode.UserProfile }.seq
+        restored.context.applyCompaction(CompactionCheckpoint("chat:room", bobProfileSeq, "summary-2", now))
+        val afterCompact2 = restored.context.snapshot().text()
+        assertContains(afterCompact2, "<user-profile uid=\"2\" name=\"Bob\" tag=\"路人\"/>")
+        assertFalse("<user-profile uid=\"1\"" in afterCompact2)
+
+        // Alice 久未发言被压出窗口后再次发言（头衔已清空）：走新的行内 user-profile，不发 user-updated，不改头部。
+        val leadingBeforeReturn = restored.timeline.leadingEntries().size
+        restored.post(Message("m6", listOf(Text("back")), aliceV2.copy(tag = null)))
+        assertEquals(leadingBeforeReturn, restored.timeline.leadingEntries().size)
+        val returnSnap = restored.context.snapshot().text()
+        assertContains(returnSnap, "<user-profile uid=\"1\" name=\"Alice\" username=\"alice\" role=\"admin\" t=")
+        assertFalse("<user-updated" in returnSnap)
+    }
+
+    @Test
+    fun `v3 database migrates user_renamed to user_updated and persists user tag and role`(): Unit = runBlocking {
+        // 先用当前建表创建干净库，再手工降级成 v3 结构（无 tag/role 列，且含一条 user_renamed 记录）。
+        openDatabase(path)
+        val renamedPayload =
+            """{"type":"user_renamed","seq":2,"receivedAt":"1970-01-01T00:00:00.100Z","occurredAt":"1970-01-01T00:00:00.100Z","previousUser":{"id":"1","displayName":"Alice","isBot":false},"currentUser":{"id":"1","displayName":"Alicia","isBot":false},"isMyself":false}"""
+        val msgPayload = Json.encodeToString<ChatNode>(
+            ChatNode.Message(3L, now, now, Message("m1", listOf(Text("hi")), ChatUser("1", "Alicia", false))),
+        )
+        DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
+            db.createStatement().use { st ->
+                st.execute("DROP TABLE chat_users")
+                st.execute("CREATE TABLE chat_users(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, username TEXT NULL, is_bot INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id))")
+                st.execute("INSERT INTO chat_users VALUES('room','1','Alicia',NULL,0)")
+                st.execute("INSERT INTO chats(chat_id, offline) VALUES('room',0)")
+                st.execute("UPDATE clock SET last_seq = 3 WHERE id = 1")
+                st.execute("PRAGMA user_version = 3")
+            }
+            db.prepareStatement(
+                "INSERT INTO chat_timeline(seq, chat_id, message_id, kind, received_at_ms, occurred_at_ms, text, payload) VALUES(?,?,?,?,?,?,?,?)",
+            ).use { ps ->
+                ps.setLong(1, 2L); ps.setString(2, "room"); ps.setString(3, null); ps.setString(4, "user_renamed")
+                ps.setLong(5, 100L); ps.setLong(6, 100L); ps.setString(7, null); ps.setString(8, renamedPayload)
+                ps.executeUpdate()
+
+                ps.setLong(1, 3L); ps.setString(2, "room"); ps.setString(3, "m1"); ps.setString(4, "message")
+                ps.setLong(5, 100L); ps.setLong(6, 100L); ps.setString(7, "hi"); ps.setString(8, msgPayload)
+                ps.executeUpdate()
+            }
+        }
+
+        val s = Session()
+        s.context.restore()
+        assertIs<ChatNode.UserUpdated>(s.nodes().first())
+        val restoredText = s.context.snapshot().text()
+        assertContains(restoredText, "<user-profile uid=\"1\" name=\"Alice\"/>")
+        assertContains(restoredText, "from-name=\"Alice\" to-name=\"Alicia\"/>")
+
+        // 迁移后的 chat_users 可以正常落盘并恢复 tag / role。
+        s.post(Message("m2", listOf(Text("tagged")), ChatUser("1", "Alicia", false, tag = "星标", role = "owner")))
+        val again = Session()
+        again.context.restore()
+        assertEquals("星标", again.timeline.user("1")?.tag)
+        assertEquals("owner", again.timeline.user("1")?.role)
+        DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
+            db.createStatement().executeQuery("PRAGMA user_version").use {
+                assertTrue(it.next())
+                assertEquals(4, it.getInt(1))
+            }
+        }
     }
 
     //endregion

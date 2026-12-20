@@ -31,6 +31,17 @@ class ChatRenderer(
         return LlmMessage.User(listOf(LlmInputContent.Text("<meta ${attrs.joinToString(" ")}/>")))
     }
 
+    fun renderUserProfile(user: ChatUser, occurredAt: Instant? = null): LlmMessage.User {
+        val attrs = buildList {
+            add("uid=\"${escapeXmlAttr(user.id)}\"")
+            for ((key, value) in user.profileFields(resolvedName(user)).attributes()) {
+                value?.let { add("$key=\"${escapeXmlAttr(it)}\"") }
+            }
+            occurredAt?.let { add("t=\"${formatTimestamp(it)}\"") }
+        }
+        return LlmMessage.User(listOf(LlmInputContent.Text("<user-profile ${attrs.joinToString(" ")}/>")))
+    }
+
     fun render(node: ChatNode): LlmMessage.User? {
         val content = when (node) {
             is ChatNode.Message -> {
@@ -42,7 +53,8 @@ class ChatRenderer(
             is ChatNode.BlockedMessage -> listOf(LlmInputContent.Text(renderBlocked(node)))
             is ChatNode.Reaction -> listOf(LlmInputContent.Text(renderReaction(node)))
             is ChatNode.Service -> listOf(LlmInputContent.Text(renderService(node)))
-            is ChatNode.UserRenamed -> listOf(LlmInputContent.Text(renderUserRenamed(node)))
+            is ChatNode.UserProfile -> return renderUserProfile(node.user, node.occurredAt)
+            is ChatNode.UserUpdated -> listOfNotNull(renderUserUpdated(node)?.let(LlmInputContent::Text))
         }
         if (content.isEmpty()) return null
         return LlmMessage.User(content)
@@ -193,10 +205,21 @@ class ChatRenderer(
         }
     }
 
-    private fun renderUserRenamed(node: ChatNode.UserRenamed): String =
-        "<event type=\"name_change\" t=\"${formatTimestamp(node.occurredAt)}\" " +
-                "from_name=\"${escapeXmlAttr(formatSender(node.previousUser))}\" " +
-                "to_name=\"${escapeXmlAttr(formatSender(node.currentUser))}\"/>"
+    private fun renderUserUpdated(node: ChatNode.UserUpdated): String? {
+        val prev = node.previousUser.profileFields(resolvedName(node.previousUser)).attributes()
+        val curr = node.currentUser.profileFields(resolvedName(node.currentUser)).attributes()
+        val diffs = buildList {
+            for ((before, after) in prev.zip(curr)) {
+                if (before.second == after.second) continue
+                val key = before.first
+                before.second?.let { add("from-$key=\"${escapeXmlAttr(it)}\"") }
+                after.second?.let { add("to-$key=\"${escapeXmlAttr(it)}\"") }
+            }
+        }
+        if (diffs.isEmpty()) return null
+        return "<user-updated uid=\"${escapeXmlAttr(node.currentUser.id)}\" " +
+                "t=\"${formatTimestamp(node.occurredAt)}\" ${diffs.joinToString(" ")}/>"
+    }
 
     //endregion
 
@@ -321,8 +344,11 @@ class ChatRenderer(
 
     //region 格式化
 
+    private fun resolvedName(user: ChatUser): String =
+        nicknameOverride[user.id] ?: user.displayName.ifEmpty { user.username ?: user.id }
+
     private fun formatSender(user: ChatUser): String {
-        val displayName = nicknameOverride[user.id] ?: user.displayName.ifEmpty { user.username ?: user.id }
+        val displayName = resolvedName(user)
         if (user.username != null && user.username != displayName) {
             return "$displayName (@${user.username})"
         }

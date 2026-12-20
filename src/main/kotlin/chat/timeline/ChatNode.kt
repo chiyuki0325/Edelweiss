@@ -82,13 +82,47 @@ sealed interface ChatNode {
     ) : ChatNode
 
     @Serializable
-    @SerialName("user_renamed")
-    data class UserRenamed(
+    @SerialName("user_profile")
+    data class UserProfile(
+        override val seq: Long,
+        override val receivedAt: Instant,
+        override val occurredAt: Instant,
+        val user: ChatUser,
+        val isMyself: Boolean = false,
+    ) : ChatNode
+
+    @Serializable
+    @SerialName("user_updated")
+    data class UserUpdated(
         override val seq: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val previousUser: ChatUser,
         val currentUser: ChatUser,
-        val isMyself: Boolean,
+        val isMyself: Boolean = false,
     ) : ChatNode
 }
+
+/** 参与 `<user-profile>` 渲染与 `<user-updated>` 变更判定的规范化字段视图。 */
+internal data class UserProfileFields(
+    val name: String,
+    val username: String?,
+    val tag: String?,
+    val role: String?,
+) {
+    fun attributes(): List<Pair<String, String?>> = listOf(
+        "name" to name,
+        "username" to username,
+        "tag" to tag,
+        "role" to role,
+    )
+}
+
+internal fun ChatUser.profileFields(name: String = displayName): UserProfileFields = UserProfileFields(
+    name = name,
+    username = username.nonBlank(),
+    tag = tag.nonBlank(),
+    role = role.nonBlank(),
+)
+
+internal fun String?.nonBlank(): String? = this?.trim()?.takeIf { it.isNotEmpty() }

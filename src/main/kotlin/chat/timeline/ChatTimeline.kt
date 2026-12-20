@@ -15,6 +15,8 @@ class ChatTimeline(
     private val users = HashMap<String, ChatUser>()
     private val originals = HashMap<String, Long>()
     private val changes = HashMap<String, Long>()
+    private val leadingProfiles = ArrayList<ChatUser>()
+    private val announcedUsers = HashSet<String>()
     var compactedTitle: String? = null
         private set
     var currentTitle: String? = null
@@ -23,6 +25,7 @@ class ChatTimeline(
     fun original(id: String): ChatNode? = originals[id]?.let(nodes::get)?.node
     fun latestChange(id: String): ChatNode? = changes[id]?.let(nodes::get)?.node
     fun user(id: String): ChatUser? = users[id]
+    fun isUserAnnounced(id: String): Boolean = id in announcedUsers
 
     /** 当前窗口内仍可见的消息正文。已读后的变更独立存放，原消息保留模型读过的版本。 */
     fun currentMessage(id: String): MessageSnapshot? {
@@ -59,6 +62,7 @@ class ChatTimeline(
         users.clear()
         members.associateByTo(users) { it.id }
         history.forEach(::put)
+        rebuildWindowUsers()
         compactedTitle = stableTitle
         currentTitle = title
     }
@@ -81,6 +85,7 @@ class ChatTimeline(
             is ChatNode.BlockedMessage -> originals[node.messageId] = node.seq
             is ChatNode.MessageEdited -> changes[node.messageId] = node.seq
             is ChatNode.MessageDeleted -> changes[node.messageId] = node.seq
+            is ChatNode.UserProfile -> announcedUsers += node.user.id
             else -> Unit
         }
     }
@@ -115,10 +120,49 @@ class ChatTimeline(
             unindex(node)
             iterator.remove()
         }
+        rebuildWindowUsers()
     }
 
-    /** 当前窗口头部的元信息条目，携带会话 ID 与压缩切点处冻结的群名。 */
-    fun leadingEntries(): List<TimelineEntry> = listOf(MetaEntry(chatId, compactedTitle, renderer))
+    /**
+     * 按当前窗口内留存的条目重建头部用户资料和已宣告集合。
+     *
+     * 只在恢复和压缩时调用，窗口内新参与者通过行内 `UserProfile` 追加，不改动头部以保住前缀缓存。
+     */
+    private fun rebuildWindowUsers() {
+        leadingProfiles.clear()
+        announcedUsers.clear()
+        for (entry in nodes.values) {
+            when (val node = entry.node) {
+                is ChatNode.UserProfile -> {
+                    announcedUsers += node.user.id
+                    users.putIfAbsent(node.user.id, node.user)
+                }
+                is ChatNode.UserUpdated -> {
+                    if (announcedUsers.add(node.previousUser.id)) {
+                        leadingProfiles += node.previousUser
+                    }
+                    users.putIfAbsent(node.currentUser.id, node.currentUser)
+                }
+                is ChatNode.Message -> {
+                    if (node.message.isSelfSent) continue
+                    val sender = node.message.sender ?: continue
+                    if (announcedUsers.add(sender.id)) {
+                        leadingProfiles += sender
+                    }
+                    users.putIfAbsent(sender.id, sender)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /** 当前窗口头部的元信息条目，携带会话 ID、压缩切点处冻结的群名以及窗口内已存在用户的资料。 */
+    fun leadingEntries(): List<TimelineEntry> = buildList {
+        add(MetaEntry(chatId, compactedTitle, renderer))
+        for (user in leadingProfiles) {
+            add(LeadingUserProfileEntry(user, renderer))
+        }
+    }
 
     override fun entries(): List<TimelineEntry> = nodes.values.filterNot {
         val node = it.node
@@ -132,6 +176,14 @@ class ChatTimeline(
     ) : TimelineEntry {
         override val seq: Long = 0L
         override fun toMessages(): List<LlmMessage> = listOf(renderer.renderMeta(chatId, chatName))
+    }
+
+    private class LeadingUserProfileEntry(
+        private val user: ChatUser,
+        private val renderer: ChatRenderer,
+    ) : TimelineEntry {
+        override val seq: Long = 0L
+        override fun toMessages(): List<LlmMessage> = listOf(renderer.renderUserProfile(user))
     }
 
     private class Entry(val node: ChatNode, val renderer: ChatRenderer) : TimelineEntry {

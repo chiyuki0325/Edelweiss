@@ -453,16 +453,74 @@ function endClientSession(): void {
   });
 }
 
+interface CachedAdminInfo {
+  role: 'owner' | 'admin';
+  customTitle?: string;
+}
+
+const ADMIN_CACHE_TTL_MS = 10 * 60_000;
+const adminCache = new Map<string, { expiresAt: number; members: Map<string, CachedAdminInfo> }>();
+const adminRequests = new Map<string, Promise<Map<string, CachedAdminInfo> | undefined>>();
+
+const getChatAdminMap = async (chatId: string): Promise<Map<string, CachedAdminInfo> | undefined> => {
+  if (!chatId.startsWith('-')) return new Map();
+  const now = Date.now();
+  const cached = adminCache.get(chatId);
+  if (cached && cached.expiresAt > now) return cached.members;
+  const inflight = adminRequests.get(chatId);
+  if (inflight) return inflight;
+  const request = bot.api.getChatAdministrators(Number(chatId))
+    .then(admins => {
+      const members = new Map<string, CachedAdminInfo>();
+      for (const admin of admins) {
+        const role = admin.status === 'creator' ? 'owner' : 'admin';
+        const customTitle = 'custom_title' in admin ? admin.custom_title?.trim() || undefined : undefined;
+        members.set(String(admin.user.id), { role, customTitle });
+      }
+      adminCache.set(chatId, { expiresAt: Date.now() + ADMIN_CACHE_TTL_MS, members });
+      return members;
+    })
+    .catch(() => cached?.members)
+    .finally(() => { adminRequests.delete(chatId); });
+  adminRequests.set(chatId, request);
+  return request;
+};
+
+const enrichSenderProfile = async (
+  message: TelegramMessage,
+  source: 'bot' | 'userbot',
+): Promise<TelegramMessage> => {
+  const sender = message.sender;
+  if (!sender || !message.chatId.startsWith('-')) return message;
+  const admins = await getChatAdminMap(message.chatId);
+  if (!admins) return message;
+  const admin = admins.get(sender.id);
+  const tag = sender.tag
+    ?? (source === 'bot'
+      ? (admin?.customTitle ?? null)
+      : (!ingress.hasKnownTag(message.chatId, sender.id) ? admin?.customTitle : undefined));
+  return {
+    ...message,
+    sender: {
+      ...sender,
+      role: admin?.role ?? null,
+      ...(tag !== undefined ? { tag } : {}),
+    },
+  };
+};
+
 bot.on(['message', 'channel_post'], async context => {
   const message = context.message ?? context.channelPost;
   if (!message) return;
-  await ingress.enqueue(String(message.chat.id), async () => { ingress.message(await fromBot(message), 'bot'); });
+  await ingress.enqueue(String(message.chat.id), async () => {
+    ingress.message(await enrichSenderProfile(await fromBot(message), 'bot'), 'bot');
+  });
 });
 bot.on(['edited_message', 'edited_channel_post'], async context => {
   const message = context.editedMessage ?? context.editedChannelPost;
   if (!message) return;
   await ingress.enqueue(String(message.chat.id), async () => {
-    ingress.edit(await fromBot(message), { previewKnown: false });
+    ingress.edit(await enrichSenderProfile(await fromBot(message), 'bot'), { previewKnown: false, source: 'bot' });
   });
 });
 bot.on('message_reaction', async context => {
@@ -510,10 +568,10 @@ const refreshPendingPreview = async (message: TelegramMessage, pending: Api.WebP
 const ingestGramMessage = async (message: Api.Message, edited: boolean) => {
   const page = message.media instanceof Api.MessageMediaWebPage ? message.media.webpage : undefined;
   if (edited && !message.editDate && !(page instanceof Api.WebPage)) return;
-  const mapped = await fromGram(message);
+  const mapped = await enrichSenderProfile(await fromGram(message), 'userbot');
   if (!edited) ingress.message(mapped, 'userbot');
   else if (!message.editDate) ingress.completeLinkPreview(mapped);
-  else ingress.edit(mapped, { previewKnown: !(page instanceof Api.WebPagePending) });
+  else ingress.edit(mapped, { previewKnown: !(page instanceof Api.WebPagePending), source: 'userbot' });
 
   if (page instanceof Api.WebPagePending && mapped.sender?.id !== botUserId) {
     void refreshPendingPreview(mapped, page).catch(() => {

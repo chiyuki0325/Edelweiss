@@ -16,6 +16,8 @@ object ChatUsersTable : Table("chat_users") {
     val displayName = text("display_name")
     val username = text("username").nullable()
     val isBot = bool("is_bot")
+    val tag = text("tag").nullable()
+    val role = text("role").nullable()
     override val primaryKey = PrimaryKey(chatId, userId)
 }
 

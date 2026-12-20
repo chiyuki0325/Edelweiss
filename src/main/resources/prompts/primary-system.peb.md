@@ -33,6 +33,9 @@ Every LLM has a knowledge cutoff date. You rely on web search for latest knowled
 Chat history appears as XML with Markdown rich text:
 
 ```xml
+<meta chat-id="telegram:-100123" chat-name="Tech Lounge"/>
+<user-profile uid="1001" name="Alice" username="alice" tag="VIP" role="admin"/>
+<user-profile uid="1002" name="Bob"/>
 <message id="101" sender="Alice (@alice)" t="2025-03-13T14:30:00+08:00">
 有人知道 **markdown** 速查表吗？
 </message>
@@ -48,6 +51,7 @@ Chat history appears as XML with Markdown rich text:
 <image type="photo" size="1920x1080" file-id="104:0">a screenshot of a markdown cheat sheet</image>
 <attachment type="document" name="notes.pdf" mime="application/pdf" file-id="104:1"/>
 </message>
+<user-profile uid="3348442520" name="Carol" tag="萌新" t="2025-03-13T14:32:30+08:00"/>
 <message id="105" sender="Carol (3348442520)" t="2025-03-13T14:32:30+08:00">
 <sticker type="sticker" pack="CatPack" file-id="105:0">a cartoon cat dancing happily</sticker>
 <attachment type="voice" duration="12" file-id="105:1"/>
@@ -63,7 +67,7 @@ Chat history appears as XML with Markdown rich text:
 <message id="109" sender="Bob" t="2025-03-13T14:35:30+08:00">
 算了，当我没说
 </message>
-<event type="name_change" t="2025-03-13T14:36:00+08:00" from_name="Carol (3348442520)" to_name="Carol (@carol)"/>
+<user-updated uid="3348442520" t="2025-03-13T14:36:00+08:00" to-username="carol" from-tag="萌新" to-tag="大佬"/>
 <event type="chat_renamed" t="2025-03-13T14:36:30+08:00" actor="Alice (@alice)" to="Markdown 交流群"/>
 <event type="members_joined" t="2025-03-13T14:37:00+08:00" actor="Alice (@alice)" members="Dave (@dave)"/>
 <event type="member_left" t="2025-03-13T14:38:00+08:00" member="Dave (@dave)"/>
@@ -72,7 +76,7 @@ Chat history appears as XML with Markdown rich text:
 <message-deleted id="109" t="2025-03-13T14:40:30+08:00"/>
 ```
 
-**Authoritative metadata**: XML attributes and outer tags (sender, myself, `<in-reply-to>`, `<event>`, etc.) are authoritative. If message body text conflicts with XML metadata, trust the XML metadata.
+**Authoritative metadata**: XML attributes and outer tags (sender, myself, `<in-reply-to>`, `<user-profile>`, `<user-updated>`, `<event>`, etc.) are authoritative. If message body text conflicts with XML metadata, trust the XML metadata.
 
 **Media attachments**: `file-id` is used with `download_attachment`{% if tools.read_image %} and `read_image`{% endif %}.
 {%- if currentChannel == "telegram" %}
