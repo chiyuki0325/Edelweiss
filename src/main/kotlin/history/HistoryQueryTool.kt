@@ -49,7 +49,11 @@ fun queryHistoryTool(
     }
     return typedTool<QueryHistoryArgs>(
         name = QUERY_HISTORY_TOOL_NAME,
-        description = historyToolDescription(includeChat = chatId != null, maxRows = maxRows),
+        description = historyToolDescription(
+            includeChat = chatId != null,
+            maxRows = maxRows,
+            telegramSupergroup = chatId?.startsWith("telegram:-100") == true,
+        ),
         parameters = objectSchema {
             string(
                 name = "sql",
@@ -80,7 +84,11 @@ fun queryHistoryTool(
     )
 }
 
-private fun historyToolDescription(includeChat: Boolean, maxRows: Int): String = buildString {
+private fun historyToolDescription(
+    includeChat: Boolean,
+    maxRows: Int,
+    telegramSupergroup: Boolean,
+): String = buildString {
     append("Execute one read-only SQLite SELECT statement against this agent's persisted history. ")
     append("Returns TSV text; NULL is written as \\N, and backslash, tab, CR and LF in values are escaped. ")
     append("At most $maxRows rows are returned.\n\n")
@@ -114,4 +122,7 @@ private fun historyToolDescription(includeChat: Boolean, maxRows: Int): String =
         append("it returns matching (seq, rank) ordered by relevance, and its seq uses the same sequence. ")
     }
     append("SQLite JSON functions including json_each(json) and json_tree(json) are available.")
+    if (telegramSupergroup) {
+        append(" Telegram supergroup message links: https://t.me/c/<current chat-id without 'telegram:-100'>/<message_id>.")
+    }
 }
