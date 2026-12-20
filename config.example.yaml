@@ -68,7 +68,7 @@ chats:
       #   shell: ["/bin/bash", "-c"]
       #   readFile: ["/usr/bin/cat"]
       #   writeFile: ["/bin/bash", "-c", "mkdir -p -- \"$(dirname -- \"$0\")\" && /usr/bin/cat > \"$0\""]
-      #   scratchpad: "/tmp/edelweiss-tool-output"
+      #   scratchpad: "/tmp/edelweiss"
 
       # 在该文件夹中放置 markdown 文件，以在该 chat 中替换掉内建的各个提示词。不写时默认是 ./prompts。
       # 参见 https://github.com/chiyuki0325/Edelweiss/tree/next/src/main/resources/prompts 以查看所有提示词的文件名及默认内容。

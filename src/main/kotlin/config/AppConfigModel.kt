@@ -621,7 +621,7 @@ data class RuntimeConfig(
             "-c",
             """mkdir -p -- "$(dirname -- "$0")" && /usr/bin/cat > "$0"""",
         )
-        const val DEFAULT_SCRATCHPAD = "/tmp/edelweiss-tool-output"
+        const val DEFAULT_SCRATCHPAD = "/tmp/edelweiss"
     }
 }
 
