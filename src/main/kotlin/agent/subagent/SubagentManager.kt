@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.RunResult
 import ink.chyk.edelweiss.agent.RunTrigger
+import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,6 +36,7 @@ class SubagentManager internal constructor(
     private val holderModel: String,
     private val holderChatId: String,
     private val holderBackgroundThreshold: Duration?,
+    private val holderOutputLimiter: ToolOutputLimiter,
 ) : AutoCloseable {
     private class ChildRuntime(
         val childId: String,
@@ -185,6 +187,7 @@ class SubagentManager internal constructor(
             tools = spec.tools,
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
+            outputLimiter = holderOutputLimiter,
             maxConcurrentToolCalls = spec.maxConcurrentToolCalls,
             backgroundThreshold = spec.backgroundThreshold ?: holderBackgroundThreshold,
             evictable = true,

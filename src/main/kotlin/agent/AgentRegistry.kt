@@ -27,7 +27,6 @@ import ink.chyk.edelweiss.agent.timeline.StepJournal
 import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
 import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
 import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
-import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.ToolChoice
@@ -61,7 +60,6 @@ class AgentRegistry(
     private val mailboxStore: AgentMailboxStore? = null,
     private val sequencer: SequenceRepository,
     pools: Map<String, Int>? = null,
-    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
@@ -190,7 +188,7 @@ class AgentRegistry(
             BackgroundTaskManager(
                 owner = agent,
                 store = persistentTasks ?: InMemoryBackgroundTaskStore(agentId = id, sequencer = agentSequencer),
-                outputLimiter = outputLimiter,
+                outputLimiter = spec.outputLimiter,
             )
         } else null
         val resolvedMailboxStore = mailboxStore ?: parentMailbox?.store
@@ -216,6 +214,7 @@ class AgentRegistry(
                 holderModel = spec.model,
                 holderChatId = spec.chatId,
                 holderBackgroundThreshold = spec.backgroundThreshold,
+                holderOutputLimiter = spec.outputLimiter,
             )
         } else {
             null
@@ -299,7 +298,7 @@ class AgentRegistry(
             hooks = hooks + budgetHook + localToolChoiceHook(id, llm.config, spec.localToolChoice),
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
-            outputLimiter = outputLimiter,
+            outputLimiter = spec.outputLimiter,
             backgroundTasks = backgroundTasks,
             backgroundThreshold = spec.backgroundThreshold,
             maxConcurrentToolCalls = spec.maxConcurrentToolCalls,

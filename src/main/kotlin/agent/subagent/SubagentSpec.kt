@@ -10,8 +10,8 @@ import kotlin.time.Duration
 /**
  * 子代理能力的配方，由持有者声明。
  *
- * 管理器创建时记下持有者配方的 [AgentSpec.model] 和 [AgentSpec.backgroundThreshold]；
- * 这里的 [model] / [backgroundThreshold] 为 null 时沿用记下的值。
+ * 管理器创建时记下持有者配方的 [AgentSpec.model]、[AgentSpec.backgroundThreshold] 和 [AgentSpec.outputLimiter]；
+ * 这里的 [model] / [backgroundThreshold] 为 null 时沿用记下的值，输出限制器始终沿用持有者的。
  */
 data class SubagentSpec(
     /** 子代理用的模型；null 时用持有者配方的 model。 */

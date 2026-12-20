@@ -4,7 +4,6 @@ import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.ChatConfig
@@ -29,8 +28,6 @@ class ChatSessionRegistry(
     private val modeRepository: ChatModeRepository,
     private val databasePath: Path,
     private val agentRegistry: AgentRegistry,
-    private val workspaceRuntime: WorkspaceRuntime,
-    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
@@ -62,8 +59,6 @@ class ChatSessionRegistry(
                 modeRepository = modeRepository,
                 databasePath = databasePath,
                 agentRegistry = agentRegistry,
-                workspaceRuntime = workspaceRuntime,
-                outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
