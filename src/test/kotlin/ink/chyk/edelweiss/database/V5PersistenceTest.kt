@@ -222,9 +222,9 @@ class V5PersistenceTest {
     }
 
     @Test
-    fun `v1 database migrates continuously through v2, v3, v4 to v5 preserving data and nanosecond precision`(): Unit =
+    fun `v1 database migrates continuously through v2, v3, v4, v5 to v6 preserving data and nanosecond precision`(): Unit =
         runBlocking {
-            val path = dbPath("v1_to_v5.db")
+            val path = dbPath("v1_to_v6.db")
             val mediaCacheDir = tempDir.resolve("media-cache")
             val preciseInstant = Instant.parse("2026-12-19T08:00:00.123456789Z")
             val alice = ChatUser("u1", "Alice", isBot = false, username = "alice")
@@ -293,7 +293,7 @@ class V5PersistenceTest {
                 }
             }
 
-            // 升级到 v5 并验证各仓储读写正常。
+            // 升级到 v6 并验证各仓储读写正常。
             val db = openDatabase(path, mediaCacheDir)
             // 二次打开应幂等无异常。
             openDatabase(path, mediaCacheDir)
@@ -318,7 +318,7 @@ class V5PersistenceTest {
             DriverManager.getConnection("jdbc:sqlite:$path").use { conn ->
                 conn.createStatement().executeQuery("PRAGMA user_version").use {
                     assertTrue(it.next())
-                    assertEquals(5, it.getInt(1))
+                    assertEquals(6, it.getInt(1))
                 }
                 conn.createStatement().executeQuery("SELECT text FROM agent_steps WHERE id = 7").use {
                     assertTrue(it.next())

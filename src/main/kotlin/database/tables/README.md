@@ -7,6 +7,7 @@
 - `clock`：全局逻辑时钟，只有 `id = 1` 一行，`last_seq` 记录已经发放的最大序号。
 - `chat_events` 按本地记录 ID 保存原始事件，同一消息可有多条事件。
 - `chat_timeline` 以 `seq` 为主键，保存结构化投影：常用查询列（`kind`、`message_id`、`sender_*`、`reply_to_message_id`、时间列）提取为实体列，其余字段作为 JSON 差集存入 `ext`，另附可空的派生检索正文 `text`。索引覆盖按序号、消息 ID、发送者、发生时间以及非空回复目标查询。
+- `chat_timeline_fts`：`chat_timeline.text` 的 FTS5 虚拟表，rowid 对应 `seq`，把每个 Unicode 码点转成 36 进制 ASCII token，`chat_key` 把群 ID 编成单个 token，用 `ascii` 分词器且不保存原文；由 `ChatEventRepository` 在写 `chat_timeline` 的同一事务里维护。
 - `chats` 按聊天保存离线开关、稳定群名和最新群名。`chat_users` 以聊天 ID 和用户 ID 联合定位成员，含可选 `tag` 与 `role`。
 - `agent_progress` 按 agent 保存已读和已处理位置，`agent_compactions` 保存摘要与 `cutoff_seq`。
 - `onebot_inbox`：尚未完成转换的原始事件。保存接收时间、下次重试时间、失败次数和最近异常类名，成功交接后删除。

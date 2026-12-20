@@ -23,10 +23,11 @@ import org.slf4j.LoggerFactory
  * - v2 -> v3：创建 v3 聊天投影表，将旧 `chat_events` 回放为 `chat_timeline` 并初始化已读位置。
  * - v3 -> v4：为 `chat_users` 补 `tag` / `role` 列，并将 `chat_timeline` 里的 `user_renamed` 迁为 `user_updated`。
  * - v4 -> v5：`chat_timeline` 改为实体列 + 派生 `text` + `ext` 差集，`agent_steps` 补 `text` 列，全库绝对时间迁为 Unix 纳秒。
+ * - v5 -> v6：为 `chat_timeline.text` 建立 FTS5 索引（36 进制 ASCII token、`ascii` 分词器、contentless）并回填存量记录。
  */
 internal object SchemaMigrator {
     private val logger = LoggerFactory.getLogger(javaClass)
-    internal const val SCHEMA_VERSION = 5
+    internal const val SCHEMA_VERSION = 6
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(
@@ -119,6 +120,10 @@ internal object SchemaMigrator {
         }
         if (version < 5) {
             migrateToV5(connection)
+            version = 5
+        }
+        if (version < 6) {
+            migrateToV6(connection)
         }
         return shouldVacuum
     }

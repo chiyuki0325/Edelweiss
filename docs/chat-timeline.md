@@ -84,6 +84,7 @@ seq   来源        内容
 |---|---|---|---|
 | `chat_events` | 平台送来的一次事件 | `eventId` | 聊天 ID、相关消息 ID、纳秒接收和发生时间、原始事件 `payload` |
 | `chat_timeline` | 投影器产出的一个条目 | `seq` | 聊天 ID、类型、纳秒时间、消息 ID、发送者与回复目标实体列、JSON 差集 `ext` 和派生检索正文 `text` |
+| `chat_timeline_fts` | `chat_timeline.text` 的全文索引 | rowid 对应 `chat_timeline.seq` | `chat_key` 群 ID token、每个 Unicode 码点转成 36 进制 ASCII token，用 `ascii` 分词器保存 |
 | `chats` | 一个聊天的状态 | `chatId` | 稳定群名 `compactedTitle`、最新群名 `currentTitle` 和离线开关 `offline` |
 | `chat_users` | 在一个聊天里最后见到的一位成员 | `(chatId, userId)` | 显示名、用户名、头衔和角色等成员信息 |
 
@@ -132,7 +133,7 @@ seq       聊天时间线
 | 执行范围 | 发生的事 |
 |---|---|
 | 锁内，SQLite 事务中 | 会话通过 `Write.archive()` 归档平台事件，再调用 `ChatProjector.project()`。投影器每追加一个条目就调用一次 `Write.nextSeq()`。这次只替换第 1 条，不领号 |
-| 同一事务中 | `Write.apply()` 把变更写入 `chat_timeline`，一并保存涉及的群名和成员信息。OneBot 在这里移除对应的原始收件箱记录 |
+| 同一事务中 | `Write.apply()` 把变更写入 `chat_timeline`，同步维护 `chat_timeline_fts`，一并保存涉及的群名和成员信息。OneBot 在这里移除对应的原始收件箱记录 |
 | 锁内，提交成功后 | 会话调用 `ChatTimeline.apply()` 更新内存中的条目和索引，通过 `ChatMutation.newMessage` 取得本次新增的普通消息 |
 | 释放锁后 | 只有新增的外部普通消息才以 `ChatNode.Message` 进入调度队列 `schedulingQueue`。会话按顺序处理命令和触发条件。这次编辑只替换原文，跳过队列 |
 
@@ -248,7 +249,7 @@ Bob 回复 A 时，A 还在模型可见的上下文窗口里，写着上海。Al
 | 已读后撤回 | 冻结的正文保留，撤回条目的正文为 `NULL` |
 | 一次未读变更被后续变更取代 | 旧变更整行移除，它的正文也从搜索结果中消失 |
 
-当前已为 `chat_timeline` 建立按序号、消息 ID、发送者、发生时间和非空回复目标的普通 B-tree 索引，尚未建立全文索引。压缩只释放内存中的旧条目，检索范围可以跨过压缩切点。
+当前已为 `chat_timeline` 建立按序号、消息 ID、发送者、发生时间和非空回复目标的普通 B-tree 索引，并为 `text` 建立 FTS5 索引 `chat_timeline_fts`（`chat_key` 群 ID token，加上每个 Unicode 码点转成 36 进制 ASCII token，用 `ascii` 分词器）。搜索先按 `chat_key` 过滤当前群，再匹配正文短语；默认忽略大小写，标点、空白和 Emoji 也按字面保留。压缩只释放内存中的旧条目，检索范围可以跨过压缩切点。
 
 ## 6. 已读、已处理和唤醒
 
@@ -327,3 +328,4 @@ Bob 回复 A 时，A 还在模型可见的上下文窗口里，写着上海。Al
 - **v2 → v3**：`chat_modes.offline` 并入 `chats`，用旧 `chat_events` 回放存量投影（旧配置的 `projectionEnabled` 只用于这次还原）。旧库没有历次快照的回执，迁移时将存量历史全部冻结，旧通知统一视为已处理，已读和已处理位置都从全局时钟的最后一个序号开始；压缩切点仍由已有摘要决定。
 - **v3 → v4**：`chat_users` 增加 `tag` / `role`，旧 `user_renamed` 节点改写为 `user_updated`。
 - **v4 → v5**：`chat_timeline` 从单列 `payload` 拆分为通用实体列 + 派生 `text` + `ext` 差集并建立普通 B-tree 索引，全库持久化绝对时间统一迁为 Unix 纳秒（`chat_timeline` 优先从原 `ChatNode` JSON 恢复纳秒精度）。
+- **v5 → v6**：为 `chat_timeline.text` 建立 FTS5 索引并回填存量记录；索引把每个 Unicode 码点转成 36 进制 ASCII token，用 `ascii` 分词器且不保存原文。

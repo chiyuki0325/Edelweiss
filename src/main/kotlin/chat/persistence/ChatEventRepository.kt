@@ -13,6 +13,7 @@ import ink.chyk.edelweiss.database.tables.ChatTimelineTable as Nodes
 import ink.chyk.edelweiss.database.tables.ChatUsersTable as Users
 import ink.chyk.edelweiss.database.tables.ChatsTable as Chats
 import ink.chyk.edelweiss.database.toEpochNanos
+import java.sql.Connection
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +32,7 @@ import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
 
@@ -64,21 +66,27 @@ class ChatEventRepository(
         fun nextSeq(): Long = sequences.nextInTransaction()
 
         fun apply(id: String, mutation: ChatMutation, stableTitle: String?) {
+            val connection = TransactionManager.current().connection.connection as Connection
             for (seq in mutation.removed) {
                 check(Nodes.deleteWhere { Nodes.seq eq seq } == 1)
+                ChatTimelineFts.delete(connection, seq)
             }
             for (node in mutation.replaced) {
+                val text = node.searchableText()
                 check(Nodes.update({ Nodes.seq eq node.seq }) {
                     ChatNodeMapping.write(node, it)
-                    it[text] = node.searchableText()
+                    it[Nodes.text] = text
                 } == 1)
+                ChatTimelineFts.upsert(connection, node.seq, id, text)
             }
             for (node in mutation.appended) {
+                val text = node.searchableText()
                 Nodes.insert {
                     it[chatId] = id
                     ChatNodeMapping.write(node, it)
-                    it[text] = node.searchableText()
+                    it[Nodes.text] = text
                 }
+                ChatTimelineFts.upsert(connection, node.seq, id, text)
             }
             mutation.user?.let { user ->
                 Users.upsert {

@@ -8,7 +8,7 @@
 
 `clock`是全局逻辑时钟，只有 `id = 1` 一行，`last_seq` 是下一个序号的前一个值。所有持久化时间线的条目从它领号，排序、快照边界和压缩切点只看序号；纯内存 agent 使用自己的内存序号源，不访问这张表。
 
-`chat_events` 按自增 ID 归档平台事件。`chat_timeline` 按全局序号保存投影结果（常用查询字段提取为实体列、其余字段以差集存进 `ext`，由 `ColumnMapping` 双向还原）和可搜索的派生 `text`，随事件一起提交。
+`chat_events` 按自增 ID 归档平台事件。`chat_timeline` 按全局序号保存投影结果（常用查询字段提取为实体列、其余字段以差集存进 `ext`，由 `ColumnMapping` 双向还原）和可搜索的派生 `text`，随事件一起提交。`chat_timeline_fts` 是 `text` 的 FTS5 索引，rowid 对应 `seq`，把每个 Unicode 码点转成 36 进制 ASCII token 后用 `ascii` 分词器保存，不重复存原文；`chat_key` 把群 ID 编成单个 ASCII token，搜索时先按群过滤。索引在写投影的同一个事务里维护。
 
 `chats` 保存离线开关、最新群名和系统提示词用的稳定群名。`chat_users` 按聊天和用户 ID 保存成员信息。
 
@@ -22,7 +22,7 @@
 
 `model_usage_hourly`按 `(chat_id, hour_start_ns, model_key)` 保存模型调用用量的 UTC 小时桶，只累加不保留明细：调用次数、总输入/输出 token、缓存命中量，以及参与缓存率计算的已上报输入量和调用数。每次 `LlmApi` 收到完整的 `Completed` 事件就向上层上报一次，仓库在单个事务里原子累加；中途取消或失败、没有 usage 的请求不产生记录。缓存率不落盘，读取时用命中量除以已上报输入量。
 
-`text`从消息及编辑正文中提取，包含嵌套样式、提及和合并转发中的文本；它服务于文本查询，不能替代完整内容树。目前没有全文索引。
+`text`从消息及编辑正文中提取，包含嵌套样式、提及和合并转发中的文本；它服务于文本查询，不能替代完整内容树。`chat_timeline_fts` 保存 36 进制编码后的 token，支持大小写不敏感的任意子串搜索，标点、空白和 Emoji 也会保留；索引只用于查询，展示仍取 `text` 原文。
 
 ## 按消息检索
 
@@ -50,7 +50,7 @@ ORDER BY seq;
 
 ## 初始化与任务
 
-`openDatabase`（位于`Database.kt`）打开SQLite连接并启用 WAL（写前日志），再用`SchemaUtils.create(...)`初始化全部业务表，并保证 `clock` 表存在那行初始记录（`id = 1, last_seq = 0`）。各仓库由`EdelweissApp`或调用方直接构造。
+`openDatabase`（位于`Database.kt`）打开SQLite连接并启用 WAL（写前日志），再用`SchemaUtils.create(...)`初始化全部业务表，创建 FTS5 索引表，并保证 `clock` 表存在那行初始记录（`id = 1, last_seq = 0`）。各仓库由`EdelweissApp`或调用方直接构造。
 
 ## 旧库迁移
 
@@ -64,6 +64,7 @@ ORDER BY seq;
 3. **v2 → v3（持久化投影）**：在事务里创建 v3 聊天投影表、还原存量投影、合并离线状态、冻结旧历史、保留摘要和统一切点，再移除旧表和旧列。旧配置的 `projectionEnabled` 只在这次还原中使用。成功后版本号为 3。
 4. **v3 → v4（用户资料与角色）**：为 `chat_users` 补 `tag` / `role` 列，并将 `chat_timeline` 里的 `user_renamed` 迁为 `user_updated`。成功后版本号为 4。
 5. **v4 → v5（查询友好持久化与纳秒时间）**：`chat_timeline` 拆分为常用实体列 + 派生 `text` + `ext` 差集并建立普通 B-tree 索引（含回复目标部分索引），`agent_steps` 补派生 `text` 列，全库持久化绝对时间统一迁移为有符号 64 位 Unix 纳秒（`chat_timeline` 优先从原 `ChatNode` JSON 恢复纳秒精度）。成功后版本号为 5。
+6. **v5 → v6（聊天全文索引）**：为 `chat_timeline.text` 建立 FTS5 索引并回填存量记录；索引把每个 Unicode 码点转成 36 进制 ASCII token，用 `ascii` 分词器且不保存原文。成功后版本号为 6。
 
 默认数据库路径为`./data/edelweiss.db`，可通过配置修改。OneBot待转换原始事件也保存在数据库中，转换完成后移除。
 
