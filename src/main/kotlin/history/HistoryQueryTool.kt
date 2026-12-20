@@ -118,8 +118,9 @@ private fun historyToolDescription(
                 "completed_at_sec, final_summary, output_path).\n\n",
     )
     if (includeChat) {
-        append("Use search_chat(keyword) for full-text substring search over the current chat's messages; ")
-        append("it returns matching (seq, rank) ordered by relevance, and its seq uses the same sequence. ")
+        append("Use search_chat(keyword), a table-valued function (use it in FROM), for full-text substring search ")
+        append("over the current chat's messages; it returns matching (seq, rank) ordered by relevance, ")
+        append("and its seq uses the same sequence. ")
     }
     append("SQLite JSON functions including json_each(json) and json_tree(json) are available.")
     if (telegramSupergroup) {

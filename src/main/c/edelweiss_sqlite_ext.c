@@ -300,8 +300,10 @@ static int search_best_index(sqlite3_vtab *pVtab, sqlite3_index_info *pIdxInfo) 
     pIdxInfo->aConstraintUsage[keyword_index].argvIndex = 1;
     pIdxInfo->aConstraintUsage[keyword_index].omit = 1;
     pIdxInfo->idxNum = 1;
-    pIdxInfo->estimatedCost = 10.0;
-    pIdxInfo->estimatedRows = 10;
+    /* 行数估计必须很小：否则与 chat_timeline 联查时，规划器会把时间线视图放在外层，
+     * 对每一行重跑一次全文检索。全文检索应固定在外层，时间线按 seq 查主键。 */
+    pIdxInfo->estimatedCost = 1.0;
+    pIdxInfo->estimatedRows = 1;
     return SQLITE_OK;
 }
 
