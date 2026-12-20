@@ -1,17 +1,10 @@
 # 历史回查
 
-持久化 agent 可以通过 `query_history(sql)` 执行一条只读 SQLite `SELECT`，查询自己的历史。工具返回 JSON：
+持久化 agent 可以通过 `query_history(sql)` 执行一条只读 SQLite `SELECT`，查询自己的历史。工具返回 TSV 文本：第一行是列名，之后每行一条记录，字段用制表符分隔。SQL NULL 写作 `\N`，值里的反斜杠、制表符、CR、LF 分别转义为 `\\`、`\t`、`\r`、`\n`。单次查询默认最多返回 1000 行；还有更多行时，末尾追加一行以 `#` 开头的截断说明。
 
-```json
-{
-  "columns": ["seq", "text"],
-  "rows": [[123, "..."], [124, "..."]],
-  "rowCount": 2,
-  "truncated": false
-}
-```
+查询环境只限制行数，不限制结果字节数。结果超过 `toolOutputMaxBytes` 时，由 `ToolOutputLimiter` 保存完整内容到 scratchpad，并返回头尾节选与路径。单次查询默认 5 秒超时；递归 CTE 等死循环会由 SQLite 的进度回调中断。
 
-结果超过 `toolOutputMaxBytes` 时，由 `ToolOutputLimiter` 保存完整内容到 scratchpad，并返回头尾节选与路径。单次查询默认 5 秒超时，内部最多收集 1000 行；递归 CTE 等死循环会由 SQLite 的进度回调中断。
+所有时间线视图共用同一个 `seq` 序列：每条记录在 agent 历史中的位置唯一、递增、不复用，允许出现空洞。不同视图的行可以按 `seq` 比较和排序；时间列只用于展示和过滤。
 
 ## 视图
 

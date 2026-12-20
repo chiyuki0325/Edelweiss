@@ -49,7 +49,7 @@ fun queryHistoryTool(
     }
     return typedTool<QueryHistoryArgs>(
         name = QUERY_HISTORY_TOOL_NAME,
-        description = historyToolDescription(includeChat = chatId != null),
+        description = historyToolDescription(includeChat = chatId != null, maxRows = maxRows),
         parameters = objectSchema {
             string(
                 name = "sql",
@@ -65,7 +65,7 @@ fun queryHistoryTool(
                 ToolOutcome.error("sql must not be empty")
             } else {
                 try {
-                    ToolOutcome.json(environment.value.query(sql).toJson())
+                    ToolOutcome.text(environment.value.query(sql).toTsv())
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: HistoryQueryTimeoutException) {
@@ -80,9 +80,22 @@ fun queryHistoryTool(
     )
 }
 
-private fun historyToolDescription(includeChat: Boolean): String = buildString {
+private fun historyToolDescription(includeChat: Boolean, maxRows: Int): String = buildString {
     append("Execute one read-only SQLite SELECT statement against this agent's persisted history. ")
-    append("Returns JSON with columns, rows, rowCount, truncated. Available views: ")
+    append("Returns TSV text; NULL is written as \\N, and backslash, tab, CR and LF in values are escaped. ")
+    append("At most $maxRows rows are returned.\n\n")
+    val timelineViews = if (includeChat) {
+        "`chat_timeline`, `agent_steps`, `agent_messages`, `background_tasks`"
+    } else {
+        "`agent_steps`, `agent_messages`, `background_tasks`"
+    }
+    append("Timeline views ($timelineViews) each expose an INTEGER `seq`: the record's position in this agent's history. ")
+    append("All timeline views share one increasing sequence (unique, never reused, gaps allowed). ")
+    append(
+        "Rows from different timeline views are comparable and ordered by `seq`; " +
+            "time columns are for display and filtering.\n\n",
+    )
+    append("Views: ")
     if (includeChat) {
         append(
             "chat_timeline(seq, kind, occurred_at, occurred_at_sec, message_id, sender_id, sender_name, " +
@@ -94,10 +107,11 @@ private fun historyToolDescription(includeChat: Boolean): String = buildString {
         "agent_steps(seq, started_at, started_at_sec, committed_at, model_name, text, tool_calls), " +
             "agent_messages(seq, from_agent, type, content, at, at_sec), " +
             "background_tasks(id, seq, tool_name, intention, status, started_at, completed_at, " +
-            "completed_at_sec, final_summary, output_path). ",
+                "completed_at_sec, final_summary, output_path).\n\n",
     )
     if (includeChat) {
-        append("search_chat(keyword) returns (seq, rank) for the current chat's messages. ")
+        append("Use search_chat(keyword) for full-text substring search over the current chat's messages; ")
+        append("it returns matching (seq, rank) ordered by relevance, and its seq uses the same sequence. ")
     }
-    append("json_each(json) and json_tree(json) are available.")
+    append("SQLite JSON functions including json_each(json) and json_tree(json) are available.")
 }

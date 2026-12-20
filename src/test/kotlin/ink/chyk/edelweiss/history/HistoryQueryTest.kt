@@ -220,6 +220,65 @@ class HistoryQueryTest {
     }
 
     @Test
+    fun `query results render as tsv with escapes and row limit marker`(): Unit = runBlocking {
+        val path = tempDir.resolve("tsv.db")
+        val db = openDatabase(path.toString())
+        val time = Instant.parse("2026-12-19T12:00:00Z")
+        ChatEventRepository(db).write {
+            apply(
+                "chat:1",
+                ChatMutation(
+                    appended = listOf(
+                        ChatNode.Message(
+                            seq = 1L,
+                            receivedAt = time,
+                            occurredAt = time,
+                            message = ChatEventPayload.Message(
+                                messageId = "m1",
+                                content = listOf(ChatContent.Text("第一条")),
+                                sender = ChatUser("u1", "Alice", isBot = false),
+                            ),
+                        ),
+                        ChatNode.Message(
+                            seq = 2L,
+                            receivedAt = time,
+                            occurredAt = time,
+                            message = ChatEventPayload.Message(
+                                messageId = "m2",
+                                content = listOf(ChatContent.Text("第二条")),
+                                sender = ChatUser("u1", "Alice", isBot = false),
+                            ),
+                        ),
+                    ),
+                ),
+                stableTitle = null,
+            )
+        }
+        val environment = HistoryQueryEnvironment(
+            databasePath = path,
+            agentId = "chat:1",
+            chatId = "chat:1",
+            blockedUserIds = emptyList(),
+            zone = ZoneId.of("Asia/Shanghai"),
+            maxRows = 1,
+        )
+        try {
+            val limited = environment.query("SELECT seq, text FROM chat_timeline ORDER BY seq")
+            assertTrue(limited.truncated)
+            assertEquals(
+                "seq\ttext\n1\t第一条\n# truncated: 1 rows returned\n",
+                limited.toTsv(),
+            )
+            val escaped = environment.query(
+                "SELECT NULL AS n, 'a' || char(9) || 'b' || char(10) || 'c' || char(13) || 'd' || char(92) || 'e' AS v",
+            ).toTsv()
+            assertEquals("n\tv\n\\N\ta\\tb\\nc\\rd\\\\e\n", escaped)
+        } finally {
+            environment.close()
+        }
+    }
+
+    @Test
     fun `inner view names are rejected and scrubbed from errors`(): Unit = runBlocking {
         val path = tempDir.resolve("inner_name.db")
         val db = openDatabase(path.toString())

@@ -23,10 +23,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -45,15 +43,33 @@ data class HistoryQueryResult(
     val rows: List<List<JsonElement>>,
     val truncated: Boolean,
 ) {
-    fun toJson(): JsonObject = buildJsonObject {
-        put("columns", buildJsonArray { columns.forEach { add(JsonPrimitive(it)) } })
-        put("rows", buildJsonArray {
-            rows.forEach { row ->
-                add(JsonArray(row))
-            }
-        })
-        put("rowCount", rows.size)
-        put("truncated", truncated)
+    /** 渲染为 TSV：首行是列名，之后每行一条记录；NULL 写作 `\N`，值里的控制字符和反斜杠转义。 */
+    fun toTsv(): String = buildString {
+        append(columns.joinToString("\t") { escapeTsvText(it) }).append('\n')
+        for (row in rows) {
+            append(row.joinToString("\t") { escapeTsvValue(it) }).append('\n')
+        }
+        if (truncated) {
+            append("# truncated: ${rows.size} rows returned\n")
+        }
+    }
+}
+
+private fun escapeTsvValue(value: JsonElement): String = when (value) {
+    is JsonNull -> "\\N"
+    is JsonPrimitive -> escapeTsvText(value.content)
+    else -> escapeTsvText(value.toString())
+}
+
+private fun escapeTsvText(text: String): String = buildString(text.length) {
+    for (char in text) {
+        when (char) {
+            '\\' -> append("\\\\")
+            '\t' -> append("\\t")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            else -> append(char)
+        }
     }
 }
 
@@ -72,6 +88,10 @@ class HistoryQueryEnvironment(
     private val queryTimeout: Duration = 5.seconds,
     private val maxRows: Int = 1000,
 ) : AutoCloseable {
+    init {
+        require(maxRows > 0) { "maxRows must be positive" }
+    }
+
     private val databasePath = databasePath.toAbsolutePath()
     private val mutex = Mutex()
     private val random = SecureRandom()
@@ -409,7 +429,6 @@ class HistoryQueryEnvironment(
                     val columns = (1..meta.columnCount).map { meta.getColumnLabel(it) }
                     val resultRows = ArrayList<List<JsonElement>>()
                     var truncated = false
-                    var resultBytes = 0
                     while (rows.next()) {
                         if (job?.isCancelled == true) {
                             throw HistoryQueryCancelledException("Query cancelled")
@@ -418,14 +437,7 @@ class HistoryQueryEnvironment(
                             truncated = true
                             break
                         }
-                        val row = (1..meta.columnCount).map { toJson(rows.getObject(it)) }
-                        val rowBytes = row.sumOf { it.toString().toByteArray(Charsets.UTF_8).size }
-                        if (resultBytes + rowBytes > MAX_RESULT_BYTES) {
-                            truncated = true
-                            break
-                        }
-                        resultRows += row
-                        resultBytes += rowBytes
+                        resultRows += (1..meta.columnCount).map { toJson(rows.getObject(it)) }
                     }
                     return HistoryQueryResult(columns, resultRows, truncated)
                 }
@@ -588,6 +600,5 @@ class HistoryQueryEnvironment(
 
     private companion object {
         const val SQLITE_NULL = 5
-        const val MAX_RESULT_BYTES = 4_000_000
     }
 }
