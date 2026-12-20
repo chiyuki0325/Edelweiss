@@ -7,10 +7,12 @@ import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatTimelineTable as Nodes
 import ink.chyk.edelweiss.database.tables.ChatUsersTable as Users
 import ink.chyk.edelweiss.database.tables.ChatsTable as Chats
+import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,8 +55,8 @@ class ChatEventRepository(
             ChatEventsTable.insert {
                 it[chatId] = event.chatId
                 it[messageId] = event.payload.messageIdOrNull()
-                it[receivedAtMs] = event.receivedAt.toEpochMilliseconds()
-                it[occurredAtMs] = event.occurredAt.toEpochMilliseconds()
+                it[receivedAtNs] = event.receivedAt.toEpochNanos()
+                it[occurredAtNs] = event.occurredAt.toEpochNanos()
                 it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
             }
         }
@@ -67,20 +69,15 @@ class ChatEventRepository(
             }
             for (node in mutation.replaced) {
                 check(Nodes.update({ Nodes.seq eq node.seq }) {
+                    ChatNodeMapping.write(node, it)
                     it[text] = node.searchableText()
-                    it[payload] = json.encodeToString<ChatNode>(node)
                 } == 1)
             }
             for (node in mutation.appended) {
                 Nodes.insert {
-                    it[seq] = node.seq
                     it[chatId] = id
-                    it[messageId] = node.relatedId
-                    it[kind] = node.kind
-                    it[receivedAtMs] = node.receivedAt.toEpochMilliseconds()
-                    it[occurredAtMs] = node.occurredAt.toEpochMilliseconds()
+                    ChatNodeMapping.write(node, it)
                     it[text] = node.searchableText()
-                    it[payload] = json.encodeToString<ChatNode>(node)
                 }
             }
             mutation.user?.let { user ->
@@ -132,11 +129,11 @@ class ChatEventRepository(
                 )
             }
             val rows = Nodes.selectAll().where { (Nodes.chatId eq chatId) and (Nodes.seq greater cutoff) }
-                .orderBy(Nodes.seq).map { it[Nodes.payload] }
+                .orderBy(Nodes.seq).toList()
             Triple(state, members, rows)
         }
         History(
-            nodes = rows.map { json.decodeFromString<ChatNode>(it) },
+            nodes = rows.map(ChatNodeMapping::read),
             members = members,
             compactedTitle = state[Chats.compactedTitle],
             currentTitle = state[Chats.currentTitle],
@@ -148,18 +145,18 @@ class ChatEventRepository(
         chatId: String,
         messageId: String,
     ): List<ChatAttachment>? = withContext(Dispatchers.IO) {
-        val payload = transaction(database) {
-            Nodes.select(Nodes.payload)
+        val row = transaction(database) {
+            Nodes.selectAll()
                 .where {
                     (Nodes.chatId eq chatId) and (Nodes.messageId eq messageId) and
                         (Nodes.kind inList listOf("message", "message_edited", "message_deleted", "blocked_message"))
                 }
                 .orderBy(Nodes.seq to SortOrder.DESC)
                 .limit(1)
-                .singleOrNull()?.get(Nodes.payload)
+                .singleOrNull()
         } ?: return@withContext null
 
-        when (val node = json.decodeFromString<ChatNode>(payload)) {
+        when (val node = ChatNodeMapping.read(row)) {
             is ChatNode.Message -> node.message.attachments.takeIf { node.deletedAt == null }
             is ChatNode.MessageEdited -> node.attachments
             else -> null
@@ -178,7 +175,7 @@ class ChatEventRepository(
             val query = ChatEventsTable.selectAll()
                 .where { ChatEventsTable.chatId eq chatId }
             if (since != null) {
-                query.andWhere { ChatEventsTable.receivedAtMs greaterEq since.toEpochMilliseconds() }
+                query.andWhere { ChatEventsTable.receivedAtNs greaterEq since.toEpochNanos() }
             }
             query.orderBy(
                 ChatEventsTable.id to SortOrder.ASC,
@@ -187,8 +184,8 @@ class ChatEventRepository(
         rows.map { row ->
             ChatEvent(
                 chatId = row[ChatEventsTable.chatId],
-                receivedAt = Instant.fromEpochMilliseconds(row[ChatEventsTable.receivedAtMs]),
-                occurredAt = Instant.fromEpochMilliseconds(row[ChatEventsTable.occurredAtMs]),
+                receivedAt = instantFromEpochNanos(row[ChatEventsTable.receivedAtNs]),
+                occurredAt = instantFromEpochNanos(row[ChatEventsTable.occurredAtNs]),
                 payload = json.decodeFromString<ChatEventPayload>(row[ChatEventsTable.payload]),
             )
         }

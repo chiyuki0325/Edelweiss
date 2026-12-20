@@ -1,8 +1,9 @@
 package ink.chyk.edelweiss.agent.persistence
 
 import ink.chyk.edelweiss.agent.compaction.CompactionCheckpoint
+import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
-import kotlin.time.Instant
+import ink.chyk.edelweiss.database.toEpochNanos
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.eq
@@ -30,7 +31,7 @@ class AgentCompactionRepository(
             agentId = row[AgentCompactionsTable.agentId],
             cutoffSeq = row[AgentCompactionsTable.cutoffSeq],
             summary = row[AgentCompactionsTable.summary],
-            updatedAt = Instant.fromEpochMilliseconds(row[AgentCompactionsTable.updatedAtMs]),
+            updatedAt = instantFromEpochNanos(row[AgentCompactionsTable.updatedAtNs]),
         )
     }
 
@@ -41,7 +42,7 @@ class AgentCompactionRepository(
                     it[agentId] = checkpoint.agentId
                     it[cutoffSeq] = checkpoint.cutoffSeq
                     it[summary] = checkpoint.summary
-                    it[updatedAtMs] = checkpoint.updatedAt.toEpochMilliseconds()
+                    it[updatedAtNs] = checkpoint.updatedAt.toEpochNanos()
                 }
                 persistState(checkpoint.cutoffSeq)
             }

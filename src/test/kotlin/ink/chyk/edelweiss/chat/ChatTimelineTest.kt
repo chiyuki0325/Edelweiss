@@ -563,8 +563,7 @@ class ChatTimelineTest {
 
     @Test
     fun `v3 database migrates user_renamed to user_updated and persists user tag and role`(): Unit = runBlocking {
-        // 先用当前建表创建干净库，再手工降级成 v3 结构（无 tag/role 列，且含一条 user_renamed 记录）。
-        openDatabase(path)
+        // 构造 v3 结构库（chat_users 无 tag/role，chat_timeline 为 payload + *_ms，含一条 user_renamed 记录）。
         val renamedPayload =
             """{"type":"user_renamed","seq":2,"receivedAt":"1970-01-01T00:00:00.100Z","occurredAt":"1970-01-01T00:00:00.100Z","previousUser":{"id":"1","displayName":"Alice","isBot":false},"currentUser":{"id":"1","displayName":"Alicia","isBot":false},"isMyself":false}"""
         val msgPayload = Json.encodeToString<ChatNode>(
@@ -572,11 +571,15 @@ class ChatTimelineTest {
         )
         DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
             db.createStatement().use { st ->
-                st.execute("DROP TABLE chat_users")
+                st.execute("CREATE TABLE clock(id INT NOT NULL PRIMARY KEY, last_seq BIGINT NOT NULL)")
+                st.execute("INSERT INTO clock(id, last_seq) VALUES(1, 3)")
+                st.execute("CREATE TABLE chats(chat_id TEXT PRIMARY KEY, compacted_title TEXT NULL, current_title TEXT NULL, offline BOOLEAN DEFAULT 0 NOT NULL)")
+                st.execute("INSERT INTO chats(chat_id, offline) VALUES('room', 0)")
                 st.execute("CREATE TABLE chat_users(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, username TEXT NULL, is_bot INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id))")
                 st.execute("INSERT INTO chat_users VALUES('room','1','Alicia',NULL,0)")
-                st.execute("INSERT INTO chats(chat_id, offline) VALUES('room',0)")
-                st.execute("UPDATE clock SET last_seq = 3 WHERE id = 1")
+                st.execute("CREATE TABLE chat_timeline(seq BIGINT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NULL, kind TEXT NOT NULL, received_at_ms BIGINT NOT NULL, occurred_at_ms BIGINT NOT NULL, text TEXT NULL, payload TEXT NOT NULL)")
+                st.execute("CREATE TABLE agent_progress(agent_id TEXT PRIMARY KEY, read_up_to_seq BIGINT DEFAULT 0 NOT NULL, handled_up_to_seq BIGINT DEFAULT 0 NOT NULL)")
+                st.execute("INSERT INTO agent_progress VALUES('chat:room', 3, 3)")
                 st.execute("PRAGMA user_version = 3")
             }
             db.prepareStatement(
@@ -608,7 +611,7 @@ class ChatTimelineTest {
         DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
             db.createStatement().executeQuery("PRAGMA user_version").use {
                 assertTrue(it.next())
-                assertEquals(4, it.getInt(1))
+                assertEquals(5, it.getInt(1))
             }
         }
     }

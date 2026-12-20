@@ -1,6 +1,8 @@
 package ink.chyk.edelweiss.adapter.onebot
 
 import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
+import ink.chyk.edelweiss.database.NANOS_PER_MILLI
+import ink.chyk.edelweiss.database.toEpochNanos
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import kotlin.time.Clock
@@ -66,9 +68,9 @@ internal class OneBotIngress(
                 withTimeoutOrNull(1_000) { signals.getValue(chatId).receive() }
                 continue
             }
-            val waitMs = item.retryAtMs - Clock.System.now().toEpochMilliseconds()
-            if (waitMs > 0) {
-                delay(waitMs)
+            val waitNs = item.retryAtNs - Clock.System.now().toEpochNanos()
+            if (waitNs > 0) {
+                delay((waitNs + NANOS_PER_MILLI - 1) / NANOS_PER_MILLI)
                 continue
             }
             try {

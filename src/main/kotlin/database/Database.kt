@@ -38,7 +38,7 @@ fun openDatabase(
 ): Database {
     val resolvedPath = Path(path).toAbsolutePath()
     resolvedPath.parent.createDirectories()
-    SchemaMigrator.migrateIfNeeded(resolvedPath, mediaCacheDir)
+    SchemaMigrator.migrateIfNeeded(resolvedPath, mediaCacheDir, legacyAppendOnly)
     enableWal(resolvedPath)
     val database = Database.connect(
         url = "jdbc:sqlite:$resolvedPath",
@@ -65,9 +65,8 @@ fun openDatabase(
             it[id] = 1
             it[lastSeq] = 0
         }
-    }
-    transaction(database) {
-        migrateChatHistory(connection.connection as java.sql.Connection, database, legacyAppendOnly)
+        (connection.connection as java.sql.Connection)
+            .executeSql("PRAGMA user_version = ${SchemaMigrator.SCHEMA_VERSION}")
     }
     return database
 }

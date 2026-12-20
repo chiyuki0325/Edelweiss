@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.llm.persistence
 
 import ink.chyk.edelweiss.database.tables.ModelUsageTable
+import ink.chyk.edelweiss.database.toEpochNanos
 import ink.chyk.edelweiss.llm.LlmUsage
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -20,7 +21,7 @@ import org.jetbrains.exposed.v1.jdbc.upsert
 /** 一个 chat 在某个 UTC 整点内通过某个模型配置项产生的用量累计。 */
 data class ModelUsageBucket(
     val chatId: String,
-    val hourStartMs: Long,
+    val hourStartNs: Long,
     val modelKey: String,
     val calls: Long,
     val inputTokens: Long,
@@ -57,7 +58,7 @@ class ModelUsageRepository(
         require(usage.inputTokens >= 0 && usage.outputTokens >= 0) {
             "token counts must not be negative"
         }
-        val hourStartMs = hourStartMs(at)
+        val hourStartNs = hourStartNs(at)
         val cacheRead = usage.cacheReadTokens
         val measured = cacheRead != null
         val measuredInput = if (measured) usage.inputTokens else 0L
@@ -68,7 +69,7 @@ class ModelUsageRepository(
             transaction(database) {
                 ModelUsageTable.upsert(
                     ModelUsageTable.chatId,
-                    ModelUsageTable.hourStartMs,
+                    ModelUsageTable.hourStartNs,
                     ModelUsageTable.modelKey,
                     onUpdate = {
                         it[ModelUsageTable.calls] = ModelUsageTable.calls + 1L
@@ -82,7 +83,7 @@ class ModelUsageRepository(
                     },
                 ) {
                     it[ModelUsageTable.chatId] = chatId
-                    it[ModelUsageTable.hourStartMs] = hourStartMs
+                    it[ModelUsageTable.hourStartNs] = hourStartNs
                     it[ModelUsageTable.modelKey] = modelKey
                     it[ModelUsageTable.calls] = 1L
                     it[ModelUsageTable.inputTokens] = usage.inputTokens
@@ -95,18 +96,18 @@ class ModelUsageRepository(
         }
     }
 
-    /** 按任意条件过滤小时桶；时间为 UTC 整点毫秒时间戳，区间左闭右开。 */
+    /** 按任意条件过滤小时桶；时间为 UTC 整点纳秒时间戳，区间左闭右开。 */
     suspend fun load(
         chatId: String? = null,
         modelKey: String? = null,
-        fromHourMs: Long? = null,
-        untilHourMs: Long? = null,
+        fromHourNs: Long? = null,
+        untilHourNs: Long? = null,
     ): List<ModelUsageBucket> = withContext(Dispatchers.IO) {
         val conditions = buildList<Op<Boolean>> {
             chatId?.let { add(ModelUsageTable.chatId eq it) }
             modelKey?.let { add(ModelUsageTable.modelKey eq it) }
-            fromHourMs?.let { add(ModelUsageTable.hourStartMs greaterEq it) }
-            untilHourMs?.let { add(ModelUsageTable.hourStartMs less it) }
+            fromHourNs?.let { add(ModelUsageTable.hourStartNs greaterEq it) }
+            untilHourNs?.let { add(ModelUsageTable.hourStartNs less it) }
         }
         val rows = transaction(database) {
             var query = ModelUsageTable.selectAll()
@@ -115,12 +116,12 @@ class ModelUsageRepository(
             }
             query.map(::toBucket)
         }
-        rows.sortedWith(compareBy({ it.chatId }, { it.hourStartMs }, { it.modelKey }))
+        rows.sortedWith(compareBy({ it.chatId }, { it.hourStartNs }, { it.modelKey }))
     }
 
     private fun toBucket(row: org.jetbrains.exposed.v1.core.ResultRow) = ModelUsageBucket(
         chatId = row[ModelUsageTable.chatId],
-        hourStartMs = row[ModelUsageTable.hourStartMs],
+        hourStartNs = row[ModelUsageTable.hourStartNs],
         modelKey = row[ModelUsageTable.modelKey],
         calls = row[ModelUsageTable.calls],
         inputTokens = row[ModelUsageTable.inputTokens],
@@ -130,12 +131,12 @@ class ModelUsageRepository(
         cacheMeasuredCalls = row[ModelUsageTable.cacheMeasuredCalls],
     )
 
-    private fun hourStartMs(at: Instant): Long {
-        val ms = at.toEpochMilliseconds()
-        return ms - Math.floorMod(ms, HOUR_MS)
+    private fun hourStartNs(at: Instant): Long {
+        val ns = at.toEpochNanos()
+        return ns - Math.floorMod(ns, HOUR_NS)
     }
 
     private companion object {
-        const val HOUR_MS = 3_600_000L
+        const val HOUR_NS = 3_600_000_000_000L
     }
 }
