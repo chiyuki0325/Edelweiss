@@ -135,6 +135,11 @@ fun interface LlmUsageSink {
 fun llmHttpClient(
     json: Json = LlmJson,
 ): HttpClient = HttpClient(Java) {
+    // Java HttpClient 默认对明文 HTTP 发起 h2c Upgrade；Node/hono 网关会把带 Upgrade 的请求当成
+    // WebSocket 握手直接回 400。LLM 网关常是明文 HTTP 反代，固定用 HTTP/1.1。
+    engine {
+        protocolVersion = java.net.http.HttpClient.Version.HTTP_1_1
+    }
     expectSuccess = false
     install(ContentNegotiation) {
         json(json)
