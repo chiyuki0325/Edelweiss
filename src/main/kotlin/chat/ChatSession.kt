@@ -80,8 +80,6 @@ class ChatSession(
     private val modeRepository: ChatModeRepository,
     private val agentRegistry: AgentRegistry,
     renderer: ChatRenderer = ChatRenderer(nicknameOverride = chatConfig.nicknameOverride),
-    private val workspaceRuntime: WorkspaceRuntime,
-    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
@@ -109,6 +107,8 @@ class ChatSession(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val prompts: PromptRenderer = PromptRenderer.forChat(chatConfig.promptOverrideDir)
+    val workspaceRuntime: WorkspaceRuntime = WorkspaceRuntime(chatConfig.runtime)
+    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(workspaceRuntime)
     private val selfUserRefreshInFlight = AtomicBoolean(false)
 
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
@@ -220,6 +220,7 @@ class ChatSession(
                         )
                     },
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
+                    outputLimiter = outputLimiter,
                     backgroundThreshold = chatConfig.tools.backgroundThreshold,
                     maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
                     compaction = AgentCompactionSpec(

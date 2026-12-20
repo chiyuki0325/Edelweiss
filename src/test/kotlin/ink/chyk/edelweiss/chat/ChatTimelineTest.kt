@@ -304,7 +304,7 @@ class ChatTimelineTest {
             assertEquals("edited", path.readText())
 
             val loader = ChatImageLoader(
-                chatId, session.adapter, app.chatEvents, app.mediaCache, app.workspaceRuntime,
+                chatId, session.adapter, app.chatEvents, app.mediaCache, session.workspaceRuntime,
                 instantView = null, instantViewImages = app.instantViewImages,
             )
             val image = loader.load("A:0", null, null)

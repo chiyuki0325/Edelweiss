@@ -20,7 +20,6 @@ import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
-import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
@@ -41,7 +40,6 @@ import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.VisionAgentRunner
 import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import ink.chyk.edelweiss.prompt.PromptRenderer
-import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
 import kotlin.io.path.Path
@@ -92,7 +90,6 @@ class EdelweissApp(
     val mcpHttpClient: HttpClient = mcpHttpClient()
     val llms: Map<String, LlmApi>
     val systemOneClient: SystemOneClient?
-    val workspaceRuntime: WorkspaceRuntime
     val mcpManager: McpClientManager
 
     val mediaCache: MediaCache
@@ -132,8 +129,6 @@ class EdelweissApp(
                 )
             }
             systemOneClient = config.systemOne?.let { SystemOneClient(it, llmHttpClient, LlmJson) }
-            workspaceRuntime = WorkspaceRuntime(config.runtime)
-            val outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime)
             mcpManager = McpClientManager(
                 servers = config.chats.values
                     .flatMap { it.mcpServers }
@@ -152,7 +147,6 @@ class EdelweissApp(
                 mailboxStore = agentMessages,
                 sequencer = sequences,
                 pools = config.agentPoolSize,
-                outputLimiter = outputLimiter,
             )
             visionAgentRunner = VisionAgentRunner(agentRegistry)
             val promptRenderers = config.chats.mapValues { (_, chat) ->
@@ -179,8 +173,6 @@ class EdelweissApp(
                 eventRepository = chatEvents,
                 modeRepository = chatModes,
                 agentRegistry = agentRegistry,
-                workspaceRuntime = workspaceRuntime,
-                outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
