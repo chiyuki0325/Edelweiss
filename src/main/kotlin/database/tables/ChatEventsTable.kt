@@ -6,8 +6,8 @@ object ChatEventsTable : Table("chat_events") {
     val id = long("id").autoIncrement()
     val chatId = text("chat_id")
     val messageId = text("message_id").nullable()
-    val receivedAtMs = long("received_at_ms")
-    val occurredAtMs = long("occurred_at_ms")
+    val receivedAtNs = long("received_at_ns")
+    val occurredAtNs = long("occurred_at_ns")
     val payload = text("payload")
 
     override val primaryKey = PrimaryKey(id)

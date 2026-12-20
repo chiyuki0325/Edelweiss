@@ -172,6 +172,7 @@ class EdelweissApp(
                 adapters = adapters,
                 eventRepository = chatEvents,
                 modeRepository = chatModes,
+                databasePath = Path(config.database.path),
                 agentRegistry = agentRegistry,
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,

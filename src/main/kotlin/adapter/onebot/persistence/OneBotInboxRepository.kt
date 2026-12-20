@@ -1,6 +1,9 @@
 package ink.chyk.edelweiss.adapter.onebot.persistence
 
+import ink.chyk.edelweiss.database.NANOS_PER_SECOND
+import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
+import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +29,7 @@ class OneBotInboxRepository(
         val raw: JsonObject,
         val receivedAt: Instant,
         val failures: Int,
-        val retryAtMs: Long,
+        val retryAtNs: Long,
     )
 
     suspend fun append(chatId: String, raw: JsonObject, receivedAt: Instant): Long =
@@ -35,7 +38,7 @@ class OneBotInboxRepository(
                 OneBotInboxTable.insert {
                     it[OneBotInboxTable.chatId] = chatId
                     it[OneBotInboxTable.raw] = raw.toString()
-                    it[receivedAtMs] = receivedAt.toEpochMilliseconds()
+                    it[receivedAtNs] = receivedAt.toEpochNanos()
                 }[OneBotInboxTable.id]
             }
         }
@@ -49,9 +52,9 @@ class OneBotInboxRepository(
                 Pending(
                     it[OneBotInboxTable.id],
                     Json.parseToJsonElement(it[OneBotInboxTable.raw]).jsonObject,
-                    Instant.fromEpochMilliseconds(it[OneBotInboxTable.receivedAtMs]),
+                    instantFromEpochNanos(it[OneBotInboxTable.receivedAtNs]),
                     it[OneBotInboxTable.failures],
-                    it[OneBotInboxTable.retryAtMs],
+                    it[OneBotInboxTable.retryAtNs],
                 )
             }
         }
@@ -68,7 +71,7 @@ class OneBotInboxRepository(
         transaction(database) {
             OneBotInboxTable.update({ OneBotInboxTable.id eq item.id }) {
                 it[failures] = item.failures + 1
-                it[retryAtMs] = Clock.System.now().toEpochMilliseconds() + 60_000
+                it[retryAtNs] = Clock.System.now().toEpochNanos() + 60L * NANOS_PER_SECOND
                 it[lastError] = error.javaClass.simpleName
             }
         }

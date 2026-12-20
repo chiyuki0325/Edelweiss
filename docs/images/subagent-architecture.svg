@@ -76,7 +76,7 @@
 <rect class="b" x="20" y="570" width="1020" height="122"/>
 <text class="m" x="36" y="596">agent_messages</text>
 <text class="k" x="170" y="596">一张表管所有收件箱；AgentMailboxStore 按 to_agent 读写</text>
-<text class="s" x="36" y="620">id（自增主键）、seq、from_agent、to_agent、type、content、at_ms</text>
+<text class="s" x="36" y="620">id（自增主键）、seq、from_agent、to_agent、type、content、at_ns</text>
 <text class="s" x="36" y="644">创建时写 task 行。后续来信由收件方在历史锁内写入</text>
 <text class="s" x="36" y="668">启动时按 to_agent 和压缩切点恢复，运行时从内存取快照</text>
 

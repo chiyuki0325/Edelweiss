@@ -16,8 +16,8 @@ object BackgroundTasksTable : Table("background_tasks") {
     val toolName = text("tool_name")
     val intention = text("intention").nullable()
     val status = text("status")
-    val startedAtMs = long("started_at_ms")
-    val completedAtMs = long("completed_at_ms").nullable()
+    val startedAtNs = long("started_at_ns")
+    val completedAtNs = long("completed_at_ns").nullable()
     val finalSummary = text("final_summary").nullable()
     val outputPath = text("output_path").nullable()
 

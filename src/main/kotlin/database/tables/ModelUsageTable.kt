@@ -10,7 +10,7 @@ import org.jetbrains.exposed.v1.core.Table
  */
 object ModelUsageTable : Table("model_usage_hourly") {
     val chatId = text("chat_id")
-    val hourStartMs = long("hour_start_ms")
+    val hourStartNs = long("hour_start_ns")
     val modelKey = text("model_key")
     val calls = long("calls")
     val inputTokens = long("input_tokens")
@@ -19,9 +19,9 @@ object ModelUsageTable : Table("model_usage_hourly") {
     val cacheMeasuredInputTokens = long("cache_measured_input_tokens")
     val cacheMeasuredCalls = long("cache_measured_calls")
 
-    override val primaryKey = PrimaryKey(chatId, hourStartMs, modelKey)
+    override val primaryKey = PrimaryKey(chatId, hourStartNs, modelKey)
 
     init {
-        index(false, modelKey, hourStartMs)
+        index(false, modelKey, hourStartNs)
     }
 }

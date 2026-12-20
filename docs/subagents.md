@@ -142,7 +142,7 @@ object AgentMessagesTable : Table("agent_messages") {
     val toAgent = text("to_agent")
     val type = text("type")
     val content = text("content")
-    val atMs = long("at_ms")
+    val atNs = long("at_ns")
 
     override val primaryKey = PrimaryKey(id)
 
@@ -156,7 +156,7 @@ object AgentMessagesTable : Table("agent_messages") {
 - `from_agent` / `to_agent` 存 agent id：根持有者是 `chat:{chatId}`，子代理是 `sa-{n}`。主键全局自增，子代理 id 本身就唯一，归属由 `task` 行表达，消息表不需要 `chat_id` 列。
 - `insert` 在写入消息的同一事务里从全局时钟领取 `seq`，并返回自增主键。`seq` 是唯一的排序键。
 - 按[统一切点规则](context-and-compaction.md#为什么一个切点就够了)，收件箱和收件人的其他时间线共用该 agent 的 `cutoffSeq`。父子两个 agent 各有自己的切点。子代理压缩了自己的历史，不会改变持有者能读到哪些来信。
-- `at_ms` 是写入时的墙上时间，不参与排序和切点判断，只用于渲染和排查。`agent_steps` 和 `background_tasks` 也是序号和毫秒时间都留。
+- `at_ns` 是写入时的墙上时间（Unix 纳秒），不参与排序和切点判断，只用于渲染和排查。`agent_steps` 和 `background_tasks` 也是序号和纳秒时间都留。
 - `(from_agent, type)` 索引给「持有者名下的子代理 id」查询用。
 
 子代理的 id 是 `sa-{task 消息的主键}`。写入时 `to_agent` 还写不出来（号就在这一行上），所以先插占位行，拿到主键后回填 `to_agent`，两步在同一个事务里，这就是 `AgentMailboxStore.insertTask`。占位行里 `to_agent` 写空串，同一事务里回填，外面读不到占位值。号来自持久化的自增主键，所以重启后不会撞上旧任务：journal 按 agent id 落盘，同一个 id 会直接继承旧任务的历史。

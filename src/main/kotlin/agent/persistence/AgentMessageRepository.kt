@@ -3,9 +3,10 @@ package ink.chyk.edelweiss.agent.persistence
 import ink.chyk.edelweiss.agent.subagent.AgentMailboxStore
 import ink.chyk.edelweiss.agent.subagent.AgentMessage
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
+import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.AgentMessagesTable
+import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Clock
-import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
@@ -40,14 +41,14 @@ class AgentMessageRepository(
         val at = clock.now()
         transaction(database) {
             val seq = sequences.nextInTransaction()
-            val atMs = at.toEpochMilliseconds()
+            val atNs = at.toEpochNanos()
             val id = AgentMessagesTable.insert {
                 it[AgentMessagesTable.seq] = seq
                 it[fromAgent] = from
                 it[toAgent] = to
                 it[AgentMessagesTable.type] = type.wireName
                 it[AgentMessagesTable.content] = content
-                it[AgentMessagesTable.atMs] = atMs
+                it[AgentMessagesTable.atNs] = atNs
             }[AgentMessagesTable.id]
             AgentMessage(
                 id = id,
@@ -56,7 +57,7 @@ class AgentMessageRepository(
                 to = to,
                 type = type,
                 content = content,
-                at = Instant.fromEpochMilliseconds(atMs),
+                at = instantFromEpochNanos(atNs),
             )
         }
     }
@@ -66,14 +67,14 @@ class AgentMessageRepository(
         val at = clock.now()
         transaction(database) {
             val seq = sequences.nextInTransaction()
-            val atMs = at.toEpochMilliseconds()
+            val atNs = at.toEpochNanos()
             val rowId = AgentMessagesTable.insert {
                 it[AgentMessagesTable.seq] = seq
                 it[fromAgent] = from
                 it[toAgent] = ""
                 it[AgentMessagesTable.type] = AgentMessageType.TASK.wireName
                 it[AgentMessagesTable.content] = content
-                it[AgentMessagesTable.atMs] = atMs
+                it[AgentMessagesTable.atNs] = atNs
             }[AgentMessagesTable.id]
             val childId = "sa-$rowId"
             val updated = AgentMessagesTable.update({ AgentMessagesTable.id eq rowId }) {
@@ -117,6 +118,6 @@ class AgentMessageRepository(
         to = row[AgentMessagesTable.toAgent],
         type = AgentMessageType.fromWire(row[AgentMessagesTable.type]),
         content = row[AgentMessagesTable.content],
-        at = Instant.fromEpochMilliseconds(row[AgentMessagesTable.atMs]),
+        at = instantFromEpochNanos(row[AgentMessagesTable.atNs]),
     )
 }

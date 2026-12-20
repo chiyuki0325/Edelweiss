@@ -26,7 +26,7 @@ class MediaDescriptionRepository(
         val detail: String,
         val altText: String,
         val stickerSetName: String?,
-        val updatedAtMs: Long,
+        val updatedAtNs: Long,
     )
 
     /** 按主键与详尽度读取单条描述；不存在时返回 null。 */
@@ -64,7 +64,7 @@ class MediaDescriptionRepository(
         id: String,
         altText: String,
         stickerSetName: String?,
-        updatedAtMs: Long,
+        updatedAtNs: Long,
         detail: String = LOW,
     ) {
         withContext(Dispatchers.IO) {
@@ -74,7 +74,7 @@ class MediaDescriptionRepository(
                     it[MediaDescriptionsTable.detail] = detail
                     it[MediaDescriptionsTable.altText] = altText
                     it[MediaDescriptionsTable.stickerSetName] = stickerSetName
-                    it[MediaDescriptionsTable.updatedAtMs] = updatedAtMs
+                    it[MediaDescriptionsTable.updatedAtNs] = updatedAtNs
                 }
                 MediaDescriptionsTable.update({
                     (MediaDescriptionsTable.id eq id) and (MediaDescriptionsTable.detail eq detail)
@@ -83,7 +83,7 @@ class MediaDescriptionRepository(
                     if (stickerSetName != null) {
                         it[MediaDescriptionsTable.stickerSetName] = stickerSetName
                     }
-                    it[MediaDescriptionsTable.updatedAtMs] = updatedAtMs
+                    it[MediaDescriptionsTable.updatedAtNs] = updatedAtNs
                 }
             }
         }
@@ -94,7 +94,7 @@ class MediaDescriptionRepository(
         detail = this[MediaDescriptionsTable.detail],
         altText = this[MediaDescriptionsTable.altText],
         stickerSetName = this[MediaDescriptionsTable.stickerSetName],
-        updatedAtMs = this[MediaDescriptionsTable.updatedAtMs],
+        updatedAtNs = this[MediaDescriptionsTable.updatedAtNs],
     )
 
     companion object {

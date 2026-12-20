@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.media
 
+import ink.chyk.edelweiss.database.toEpochNanos
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
@@ -436,7 +437,7 @@ class MediaDescriber(
                 detail = detail,
                 altText = generated.text,
                 stickerSetName = generated.stickerSetName,
-                updatedAtMs = clock.now().toEpochMilliseconds(),
+                updatedAtNs = clock.now().toEpochNanos(),
             )
         }
     }

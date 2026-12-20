@@ -20,12 +20,14 @@ import org.slf4j.LoggerFactory
  * - v0 -> v1：引入 `clock` 表和全局 `seq`，按旧归并顺序给历史条目重新编号，并迁移压缩检查点游标。
  * - v1 -> v2：将旧 `media_cache` 表里的原始媒体字节流式导出到本地缓存目录（保留 `last_accessed_at_ms` 作为文件 `mtime`），
  *   随后删除 `media_cache` 表并执行 `VACUUM` 回收磁盘空间。
- * - v2 -> v3：创建新表后由 [migrateChatHistory] 在事务里迁入聊天投影和已读位置。
+ * - v2 -> v3：创建 v3 聊天投影表，将旧 `chat_events` 回放为 `chat_timeline` 并初始化已读位置。
  * - v3 -> v4：为 `chat_users` 补 `tag` / `role` 列，并将 `chat_timeline` 里的 `user_renamed` 迁为 `user_updated`。
+ * - v4 -> v5：`chat_timeline` 改为实体列 + 派生 `text` + `ext` 差集，`agent_steps` 补 `text` 列，全库绝对时间迁为 Unix 纳秒。
+ * - v5 -> v6：为 `chat_timeline.text` 建立 FTS5 索引（36 进制 ASCII token、`ascii` 分词器、contentless）并回填存量记录。
  */
 internal object SchemaMigrator {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private const val SCHEMA_VERSION = 4
+    internal const val SCHEMA_VERSION = 6
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(
@@ -65,11 +67,15 @@ internal object SchemaMigrator {
 
     private val legacyMediaCacheColumns = setOf("sha256", "bytes", "last_accessed_at_ms")
 
-    fun migrateIfNeeded(path: Path, mediaCacheDir: Path? = null) {
+    fun migrateIfNeeded(
+        path: Path,
+        mediaCacheDir: Path? = null,
+        legacyAppendOnly: Set<String> = emptySet(),
+    ) {
         DriverManager.getConnection("jdbc:sqlite:$path").use { connection ->
             connection.autoCommit = false
             val shouldVacuum = try {
-                val vacuum = migrate(connection, mediaCacheDir)
+                val vacuum = migrate(connection, mediaCacheDir, legacyAppendOnly)
                 connection.commit()
                 vacuum
             } catch (error: Throwable) {
@@ -82,12 +88,18 @@ internal object SchemaMigrator {
         }
     }
 
-    private fun migrate(connection: Connection, mediaCacheDir: Path?): Boolean {
+    private fun migrate(
+        connection: Connection,
+        mediaCacheDir: Path?,
+        legacyAppendOnly: Set<String>,
+    ): Boolean {
         var version = connection.queryInt("PRAGMA user_version")
         check(version <= SCHEMA_VERSION) {
             "Database schema version $version is newer than supported $SCHEMA_VERSION"
         }
         if (version == SCHEMA_VERSION) return false
+        // 全新空库直接交给 SchemaUtils 按最新结构建表，随后在 openDatabase 里写入版本号。
+        if (version == 0 && connection.userTableNames().isEmpty()) return false
 
         if (version < 1) {
             migrateToV1(connection)
@@ -96,6 +108,22 @@ internal object SchemaMigrator {
         var shouldVacuum = false
         if (version < 2) {
             shouldVacuum = migrateToV2(connection, mediaCacheDir)
+            version = 2
+        }
+        if (version < 3) {
+            migrateToV3(connection, legacyAppendOnly)
+            version = 3
+        }
+        if (version < 4) {
+            migrateToV4(connection)
+            version = 4
+        }
+        if (version < 5) {
+            migrateToV5(connection)
+            version = 5
+        }
+        if (version < 6) {
+            migrateToV6(connection)
         }
         return shouldVacuum
     }
@@ -459,9 +487,7 @@ internal object SchemaMigrator {
         }
     }
 
-    private fun Connection.execute(sql: String) {
-        createStatement().use { it.execute(sql) }
-    }
+    private fun Connection.execute(sql: String) = executeSql(sql)
 
     private fun Connection.queryLong(sql: String): Long =
         createStatement().use { statement ->
@@ -487,47 +513,58 @@ internal object SchemaMigrator {
             }
         }
 
-    private fun Connection.tableNames(): Set<String> =
-        prepareStatement("SELECT name FROM sqlite_master WHERE type = 'table'").use { statement ->
-            statement.executeQuery().use { result ->
-                buildSet {
-                    while (result.next()) add(result.getString(1))
-                }
+    private fun Connection.tableNames(): Set<String> = allTableNames()
+}
+
+internal fun Connection.executeSql(sql: String) {
+    createStatement().use { it.execute(sql) }
+}
+
+internal fun Connection.allTableNames(): Set<String> =
+    prepareStatement("SELECT name FROM sqlite_master WHERE type = 'table'").use { statement ->
+        statement.executeQuery().use { result ->
+            buildSet {
+                while (result.next()) add(result.getString(1))
             }
         }
+    }
 
-    private fun Connection.columnNames(table: String): Set<String> =
-        createStatement().use { statement ->
-            statement.executeQuery("PRAGMA table_info($table)").use { result ->
-                buildSet {
-                    while (result.next()) add(result.getString(2))
-                }
+internal fun Connection.userTableNames(): Set<String> =
+    allTableNames().filterNot { it.startsWith("sqlite_") }.toSet()
+
+internal fun Connection.columnNames(table: String): Set<String> =
+    createStatement().use { statement ->
+        statement.executeQuery("PRAGMA table_info($table)").use { result ->
+            buildSet {
+                while (result.next()) add(result.getString(2))
             }
         }
+    }
 
-    private fun Connection.sqliteSequence(table: String): Long? =
-        prepareStatement("SELECT seq FROM sqlite_sequence WHERE name = ?").use { statement ->
+internal fun Connection.sqliteSequence(table: String): Long? {
+    if ("sqlite_sequence" !in allTableNames()) return null
+    return prepareStatement("SELECT seq FROM sqlite_sequence WHERE name = ?").use { statement ->
+        statement.setString(1, table)
+        statement.executeQuery().use { result ->
+            if (result.next()) result.getLong(1) else null
+        }
+    }
+}
+
+internal fun Connection.preserveSqliteSequence(table: String, minimum: Long?) {
+    if (minimum == null) return
+    val current = sqliteSequence(table)
+    if (current == null) {
+        prepareStatement("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").use { statement ->
             statement.setString(1, table)
-            statement.executeQuery().use { result ->
-                if (result.next()) result.getLong(1) else null
-            }
+            statement.setLong(2, minimum)
+            statement.executeUpdate()
         }
-
-    private fun Connection.preserveSqliteSequence(table: String, minimum: Long?) {
-        if (minimum == null) return
-        val current = sqliteSequence(table)
-        if (current == null) {
-            prepareStatement("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").use { statement ->
-                statement.setString(1, table)
-                statement.setLong(2, minimum)
-                statement.executeUpdate()
-            }
-        } else if (current < minimum) {
-            prepareStatement("UPDATE sqlite_sequence SET seq = ? WHERE name = ?").use { statement ->
-                statement.setLong(1, minimum)
-                statement.setString(2, table)
-                statement.executeUpdate()
-            }
+    } else if (current < minimum) {
+        prepareStatement("UPDATE sqlite_sequence SET seq = ? WHERE name = ?").use { statement ->
+            statement.setLong(1, minimum)
+            statement.setString(2, table)
+            statement.executeUpdate()
         }
     }
 }
