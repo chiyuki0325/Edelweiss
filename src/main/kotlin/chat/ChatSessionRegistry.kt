@@ -4,7 +4,6 @@ import ink.chyk.edelweiss.adapter.Adapter
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.ChatConfig
@@ -13,7 +12,6 @@ import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
-import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,8 +25,6 @@ class ChatSessionRegistry(
     private val eventRepository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
     private val agentRegistry: AgentRegistry,
-    private val workspaceRuntime: WorkspaceRuntime,
-    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
@@ -59,8 +55,6 @@ class ChatSessionRegistry(
                 repository = eventRepository,
                 modeRepository = modeRepository,
                 agentRegistry = agentRegistry,
-                workspaceRuntime = workspaceRuntime,
-                outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,

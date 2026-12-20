@@ -16,7 +16,6 @@ import kotlinx.serialization.json.JsonObject
 data class AppConfig(
     val models: Map<String, ModelConfig> = emptyMap(),
     val systemOne: SystemOneConfig? = null,
-    val runtime: RuntimeConfig = RuntimeConfig(),
     val database: DatabaseConfig = DatabaseConfig(),
     val mediaCache: MediaCacheConfig = MediaCacheConfig(),
     /** 顶层：池子名 -> 该池可淘汰 agent 的常驻上限。 */
@@ -98,6 +97,8 @@ data class AppConfig(
 data class ChatConfig(
     /** 使用的模型配置项名，对应AppConfig.models的key。 */
     val model: String = "primary",
+    /** 该聊天的工作区运行时配置；不配置时使用本机默认命令前缀。 */
+    val runtime: RuntimeConfig = RuntimeConfig(),
     /**
      * 本 chat 的提示词覆盖文件夹，相对工作目录；不配置时默认是 `./prompts`。
      * 该 chat 用到的提示词模板按「本文件夹 → classpath `prompts/`」查找同名文件。
@@ -595,7 +596,7 @@ data class SystemOneConfig(
 }
 
 /**
- * 全局工作区运行时配置，通过命令前缀数组驱动 shell 执行与工作区文件读写。
+ * 单个聊天的工作区运行时配置，通过命令前缀数组驱动 shell 执行与工作区文件读写。
  *
  * 默认指向本机 `/bin/bash` 与 `/usr/bin/cat`，也可替换为 `docker exec` / `ssh` 等隔离环境命令。
  */

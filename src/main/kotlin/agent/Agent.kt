@@ -95,6 +95,9 @@ data class AgentSpec(
     /** 单次工具调用返回文本的字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。 */
     val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
 
+    /** 工具输出超限时用于把完整结果落盘到工作区 scratchpad 的限制器；默认不落盘。 */
+    val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
+
     /** 同一时间最多执行多少个工具调用，前台与后台任务都算，超出的调用排队等待。 */
     val maxConcurrentToolCalls: Int = DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
 

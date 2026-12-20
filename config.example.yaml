@@ -13,13 +13,6 @@ agentPoolSize:
   default: 64
   subagent: 64
 
-# 工作区运行时配置；不写时使用下方本机默认值，也可替换为 docker exec / ssh 等隔离环境命令前缀。
-# runtime:
-#   shell: ["/bin/bash", "-c"]
-#   readFile: ["/usr/bin/cat"]
-#   writeFile: ["/bin/bash", "-c", "mkdir -p -- \"$(dirname -- \"$0\")\" && /usr/bin/cat > \"$0\""]
-#   scratchpad: "/tmp/edelweiss-tool-output"
-
 # 只有chats引用的平台才会启动；Bot和UserBot凭据仅配置在Node侧。
 # telegram:
 #   wsUrl: "ws://127.0.0.1:13002/"
@@ -69,6 +62,13 @@ chats:
     default:
       # models.entries里的key；不写时用primary
       model: primary
+
+      # 该聊天的工作区运行时配置；不写时使用下方本机默认值，也可替换为 docker exec / ssh 等隔离环境命令前缀。
+      # runtime:
+      #   shell: ["/bin/bash", "-c"]
+      #   readFile: ["/usr/bin/cat"]
+      #   writeFile: ["/bin/bash", "-c", "mkdir -p -- \"$(dirname -- \"$0\")\" && /usr/bin/cat > \"$0\""]
+      #   scratchpad: "/tmp/edelweiss-tool-output"
 
       # 在该文件夹中放置 markdown 文件，以在该 chat 中替换掉内建的各个提示词。不写时默认是 ./prompts。
       # 参见 https://github.com/chiyuki0325/Edelweiss/tree/next/src/main/resources/prompts 以查看所有提示词的文件名及默认内容。
