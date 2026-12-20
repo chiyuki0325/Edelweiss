@@ -275,7 +275,8 @@ class HistoryQueryEnvironment(
                          WHEN kind = 'message_edited' THEN COALESCE(json_array_length(ext, '$.attachments'), 0)
                          ELSE NULL
                        END AS attachment_count,
-                       CASE WHEN kind = 'message' AND json_extract(ext, '$.deletedAt') IS NOT NULL THEN 1 ELSE 0 END AS is_deleted
+                       CASE WHEN kind = 'message' AND json_extract(ext, '$.deletedAt') IS NOT NULL THEN 1 ELSE 0 END AS is_deleted,
+                       ext
                 FROM temp."$chatInner"
                 """.trimIndent(),
             )

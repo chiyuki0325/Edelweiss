@@ -21,7 +21,7 @@
 
 子代理只有 `agent_steps`、`agent_messages`、`background_tasks`，没有聊天视图，也没有 `search_chat`。纯内存 agent 不装配这个工具。
 
-`chat_timeline` 暴露的列：`seq`、`kind`、`occurred_at`、`occurred_at_sec`、`message_id`、`sender_id`、`sender_name`、`sender_username`、`sender_is_bot`、`reply_to_message_id`、`text`、`attachment_count`、`is_deleted`。`agent_steps` 的 `tool_calls` 是脱敏后的 JSON 数组，包含 `call_id`、`name`、`arguments`、`result`、`image_count`，不含 reasoning、签名和图片 data URL。`agent_messages` 和 `background_tasks` 的字段与对应持久化表一致，时间列同时提供本地 ISO 时间和 Unix 秒。
+`chat_timeline` 暴露的列：`seq`、`kind`、`occurred_at`、`occurred_at_sec`、`message_id`、`sender_id`、`sender_name`、`sender_username`、`sender_is_bot`、`reply_to_message_id`、`text`、`attachment_count`、`is_deleted`、`ext`。`ext` 是 `ColumnMapping` 提取实体列后剩下的 JSON 差集，包含完整富文本树、附件元数据（如 `altText`、`fileName`）、引用和置顶快照等。`agent_steps` 的 `tool_calls` 是脱敏后的 JSON 数组，包含 `call_id`、`name`、`arguments`、`result`、`image_count`，不含 reasoning、签名和图片 data URL。`agent_messages` 和 `background_tasks` 的字段与对应持久化表一致，时间列同时提供本地 ISO 时间和 Unix 秒。
 
 `search_chat` 的查询表达式由 Kotlin 的 `_ed_fts_query` 生成，模型只传明文关键词。它只搜索当前群，并复用 `chat_timeline_fts` 的 36 进制逐字编码。
 

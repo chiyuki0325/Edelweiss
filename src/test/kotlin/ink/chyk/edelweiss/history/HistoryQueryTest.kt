@@ -166,6 +166,11 @@ class HistoryQueryTest {
             assertEquals("5", chat.rows[1][0].jsonPrimitive.content)
             assertEquals("reaction", chat.rows[1][1].jsonPrimitive.content)
 
+            val ext = environment.query(
+                "SELECT json_extract(ext, '$.message.content[0].text') FROM chat_timeline WHERE seq = 1",
+            )
+            assertEquals("搜索设计", ext.rows.single().single().jsonPrimitive.content)
+
             val upper = environment.query("SELECT seq FROM CHAT_TIMELINE ORDER BY seq")
             assertEquals(listOf("1", "5"), upper.rows.map { it[0].jsonPrimitive.content })
             val cte = environment.query(

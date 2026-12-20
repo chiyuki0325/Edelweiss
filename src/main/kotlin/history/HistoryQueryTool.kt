@@ -99,7 +99,7 @@ private fun historyToolDescription(includeChat: Boolean, maxRows: Int): String =
     if (includeChat) {
         append(
             "chat_timeline(seq, kind, occurred_at, occurred_at_sec, message_id, sender_id, sender_name, " +
-                "sender_username, sender_is_bot, reply_to_message_id, text, attachment_count, is_deleted), ",
+                "sender_username, sender_is_bot, reply_to_message_id, text, attachment_count, is_deleted, ext), ",
         )
         append("chat_users(user_id, display_name, username, is_bot, tag, role), ")
     }
