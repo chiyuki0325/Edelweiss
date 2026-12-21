@@ -2,6 +2,9 @@ package ink.chyk.edelweiss.agent.background
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.AgentState
+import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
+import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.agent.timeline.StepJournal
 import ink.chyk.edelweiss.agent.tool.AgentTool
@@ -28,6 +31,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -61,6 +65,8 @@ class BackgroundTaskManager(
     private val store: BackgroundTaskStore,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val clock: Clock = Clock.System,
+    private val runtimeEvents: RuntimeEventTimeline? = null,
+    private val heartbeatConfig: BackgroundTaskHeartbeatConfig? = null,
 ) : AutoCloseable {
 
     //region 内部状态与对外属性
@@ -68,6 +74,7 @@ class BackgroundTaskManager(
     private class ManagedTask(
         val id: Long,
         val toolName: String,
+        val originalMotivation: String?,
         val intention: String?,
         val startedAt: Instant,
         val outputMaxBytes: Int,
@@ -109,6 +116,7 @@ class BackgroundTaskManager(
      */
     suspend fun runOrBackground(
         toolName: String,
+        originalMotivation: String? = null,
         intention: String?,
         foregroundWait: Duration,
         outputMaxBytes: Int,
@@ -156,10 +164,11 @@ class BackgroundTaskManager(
         // 3. 超时仍未完成：登记为受管后台任务
         val managed = try {
             if (closed.get()) throw CancellationException("BackgroundTaskManager is closed")
-            val taskId = store.recordStarted(toolName, intention, startedAt)
+            val taskId = store.recordStarted(toolName, originalMotivation, intention, startedAt)
             ManagedTask(
                 id = taskId,
                 toolName = toolName,
+                originalMotivation = originalMotivation,
                 intention = intention,
                 startedAt = startedAt,
                 outputMaxBytes = outputMaxBytes,
@@ -179,7 +188,19 @@ class BackgroundTaskManager(
             throw error
         }
 
-        // 4. 挂接独立收尾协程：即使工具在 recordStarted 期间已完成，await() 也会立刻拿到结果并按序落盘；
+        // 4. 若该任务注册了输出探测且启用了心跳，挂接运行中状态监控协程；任务收尾前先取消它，防止晚到的心跳越过终态事件
+        val promotedAt = clock.now()
+        val monitorJob = if (runtimeEvents != null && heartbeatConfig != null) {
+            progress.currentOutputProbe()?.let { probe ->
+                scope.launch {
+                    monitorTaskProgress(managed, probe, runtimeEvents, heartbeatConfig, promotedAt)
+                }
+            }
+        } else {
+            null
+        }
+
+        // 5. 挂接独立收尾协程：即使工具在 recordStarted 期间已完成，await() 也会立刻拿到结果并按序落盘；
         //    killTask 只取消 execution，不会误取消这条收尾协程
         scope.launch {
             var result: ExecutionResult? = null
@@ -202,6 +223,8 @@ class BackgroundTaskManager(
                     ),
                     failed = true,
                 )
+            } finally {
+                monitorJob?.cancel()
             }
 
             val terminalStatus = when {
@@ -222,6 +245,109 @@ class BackgroundTaskManager(
             outputPath = runCatching { progress.currentOutputPath() }.getOrNull(),
             liveSummary = runCatching { progress.currentLiveSummary() }.getOrDefault(""),
         )
+    }
+
+    //endregion
+
+    //region 运行中进度心跳
+
+    /**
+     * 监控后台任务的输出增长：无新输出时按 [BackgroundTaskHeartbeatConfig.quietInitialDelay] 快速检查并指数退避，
+     * 持续有输出时按 [BackgroundTaskHeartbeatConfig.activeInterval] 低频检查并退避，两者均不超过 [BackgroundTaskHeartbeatConfig.maxInterval]。
+     */
+    private suspend fun monitorTaskProgress(
+        managed: ManagedTask,
+        probe: ToolOutputProbe,
+        events: RuntimeEventTimeline,
+        config: BackgroundTaskHeartbeatConfig,
+        promotedAt: Instant,
+    ) {
+        var lastSize = safeProbeSize(probe)
+        var lastOutputChangedAt = promotedAt
+        var lastWakeAt = promotedAt
+        var quietBackoff = config.quietInitialDelay
+        var activeBackoff = config.activeInterval
+
+        while (!closed.get() && !managed.job.isCompleted) {
+            delay(config.pollInterval)
+            if (closed.get() || managed.job.isCompleted || !activeTasks.containsKey(managed.id)) break
+
+            val now = clock.now()
+            val currentSize = safeProbeSize(probe)
+            if (currentSize != null && currentSize != lastSize) {
+                lastSize = currentSize
+                lastOutputChangedAt = now
+                quietBackoff = config.quietInitialDelay
+            }
+
+            val quietFor = now - lastOutputChangedAt
+            val sinceLastWake = now - lastWakeAt
+            val isQuiet = quietFor >= config.quietInitialDelay
+            val due = if (isQuiet) sinceLastWake >= quietBackoff else sinceLastWake >= activeBackoff
+            if (!due) continue
+
+            lastWakeAt = now
+            if (isQuiet) {
+                quietBackoff = minOf(quietBackoff * 2, config.maxInterval)
+            } else {
+                activeBackoff = minOf(activeBackoff * 2, config.maxInterval)
+            }
+
+            // agent 正在活跃运行时跳过本次心跳，避免在调度队列里堆积冗余唤醒
+            if (owner.state.value != AgentState.IDLE) continue
+
+            val recentOutput = safeReadRecentOutput(probe, config.recentOutputMaxBytes)
+            val outputPath = runCatching { managed.progress.currentOutputPath() }.getOrNull()
+            val payload = RuntimeEventPayload.TaskStillRunning(
+                taskId = managed.id,
+                tool = managed.toolName,
+                originalMotivation = managed.originalMotivation,
+                intention = managed.intention,
+                outputFile = outputPath,
+                elapsedSec = (now - managed.startedAt).inWholeSeconds.coerceAtLeast(0L),
+                noOutputSec = if (isQuiet) quietFor.inWholeSeconds.coerceAtLeast(1L) else null,
+                recentOutput = recentOutput,
+            )
+            val emitted = try {
+                owner.withHistoryLock {
+                    if (closed.get() || managed.job.isCompleted || !activeTasks.containsKey(managed.id)) {
+                        null
+                    } else {
+                        events.appendLocked(payload, now)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logger.warn("Failed to record background task heartbeat: id={} agentId={}", managed.id, agentId, error)
+                null
+            }
+            if (emitted != null) {
+                logger.info(
+                    "Background task heartbeat emitted: id={} agentId={} tool={} elapsedSec={} noOutputSec={}",
+                    managed.id, agentId, managed.toolName, payload.elapsedSec, payload.noOutputSec,
+                )
+                events.notifyArrival(emitted)
+            }
+        }
+    }
+
+    private suspend fun safeProbeSize(probe: ToolOutputProbe): Long? = try {
+        probe.currentSizeBytes()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        logger.debug("Background task output size probe failed: agentId={}", agentId, error)
+        null
+    }
+
+    private suspend fun safeReadRecentOutput(probe: ToolOutputProbe, maxBytes: Int): String? = try {
+        probe.readRecentOutput(maxBytes)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        logger.debug("Background task recent output read failed: agentId={}", agentId, error)
+        null
     }
 
     //endregion
@@ -262,6 +388,7 @@ class BackgroundTaskManager(
                     store.recordFinished(
                         taskId = managed.id,
                         toolName = managed.toolName,
+                        originalMotivation = managed.originalMotivation,
                         intention = managed.intention,
                         startedAt = managed.startedAt,
                         status = status,
@@ -310,6 +437,7 @@ class BackgroundTaskManager(
             ActiveBackgroundTask(
                 id = managed.id,
                 toolName = managed.toolName,
+                originalMotivation = managed.originalMotivation,
                 intention = managed.intention,
                 startedAt = managed.startedAt,
                 liveSummary = runCatching { managed.progress.currentLiveSummary() }.getOrDefault(""),

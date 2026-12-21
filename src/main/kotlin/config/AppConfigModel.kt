@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.config
 import com.sksamuel.hoplite.ConfigLoaderBuilder
 import com.sksamuel.hoplite.ExperimentalHoplite
 import com.sksamuel.hoplite.addPathSource
+import java.net.Proxy
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.time.Duration
@@ -16,7 +17,6 @@ import kotlinx.serialization.json.JsonObject
 data class AppConfig(
     val models: Map<String, ModelConfig> = emptyMap(),
     val systemOne: SystemOneConfig? = null,
-    val runtime: RuntimeConfig = RuntimeConfig(),
     val database: DatabaseConfig = DatabaseConfig(),
     val mediaCache: MediaCacheConfig = MediaCacheConfig(),
     /** 顶层：池子名 -> 该池可淘汰 agent 的常驻上限。 */
@@ -28,6 +28,7 @@ data class AppConfig(
     val qqbot: QQBotConfig? = null,
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456、qqbot:group:xxx、qqbot:c2c:xxx；同时决定要启动哪些平台。
     val chats: Map<String, ChatConfig> = emptyMap(),
+    val toolProxy: Proxy? = null,
 ) {
     init {
         require(agentPoolSize.keys.all { it.isNotBlank() }) { "agentPoolSize的池子名不能为空" }
@@ -83,6 +84,7 @@ data class AppConfig(
                 .addPathSource(path, optional = optional)
                 .addNodeTransformer(ProfileNodeTransformer)
                 .addDecoder(JsonObjectDecoder)
+                .addDecoder(ProxyDecoder)
                 .addDecoder(UnderscoreIntDecoder)
                 .addDecoder(UnderscoreLongDecoder)
                 // sealed 配置用 `type` 字段选具体子类，值是子类名，例如 chat.tools.webSearch 的 `type: Tavily`
@@ -99,6 +101,8 @@ data class AppConfig(
 data class ChatConfig(
     /** 使用的模型配置项名，对应AppConfig.models的key。 */
     val model: String = "primary",
+    /** 该聊天的工作区运行时配置；不配置时使用本机默认命令前缀。 */
+    val runtime: RuntimeConfig = RuntimeConfig(),
     /**
      * 本 chat 的提示词覆盖文件夹，相对工作目录；不配置时默认是 `./prompts`。
      * 该 chat 用到的提示词模板按「本文件夹 → classpath `prompts/`」查找同名文件。
@@ -528,8 +532,6 @@ data class ModelConfig(
     val timeoutSec: Long? = null,
     val maxConcurrency: Int? = null,
     val extraBody: JsonObject? = null,
-    val localForceMaxRetries: Int = 3,
-    val toolChoice: ToolChoice? = null,
     /**
      * 模型的物理上下文窗口（token 数）。
      *
@@ -537,13 +539,11 @@ data class ModelConfig(
      * 发请求前同步压缩红线与超窗掐头裁剪上限。
      */
     val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
+    val proxy: Proxy? = null,
 ) {
     init {
         require(maxConcurrency == null || maxConcurrency > 0) {
             "maxConcurrency 必须为正整数"
-        }
-        require(localForceMaxRetries >= 0) {
-            "localForceMaxRetries 必须为非负整数"
         }
         require(contextWindowTokens > 0) {
             "contextWindowTokens 必须为正数"
@@ -560,8 +560,6 @@ data class ModelConfig(
                 "timeoutSec=$timeoutSec, " +
                 "maxConcurrency=$maxConcurrency, " +
                 "extraBodyKeys=${extraBody?.keys}, " +
-                "localForceMaxRetries=$localForceMaxRetries, " +
-                "toolChoice=$toolChoice, " +
                 "contextWindowTokens=$contextWindowTokens" +
                 ")"
 
@@ -577,13 +575,6 @@ enum class ModelApiFormat {
     ANTHROPIC_MESSAGES,
 }
 
-enum class ToolChoice {
-    FORCE,
-    LOCAL_FORCE,
-    NONE,
-    LOCAL_NONE,
-}
-
 /**
  * System One（Typesafe.ai）判别式分类接口配置。
  *
@@ -595,6 +586,7 @@ data class SystemOneConfig(
     val model: String = DEFAULT_MODEL,
     val threshold: Double = DEFAULT_THRESHOLD,
     val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    val proxy: Proxy? = null,
 ) {
     init {
         require(apiKey.isNotBlank()) { "systemOne.apiKey不能为空" }
@@ -620,7 +612,7 @@ data class SystemOneConfig(
 }
 
 /**
- * 全局工作区运行时配置，通过命令前缀数组驱动 shell 执行与工作区文件读写。
+ * 单个聊天的工作区运行时配置，通过命令前缀数组驱动 shell 执行与工作区文件读写。
  *
  * 默认指向本机 `/bin/bash` 与 `/usr/bin/cat`，也可替换为 `docker exec` / `ssh` 等隔离环境命令。
  */
@@ -645,7 +637,7 @@ data class RuntimeConfig(
             "-c",
             """mkdir -p -- "$(dirname -- "$0")" && /usr/bin/cat > "$0"""",
         )
-        const val DEFAULT_SCRATCHPAD = "/tmp/edelweiss-tool-output"
+        const val DEFAULT_SCRATCHPAD = "/tmp/edelweiss"
     }
 }
 

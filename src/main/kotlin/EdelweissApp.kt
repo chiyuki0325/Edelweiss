@@ -21,8 +21,8 @@ import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
 import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
+import ink.chyk.edelweiss.agent.persistence.RuntimeEventRepository
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
-import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
@@ -43,9 +43,9 @@ import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.VisionAgentRunner
 import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import ink.chyk.edelweiss.prompt.PromptRenderer
-import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
+import java.net.Proxy
 import kotlin.io.path.Path
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
@@ -86,15 +86,15 @@ class EdelweissApp(
     val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
+    val runtimeEvents: RuntimeEventRepository = RuntimeEventRepository(database, sequences)
     val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
     val instantViewImages: TelegramInstantViewImageRepository = TelegramInstantViewImageRepository(database)
 
-    val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
-    val webHttpClient: HttpClient = webHttpClient()
-    val mcpHttpClient: HttpClient = mcpHttpClient()
+    private val llmHttpClients = mutableMapOf<Proxy?, HttpClient>()
+    val webHttpClient: HttpClient = webHttpClient(proxy = config.toolProxy)
+    val mcpHttpClient: HttpClient = mcpHttpClient(proxy = config.toolProxy)
     val llms: Map<String, LlmApi>
     val systemOneClient: SystemOneClient?
-    val workspaceRuntime: WorkspaceRuntime
     val mcpManager: McpClientManager
 
     val mediaCache: MediaCache
@@ -122,20 +122,19 @@ class EdelweissApp(
 
     init {
         try {
-            val sseTransport = SseHttpTransport(llmHttpClient)
+            fun modelClient(proxy: Proxy?) = llmHttpClients.getOrPut(proxy) { llmHttpClient(proxy = proxy) }
+
             llms = config.models.mapValues { (modelKey, model) ->
                 LlmApi.from(
                     model = model,
-                    transport = sseTransport,
+                    transport = SseHttpTransport(modelClient(model.proxy)),
                     json = LlmJson,
                     usageSink = LlmUsageSink { chatId, usage ->
                         modelUsage.record(modelKey, chatId, usage)
                     },
                 )
             }
-            systemOneClient = config.systemOne?.let { SystemOneClient(it, llmHttpClient, LlmJson) }
-            workspaceRuntime = WorkspaceRuntime(config.runtime)
-            val outputLimiter = ToolOutputLimiter(runtime = workspaceRuntime)
+            systemOneClient = config.systemOne?.let { SystemOneClient(it, modelClient(it.proxy), LlmJson) }
             mcpManager = McpClientManager(
                 servers = config.chats.values
                     .flatMap { it.mcpServers }
@@ -151,10 +150,10 @@ class EdelweissApp(
                 progressRepository = agentProgress,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
+                runtimeEventRepository = runtimeEvents,
                 mailboxStore = agentMessages,
                 sequencer = sequences,
                 pools = config.agentPoolSize,
-                outputLimiter = outputLimiter,
             )
             visionAgentRunner = VisionAgentRunner(agentRegistry)
             val promptRenderers = config.chats.mapValues { (_, chat) ->
@@ -180,9 +179,8 @@ class EdelweissApp(
                 adapters = adapters,
                 eventRepository = chatEvents,
                 modeRepository = chatModes,
+                databasePath = Path(config.database.path),
                 agentRegistry = agentRegistry,
-                workspaceRuntime = workspaceRuntime,
-                outputLimiter = outputLimiter,
                 systemOneClient = systemOneClient,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
@@ -193,9 +191,7 @@ class EdelweissApp(
                 mcpManager = mcpManager,
             )
         } catch (error: Throwable) {
-            runCatching { llmHttpClient.close() }
-            runCatching { webHttpClient.close() }
-            runCatching { mcpHttpClient.close() }
+            closeHttpClients()
             throw error
         }
     }
@@ -295,14 +291,14 @@ class EdelweissApp(
         }
 
         // 6. 释放共享 HTTP 客户端资源
-        runCatching { llmHttpClient.close() }.onFailure {
-            logger.warn("Failed to close LLM HttpClient: {}", it.message)
-        }
-        runCatching { webHttpClient.close() }.onFailure {
-            logger.warn("Failed to close web HttpClient: {}", it.message)
-        }
-        runCatching { mcpHttpClient.close() }.onFailure {
-            logger.warn("Failed to close MCP HttpClient: {}", it.message)
+        closeHttpClients()
+    }
+
+    private fun closeHttpClients() {
+        for (client in llmHttpClients.values + webHttpClient + mcpHttpClient) {
+            runCatching { client.close() }.onFailure {
+                logger.warn("Failed to close HttpClient: {}", it.message)
+            }
         }
     }
 

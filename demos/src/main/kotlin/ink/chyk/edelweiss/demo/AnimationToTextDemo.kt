@@ -54,14 +54,14 @@ fun main(args: Array<String>) = runBlocking {
         ?: config.chats.values.firstNotNullOfOrNull { it.imageToText?.model }
         ?: "vision".takeIf { it in config.models }
         ?: error("config.yaml 里未找到视觉模型；请配置 models.entries.vision 或指定 EDELWEISS_DEMO_MODEL")
-    require(modelName in config.models) {
+    val model = requireNotNull(config.models[modelName]) {
         "config.yaml 里没有模型 '$modelName'"
     }
 
-    llmHttpClient().use { httpClient ->
+    llmHttpClient(proxy = model.proxy).use { httpClient ->
         val database = openDatabase(DEMO_DATABASE_PATH)
         val sequences = SequenceRepository(database)
-        val llm = LlmApi.from(config.models.getValue(modelName), SseHttpTransport(httpClient))
+        val llm = LlmApi.from(model, SseHttpTransport(httpClient))
         AgentRegistry(
             llms = mapOf(modelName to llm),
             stepRepository = AgentStepRepository(database),
@@ -74,7 +74,7 @@ fun main(args: Array<String>) = runBlocking {
                 descriptions = MediaDescriptionRepository(database),
             )
             println("animation: $filePath (${bytes.size} bytes, mime=${mimeType ?: "unknown"})")
-            println("model: $modelName (${config.models.getValue(modelName).model}), maxFrames: $maxFrames")
+            println("model: $modelName (${model.model}), maxFrames: $maxFrames")
 
             val result = describer.describeAnimation(
                 model = modelName,

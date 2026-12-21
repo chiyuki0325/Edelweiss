@@ -1,12 +1,16 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
+import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
 import ink.chyk.edelweiss.agent.compaction.ContextCompactor
 import ink.chyk.edelweiss.agent.compaction.safeContextWindow
+import ink.chyk.edelweiss.agent.events.RuntimeEvent
+import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
+import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
 import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.subagent.AgentMailbox
@@ -20,8 +24,6 @@ import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
-import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
-import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -81,19 +83,14 @@ data class AgentSpec(
     val tools: (Agent) -> List<AgentTool> = { emptyList() },
     val maxSteps: Int = 64,
 
-    /**
-     * 本地工具选择的拦截策略。
-     *
-     * `LOCAL_FORCE` / `LOCAL_NONE` 写不进协议层，由 [AgentRegistry] 按这里的策略决定是否挂载
-     * [LocalToolChoiceHook]：默认跟随模型配置，特定 agent 可以关掉或改成相反的策略。
-     */
-    val localToolChoice: LocalToolChoicePolicy = LocalToolChoicePolicy.Inherit,
-
-    /** 挂在运行生命周期上的扩展点；[AgentRegistry] 会把上下文预算和本地工具选择的 hook 接在后面。 */
+    /** 挂在运行生命周期上的扩展点；[AgentRegistry] 会把上下文预算检查钩子接在后面。 */
     val hooks: (Agent) -> List<AgentHook> = { emptyList() },
 
     /** 单次工具调用返回文本的字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。 */
     val toolOutputMaxBytes: Int = ToolOutputLimiter.DEFAULT_MAX_BYTES,
+
+    /** 工具输出超限时用于把完整结果落盘到工作区 scratchpad 的限制器；默认不落盘。 */
+    val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
 
     /** 同一时间最多执行多少个工具调用，前台与后台任务都算，超出的调用排队等待。 */
     val maxConcurrentToolCalls: Int = DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
@@ -104,6 +101,11 @@ data class AgentSpec(
      * 非 null 时：启用后台任务能力。[AgentRegistry] 会为该 Agent 创建私有的 [BackgroundTaskManager] **并自动附带 `kill_task` 工具**。
      */
     val backgroundThreshold: Duration? = null,
+
+    /**
+     * 后台任务运行中检查的心跳配置；null 时不主动发送 `task_still_running` 心跳（仅在终态推送完成事件）。
+     */
+    val backgroundHeartbeat: BackgroundTaskHeartbeatConfig? = null,
 
     /**
      * 为 true 时，一段时间内不使用的话会被回收（如果采用的 AgentContext 是持久化的话可以重建）；
@@ -145,6 +147,9 @@ data class AgentSpec(
         require(maxConcurrentToolCalls > 0) { "maxConcurrentToolCalls must be positive" }
         require(backgroundThreshold == null || backgroundThreshold.isPositive()) {
             "backgroundThreshold must be positive"
+        }
+        require(backgroundHeartbeat == null || backgroundThreshold != null) {
+            "backgroundHeartbeat requires backgroundThreshold"
         }
         require(compaction == null || persistJournal) {
             "In-memory agents (persistJournal = false) do not support compaction"
@@ -222,6 +227,7 @@ class Agent internal constructor(
     private lateinit var loop: AgentLoop
     private var compactor: ContextCompactor? = null
     private var backgroundTasks: BackgroundTaskManager? = null
+    private var runtimeEventTimeline: RuntimeEventTimeline? = null
 
     /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
     lateinit var tools: List<AgentTool>
@@ -262,6 +268,7 @@ class Agent internal constructor(
         tools: List<AgentTool>,
         backgroundTasks: BackgroundTaskManager?,
         compactor: ContextCompactor?,
+        runtimeEvents: RuntimeEventTimeline? = null,
     ) {
         require(context.agentId == id) {
             "Context belongs to ${context.agentId}, expected $id"
@@ -274,6 +281,7 @@ class Agent internal constructor(
         this.tools = tools
         this.backgroundTasks = backgroundTasks
         this.compactor = compactor
+        this.runtimeEventTimeline = runtimeEvents
     }
 
     val state: StateFlow<AgentState> get() = loop.state
@@ -286,6 +294,15 @@ class Agent internal constructor(
     /** 后台任务进入终态的事件流；未启用后台任务时为空。 */
     val backgroundTaskCompletions: Flow<BackgroundTaskRecord>
         get() = backgroundTasks?.taskCompletions ?: emptyFlow()
+
+    /** 系统运行时事件到达流（如后台任务运行中检查、未来定时提醒等）；未装配时间线时为空。 */
+    val runtimeEvents: Flow<RuntimeEvent>
+        get() = runtimeEventTimeline?.arrivals ?: emptyFlow()
+
+    /** 向本 agent 投递一条持久化运行时事件并唤醒调度器。 */
+    suspend fun publishRuntimeEvent(payload: RuntimeEventPayload): RuntimeEvent =
+        requireNotNull(runtimeEventTimeline) { "Agent $id has no runtime event timeline" }
+            .publish(this, payload)
 
     /** 最近一条已完成 step 的 ID（无已完成记录或尚未加载时为 null）。 */
     val lastCompletedStepId: Long? get() = context.lastCompletedStepId

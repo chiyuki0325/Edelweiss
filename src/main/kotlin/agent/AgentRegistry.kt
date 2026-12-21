@@ -6,12 +6,15 @@ import ink.chyk.edelweiss.agent.background.KILL_TASK_TOOL_NAME
 import ink.chyk.edelweiss.agent.compaction.ContextBudgetHook
 import ink.chyk.edelweiss.agent.compaction.ContextCompactor
 import ink.chyk.edelweiss.agent.compaction.ContextOverflow
+import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
+import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.PersistentBackgroundTaskStore
 import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
+import ink.chyk.edelweiss.agent.persistence.RuntimeEventRepository
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.subagent.AgentMailbox
@@ -25,12 +28,7 @@ import ink.chyk.edelweiss.agent.subagent.spawnAgentTool
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.StepJournal
 import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
-import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
-import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
-import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.tool.toLlmTool
-import ink.chyk.edelweiss.config.ModelConfig
-import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -58,10 +56,10 @@ class AgentRegistry(
     private val progressRepository: AgentProgressRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
     private val backgroundTaskRepository: BackgroundTaskRepository? = null,
+    private val runtimeEventRepository: RuntimeEventRepository? = null,
     private val mailboxStore: AgentMailboxStore? = null,
     private val sequencer: SequenceRepository,
     pools: Map<String, Int>? = null,
-    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
@@ -183,6 +181,14 @@ class AgentRegistry(
         } else {
             TemporaryStepJournal(agentId = id)
         }
+        val runtimeEvents = RuntimeEventTimeline(
+            agentId = id,
+            store = if (spec.persistJournal && runtimeEventRepository != null) {
+                runtimeEventRepository
+            } else {
+                InMemoryRuntimeEventStore(agentSequencer)
+            },
+        )
         val persistentTasks = if (spec.backgroundThreshold != null && spec.persistJournal) {
             backgroundTaskRepository?.let { PersistentBackgroundTaskStore(agentId = id, repository = it) }
         } else null
@@ -190,7 +196,9 @@ class AgentRegistry(
             BackgroundTaskManager(
                 owner = agent,
                 store = persistentTasks ?: InMemoryBackgroundTaskStore(agentId = id, sequencer = agentSequencer),
-                outputLimiter = outputLimiter,
+                outputLimiter = spec.outputLimiter,
+                runtimeEvents = runtimeEvents,
+                heartbeatConfig = spec.backgroundHeartbeat,
             )
         } else null
         val resolvedMailboxStore = mailboxStore ?: parentMailbox?.store
@@ -216,6 +224,7 @@ class AgentRegistry(
                 holderModel = spec.model,
                 holderChatId = spec.chatId,
                 holderBackgroundThreshold = spec.backgroundThreshold,
+                holderOutputLimiter = spec.outputLimiter,
             )
         } else {
             null
@@ -239,6 +248,7 @@ class AgentRegistry(
             addAll(spec.externalTimelines)
             if (inbox != null) add(inbox)
             if (backgroundTasks != null) add(backgroundTasks.timeline)
+            add(runtimeEvents)
         }
 
         val context = AgentContext(
@@ -254,6 +264,9 @@ class AgentRegistry(
                 inbox?.restore(cutoff)
                 if (backgroundTasks != null && persistentTasks != null) {
                     backgroundTasks.timeline.restore(persistentTasks.loadCompleted(cutoff))
+                }
+                if (spec.persistJournal && runtimeEventRepository != null) {
+                    runtimeEvents.restore(cutoff)
                 }
             },
             persistState = spec.persistState,
@@ -296,36 +309,18 @@ class AgentRegistry(
             chatId = spec.chatId,
             tools = tools,
             tempStates = agent.tempStates,
-            hooks = hooks + budgetHook + localToolChoiceHook(id, llm.config, spec.localToolChoice),
+            hooks = hooks + budgetHook,
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
-            outputLimiter = outputLimiter,
+            outputLimiter = spec.outputLimiter,
             backgroundTasks = backgroundTasks,
             backgroundThreshold = spec.backgroundThreshold,
             maxConcurrentToolCalls = spec.maxConcurrentToolCalls,
         )
 
         // getting everything together... Bang!
-        agent.assemble(context, loop, tools, backgroundTasks, compactor)
+        agent.assemble(context, loop, tools, backgroundTasks, compactor, runtimeEvents)
         return agent
-    }
-
-    /** 按配方与模型配置解析出真正生效的本地策略；协议层自己能处理的 FORCE / NONE 不需要 hook。 */
-    private fun localToolChoiceHook(
-        agentId: String,
-        model: ModelConfig,
-        policy: LocalToolChoicePolicy,
-    ): List<AgentHook> {
-        val toolChoice = when (policy) {
-            LocalToolChoicePolicy.Inherit -> model.toolChoice
-            LocalToolChoicePolicy.Disabled -> null
-            is LocalToolChoicePolicy.Override -> policy.toolChoice
-        }
-        return if (toolChoice == ToolChoice.LOCAL_FORCE || toolChoice == ToolChoice.LOCAL_NONE) {
-            listOf(LocalToolChoiceHook(agentId, toolChoice, model.localForceMaxRetries))
-        } else {
-            emptyList()
-        }
     }
 
     companion object {

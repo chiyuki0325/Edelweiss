@@ -4,9 +4,7 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmTool
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -51,70 +49,23 @@ interface AgentTool {
     suspend fun execute(arguments: JsonElement): ToolOutcome
 }
 
-internal const val BACKGROUND_INTENTION_FIELD = "intention"
-
-private val BACKGROUND_INTENTION_SCHEMA: JsonObject = buildJsonObject {
-    put("type", "string")
-    put(
-        "description",
-        "Optional brief description of what this call is doing (shown in background task status if it runs in the background).",
-    )
-}
-
-/**
- * 将 [AgentTool] 转为发往模型协议层的 [LlmTool]。
- *
- * 允许转后台的工具由框架统一在 schema 末尾追加可选的 `intention` 字段，
- * 让所有慢工具共享一致的意图说明入口，各工具自身的入参模型不需要重复声明它。
- */
 internal fun AgentTool.toLlmTool(): LlmTool = LlmTool(
     name = name,
-    parameters = if (backgroundPolicy is ToolBackgroundPolicy.Enabled) {
-        appendOptionalIntentionProperty(parameters)
-    } else {
-        parameters
-    },
+    parameters = parameters,
     description = description,
 )
-
-private fun appendOptionalIntentionProperty(schema: JsonObject): JsonObject {
-    val existingProps = schema["properties"] as? JsonObject ?: return schema
-    if (BACKGROUND_INTENTION_FIELD in existingProps) return schema
-    val updatedProps = buildJsonObject {
-        for ((key, value) in existingProps) {
-            put(key, value)
-        }
-        put(BACKGROUND_INTENTION_FIELD, BACKGROUND_INTENTION_SCHEMA)
-    }
-    return buildJsonObject {
-        for ((key, value) in schema) {
-            if (key == "properties") {
-                put(key, updatedProps)
-            } else {
-                put(key, value)
-            }
-        }
-    }
-}
-
-/**
- * 从模型传入的工具参数中提取框架注入的 `intention` 字段并剥离，避免干扰严格入参校验。
- */
-internal fun extractAndStripIntention(arguments: JsonElement): Pair<String?, JsonElement> {
-    val obj = arguments as? JsonObject ?: return null to arguments
-    val raw = obj[BACKGROUND_INTENTION_FIELD] ?: return null to arguments
-    val intention = (raw as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-    val stripped = JsonObject(obj.filterKeys { it != BACKGROUND_INTENTION_FIELD })
-    return intention to stripped
-}
 
 /**
  * 同一个模型 step 内工具的并发策略。
  *
- * 同一个 step 里的多个工具调用互相独立，模型不假设它们的先后；需要顺序的调用由模型在下一个 step 发起。
+ * `PRELUDE` 会先于其余泳道按模型写出顺序执行完毕，随后 `SERIAL` 与 `PARALLEL` 并发启动；
+ * `SERIAL` 和 `PARALLEL` 之间不保证先后，需要顺序的调用由模型在下一个 step 发起。
  * 最终写回 journal 的工具结果始终按模型输出的原始顺序排列。
  */
 enum class ToolExecutionLane {
+    /** 本 step 内最先按模型写出顺序执行完毕，供后续泳道看到它改写的运行期状态（如 enter_focus）。 */
+    PRELUDE,
+
     /** 按模型写出的顺序逐个执行（如 send_message、react_message、sleep）。 */
     SERIAL,
 
@@ -140,7 +91,7 @@ enum class ToolRecoveryPolicy {
  * 声明单个工具是否允许在前台等待超时后自动转入后台运行。
  *
  * 等待阈值由会话配置 `chat.tools.backgroundThresholdSec` 统一控制，不设总超时上限；
- * [Enabled.defaultIntention] 在模型未填写框架注入的可选 `intention` 字段时提供兜底摘要。
+ * [Enabled.defaultIntention] 在模型未填写 `intention` 字段时提供兜底摘要。
  */
 sealed interface ToolBackgroundPolicy {
     data object Disabled : ToolBackgroundPolicy
@@ -151,15 +102,43 @@ sealed interface ToolBackgroundPolicy {
 }
 
 /**
+ * 单个工具执行完后，对当前 step 是否继续进入下一轮模型调用的表态。
+ *
+ * - [CONTINUE]：产出了需要模型查看的新信息或显式要求继续（如同步工具结果、`send_message(still_working=true)`、报错）。
+ * - [STOP]：本工具已收尾或转入后台挂起，不要求立刻继续（如 `stay_silent`、`send_message(still_working=false)`、转后台结果）。
+ * - [DEFER]：只切换前置运行态（如 `enter_focus`），不主导本 step 是否继续；
+ *   同 step 存在其他工具时服从它们的结果，整步只有 [DEFER] 工具时才继续下一步。
+ */
+enum class ToolContinuation {
+    CONTINUE,
+    STOP,
+    DEFER,
+}
+
+/**
  * 一次工具执行的返回值。
  *
- * [stillWorking] 为 true 表示模型还需要继续调用模型或工具，AgentLoop 不应在当前 step 后停下。
+ * [continuation] 表达本工具对当前 step 结束后是否继续进入下一轮模型调用的意图；
+ * 布尔构造与 [stillWorking] 保留给只需明确继续或停止的常规工具使用。
  */
 data class ToolOutcome(
     val content: List<LlmInputContent>,
-    val stillWorking: Boolean = false,
+    val continuation: ToolContinuation = ToolContinuation.STOP,
     val isError: Boolean = false,
 ) {
+    /** 本工具是否显式要求继续下一步；[ToolContinuation.DEFER] 由 AgentLoop 在整步结算时统一展开。 */
+    val stillWorking: Boolean get() = continuation == ToolContinuation.CONTINUE
+
+    constructor(
+        content: List<LlmInputContent>,
+        stillWorking: Boolean,
+        isError: Boolean = false,
+    ) : this(
+        content = content,
+        continuation = if (stillWorking) ToolContinuation.CONTINUE else ToolContinuation.STOP,
+        isError = isError,
+    )
+
     companion object {
         fun text(
             text: String,
@@ -171,6 +150,16 @@ data class ToolOutcome(
             isError = isError,
         )
 
+        fun text(
+            text: String,
+            continuation: ToolContinuation,
+            isError: Boolean = false,
+        ): ToolOutcome = ToolOutcome(
+            content = listOf(LlmInputContent.Text(text)),
+            continuation = continuation,
+            isError = isError,
+        )
+
         fun json(
             element: JsonElement,
             stillWorking: Boolean = true,
@@ -178,6 +167,16 @@ data class ToolOutcome(
         ): ToolOutcome = text(
             text = element.toString(),
             stillWorking = stillWorking,
+            isError = isError,
+        )
+
+        fun json(
+            element: JsonElement,
+            continuation: ToolContinuation,
+            isError: Boolean = false,
+        ): ToolOutcome = text(
+            text = element.toString(),
+            continuation = continuation,
             isError = isError,
         )
 

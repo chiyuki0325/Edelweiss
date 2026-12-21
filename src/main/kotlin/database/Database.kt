@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.database
 
+import ink.chyk.edelweiss.chat.persistence.ChatTimelineFts
 import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
 import ink.chyk.edelweiss.database.tables.AgentMessagesTable
@@ -14,6 +15,7 @@ import ink.chyk.edelweiss.database.tables.ClockTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.ModelUsageTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
+import ink.chyk.edelweiss.database.tables.RuntimeEventsTable
 import ink.chyk.edelweiss.database.tables.TelegramInstantViewImagesTable
 import java.sql.DriverManager
 import kotlin.io.path.Path
@@ -38,7 +40,7 @@ fun openDatabase(
 ): Database {
     val resolvedPath = Path(path).toAbsolutePath()
     resolvedPath.parent.createDirectories()
-    SchemaMigrator.migrateIfNeeded(resolvedPath, mediaCacheDir)
+    SchemaMigrator.migrateIfNeeded(resolvedPath, mediaCacheDir, legacyAppendOnly)
     enableWal(resolvedPath)
     val database = Database.connect(
         url = "jdbc:sqlite:$resolvedPath",
@@ -59,15 +61,18 @@ fun openDatabase(
             AgentCompactionsTable,
             BackgroundTasksTable,
             AgentMessagesTable,
+            RuntimeEventsTable,
             TelegramInstantViewImagesTable,
         )
         ClockTable.insertIgnore {
             it[id] = 1
             it[lastSeq] = 0
         }
-    }
-    transaction(database) {
-        migrateChatHistory(connection.connection as java.sql.Connection, database, legacyAppendOnly)
+        val rawConnection = connection.connection as java.sql.Connection
+        if (ChatTimelineFts.create(rawConnection) && "chat_timeline" in rawConnection.userTableNames()) {
+            ChatTimelineFts.rebuild(rawConnection)
+        }
+        rawConnection.executeSql("PRAGMA user_version = ${SchemaMigrator.SCHEMA_VERSION}")
     }
     return database
 }

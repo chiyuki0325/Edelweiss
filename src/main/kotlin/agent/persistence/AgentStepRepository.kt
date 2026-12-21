@@ -3,7 +3,10 @@ package ink.chyk.edelweiss.agent.persistence
 import ink.chyk.edelweiss.agent.timeline.AgentStep
 import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.timeline.StepStatus
+import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
+import ink.chyk.edelweiss.database.toEpochNanos
+import ink.chyk.edelweiss.llm.LlmOutputContent
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,10 +43,11 @@ class AgentStepRepository(
             AgentStepsTable.insert {
                 it[seq] = step.seq
                 it[agentId] = step.agentId
-                it[stepStartedAtMs] = step.stepStartedAt.toEpochMilliseconds()
-                it[committedAtMs] = step.committedAt?.toEpochMilliseconds()
+                it[stepStartedAtNs] = step.stepStartedAt.toEpochNanos()
+                it[committedAtNs] = step.committedAt?.toEpochNanos()
                 it[status] = step.status.name
                 it[entries] = json.encodeToString(entriesSerializer, step.entries)
+                it[text] = step.entries.searchableText()
                 it[inputTokens] = step.inputTokens
                 it[outputTokens] = step.outputTokens
                 it[modelName] = step.modelName
@@ -56,9 +60,10 @@ class AgentStepRepository(
         withContext(Dispatchers.IO) {
             val updated = transaction(database) {
                 AgentStepsTable.update({ AgentStepsTable.id eq step.id }) {
-                    it[committedAtMs] = step.committedAt?.toEpochMilliseconds()
+                    it[committedAtNs] = step.committedAt?.toEpochNanos()
                     it[status] = step.status.name
                     it[entries] = json.encodeToString(entriesSerializer, step.entries)
+                    it[text] = step.entries.searchableText()
                 }
             }
             check(updated == 1) { "Cannot complete missing agent step: id=${step.id}" }
@@ -70,7 +75,7 @@ class AgentStepRepository(
         withContext(Dispatchers.IO) {
             val updated = transaction(database) {
                 AgentStepsTable.update({ AgentStepsTable.id eq stepId }) {
-                    it[committedAtMs] = committedAt.toEpochMilliseconds()
+                    it[committedAtNs] = committedAt.toEpochNanos()
                     it[status] = StepStatus.ABORTED.name
                 }
             }
@@ -95,8 +100,8 @@ class AgentStepRepository(
                 id = row[AgentStepsTable.id],
                 seq = row[AgentStepsTable.seq],
                 agentId = row[AgentStepsTable.agentId],
-                stepStartedAt = Instant.fromEpochMilliseconds(row[AgentStepsTable.stepStartedAtMs]),
-                committedAt = row[AgentStepsTable.committedAtMs]?.let(Instant::fromEpochMilliseconds),
+                stepStartedAt = instantFromEpochNanos(row[AgentStepsTable.stepStartedAtNs]),
+                committedAt = row[AgentStepsTable.committedAtNs]?.let(::instantFromEpochNanos),
                 status = StepStatus.valueOf(row[AgentStepsTable.status]),
                 entries = json.decodeFromString(entriesSerializer, row[AgentStepsTable.entries]),
                 inputTokens = row[AgentStepsTable.inputTokens],
@@ -106,3 +111,14 @@ class AgentStepRepository(
         }
     }
 }
+
+/** 提取本次 step 里 assistant 普通文本的拼接结果，工具参数、结果与 reasoning 不进入该列。 */
+internal fun List<StepEntry>.searchableText(): String? =
+    asSequence()
+        .filterIsInstance<StepEntry.Assistant>()
+        .flatMap { it.content.asSequence() }
+        .filterIsInstance<LlmOutputContent.Text>()
+        .map { it.text }
+        .filter { it.isNotEmpty() }
+        .joinToString("\n")
+        .takeIf { it.isNotEmpty() }

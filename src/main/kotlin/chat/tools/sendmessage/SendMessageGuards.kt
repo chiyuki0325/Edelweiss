@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
  * 限制普通聊天消息的单条字节长度，督促模型把长回复拆成更自然的短消息。
  *
  * 处于 focus 模式、或正文含代码块 / 引用块时自动豁免。
+ * 本轮首次按 [maxBytes] 拦截；已经拦过一次后放宽到 1.5 倍，避免模型拆条后略微踩线又被挡回。
  */
 class MessageLengthGuard(
     private val maxBytes: Int,
@@ -25,19 +26,23 @@ class MessageLengthGuard(
         if (context.text.contains("```") || BLOCKQUOTE_LINE_REGEX.containsMatchIn(context.text)) {
             return SendMessageDecision.Allow
         }
+        val limit = if (context.wasFlagged(FLAGGED)) maxBytes + maxBytes / 2 else maxBytes
         val bytes = context.text.toByteArray(Charsets.UTF_8).size
-        if (bytes <= maxBytes) return SendMessageDecision.Allow
+        if (bytes <= limit) return SendMessageDecision.Allow
+        context.flag(FLAGGED)
 
         return SendMessageDecision.Reject(
             """
-            Rejected: message is too long ($bytes bytes > $maxBytes bytes).
-            Shorten the message or split it into multiple messages (pass still_working: true until the last part).
-            If you need to quote a large block of text verbatim, wrap it in a blockquote (> ) or code block (```).
+            Rejected: 单条消息太长了，在群聊里会显得刷屏。
+            - 需要把事情讲完整时：直接在这一步里拆成 2–3 条短的 send_message 分开发出去（保持当前 still_working 值），每条像平时聊天那样只说一层意思。
+            - 如果是日常回应：挑最关键的一两件事自然地说，群友想知道更多的话会主动问你。
+            - 闲聊时，如果你只是想重复群里刚说过的话：直接调用 stay_silent。
             """.trimIndent(),
         )
     }
 
     private companion object {
+        const val FLAGGED = "message_length_flagged"
         val BLOCKQUOTE_LINE_REGEX = Regex("^> ", RegexOption.MULTILINE)
     }
 }
@@ -119,10 +124,17 @@ class RigidContrastGuard : SendMessageHook {
         }
         context.flag(FLAGGED)
 
+        val ackOption = acknowledgementOnlyHint(
+            canReact = context.canReact,
+            replyTo = context.replyToMessageId,
+            silentHint = "直接调用 stay_silent。",
+        )
         return SendMessageDecision.Reject(
             """
             Rejected: 草稿里使用了「不是…而是…」「是…不是…」或「不是…是…」的固定对比模板，容易带出无意义的转折。
-            请不要套用这类模板，重新组织表达后通过 send_message 发送：如果对比确实有意义就换种更自然的说法，没有意义则直接去掉转折。
+            - 如果有实质内容要说：直接说出你的观点或结论。对比确实有意义时，用自然的口语表达，再用 send_message 发送。
+            - 如果只是主动转述群里刚说过的话：直接调用 stay_silent。
+            - 如果只是想表示认同：$ackOption
             """.trimIndent(),
         )
     }

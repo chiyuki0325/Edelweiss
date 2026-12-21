@@ -4,10 +4,10 @@ import ink.chyk.edelweiss.config.McpServerConfig
 import ink.chyk.edelweiss.config.McpToolExposure
 import ink.chyk.edelweiss.config.McpTransportType
 import ink.chyk.edelweiss.runtime.destroyProcessTree
+import ink.chyk.edelweiss.util.outboundHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.request.header
-import io.ktor.client.engine.java.Java
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.SseClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.StdioClientTransport
@@ -18,6 +18,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ListToolsRequest
 import io.modelcontextprotocol.kotlin.sdk.types.PaginatedRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.asSink
@@ -27,7 +28,7 @@ import kotlin.time.Duration.Companion.seconds
 import org.slf4j.LoggerFactory
 
 /** 构造 MCP 传输用的 Ktor [HttpClient]，由调用方负责关闭。 */
-fun mcpHttpClient(): HttpClient = HttpClient(Java) {
+fun mcpHttpClient(proxy: Proxy? = null): HttpClient = outboundHttpClient(proxy) {
     // 传输自己按状态码决定后续动作（404 重开 session、405 关掉事件流），非 2xx 不能在这里直接抛
     expectSuccess = false
     install(SSE)

@@ -8,7 +8,6 @@ import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.config.ModelConfig
-import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
@@ -45,12 +44,11 @@ internal class GatedLlm : LlmApi(
 
 /** 按调用次数（从 1 起）返回脚本化输出的假模型。 */
 internal fun scriptedLlm(
-    toolChoice: ToolChoice? = null,
     block: suspend (step: Int, call: LlmCall) -> List<LlmOutputContent>,
 ): LlmApi {
     val count = AtomicInteger(0)
     return object : LlmApi(
-        config = ModelConfig(apiBaseUrl = "http://localhost", apiKey = "test", model = "fake", toolChoice = toolChoice),
+        config = ModelConfig(apiBaseUrl = "http://localhost", apiKey = "test", model = "fake"),
         transport = SseHttpTransport(HttpClient()),
         json = Json,
     ) {

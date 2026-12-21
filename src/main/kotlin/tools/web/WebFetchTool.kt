@@ -5,8 +5,8 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.agent.tool.workToolSchema
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -67,7 +67,7 @@ fun webFetchTool(links: List<WebFetchLink>): AgentTool {
         name = WEB_FETCH_TOOL_NAME,
         description =
             "Fetch a web page by URL and return its content as clean, readable markdown.",
-        parameters = objectSchema {
+        parameters = workToolSchema {
             string(
                 name = "url",
                 description = "The URL of the page to fetch.",

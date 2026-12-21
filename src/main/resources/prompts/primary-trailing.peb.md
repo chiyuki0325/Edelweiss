@@ -1,22 +1,23 @@
-Current time: {{ timeNow }}
+[{{ timeNow }}]
 
-Reminder: call `send_message` to speak, {% if requireStaySilent %}call `stay_silent` to stay silent.{% else %}no tool call = silence.{% endif %} Text outside tool calls is private inner monologue, never shown to anyone. You may issue multiple tool calls in a single response and chain tool calls across steps. Set `still_working: true` on `send_message` when you are still working and need to continue acting afterward, or the run will end. Always maximize parallel tool calls.
+Only messages sent through `send_message` reach the group. Plain text, tool results, and runtime notifications are private.
+If someone is expecting you to handle a multi-step task, call `enter_focus`, send a brief `send_message` with `still_working: true`, and start your first work tools in parallel in the same step, then work quietly.
+Set `still_working: true` only if you need to continue after this step.
 {%- if isInterrupted %}
 
-Your previous tool call sequence was interrupted by new messages. Review the new messages, then continue with your intended tool calls if still appropriate.
+Your previous tool call sequence was interrupted by new messages. Review the new messages, then continue if appropriate.
 {%- endif %}
 {%- if isMentioned %}
 
-You were mentioned — you will likely want to respond.
+You were mentioned.
 {%- elseif isReplied %}
 
-Someone replied to your message — you will likely want to respond.
+Someone replied to your message.
 {%- endif %}
 {%- if isAssociatedChannelPost %}
 
-A message was posted by this group's associated channel — you will likely want to respond.
-
-When you respond, pass that post's message id to the `reply_to` argument so your reply threads directly under the channel post.
+A message was posted by this group's associated channel.
+When responding, pass that post's message id to `reply_to`.
 {%- endif %}
 {%- if humanLikenessXml is not empty %}
 

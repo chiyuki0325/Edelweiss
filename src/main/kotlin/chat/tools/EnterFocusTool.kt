@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat.tools
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.tool.AgentTool
+import ink.chyk.edelweiss.agent.tool.ToolContinuation
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
@@ -21,18 +22,15 @@ private val ENTER_FOCUS_OK = buildJsonObject { put("ok", true) }
  * 同时放宽同一次运行内 `send_message` 的字数与口癖拦截。
  *
  * 状态写在 [Agent.tempStates] 里，`AgentLoop` 下次启动时整个袋子清空，不需要另外的清理。
- * 位于 [ToolExecutionLane.PARALLEL]；同 step 的 `send_message` 不保证看到 focus 状态。
+ * 位于 [ToolExecutionLane.PRELUDE]，先于同 step 的其他泳道执行完毕，确保同 step 内的 `send_message` 能看到 focus 状态。
  */
 fun enterFocusTool(agent: Agent): AgentTool = agentTool(
     name = ENTER_FOCUS_TOOL_NAME,
-    description =
-        "Enter focus mode so your current task is not interrupted by new messages. " +
-            "Use this when you need to complete multi-step work (fetch a link, research a topic, run commands) " +
-            "without being disturbed.",
-    lane = ToolExecutionLane.PARALLEL,
+    description = "Enter focus mode so new messages won't interrupt your current task.",
+    lane = ToolExecutionLane.PRELUDE,
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     execute = {
         agent.tempStates[FOCUS_MODE] = true
-        ToolOutcome.json(ENTER_FOCUS_OK, stillWorking = true)
+        ToolOutcome.json(ENTER_FOCUS_OK, continuation = ToolContinuation.DEFER)
     },
 )

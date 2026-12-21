@@ -11,10 +11,9 @@ import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
+import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
-import ink.chyk.edelweiss.agent.compaction.ForcedSummaryTool
-import ink.chyk.edelweiss.agent.subagent.MESSAGE_AGENT_TOOL_NAME
 import ink.chyk.edelweiss.agent.subagent.SubagentSpec
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
@@ -25,6 +24,7 @@ import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
+import java.nio.file.Path
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
 import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
 import ink.chyk.edelweiss.chat.timeline.ChatNode
@@ -32,12 +32,9 @@ import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
 import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
-import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
-import ink.chyk.edelweiss.chat.tools.STAY_SILENT_TOOL_NAME
 import ink.chyk.edelweiss.chat.tools.sendmessage.HumanLikenessTracker
 import ink.chyk.edelweiss.chat.tools.sendmessage.SEND_MESSAGE_TOOL_NAME
 import ink.chyk.edelweiss.config.ChatConfig
-import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
@@ -78,20 +75,18 @@ class ChatSession(
     private val blockedUsers: BlockedUserPolicy,
     private val repository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
+    internal val databasePath: Path,
     private val agentRegistry: AgentRegistry,
     renderer: ChatRenderer = ChatRenderer(nicknameOverride = chatConfig.nicknameOverride),
-    private val workspaceRuntime: WorkspaceRuntime,
-    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val systemOneClient: SystemOneClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
     private val instantViewImages: TelegramInstantViewImageRepository,
     private val mediaDescriber: MediaDescriber? = null,
     private val modelName: String,
-    private val toolChoice: ToolChoice? = null,
     private val mcpManager: McpClientManager,
     private val clock: Clock = Clock.System,
-    private val zone: ZoneId = ZoneId.systemDefault(),
+    internal val zone: ZoneId = ZoneId.systemDefault(),
 ) : AutoCloseable {
     // 把同生共死的运行期资源打成一个包，由 start/stop 原子切换，避免平铺多个可空字段造成状态撕裂。
     private class RunningState(
@@ -109,6 +104,8 @@ class ChatSession(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val prompts: PromptRenderer = PromptRenderer.forChat(chatConfig.promptOverrideDir)
+    val workspaceRuntime: WorkspaceRuntime = WorkspaceRuntime(chatConfig.runtime)
+    private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(workspaceRuntime)
     private val selfUserRefreshInFlight = AtomicBoolean(false)
 
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
@@ -170,6 +167,7 @@ class ChatSession(
                             mediaDescriber = mediaDescriber,
                             systemOneClient = systemOneClient,
                             mcpManager = mcpManager,
+                            includeChatHistory = false,
                         ).shared
                     },
                     maxSteps = config.maxSteps,
@@ -177,7 +175,6 @@ class ChatSession(
                     compaction = AgentCompactionSpec(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
-                        forcedSummaryTool = ForcedSummaryTool(MESSAGE_AGENT_TOOL_NAME, "message"),
                     ),
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                     maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
@@ -194,7 +191,6 @@ class ChatSession(
                             identityName = chatConfig.identityName,
                             modelName = modelName,
                             currentChannel = chatPlatform(chatId),
-                            toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
                             tools = agent.tools.map { it.name },
                             scratchpad = scratchpad,
                             skillCatalog = skillCatalog,
@@ -220,13 +216,14 @@ class ChatSession(
                         )
                     },
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
+                    outputLimiter = outputLimiter,
                     backgroundThreshold = chatConfig.tools.backgroundThreshold,
+                    backgroundHeartbeat = BackgroundTaskHeartbeatConfig(),
                     maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
                     compaction = AgentCompactionSpec(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
                         instructionPrompt = { prompts.render(COMPACTION_PROMPT_TEMPLATE) },
-                        forcedSummaryTool = ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT),
                     ),
                     evictable = false,
                     persistJournal = true,
@@ -362,8 +359,11 @@ class ChatSession(
      */
     private fun buildTrailingPrompt(agent: Agent): String {
         val scheduler = requireNotNull(state) { "Trailing prompt requested outside a running session: $chatId" }.scheduler
+        val readUpToSeq = agent.readUpToSeq
         val triggers = scheduler.activeRunReasons
             .filterIsInstance<ChatTrigger.Message>()
+            // 只保留已进本步快照的触发，避免 capture() 与 trailingPrompt() 之间晚到的消息提前泄漏进本步
+            .filter { it.seq == null || it.seq <= readUpToSeq }
             .fold(ChatTrigger.Message()) { acc, next ->
                 ChatTrigger.Message(
                     isMentioned = acc.isMentioned || next.isMentioned,
@@ -375,7 +375,6 @@ class ChatSession(
             prompts = prompts,
             now = clock.now(),
             zone = zone,
-            toolChoice = toolChoice,
             isInterrupted = scheduler.isInterruptedAfterStep(),
             isMentioned = triggers.isMentioned,
             isReplied = triggers.isReplied,

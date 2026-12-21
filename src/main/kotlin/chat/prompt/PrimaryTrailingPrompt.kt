@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss.chat.prompt
 
 import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
-import ink.chyk.edelweiss.config.ToolChoice
+import ink.chyk.edelweiss.agent.background.appendTaskMotivation
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
@@ -19,7 +19,6 @@ internal fun renderPrimaryTrailingPrompt(
     prompts: PromptRenderer,
     now: Instant,
     zone: ZoneId = ZoneId.systemDefault(),
-    toolChoice: ToolChoice? = null,
     isInterrupted: Boolean = false,
     isMentioned: Boolean = false,
     isReplied: Boolean = false,
@@ -28,14 +27,12 @@ internal fun renderPrimaryTrailingPrompt(
     activeBackgroundTasks: List<ActiveBackgroundTask> = emptyList(),
 ): String {
     val timeNow = formatTrailingTime(now, zone)
-    val requireStaySilent = toolChoice == ToolChoice.FORCE || toolChoice == ToolChoice.LOCAL_FORCE
     val backgroundTasksXml = renderActiveBackgroundTasksXml(activeBackgroundTasks, zone)
 
     return prompts.render(
         templateName = PRIMARY_TRAILING_TEMPLATE,
         variables = mapOf(
             "timeNow" to timeNow,
-            "requireStaySilent" to requireStaySilent,
             "isInterrupted" to isInterrupted,
             "isMentioned" to isMentioned,
             "isReplied" to isReplied,
@@ -56,9 +53,7 @@ private fun renderActiveBackgroundTasksXml(
         for (task in tasks) {
             val startedAt = formatTrailingTime(task.startedAt, zone)
             append("<task id=\"${task.id}\" tool=\"${escapeXmlAttr(task.toolName)}\" started-at=\"$startedAt\">\n")
-            if (!task.intention.isNullOrBlank()) {
-                append("<intention>${escapeXmlText(task.intention)}</intention>\n")
-            }
+            appendTaskMotivation(task.originalMotivation, task.intention)
             if (!task.outputPath.isNullOrBlank()) {
                 append("<output-file>${escapeXmlText(task.outputPath)}</output-file>\n")
             }

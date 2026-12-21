@@ -2,7 +2,9 @@ package ink.chyk.edelweiss.agent.persistence
 
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
+import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
+import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,6 +29,7 @@ class BackgroundTaskRepository(
     suspend fun insertRunning(
         agentId: String,
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
     ): Long = withContext(Dispatchers.IO) {
@@ -35,10 +38,11 @@ class BackgroundTaskRepository(
                 it[BackgroundTasksTable.agentId] = agentId
                 it[completedSeq] = null
                 it[BackgroundTasksTable.toolName] = toolName
+                it[BackgroundTasksTable.originalMotivation] = originalMotivation
                 it[BackgroundTasksTable.intention] = intention
                 it[status] = BackgroundTaskStatus.RUNNING.name
-                it[startedAtMs] = startedAt.toEpochMilliseconds()
-                it[completedAtMs] = null
+                it[startedAtNs] = startedAt.toEpochNanos()
+                it[completedAtNs] = null
                 it[finalSummary] = null
                 it[outputPath] = null
             }[BackgroundTasksTable.id]
@@ -61,7 +65,7 @@ class BackgroundTaskRepository(
                 val updated = BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
                     it[completedSeq] = seq
                     it[BackgroundTasksTable.status] = status.name
-                    it[completedAtMs] = completedAt.toEpochMilliseconds()
+                    it[completedAtNs] = completedAt.toEpochNanos()
                     it[BackgroundTasksTable.finalSummary] = finalSummary
                     it[BackgroundTasksTable.outputPath] = outputPath
                 }
@@ -86,7 +90,7 @@ class BackgroundTaskRepository(
                 BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
                     it[status] = BackgroundTaskStatus.INTERRUPTED.name
                     it[completedSeq] = seq
-                    it[completedAtMs] = completedAt.toEpochMilliseconds()
+                    it[completedAtNs] = completedAt.toEpochNanos()
                     it[finalSummary] = summary
                 }
             }
@@ -122,10 +126,11 @@ class BackgroundTaskRepository(
         },
         agentId = row[BackgroundTasksTable.agentId],
         toolName = row[BackgroundTasksTable.toolName],
+        originalMotivation = row[BackgroundTasksTable.originalMotivation],
         intention = row[BackgroundTasksTable.intention],
         status = BackgroundTaskStatus.valueOf(row[BackgroundTasksTable.status]),
-        startedAt = Instant.fromEpochMilliseconds(row[BackgroundTasksTable.startedAtMs]),
-        completedAt = row[BackgroundTasksTable.completedAtMs]?.let(Instant::fromEpochMilliseconds),
+        startedAt = instantFromEpochNanos(row[BackgroundTasksTable.startedAtNs]),
+        completedAt = row[BackgroundTasksTable.completedAtNs]?.let(::instantFromEpochNanos),
         finalSummary = row[BackgroundTasksTable.finalSummary],
         outputPath = row[BackgroundTasksTable.outputPath],
     )

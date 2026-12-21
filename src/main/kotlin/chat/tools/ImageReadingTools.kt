@@ -7,8 +7,8 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.agent.tool.workToolSchema
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
@@ -75,7 +75,7 @@ fun readImageTool(
     description = "Look at an image and get a text description of it. " +
         "Give exactly one of file_id from the chat context, image_id from a web_fetch result, " +
         "or a path to an image file in the workspace.",
-    parameters = objectSchema {
+    parameters = workToolSchema {
         string(
             name = "file_id",
             description = "The file-id of an image attachment in the chat.",
@@ -144,7 +144,7 @@ fun askAboutImageTool(
     description = "Ask a focused follow-up question about an image that has already been read once. " +
         "Give exactly one of file_id from the chat context, image_id from a web_fetch result, " +
         "or a path to an image file in the workspace.",
-    parameters = objectSchema {
+    parameters = workToolSchema {
         string(
             name = "file_id",
             description = "The file-id of an image attachment in the chat.",

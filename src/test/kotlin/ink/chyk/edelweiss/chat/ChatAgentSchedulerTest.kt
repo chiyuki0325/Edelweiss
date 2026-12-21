@@ -276,4 +276,71 @@ class ChatAgentSchedulerTest {
         assertTrue(promptMentions.size >= 2)
         assertTrue(promptMentions.last(), "step 2 的 trailing prompt 里应能看到刚读到的 @ 标记")
     }
+
+    @Test
+    fun `consumed triggers disappear on subsequent steps in the same run`() = runBlocking {
+        val sequencer = InMemorySequencer()
+        val firstToolStarted = CompletableDeferred<Unit>()
+        val releaseFirstTool = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val tool = object : ink.chyk.edelweiss.agent.tool.AgentTool {
+            override val name = "continue_tool"
+            override val description = "continues to next step"
+            override val parameters = buildJsonObject {}
+            override suspend fun execute(arguments: kotlinx.serialization.json.JsonElement) =
+                if (calls.getAndIncrement() == 0) {
+                    firstToolStarted.complete(Unit)
+                    releaseFirstTool.await()
+                    ink.chyk.edelweiss.agent.tool.ToolOutcome.text("step-1-done", stillWorking = true)
+                } else {
+                    ink.chyk.edelweiss.agent.tool.ToolOutcome.text("step-2-done", stillWorking = true)
+                }
+        }
+        val llm = scriptedLlm { n, _ ->
+            if (n <= 2) {
+                listOf(LlmOutputContent.ToolCall("c$n", "continue_tool", buildJsonObject {}))
+            } else {
+                listOf(LlmOutputContent.Text("done"))
+            }
+        }
+
+        var scheduler: ChatAgentScheduler? = null
+        val seenByStep = CopyOnWriteArrayList<Pair<Boolean, Boolean>>()
+        val agent = newTestAgent(
+            id = "chat-agent",
+            llm = llm,
+            tools = listOf(tool),
+            sequencer = sequencer,
+            trailingPrompt = {
+                val msgs = scheduler?.activeRunReasons.orEmpty().filterIsInstance<ChatTrigger.Message>()
+                seenByStep += (msgs.any { it.isReplied } to msgs.any { it.isMentioned })
+                null
+            },
+        ).also { agents += it }
+
+        val chatScheduler = ChatAgentScheduler(agent, debounce).also {
+            schedulers += it
+            scheduler = it
+        }
+        val ends = CopyOnWriteArrayList<Unit>()
+        agent.addEventListener { if (it is AgentEvent.RunEnded) ends += Unit }
+
+        // Step 1 由回复触发
+        chatScheduler.onMessage(ChatTrigger.Message(isReplied = true, seq = sequencer.next()))
+        withTimeout(5_000) { firstToolStarted.await() }
+
+        // Step 1 ACTING 期间新来一条 @，应只出现在 Step 2，不应残留在 Step 3
+        chatScheduler.onMessage(ChatTrigger.Message(isMentioned = true, seq = sequencer.next()))
+        releaseFirstTool.complete(Unit)
+        withTimeout(5_000) { while (ends.isEmpty()) delay(10.milliseconds) }
+
+        assertEquals(
+            listOf(
+                true to false,
+                false to true,
+                false to false,
+            ),
+            seenByStep.toList(),
+        )
+    }
 }

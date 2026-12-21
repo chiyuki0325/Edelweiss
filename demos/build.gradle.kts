@@ -32,6 +32,7 @@ fun registerDemo(
         dependsOn(tasks.named("classes"))
         classpath = sourceSets["main"].runtimeClasspath
         mainClass = mainClassName
+        standardInput = System.`in`
         // config.yaml 在仓库根目录，demo 按工作目录读取配置。
         workingDir = demoWorkingDir
     }
@@ -65,6 +66,12 @@ registerDemo(
     name = "imageToText",
     descriptionText = "传入本地图片，通过 Skiko + Pebble + 临时 Agent 输出图片文字描述",
     mainClassName = "ink.chyk.edelweiss.demo.ImageToTextDemoKt",
+)
+
+registerDemo(
+    name = "ftsSearch",
+    descriptionText = "在数据库副本上建立 chat_timeline FTS5 索引并进入控制台搜索",
+    mainClassName = "ink.chyk.edelweiss.demo.FtsSearchDemoKt",
 )
 
 registerDemo(

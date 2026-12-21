@@ -65,7 +65,7 @@ data class SubagentSpec(
 - **持有者必须持久化**。收件箱的 `seq` 来自数据库的全局时钟；纯内存 agent 的时间线用进程内的序号源。两者混进同一个 `AgentContext`，归并顺序会乱。
 - **子代理的压缩策略必填**。没有压缩策略的 agent 超过模型窗口会被 `ContextBudgetHook` 摘掉，父代理收不到任何消息。
 - **省略的字段从持有者来**。管理器创建时记下持有者配方的 `model` 和 `backgroundThreshold`，子代理配方里这两项为 null 时用记下的值。`backgroundThreshold` 为 null 就没有后台任务，也不会附 `kill_task`。
-- **聊天侧怎么拼**。`ChatSession` 按 `chat.subagents` 配置拼出 `SubagentSpec`：阈值和保留窗口取 `chat.compaction`，摘要提示词用默认的交接摘要，`forcedSummaryTool` 固定借 `message_agent` 的 `message` 参数。子代理的工具表里一定有 `message_agent`，模型配了 `ToolChoice.FORCE` 时摘要才有地方放。
+- **聊天侧怎么拼**。`ChatSession` 按 `chat.subagents` 配置拼出 `SubagentSpec`：阈值和保留窗口取 `chat.compaction`，摘要提示词用默认的交接摘要。
 
 **`Agent` 持有它们，并负责关闭和淘汰判定。**
 
@@ -142,7 +142,7 @@ object AgentMessagesTable : Table("agent_messages") {
     val toAgent = text("to_agent")
     val type = text("type")
     val content = text("content")
-    val atMs = long("at_ms")
+    val atNs = long("at_ns")
 
     override val primaryKey = PrimaryKey(id)
 
@@ -156,7 +156,7 @@ object AgentMessagesTable : Table("agent_messages") {
 - `from_agent` / `to_agent` 存 agent id：根持有者是 `chat:{chatId}`，子代理是 `sa-{n}`。主键全局自增，子代理 id 本身就唯一，归属由 `task` 行表达，消息表不需要 `chat_id` 列。
 - `insert` 在写入消息的同一事务里从全局时钟领取 `seq`，并返回自增主键。`seq` 是唯一的排序键。
 - 按[统一切点规则](context-and-compaction.md#为什么一个切点就够了)，收件箱和收件人的其他时间线共用该 agent 的 `cutoffSeq`。父子两个 agent 各有自己的切点。子代理压缩了自己的历史，不会改变持有者能读到哪些来信。
-- `at_ms` 是写入时的墙上时间，不参与排序和切点判断，只用于渲染和排查。`agent_steps` 和 `background_tasks` 也是序号和毫秒时间都留。
+- `at_ns` 是写入时的墙上时间（Unix 纳秒），不参与排序和切点判断，只用于渲染和排查。`agent_steps` 和 `background_tasks` 也是序号和纳秒时间都留。
 - `(from_agent, type)` 索引给「持有者名下的子代理 id」查询用。
 
 子代理的 id 是 `sa-{task 消息的主键}`。写入时 `to_agent` 还写不出来（号就在这一行上），所以先插占位行，拿到主键后回填 `to_agent`，两步在同一个事务里，这就是 `AgentMailboxStore.insertTask`。占位行里 `to_agent` 写空串，同一事务里回填，外面读不到占位值。号来自持久化的自增主键，所以重启后不会撞上旧任务：journal 按 agent id 落盘，同一个 id 会直接继承旧任务的历史。

@@ -5,8 +5,8 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.agent.tool.workToolSchema
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,7 +56,7 @@ fun webSearchTool(provider: WebSearchProvider): AgentTool = typedTool<WebSearchA
     name = WEB_SEARCH_TOOL_NAME,
     description =
         "Search the web. Returns list of results with titles, URLs and snippets.",
-    parameters = objectSchema {
+    parameters = workToolSchema {
         string(
             name = "query",
             description = "The search query.",

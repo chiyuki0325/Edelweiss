@@ -5,14 +5,15 @@ import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
+import ink.chyk.edelweiss.agent.tool.ToolContinuation
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
-import ink.chyk.edelweiss.agent.tool.extractAndStripIntention
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
+import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
@@ -41,6 +42,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.slf4j.LoggerFactory
 
 /**
@@ -392,6 +395,7 @@ class AgentLoop(
                 AgentEvent.StepCompleted(
                     stepNumber = stepCount,
                     willContinue = willContinue,
+                    readUpToSeq = snapshot.readUpToSeq,
                 ),
             )
             if (stopRequested) {
@@ -448,11 +452,8 @@ class AgentLoop(
     /**
      * 发起一次模型请求，并把 hook 的重试诉求收敛成一个最终的 [LlmResult]。
      *
-     * 协议层只认 FORCE / NONE；LOCAL_FORCE / LOCAL_NONE 这类「本地约束」由 [AgentHook] 在两个位置介入：
-     * [AgentHook.onLlmEvent] 在流式阶段掐断违规输出，[AgentHook.afterLlmCall] 拿到完整结果后再兜底。
-     *
      * 同一 step 内的重试共用一个 attempt 计数（从 0 开始，即第几次尝试）。重试用掉的 output token
-     * 也累进最终结果的 usage，否则模型越爱违规，账面上反而记得越少。
+     * 也累进最终结果的 usage。
      */
     private suspend fun requestCompletion(snapshot: AgentContext.Snapshot): LlmResult {
         var call = LlmCall(
@@ -575,21 +576,28 @@ class AgentLoop(
         val call: LlmOutputContent.ToolCall,
         val tool: AgentTool,
         val arguments: JsonElement,
-        val intention: String?,
     )
 
     /**
      * 先批量校验本 step 的所有工具调用，再按 [ToolExecutionLane] 调度执行。
      *
-     * [ToolExecutionLane.SERIAL] 按模型写出的顺序逐个执行，[ToolExecutionLane.PARALLEL] 并发执行；
-     * 两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
+     * [ToolExecutionLane.PRELUDE] 先按模型写出顺序全部执行完毕，再同时启动 [ToolExecutionLane.SERIAL]
+     * （按写出顺序逐个执行）与 [ToolExecutionLane.PARALLEL]（并发执行）。
+     * 后两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
      * 最终结果仍按模型输出的原始顺序写回，保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
+    private data class ExecutedToolResult(
+        val callId: String,
+        val content: List<LlmInputContent>,
+        val continuation: ToolContinuation,
+    )
+
     private suspend fun executeTools(
         calls: List<LlmOutputContent.ToolCall>,
         toolsByName: Map<String, AgentTool>,
     ): List<StepEntry.ToolResult> {
-        val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
+        val results = AtomicReferenceArray<ExecutedToolResult>(calls.size)
+        val prelude = ArrayList<PreparedToolCall>()
         val serial = ArrayList<PreparedToolCall>()
         val parallel = ArrayList<PreparedToolCall>()
 
@@ -602,10 +610,10 @@ class AgentLoop(
                 continue
             }
 
-            val (intention, cleanArguments) = if (tool.backgroundPolicy is ToolBackgroundPolicy.Enabled) {
-                extractAndStripIntention(call.arguments)
+            val cleanArguments = if (tool.backgroundPolicy is ToolBackgroundPolicy.Enabled && call.arguments is JsonObject) {
+                JsonObject(call.arguments - "original_motivation" - "intention")
             } else {
-                null to call.arguments
+                call.arguments
             }
 
             val validationErrors = try {
@@ -653,12 +661,16 @@ class AgentLoop(
                 call = call,
                 tool = tool,
                 arguments = cleanArguments,
-                intention = intention,
             )
             when (tool.lane) {
+                ToolExecutionLane.PRELUDE -> prelude += prepared
                 ToolExecutionLane.SERIAL -> serial += prepared
                 ToolExecutionLane.PARALLEL -> parallel += prepared
             }
+        }
+
+        for (item in prelude) {
+            executePrepared(item, results)
         }
 
         coroutineScope {
@@ -674,15 +686,28 @@ class AgentLoop(
             }
         }
 
-        return List(calls.size) { index -> checkNotNull(results.get(index)) }
+        val executed = List(calls.size) { index -> checkNotNull(results.get(index)) }
+        val allDeferred = executed.all { it.continuation == ToolContinuation.DEFER }
+        return executed.map { item ->
+            val stillWorking = when (item.continuation) {
+                ToolContinuation.CONTINUE -> true
+                ToolContinuation.STOP -> false
+                ToolContinuation.DEFER -> allDeferred
+            }
+            StepEntry.ToolResult(
+                callId = item.callId,
+                content = item.content,
+                stillWorking = stillWorking,
+            )
+        }
     }
 
-    private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
+    private fun errorToolResult(callId: String, message: String): ExecutedToolResult {
         val outcome = ToolOutcome.error(message, stillWorking = true)
-        return StepEntry.ToolResult(
+        return ExecutedToolResult(
             callId = callId,
             content = outcome.content,
-            stillWorking = outcome.stillWorking,
+            continuation = outcome.continuation,
         )
     }
 
@@ -692,7 +717,7 @@ class AgentLoop(
 
     private suspend fun executePrepared(
         item: PreparedToolCall,
-        results: AtomicReferenceArray<StepEntry.ToolResult>,
+        results: AtomicReferenceArray<ExecutedToolResult>,
     ) {
         currentCoroutineContext().ensureActive()
         val call = item.call
@@ -735,17 +760,18 @@ class AgentLoop(
 
         results.set(
             item.index,
-            StepEntry.ToolResult(
+            ExecutedToolResult(
                 callId = call.callId,
                 content = finalOutcome.content,
-                stillWorking = finalOutcome.stillWorking,
+                continuation = finalOutcome.continuation,
             ),
         )
     }
 
     /**
      * 可转后台的工具走 [BackgroundTaskManager]：前台窗口内跑完直接返回结果，
-     * 超时则登记为后台任务，返回 stillWorking 的结果让当前 step 结束。
+     * 超时则登记为后台任务，返回 [ToolContinuation.STOP] 结果：若同 step 无其他需要继续的工具，
+     * 本轮就此回到 IDLE，等待完成事件、进度心跳或新外部消息再唤醒。
      */
     private suspend fun runOrBackground(
         item: PreparedToolCall,
@@ -754,13 +780,18 @@ class AgentLoop(
         block: suspend () -> ToolOutcome,
     ): ToolOutcome {
         val policy = item.tool.backgroundPolicy
-        val resolvedIntention = item.intention
+        val arguments = item.call.arguments as? JsonObject
+        fun motivation(name: String): String? = (arguments?.get(name) as? JsonPrimitive)
+            ?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+
+        val resolvedIntention = motivation("intention")
             ?: (policy as? ToolBackgroundPolicy.Enabled)?.let { enabled ->
                 runCatching { enabled.defaultIntention(item.arguments) }.getOrNull()
             }
         return when (
             val runResult = manager.runOrBackground(
                 toolName = item.call.name,
+                originalMotivation = motivation("original_motivation"),
                 intention = resolvedIntention,
                 foregroundWait = foregroundWait,
                 outputMaxBytes = toolOutputMaxBytes,
@@ -826,15 +857,16 @@ class AgentLoop(
                 append("output_file: ${result.outputPath}\n")
             }
             append(
-                "message: Command is still running and has been moved to a background task. " +
-                    "You will be notified automatically when it finishes. Use kill_task to cancel.",
+                "message: Command is still running in the background. " +
+                    "You will be resumed automatically when it finishes, or with a progress check if it goes quiet " +
+                    "or runs for a long time. Use kill_task to cancel.",
             )
             if (result.liveSummary.isNotBlank()) {
                 append("\n\n")
                 append(result.liveSummary)
             }
         }
-        return ToolOutcome.text(text = text, stillWorking = true)
+        return ToolOutcome.text(text = text, stillWorking = false)
     }
 
     //endregion

@@ -19,7 +19,7 @@ object MediaDescriptionsTable : Table("media_descriptions") {
     val detail = text("detail")
     val altText = text("alt_text")
     val stickerSetName = text("sticker_set_name").nullable()
-    val updatedAtMs = long("updated_at_ms")
+    val updatedAtNs = long("updated_at_ns")
 
     override val primaryKey = PrimaryKey(id, detail)
 }

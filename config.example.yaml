@@ -13,12 +13,8 @@ agentPoolSize:
   default: 64
   subagent: 64
 
-# 工作区运行时配置；不写时使用下方本机默认值，也可替换为 docker exec / ssh 等隔离环境命令前缀。
-# runtime:
-#   shell: ["/bin/bash", "-c"]
-#   readFile: ["/usr/bin/cat"]
-#   writeFile: ["/bin/bash", "-c", "mkdir -p -- \"$(dirname -- \"$0\")\" && /usr/bin/cat > \"$0\""]
-#   scratchpad: "/tmp/edelweiss-tool-output"
+# 全局工具代理（web_search、web_fetch 和远程 MCP）。支持 http://host:port 和 socks5://host:port。
+# toolProxy: "socks5://127.0.0.1:1080"
 
 # 只有chats引用的平台才会启动；Bot和UserBot凭据仅配置在Node侧。
 # telegram:
@@ -77,6 +73,13 @@ chats:
       # models.entries里的key；不写时用primary
       model: primary
 
+      # 该聊天的工作区运行时配置；不写时使用下方本机默认值，也可替换为 docker exec / ssh 等隔离环境命令前缀。
+      # runtime:
+      #   shell: ["/bin/bash", "-c"]
+      #   readFile: ["/usr/bin/cat"]
+      #   writeFile: ["/bin/bash", "-c", "mkdir -p -- \"$(dirname -- \"$0\")\" && /usr/bin/cat > \"$0\""]
+      #   scratchpad: "/tmp/edelweiss"
+
       # 在该文件夹中放置 markdown 文件，以在该 chat 中替换掉内建的各个提示词。不写时默认是 ./prompts。
       # 参见 https://github.com/chiyuki0325/Edelweiss/tree/next/src/main/resources/prompts 以查看所有提示词的文件名及默认内容。
       # promptOverrideDir: ./prompts/my-chat
@@ -134,7 +137,6 @@ chats:
         maxConcurrentCalls: 8
         staySilent:
           # true 时为 stay_silent 附带可选 reason 字段，方便观察加密思维链模型的沉默原因
-          # 主聊天模型使用 toolChoice: FORCE 时，压缩器需要这个字段返回摘要，须设为 true
           recordReason: true
         sendMessage:
           # 非 focus 模式、不含代码块/引用块时的单条消息字节上限；设为 null 关闭限制
@@ -235,20 +237,12 @@ models:
     vision:
       maxImagesAllowed: 8
 
-    local-force-tools:
-      # toolChoice: FORCE / LOCAL_FORCE / NONE / LOCAL_NONE
-      # FORCE / NONE 会被传递给 API，但对于不支持 tool_choice 的供应商（如 DeepSeek）会报错
-      # LOCAL_FORCE / LOCAL_NONE 模式用提示词限定工具，如果模型不按规则调工具，则做本地重试
-      toolChoice: LOCAL_FORCE
-      localForceMaxRetries: 3
-
-    no-tools:
-      toolChoice: NONE
-
   entries:
     primary:
       use: [openai]
       model: "gpt-6.1-terra"
+      # 每个模型可独立配置 HTTP 或 SOCKS5 代理。
+      # proxy: "http://127.0.0.1:7890"
       # 模型真实的物理上下文窗口（token 数），不写时默认 128_000。
       # 前置超窗保护与超窗掐头压缩都按它的 80% 算安全上限；1M 模型务必在这里配出真实窗口，避免按 128k 提前裁剪。
       contextWindowTokens: 1_000_000
@@ -266,5 +260,6 @@ models:
 #   apiKey: "${SYSTEM_ONE_API_KEY}"
 #   endpoint: "https://api.typesafe.ai/v1/systemone"
 #   model: "jev-latest"
+#   proxy: "socks5://127.0.0.1:1080"
 #   threshold: 0.55
 #   timeoutMs: 5_000

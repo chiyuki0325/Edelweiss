@@ -14,11 +14,13 @@ class PersistentBackgroundTaskStore(
 ) : BackgroundTaskStore {
     override suspend fun recordStarted(
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
     ): Long = repository.insertRunning(
         agentId = agentId,
         toolName = toolName,
+        originalMotivation = originalMotivation,
         intention = intention,
         startedAt = startedAt,
     )
@@ -26,6 +28,7 @@ class PersistentBackgroundTaskStore(
     override suspend fun recordFinished(
         taskId: Long,
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
         status: BackgroundTaskStatus,
@@ -45,6 +48,7 @@ class PersistentBackgroundTaskStore(
             seq = seq,
             agentId = agentId,
             toolName = toolName,
+            originalMotivation = originalMotivation,
             intention = intention,
             status = status,
             startedAt = startedAt,

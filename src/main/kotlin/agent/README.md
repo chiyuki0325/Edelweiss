@@ -8,7 +8,7 @@
 | [compaction](compaction) | 上下文预算、摘要生成和压缩检查点 |
 | [subagent](subagent) | 子代理管理、收件箱和通信工具 |
 | [background](background) | 后台任务、进度和完成记录 |
-| [tool](tool) | 工具契约、参数定义、输出限制和工具选择策略 |
+| [tool](tool) | 工具契约、参数定义和输出限制 |
 | [persistence](persistence) | 各类仓库、持久化 step 日志和后台任务存储 |
 
 ## 一次运行和一次模型调用
@@ -52,7 +52,7 @@
 
 1. 在历史锁内取得结构化快照，预留本步序号，推进已读位置。锁外渲染并检查预算。若前置压缩成功，重新取快照。
 2. 请求模型。收到最终采纳的 assistant 内容后，先将本步保存为 `PENDING`。
-3. 校验工具参数并按 `ToolExecutionLane` 调度。`SERIAL` 按写出顺序执行，`PARALLEL` 的并发数受 `maxConcurrentToolCalls` 限制。结果按原始调用顺序整理。
+3. 校验工具参数并按 `ToolExecutionLane` 调度。`PRELUDE` 先按写出顺序执行完毕，随后并发启动 `SERIAL`（按写出顺序执行）与 `PARALLEL`（并发数受 `maxConcurrentToolCalls` 限制）。结果按原始调用顺序整理。
 4. 补齐结果并标记 `COMPLETED`。纯文本回复也会完成这一步，工具结果列表为空。
 5. 进入 `AFTER_STEP`，运行钩子。若仍有工具要求跟进、钩子允许继续且还有步数预算，进入下一步。否则按结束原因收尾。
 

@@ -1,9 +1,10 @@
 package ink.chyk.edelweiss.tools.web
 
+import ink.chyk.edelweiss.util.outboundHttpClient
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.java.Java
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import java.net.Proxy
 import kotlinx.serialization.json.Json
 
 /** 第三方 Web API 响应共用的 JSON 编解码器，上游新增字段不会让解析失败。 */
@@ -15,10 +16,12 @@ val WebJson: Json = Json {
 /**
  * 构造 web_search / web_fetch 使用的 Ktor [HttpClient]，由调用方负责关闭。
  *
- * 请求总时长由各工具自己的 `withTimeoutOrNull` 决定：协程取消时 Java 引擎会中断底层请求，
- * 所以这里不装 HttpTimeout。
+ * 请求总时长由各工具自己的 `withTimeoutOrNull` 决定。
  */
-fun webHttpClient(json: Json = WebJson): HttpClient = HttpClient(Java) {
+fun webHttpClient(
+    json: Json = WebJson,
+    proxy: Proxy? = null,
+): HttpClient = outboundHttpClient(proxy) {
     expectSuccess = false
     install(ContentNegotiation) {
         json(json)

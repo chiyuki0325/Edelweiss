@@ -34,6 +34,7 @@ dependencies {
     implementation("io.ktor:ktor-server-cio")
     implementation("io.ktor:ktor-server-websockets")
     implementation("io.ktor:ktor-client-java")
+    implementation("io.ktor:ktor-client-okhttp")
     implementation("io.ktor:ktor-client-websockets")
     implementation("io.ktor:ktor-client-content-negotiation")
     implementation("io.ktor:ktor-serialization-kotlinx-json")
@@ -54,7 +55,7 @@ dependencies {
     // Exposed ORM + SQLite
     implementation("org.jetbrains.exposed:exposed-core:1.6.1")
     implementation("org.jetbrains.exposed:exposed-jdbc:1.6.1")
-    runtimeOnly("org.xerial:sqlite-jdbc:3.54.1.0")
+    implementation("org.xerial:sqlite-jdbc:3.54.1.0")
 
     // 提示词模板渲染
     implementation("io.pebbletemplates:pebble:4.2.0")
@@ -90,4 +91,14 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+tasks.register<JavaExec>("clearContext") {
+    group = "application"
+    description = "离线推进指定聊天的时间线游标，在不删除历史数据的前提下强制清空模型上下文"
+    dependsOn(tasks.named("classes"))
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "ink.chyk.edelweiss.cli.ClearContextCliKt"
+    standardInput = System.`in`
+    workingDir = projectDir
 }

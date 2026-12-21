@@ -20,6 +20,13 @@ fun objectSchema(
     block: ObjectSchemaBuilder.() -> Unit = {},
 ): JsonObject = ObjectSchemaBuilder(description, additionalProperties).apply(block).build()
 
+/** 工作工具的前两个参数分别描述整件工作的初衷和本次调用的直接目的。 */
+internal fun workToolSchema(block: ObjectSchemaBuilder.() -> Unit): JsonObject = objectSchema {
+    string("original_motivation", "The overall purpose that originally motivated this work.", required = true)
+    string("intention", "The immediate purpose of this tool call.", required = true)
+    block()
+}
+
 @ToolSchemaDsl
 class ObjectSchemaBuilder internal constructor(
     private val description: String? = null,

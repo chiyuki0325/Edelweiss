@@ -5,8 +5,8 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.agent.tool.workToolSchema
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.media.MediaCache
@@ -51,7 +51,7 @@ fun downloadAttachmentTool(
     name = DOWNLOAD_ATTACHMENT_TOOL_NAME,
     description = "Download the original file of an attachment in the current chat into the workspace. " +
         "file_id is taken from the attachment's file-id attribute in the chat context.",
-    parameters = objectSchema {
+    parameters = workToolSchema {
         string(
             name = "file_id",
             description = "The file-id of an attachment in the chat.",

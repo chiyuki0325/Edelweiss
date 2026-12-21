@@ -9,7 +9,7 @@
 | **定位** | 拦截与改写执行流 | 只读事后观测，绝不干涉执行流 |
 | **装配时机** | `AgentSpec` 构造期静态装配，顺序固定、不热插拔 | `Agent` 创建后随时注册，返回注销句柄 `() -> Unit` |
 | **调用方式** | 运行协程内同步 / 挂起调用，返回控制决策 | 状态切换并释放锁后同步回调，异常仅记日志 |
-| **典型使用者** | `ContextBudgetHook`、`LocalToolChoiceHook` | `AgentScheduler` |
+| **典型使用者** | `ContextBudgetHook` | `AgentScheduler` |
 
 ## 静态切点（`AgentHook`）
 
@@ -25,7 +25,7 @@
 - `onStepComplete(completion)`：每个 step 落盘后（处于不可打断的 `AFTER_STEP`），返回 `Stop` 时本次运行就此收尾。
 - `onRunEnd(result)` 在运行收尾时调用。子代理在这里投递结果。被取消的运行不会经过这一步。
 
-`AgentRegistry` 装配预算检查钩子 `ContextBudgetHook`，并按模型配置选择是否加入 `LocalToolChoiceHook`。
+`AgentRegistry` 装配预算检查钩子 `ContextBudgetHook`。
 
 `onRunEnd` 返回后，只有正常完成的运行才推进已处理位置。随后执行循环回到空闲状态，发出 `RunEnded` 事件供调度器结算。
 
@@ -37,4 +37,4 @@
 
 - **不经 `StateFlow` 合并**：`Agent.state` 是 `StateFlow`，瞬时完成的运行（`IDLE -> REASONING -> IDLE`）可能被值合并吞掉。动态事件监听直接由 `AgentLoop` 内部维护的 `CopyOnWriteArrayList` 同步派发，每次事件必达。
 - **锁外同步回调**：发出 `AgentEvent.RunEnded` 时，状态已经切回 `AgentState.IDLE` 且内部 `lifecycleLock` 已释放，监听器里可以直接调 `agent.start()` 或 `agent.interrupt()`；监听器抛出的异常只记日志，不影响其他监听者。
-- **平滑扩展**：事件收敛在 `sealed interface AgentEvent` 下。当前包含 `RunEnded(reason)`、`StepCompleted(stepNumber, willContinue)`、`ToolCallStarted(callId, toolName)` 和 `ToolCallEnded(callId, toolName, stillWorking)`；`StepCompleted` 在 step 落盘并走完 `onStepComplete` 之后发出，`willContinue` 表示循环接下来真的还会再跑一个 step。后续需要观测更多只读节点时，直接往 `AgentEvent` 追加不可变子类型即可，无需在 `Agent` 上平铺新的 `addXxxListener` 方法。
+- **平滑扩展**：事件收敛在 `sealed interface AgentEvent` 下。当前包含 `RunEnded(reason)`、`StepCompleted(stepNumber, willContinue, readUpToSeq)`、`ToolCallStarted(callId, toolName)` 和 `ToolCallEnded(callId, toolName, stillWorking)`；`StepCompleted` 在 step 落盘并走完 `onStepComplete` 之后发出，`willContinue` 表示循环接下来真的还会再跑一个 step，`readUpToSeq` 是该步快照读到的最新外部序号。后续需要观测更多只读节点时，直接往 `AgentEvent` 追加不可变子类型即可，无需在 `Agent` 上平铺新的 `addXxxListener` 方法。
