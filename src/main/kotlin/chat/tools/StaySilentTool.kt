@@ -16,9 +16,7 @@ const val STAY_SILENT_TOOL_NAME = "stay_silent"
 
 const val STAY_SILENT_REASON_ARGUMENT = "reason"
 
-private const val STAY_SILENT_DESCRIPTION =
-    "Mark this evaluation as a deliberate choice to stay silent. " +
-        "Use only when you have considered the chat and decided not to speak. "
+private const val STAY_SILENT_DESCRIPTION = "Record a decision to stay silent in the current conversation."
 
 private val STAY_SILENT_OK = buildJsonObject { put("ok", true) }
 

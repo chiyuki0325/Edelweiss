@@ -26,10 +26,7 @@ private val ENTER_FOCUS_OK = buildJsonObject { put("ok", true) }
  */
 fun enterFocusTool(agent: Agent): AgentTool = agentTool(
     name = ENTER_FOCUS_TOOL_NAME,
-    description =
-        "Enter focus mode so your current task is not interrupted by new messages. " +
-            "Use this when you need to complete multi-step work (fetch a link, research a topic, run commands) " +
-            "without being disturbed.",
+    description = "Enter focus mode so new messages won't interrupt your current task.",
     lane = ToolExecutionLane.PRELUDE,
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     execute = {

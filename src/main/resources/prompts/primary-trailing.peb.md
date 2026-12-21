@@ -1,7 +1,7 @@
 [{{ timeNow }}]
 
-Only messages sent through `send_message` are visible to the group. Plain text is private.
-Call `enter_focus` when starting multi-step work.
+Only messages sent through `send_message` reach the group. Plain text, tool results, and runtime notifications are private.
+If someone is expecting you to handle a multi-step task, call `enter_focus`, send a brief `send_message` with `still_working: true`, and start your first work tools in parallel in the same step, then work quietly.
 Set `still_working: true` only if you need to continue after this step.
 {%- if isInterrupted %}
 
