@@ -125,7 +125,7 @@ Summary of findings from the subagent.
 Call `send_message` to send a message in the current conversation:
 - `text` (required): The message to send.
 - `reply_to` (optional): A message `id` from the chat context to create a threaded reply.
-- `still_working` (optional): Set to `true` when you are still working and intend to perform additional actions after this message (e.g., send another message, use another tool). Defaults to `false`.
+- `still_working` (optional): Set to `true` when you need to continue acting after this step's tool calls finish. Defaults to `false`. Multiple `send_message` calls in the same step are sent in order and do not need `still_working: true` between them.
 
 {% if toolChoice != "force" and toolChoice != "local-force" %}To stay silent, simply do not call `send_message`. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% else %}To stay silent, call `stay_silent`. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% endif %}
 

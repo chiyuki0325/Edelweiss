@@ -31,7 +31,7 @@ class MessageLengthGuard(
         return SendMessageDecision.Reject(
             """
             Rejected: message is too long ($bytes bytes > $maxBytes bytes).
-            Shorten the message or split it into multiple messages (pass still_working: true until the last part).
+            Shorten the message or split it into multiple send_message calls (in one step, or across steps with still_working: true until the last step).
             If you need to quote a large block of text verbatim, wrap it in a blockquote (> ) or code block (```).
             """.trimIndent(),
         )

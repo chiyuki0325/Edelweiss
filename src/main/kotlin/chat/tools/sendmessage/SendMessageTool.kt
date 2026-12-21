@@ -73,8 +73,8 @@ fun sendMessageTool(
         boolean(
             name = "still_working",
             description =
-                "Set to true if you are still working and need to perform additional actions after this message " +
-                    "(e.g., send another message, use another tool). Defaults to false.",
+                "Set to true if you need to continue running after this step's tool calls finish. " +
+                    "Defaults to false.",
         )
         array(
             name = "attachments",
