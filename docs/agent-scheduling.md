@@ -42,7 +42,7 @@
 |---|---|
 | `pendingReasons` | 等待启动或结算的请求 |
 | `startedRunReasons` | 启动这一轮时接受的原因 |
-| `activeRunReasons` | 本轮启动原因以及运行期间新提交的待跑原因，供尾部提示词读取 |
+| `activeRunReasons` | 当前 step 尚未看过的本轮原因（启动原因以及运行中到达的新请求在对应 step 完成后即移出），供尾部提示词读取 |
 | `carriedOverReasons` | 调度器主动打断上一轮后，留给下一轮的启动原因 |
 
 启动前，调度器把上一轮带来的原因和待跑原因一起交给本轮。`agent.start()` 被拒绝时恢复原状。启动成功后才清空这两组待用原因，并调用 `onRunStarted()`。

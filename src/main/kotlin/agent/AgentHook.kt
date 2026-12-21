@@ -37,11 +37,13 @@ sealed interface AgentEvent {
      * 一个 step 已落盘并走完 [AgentHook.onStepComplete]。
      *
      * [stepNumber] 从 1 开始计；[willContinue] 表示循环接下来真的还会再跑一个 step，
-     * 已到 `maxSteps` 或 step 的 hook 要求停下时为 false。
+     * 已到 `maxSteps` 或 step 的 hook 要求停下时为 false；
+     * [readUpToSeq] 是这一步快照读到的最新外部序号，调度器据此裁掉已被本步看到的运行原因。
      */
     data class StepCompleted(
         val stepNumber: Int,
         val willContinue: Boolean,
+        val readUpToSeq: Long,
     ) : AgentEvent
 
     /** 一个通过校验的工具调用开始真正执行。 */

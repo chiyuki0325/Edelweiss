@@ -70,7 +70,10 @@ open class AgentScheduler(
     /** 本次运行启动时交割下来的原因；被打断时只有它们进入 [carriedOverReasons]，不与运行中到达的 [pendingReasons] 重复。 */
     private var startedRunReasons: List<RunTrigger> = emptyList()
 
-    /** 当前这一次运行的原因（含运行中到达、后续 step 会读到的待跑原因）；已启动、未结算。子类拼提示词时直接读。 */
+    /** 本轮已完成 step 读到的最大外部序号；后续 step 拼尾部提示词时据此裁掉已看过的触发原因。 */
+    private var stepConsumedUpToSeq: Long? = null
+
+    /** 当前 step 尚未看过的本轮原因（含运行中到达、尚未被已完成 step 读到的待跑原因）；已启动、未结算。子类拼提示词时直接读。 */
     @Volatile
     var activeRunReasons: List<RunTrigger> = emptyList()
         private set
@@ -87,6 +90,7 @@ open class AgentScheduler(
 
     private val removeEventListener: () -> Unit = agent.addEventListener { event ->
         when (event) {
+            is AgentEvent.StepCompleted -> onStepCompleted(event)
             is AgentEvent.RunEnded -> onRunEnd(event)
             else -> Unit
         }
@@ -120,7 +124,7 @@ open class AgentScheduler(
             }
             pendingReasons = pendingReasons + reason
             if (runInFlight) {
-                activeRunReasons = startedRunReasons + pendingReasons
+                refreshActiveRunReasonsLocked()
             }
             logger.info(
                 "Run requested: agentId={} reason={} interrupt={} state={} held={} pending={}",
@@ -267,11 +271,14 @@ open class AgentScheduler(
         val reasons = carriedOverReasons + pendingReasons
         val previousStarted = startedRunReasons
         val previousActive = activeRunReasons
+        val previousConsumed = stepConsumedUpToSeq
         startedRunReasons = reasons
+        stepConsumedUpToSeq = null
         activeRunReasons = reasons
         if (!agent.start()) {
             logger.info("Run start rejected: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
             startedRunReasons = previousStarted
+            stepConsumedUpToSeq = previousConsumed
             activeRunReasons = previousActive
             return
         }
@@ -302,6 +309,31 @@ open class AgentScheduler(
         }
     }
 
+    private fun onStepCompleted(event: AgentEvent.StepCompleted) {
+        withLock {
+            if (closed || !runInFlight) return
+            stepConsumedUpToSeq = maxOf(stepConsumedUpToSeq ?: Long.MIN_VALUE, event.readUpToSeq)
+            // 已被本步快照读走的原因在后续 step 或打断重跑里都不应再重复触发尾部提示
+            startedRunReasons = startedRunReasons.filterNot { it.isCoveredBy(event.readUpToSeq) }
+            refreshActiveRunReasonsLocked()
+        }
+    }
+
+    private fun refreshActiveRunReasonsLocked() {
+        val consumed = stepConsumedUpToSeq
+        activeRunReasons = if (consumed == null) {
+            startedRunReasons + pendingReasons
+        } else {
+            startedRunReasons + pendingReasons.filter { reason ->
+                val seq = reason.seq
+                seq == null || seq > consumed
+            }
+        }
+    }
+
+    private fun RunTrigger.isCoveredBy(readUpToSeq: Long): Boolean =
+        seq?.let { it <= readUpToSeq } ?: true
+
     private fun onRunEnd(event: AgentEvent.RunEnded) {
         withLock {
             if (closed || !runInFlight) return
@@ -310,6 +342,7 @@ open class AgentScheduler(
             interruptedBySelf = false
             carriedOverReasons = if (bySelf) startedRunReasons else emptyList()
             startedRunReasons = emptyList()
+            stepConsumedUpToSeq = null
             activeRunReasons = emptyList()
             if (event.reason == RunEndReason.COMPLETED) {
                 pendingReasons = pendingReasons.filterNot(::isSettledLocked)

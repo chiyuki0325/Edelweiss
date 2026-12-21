@@ -392,6 +392,7 @@ class AgentLoop(
                 AgentEvent.StepCompleted(
                     stepNumber = stepCount,
                     willContinue = willContinue,
+                    readUpToSeq = snapshot.readUpToSeq,
                 ),
             )
             if (stopRequested) {

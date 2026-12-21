@@ -366,8 +366,11 @@ class ChatSession(
      */
     private fun buildTrailingPrompt(agent: Agent): String {
         val scheduler = requireNotNull(state) { "Trailing prompt requested outside a running session: $chatId" }.scheduler
+        val readUpToSeq = agent.readUpToSeq
         val triggers = scheduler.activeRunReasons
             .filterIsInstance<ChatTrigger.Message>()
+            // 只保留已进本步快照的触发，避免 capture() 与 trailingPrompt() 之间晚到的消息提前泄漏进本步
+            .filter { it.seq == null || it.seq <= readUpToSeq }
             .fold(ChatTrigger.Message()) { acc, next ->
                 ChatTrigger.Message(
                     isMentioned = acc.isMentioned || next.isMentioned,
