@@ -6,10 +6,11 @@ import ink.chyk.edelweiss.llm.chatcomp.ChatCompletionsApi
 import ink.chyk.edelweiss.llm.messages.AnthropicMessagesApi
 import ink.chyk.edelweiss.llm.responses.ResponsesApi
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
+import ink.chyk.edelweiss.util.outboundHttpClient
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.java.Java
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import java.net.Proxy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -134,17 +135,16 @@ fun interface LlmUsageSink {
 /** 构造供 LLM SSE 传输与 System One 复用的 Ktor [HttpClient]，由调用方负责关闭。 */
 fun llmHttpClient(
     json: Json = LlmJson,
-): HttpClient = HttpClient(Java) {
+    proxy: Proxy? = null,
+): HttpClient =
     // Java HttpClient 默认对明文 HTTP 发起 h2c Upgrade；Node/hono 网关会把带 Upgrade 的请求当成
     // WebSocket 握手直接回 400。LLM 网关常是明文 HTTP 反代，固定用 HTTP/1.1。
-    engine {
-        protocolVersion = java.net.http.HttpClient.Version.HTTP_1_1
+    outboundHttpClient(proxy, http1Only = true) {
+        expectSuccess = false
+        install(ContentNegotiation) {
+            json(json)
+        }
     }
-    expectSuccess = false
-    install(ContentNegotiation) {
-        json(json)
-    }
-}
 
 data class LlmCall(
     val messages: List<LlmMessage>,

@@ -35,7 +35,7 @@ fun main() = runBlocking {
         "config.yaml 里没有模型 '$modelName'；先在 models.entries 下配置它"
     }
 
-    llmHttpClient().use { httpClient ->
+    llmHttpClient(proxy = model.proxy).use { httpClient ->
         val database = openDatabase(DEMO_DATABASE_PATH)
         val api = LlmApi.from(
             model = model,

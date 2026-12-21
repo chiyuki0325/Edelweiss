@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.config
 import com.sksamuel.hoplite.ConfigLoaderBuilder
 import com.sksamuel.hoplite.ExperimentalHoplite
 import com.sksamuel.hoplite.addPathSource
+import java.net.Proxy
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.time.Duration
@@ -26,6 +27,7 @@ data class AppConfig(
     val onebot: OneBotConfig? = null,
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456；同时决定要启动哪些平台。
     val chats: Map<String, ChatConfig> = emptyMap(),
+    val toolProxy: Proxy? = null,
 ) {
     init {
         require(agentPoolSize.keys.all { it.isNotBlank() }) { "agentPoolSize的池子名不能为空" }
@@ -81,6 +83,7 @@ data class AppConfig(
                 .addPathSource(path, optional = optional)
                 .addNodeTransformer(ProfileNodeTransformer)
                 .addDecoder(JsonObjectDecoder)
+                .addDecoder(ProxyDecoder)
                 .addDecoder(UnderscoreIntDecoder)
                 .addDecoder(UnderscoreLongDecoder)
                 // sealed 配置用 `type` 字段选具体子类，值是子类名，例如 chat.tools.webSearch 的 `type: Tavily`
@@ -511,6 +514,7 @@ data class ModelConfig(
      * 发请求前同步压缩红线与超窗掐头裁剪上限。
      */
     val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
+    val proxy: Proxy? = null,
 ) {
     init {
         require(maxConcurrency == null || maxConcurrency > 0) {
@@ -557,6 +561,7 @@ data class SystemOneConfig(
     val model: String = DEFAULT_MODEL,
     val threshold: Double = DEFAULT_THRESHOLD,
     val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    val proxy: Proxy? = null,
 ) {
     init {
         require(apiKey.isNotBlank()) { "systemOne.apiKey不能为空" }

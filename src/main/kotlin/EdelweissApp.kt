@@ -43,6 +43,7 @@ import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.tools.web.webHttpClient
 import io.ktor.client.HttpClient
+import java.net.Proxy
 import kotlin.io.path.Path
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
@@ -87,9 +88,9 @@ class EdelweissApp(
     val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
     val instantViewImages: TelegramInstantViewImageRepository = TelegramInstantViewImageRepository(database)
 
-    val llmHttpClient: HttpClient = llmHttpClient(LlmJson)
-    val webHttpClient: HttpClient = webHttpClient()
-    val mcpHttpClient: HttpClient = mcpHttpClient()
+    private val llmHttpClients = mutableMapOf<Proxy?, HttpClient>()
+    val webHttpClient: HttpClient = webHttpClient(proxy = config.toolProxy)
+    val mcpHttpClient: HttpClient = mcpHttpClient(proxy = config.toolProxy)
     val llms: Map<String, LlmApi>
     val systemOneClient: SystemOneClient?
     val mcpManager: McpClientManager
@@ -119,18 +120,19 @@ class EdelweissApp(
 
     init {
         try {
-            val sseTransport = SseHttpTransport(llmHttpClient)
+            fun modelClient(proxy: Proxy?) = llmHttpClients.getOrPut(proxy) { llmHttpClient(proxy = proxy) }
+
             llms = config.models.mapValues { (modelKey, model) ->
                 LlmApi.from(
                     model = model,
-                    transport = sseTransport,
+                    transport = SseHttpTransport(modelClient(model.proxy)),
                     json = LlmJson,
                     usageSink = LlmUsageSink { chatId, usage ->
                         modelUsage.record(modelKey, chatId, usage)
                     },
                 )
             }
-            systemOneClient = config.systemOne?.let { SystemOneClient(it, llmHttpClient, LlmJson) }
+            systemOneClient = config.systemOne?.let { SystemOneClient(it, modelClient(it.proxy), LlmJson) }
             mcpManager = McpClientManager(
                 servers = config.chats.values
                     .flatMap { it.mcpServers }
@@ -187,9 +189,7 @@ class EdelweissApp(
                 mcpManager = mcpManager,
             )
         } catch (error: Throwable) {
-            runCatching { llmHttpClient.close() }
-            runCatching { webHttpClient.close() }
-            runCatching { mcpHttpClient.close() }
+            closeHttpClients()
             throw error
         }
     }
@@ -289,14 +289,14 @@ class EdelweissApp(
         }
 
         // 6. 释放共享 HTTP 客户端资源
-        runCatching { llmHttpClient.close() }.onFailure {
-            logger.warn("Failed to close LLM HttpClient: {}", it.message)
-        }
-        runCatching { webHttpClient.close() }.onFailure {
-            logger.warn("Failed to close web HttpClient: {}", it.message)
-        }
-        runCatching { mcpHttpClient.close() }.onFailure {
-            logger.warn("Failed to close MCP HttpClient: {}", it.message)
+        closeHttpClients()
+    }
+
+    private fun closeHttpClients() {
+        for (client in llmHttpClients.values + webHttpClient + mcpHttpClient) {
+            runCatching { client.close() }.onFailure {
+                logger.warn("Failed to close HttpClient: {}", it.message)
+            }
         }
     }
 

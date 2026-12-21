@@ -13,6 +13,9 @@ agentPoolSize:
   default: 64
   subagent: 64
 
+# 全局工具代理（web_search、web_fetch 和远程 MCP）。支持 http://host:port 和 socks5://host:port。
+# toolProxy: "socks5://127.0.0.1:1080"
+
 # 只有chats引用的平台才会启动；Bot和UserBot凭据仅配置在Node侧。
 # telegram:
 #   wsUrl: "ws://127.0.0.1:13002/"
@@ -227,6 +230,8 @@ models:
     primary:
       use: [openai]
       model: "gpt-6.1-terra"
+      # 每个模型可独立配置 HTTP 或 SOCKS5 代理。
+      # proxy: "http://127.0.0.1:7890"
       # 模型真实的物理上下文窗口（token 数），不写时默认 128_000。
       # 前置超窗保护与超窗掐头压缩都按它的 80% 算安全上限；1M 模型务必在这里配出真实窗口，避免按 128k 提前裁剪。
       contextWindowTokens: 1_000_000
@@ -244,5 +249,6 @@ models:
 #   apiKey: "${SYSTEM_ONE_API_KEY}"
 #   endpoint: "https://api.typesafe.ai/v1/systemone"
 #   model: "jev-latest"
+#   proxy: "socks5://127.0.0.1:1080"
 #   threshold: 0.55
 #   timeoutMs: 5_000
