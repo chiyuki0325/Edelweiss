@@ -11,6 +11,7 @@ interface BackgroundTaskStore {
     /** 任务升级为后台时登记一条 RUNNING 记录，返回任务 ID。 */
     suspend fun recordStarted(
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
     ): Long
@@ -19,6 +20,7 @@ interface BackgroundTaskStore {
     suspend fun recordFinished(
         taskId: Long,
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
         status: BackgroundTaskStatus,
@@ -39,6 +41,7 @@ class InMemoryBackgroundTaskStore(
 
     override suspend fun recordStarted(
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
     ): Long = nextTaskId.incrementAndGet()
@@ -46,6 +49,7 @@ class InMemoryBackgroundTaskStore(
     override suspend fun recordFinished(
         taskId: Long,
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
         status: BackgroundTaskStatus,
@@ -57,6 +61,7 @@ class InMemoryBackgroundTaskStore(
         seq = sequencer.next(),
         agentId = agentId,
         toolName = toolName,
+        originalMotivation = originalMotivation,
         intention = intention,
         status = status,
         startedAt = startedAt,

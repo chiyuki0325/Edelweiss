@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat.prompt
 
 import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
+import ink.chyk.edelweiss.agent.background.appendTaskMotivation
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
@@ -52,9 +53,7 @@ private fun renderActiveBackgroundTasksXml(
         for (task in tasks) {
             val startedAt = formatTrailingTime(task.startedAt, zone)
             append("<task id=\"${task.id}\" tool=\"${escapeXmlAttr(task.toolName)}\" started-at=\"$startedAt\">\n")
-            if (!task.intention.isNullOrBlank()) {
-                append("<intention>${escapeXmlText(task.intention)}</intention>\n")
-            }
+            appendTaskMotivation(task.originalMotivation, task.intention)
             if (!task.outputPath.isNullOrBlank()) {
                 append("<output-file>${escapeXmlText(task.outputPath)}</output-file>\n")
             }

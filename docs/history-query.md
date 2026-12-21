@@ -1,6 +1,8 @@
 # 历史回查
 
-持久化 agent 可以通过 `query_history(sql)` 执行一条只读 SQLite `SELECT`，查询自己的历史。工具返回 TSV 文本：第一行是列名，之后每行一条记录，字段用制表符分隔。SQL NULL 写作 `\N`，值里的反斜杠、制表符、CR、LF 分别转义为 `\\`、`\t`、`\r`、`\n`。单次查询默认最多返回 1000 行；还有更多行时，末尾追加一行以 `#` 开头的截断说明。
+持久化 agent 通过 `query_history(original_motivation, intention, sql)` 执行一条只读 SQLite `SELECT`，查询自己的历史。`original_motivation` 描述发起整件工作的初衷，`intention` 描述这次查询的直接目的。查询始终在前台执行。
+
+工具返回 TSV 文本：第一行是列名，之后每行一条记录，字段用制表符分隔。SQL NULL 写作 `\N`，值里的反斜杠、制表符、CR、LF 分别转义为 `\\`、`\t`、`\r`、`\n`。单次查询默认最多返回 1000 行；还有更多行时，末尾追加一行以 `#` 开头的截断说明。
 
 查询环境只限制行数，不限制结果字节数。结果超过 `toolOutputMaxBytes` 时，由 `ToolOutputLimiter` 保存完整内容到 scratchpad，并返回头尾节选与路径。单次查询默认 5 秒超时；递归 CTE 等死循环会由 SQLite 的进度回调中断。
 

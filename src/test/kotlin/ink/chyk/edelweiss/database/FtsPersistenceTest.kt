@@ -144,7 +144,7 @@ class FtsPersistenceTest {
             assertEquals(listOf(1L), ChatTimelineFts.search(connection, "存量消息", "chat:1").map { it.seq })
             connection.createStatement().executeQuery("PRAGMA user_version").use { rows ->
                 assertTrue(rows.next())
-                assertEquals(7, rows.getInt(1))
+                assertEquals(8, rows.getInt(1))
             }
         }
     }

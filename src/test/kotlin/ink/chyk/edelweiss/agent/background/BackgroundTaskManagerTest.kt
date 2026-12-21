@@ -888,6 +888,7 @@ class BackgroundTaskManagerTest {
                 val backgrounded = assertIs<RunOrBackgroundResult.Backgrounded>(
                     manager.runOrBackground(
                         toolName = "bash",
+                        originalMotivation = "prepare the build environment",
                         intention = "install pkg",
                         foregroundWait = 20.milliseconds,
                         outputMaxBytes = 4096,
@@ -918,6 +919,8 @@ class BackgroundTaskManagerTest {
                     withTimeout(2.seconds) { arrivals.receive() }.payload,
                 )
                 assertEquals(backgrounded.taskId, first.taskId)
+                assertEquals("prepare the build environment", first.originalMotivation)
+                assertEquals("install pkg", first.intention)
                 assertEquals(30L, first.noOutputSec)
                 assertEquals("Do you want to continue? [Y/n]", first.recentOutput)
 
@@ -978,17 +981,19 @@ class BackgroundTaskManagerTest {
 
         override suspend fun recordStarted(
             toolName: String,
+            originalMotivation: String?,
             intention: String?,
             startedAt: Instant,
         ): Long {
             recordStartedCount.incrementAndGet()
             onRecordStarted()
-            return delegate.recordStarted(toolName, intention, startedAt)
+            return delegate.recordStarted(toolName, originalMotivation, intention, startedAt)
         }
 
         override suspend fun recordFinished(
             taskId: Long,
             toolName: String,
+            originalMotivation: String?,
             intention: String?,
             startedAt: Instant,
             status: BackgroundTaskStatus,
@@ -1001,6 +1006,7 @@ class BackgroundTaskManagerTest {
             return delegate.recordFinished(
                 taskId = taskId,
                 toolName = toolName,
+                originalMotivation = originalMotivation,
                 intention = intention,
                 startedAt = startedAt,
                 status = status,

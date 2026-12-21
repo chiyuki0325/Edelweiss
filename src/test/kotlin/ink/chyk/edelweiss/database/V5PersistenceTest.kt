@@ -293,7 +293,7 @@ class V5PersistenceTest {
                 }
             }
 
-            // 升级到 v6 并验证各仓储读写正常。
+            // 升级到当前版本并验证各仓储读写正常。
             val db = openDatabase(path, mediaCacheDir)
             // 二次打开应幂等无异常。
             openDatabase(path, mediaCacheDir)
@@ -318,7 +318,7 @@ class V5PersistenceTest {
             DriverManager.getConnection("jdbc:sqlite:$path").use { conn ->
                 conn.createStatement().executeQuery("PRAGMA user_version").use {
                     assertTrue(it.next())
-                    assertEquals(7, it.getInt(1))
+                    assertEquals(8, it.getInt(1))
                 }
                 conn.createStatement().executeQuery("SELECT text FROM agent_steps WHERE id = 7").use {
                     assertTrue(it.next())
@@ -354,6 +354,8 @@ class V5PersistenceTest {
             assertEquals(Instant.fromEpochMilliseconds(tsMs), task.startedAt)
             assertEquals(Instant.fromEpochMilliseconds(tsMs + 1000), task.completedAt)
             assertEquals(BackgroundTaskStatus.COMPLETED, task.status)
+            assertNull(task.originalMotivation)
+            assertEquals("build", task.intention)
 
             val compaction = AgentCompactionRepository(db).load("chat:telegram:1")
             assertNotNull(compaction)

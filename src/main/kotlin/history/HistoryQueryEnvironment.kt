@@ -308,7 +308,7 @@ class HistoryQueryEnvironment(
         )
         executeDdl(
             connection,
-            "CREATE TEMP VIEW \"$tasksInner\" AS SELECT id, completed_seq, tool_name, intention, status, " +
+            "CREATE TEMP VIEW \"$tasksInner\" AS SELECT id, completed_seq, tool_name, original_motivation, intention, status, " +
                 "started_at_ns, completed_at_ns, final_summary, output_path " +
                 "FROM main.background_tasks WHERE agent_id = ${sqlLiteral(agentId)} AND completed_seq IS NOT NULL",
         )
@@ -336,7 +336,7 @@ class HistoryQueryEnvironment(
             connection,
             """
             CREATE TEMP VIEW "background_tasks" AS
-            SELECT id, completed_seq AS seq, tool_name, intention, status,
+            SELECT id, completed_seq AS seq, tool_name, original_motivation, intention, status,
                    _ed_fmt_ns(started_at_ns) AS started_at,
                    _ed_fmt_ns(completed_at_ns) AS completed_at,
                    completed_at_ns / 1000000000 AS completed_at_sec,

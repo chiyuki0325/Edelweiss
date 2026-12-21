@@ -29,6 +29,7 @@ class BackgroundTaskRepository(
     suspend fun insertRunning(
         agentId: String,
         toolName: String,
+        originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
     ): Long = withContext(Dispatchers.IO) {
@@ -37,6 +38,7 @@ class BackgroundTaskRepository(
                 it[BackgroundTasksTable.agentId] = agentId
                 it[completedSeq] = null
                 it[BackgroundTasksTable.toolName] = toolName
+                it[BackgroundTasksTable.originalMotivation] = originalMotivation
                 it[BackgroundTasksTable.intention] = intention
                 it[status] = BackgroundTaskStatus.RUNNING.name
                 it[startedAtNs] = startedAt.toEpochNanos()
@@ -124,6 +126,7 @@ class BackgroundTaskRepository(
         },
         agentId = row[BackgroundTasksTable.agentId],
         toolName = row[BackgroundTasksTable.toolName],
+        originalMotivation = row[BackgroundTasksTable.originalMotivation],
         intention = row[BackgroundTasksTable.intention],
         status = BackgroundTaskStatus.valueOf(row[BackgroundTasksTable.status]),
         startedAt = instantFromEpochNanos(row[BackgroundTasksTable.startedAtNs]),

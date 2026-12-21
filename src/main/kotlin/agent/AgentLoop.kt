@@ -9,7 +9,6 @@ import ink.chyk.edelweiss.agent.tool.ToolContinuation
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
-import ink.chyk.edelweiss.agent.tool.extractAndStripIntention
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
@@ -43,6 +42,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.slf4j.LoggerFactory
 
 /**
@@ -575,7 +576,6 @@ class AgentLoop(
         val call: LlmOutputContent.ToolCall,
         val tool: AgentTool,
         val arguments: JsonElement,
-        val intention: String?,
     )
 
     /**
@@ -610,10 +610,10 @@ class AgentLoop(
                 continue
             }
 
-            val (intention, cleanArguments) = if (tool.backgroundPolicy is ToolBackgroundPolicy.Enabled) {
-                extractAndStripIntention(call.arguments)
+            val cleanArguments = if (tool.backgroundPolicy is ToolBackgroundPolicy.Enabled && call.arguments is JsonObject) {
+                JsonObject(call.arguments - "original_motivation" - "intention")
             } else {
-                null to call.arguments
+                call.arguments
             }
 
             val validationErrors = try {
@@ -661,7 +661,6 @@ class AgentLoop(
                 call = call,
                 tool = tool,
                 arguments = cleanArguments,
-                intention = intention,
             )
             when (tool.lane) {
                 ToolExecutionLane.PRELUDE -> prelude += prepared
@@ -781,13 +780,18 @@ class AgentLoop(
         block: suspend () -> ToolOutcome,
     ): ToolOutcome {
         val policy = item.tool.backgroundPolicy
-        val resolvedIntention = item.intention
+        val arguments = item.call.arguments as? JsonObject
+        fun motivation(name: String): String? = (arguments?.get(name) as? JsonPrimitive)
+            ?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
+
+        val resolvedIntention = motivation("intention")
             ?: (policy as? ToolBackgroundPolicy.Enabled)?.let { enabled ->
                 runCatching { enabled.defaultIntention(item.arguments) }.getOrNull()
             }
         return when (
             val runResult = manager.runOrBackground(
                 toolName = item.call.name,
+                originalMotivation = motivation("original_motivation"),
                 intention = resolvedIntention,
                 foregroundWait = foregroundWait,
                 outputMaxBytes = toolOutputMaxBytes,

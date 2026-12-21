@@ -74,6 +74,7 @@ class BackgroundTaskManager(
     private class ManagedTask(
         val id: Long,
         val toolName: String,
+        val originalMotivation: String?,
         val intention: String?,
         val startedAt: Instant,
         val outputMaxBytes: Int,
@@ -115,6 +116,7 @@ class BackgroundTaskManager(
      */
     suspend fun runOrBackground(
         toolName: String,
+        originalMotivation: String? = null,
         intention: String?,
         foregroundWait: Duration,
         outputMaxBytes: Int,
@@ -162,10 +164,11 @@ class BackgroundTaskManager(
         // 3. 超时仍未完成：登记为受管后台任务
         val managed = try {
             if (closed.get()) throw CancellationException("BackgroundTaskManager is closed")
-            val taskId = store.recordStarted(toolName, intention, startedAt)
+            val taskId = store.recordStarted(toolName, originalMotivation, intention, startedAt)
             ManagedTask(
                 id = taskId,
                 toolName = toolName,
+                originalMotivation = originalMotivation,
                 intention = intention,
                 startedAt = startedAt,
                 outputMaxBytes = outputMaxBytes,
@@ -298,6 +301,7 @@ class BackgroundTaskManager(
             val payload = RuntimeEventPayload.TaskStillRunning(
                 taskId = managed.id,
                 tool = managed.toolName,
+                originalMotivation = managed.originalMotivation,
                 intention = managed.intention,
                 outputFile = outputPath,
                 elapsedSec = (now - managed.startedAt).inWholeSeconds.coerceAtLeast(0L),
@@ -384,6 +388,7 @@ class BackgroundTaskManager(
                     store.recordFinished(
                         taskId = managed.id,
                         toolName = managed.toolName,
+                        originalMotivation = managed.originalMotivation,
                         intention = managed.intention,
                         startedAt = managed.startedAt,
                         status = status,
@@ -432,6 +437,7 @@ class BackgroundTaskManager(
             ActiveBackgroundTask(
                 id = managed.id,
                 toolName = managed.toolName,
+                originalMotivation = managed.originalMotivation,
                 intention = managed.intention,
                 startedAt = managed.startedAt,
                 liveSummary = runCatching { managed.progress.currentLiveSummary() }.getOrDefault(""),

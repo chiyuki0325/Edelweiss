@@ -611,7 +611,7 @@ class ChatTimelineTest {
         DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
             db.createStatement().executeQuery("PRAGMA user_version").use {
                 assertTrue(it.next())
-                assertEquals(7, it.getInt(1))
+                assertEquals(8, it.getInt(1))
             }
         }
     }

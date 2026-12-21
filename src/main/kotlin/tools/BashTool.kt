@@ -7,9 +7,9 @@ import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.truncateHeadByUtf8Bytes
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.agent.tool.workToolSchema
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
@@ -49,7 +49,7 @@ fun bashTool(
         "Execute a shell command in the workspace (stdout and stderr combined). " +
             "Short commands return immediately; long-running commands automatically move to the background " +
             "and write output to a text file in the workspace. You will be notified when a background command finishes.",
-    parameters = objectSchema {
+    parameters = workToolSchema {
         string(
             name = "command",
             description = "The shell command to execute.",

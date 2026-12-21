@@ -15,6 +15,13 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
+internal fun StringBuilder.appendTaskMotivation(originalMotivation: String?, intention: String?) {
+    if (!originalMotivation.isNullOrBlank()) {
+        append("<original-motivation>${escapeXmlText(originalMotivation)}</original-motivation>\n")
+    }
+    if (!intention.isNullOrBlank()) append("<intention>${escapeXmlText(intention)}</intention>\n")
+}
+
 enum class BackgroundTaskStatus {
     RUNNING,
     COMPLETED,
@@ -34,6 +41,7 @@ data class BackgroundTaskRecord(
     override val seq: Long,
     val agentId: String,
     val toolName: String,
+    val originalMotivation: String?,
     val intention: String?,
     val status: BackgroundTaskStatus,
     val startedAt: Instant,
@@ -60,9 +68,7 @@ data class BackgroundTaskRecord(
                 "<runtime-event type=\"$eventType\" task-id=\"$id\" tool=\"${escapeXmlAttr(toolName)}\" " +
                     "status=\"${status.name.lowercase()}\" t=\"$timestamp\">\n",
             )
-            if (!intention.isNullOrBlank()) {
-                append("<intention>${escapeXmlText(intention)}</intention>\n")
-            }
+            appendTaskMotivation(originalMotivation, intention)
             if (!outputPath.isNullOrBlank()) {
                 append("<output-file>${escapeXmlText(outputPath)}</output-file>\n")
             }
@@ -84,6 +90,7 @@ data class BackgroundTaskRecord(
 data class ActiveBackgroundTask(
     val id: Long,
     val toolName: String,
+    val originalMotivation: String?,
     val intention: String?,
     val startedAt: Instant,
     val liveSummary: String,

@@ -1,6 +1,8 @@
 package ink.chyk.edelweiss.history
 
+import ink.chyk.edelweiss.agent.GatedLlm
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
+import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
@@ -8,6 +10,7 @@ import ink.chyk.edelweiss.agent.subagent.AgentMessageType
 import ink.chyk.edelweiss.agent.timeline.AgentStep
 import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.timeline.StepStatus
+import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
 import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
@@ -40,6 +43,16 @@ import org.junit.jupiter.api.io.TempDir
 class HistoryQueryTest {
     @TempDir
     lateinit var tempDir: Path
+
+    @Test
+    fun `history queries carry both motivations and stay in the foreground`() {
+        newTestAgent("chat:1", GatedLlm()).use { agent ->
+            val tool = queryHistoryTool(agent, tempDir.resolve("history.db"), "1", emptyList(), ZoneId.of("UTC"))
+            assertEquals(ToolBackgroundPolicy.Disabled, tool.backgroundPolicy)
+            val required = tool.parameters.getValue("required").jsonArray.map { it.jsonPrimitive.content }
+            assertTrue("original_motivation" in required && "intention" in required)
+        }
+    }
 
     @Test
     fun `main chat query environment exposes chat and own history with authorizer restrictions`(): Unit = runBlocking {
@@ -146,7 +159,7 @@ class HistoryQueryTest {
         )
         AgentMessageRepository(db).insert("parent", "chat:1", AgentMessageType.MESSAGE, "hello from parent")
         val taskRepo = BackgroundTaskRepository(db)
-        val taskId = taskRepo.insertRunning("chat:1", "bash", "build", time)
+        val taskId = taskRepo.insertRunning("chat:1", "bash", "check compatibility", "build", time)
         taskRepo.markFinished(taskId, BackgroundTaskStatus.COMPLETED, time, "done", "/tmp/out.txt")
 
         val environment = HistoryQueryEnvironment(
@@ -205,9 +218,11 @@ class HistoryQueryTest {
             val messages = environment.query("SELECT content FROM agent_messages")
             assertEquals("hello from parent", messages.rows.single().single().jsonPrimitive.content)
 
-            val tasks = environment.query("SELECT tool_name, status FROM background_tasks")
+            val tasks = environment.query("SELECT tool_name, status, original_motivation, intention FROM background_tasks")
             assertEquals("bash", tasks.rows.single()[0].jsonPrimitive.content)
             assertEquals("COMPLETED", tasks.rows.single()[1].jsonPrimitive.content)
+            assertEquals("check compatibility", tasks.rows.single()[2].jsonPrimitive.content)
+            assertEquals("build", tasks.rows.single()[3].jsonPrimitive.content)
 
             assertDenied(environment, "SELECT * FROM main.chat_timeline")
             assertDenied(environment, "SELECT * FROM main.chat_timeline_fts")

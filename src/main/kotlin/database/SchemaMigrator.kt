@@ -25,10 +25,11 @@ import org.slf4j.LoggerFactory
  * - v4 -> v5：`chat_timeline` 改为实体列 + 派生 `text` + `ext` 差集，`agent_steps` 补 `text` 列，全库绝对时间迁为 Unix 纳秒。
  * - v5 -> v6：为 `chat_timeline.text` 建立 FTS5 索引（36 进制 ASCII token、`ascii` 分词器、contentless）并回填存量记录。
  * - v6 -> v7：创建 `runtime_events` 表，持久化系统投递给 agent 上下文的运行时事件时间线。
+ * - v7 -> v8：后台任务增加 `original_motivation`，记录发起工作的初衷。
  */
 internal object SchemaMigrator {
     private val logger = LoggerFactory.getLogger(javaClass)
-    internal const val SCHEMA_VERSION = 7
+    internal const val SCHEMA_VERSION = 8
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(
@@ -129,6 +130,10 @@ internal object SchemaMigrator {
         }
         if (version < 7) {
             migrateToV7(connection)
+            version = 7
+        }
+        if (version < 8) {
+            migrateToV8(connection)
         }
         return shouldVacuum
     }

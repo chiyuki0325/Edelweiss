@@ -4,9 +4,7 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmTool
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -51,62 +49,11 @@ interface AgentTool {
     suspend fun execute(arguments: JsonElement): ToolOutcome
 }
 
-internal const val BACKGROUND_INTENTION_FIELD = "intention"
-
-private val BACKGROUND_INTENTION_SCHEMA: JsonObject = buildJsonObject {
-    put("type", "string")
-    put(
-        "description",
-        "Optional brief description of what this call is doing (shown in background task status if it runs in the background).",
-    )
-}
-
-/**
- * 将 [AgentTool] 转为发往模型协议层的 [LlmTool]。
- *
- * 允许转后台的工具由框架统一在 schema 末尾追加可选的 `intention` 字段，
- * 让所有慢工具共享一致的意图说明入口，各工具自身的入参模型不需要重复声明它。
- */
 internal fun AgentTool.toLlmTool(): LlmTool = LlmTool(
     name = name,
-    parameters = if (backgroundPolicy is ToolBackgroundPolicy.Enabled) {
-        appendOptionalIntentionProperty(parameters)
-    } else {
-        parameters
-    },
+    parameters = parameters,
     description = description,
 )
-
-private fun appendOptionalIntentionProperty(schema: JsonObject): JsonObject {
-    val existingProps = schema["properties"] as? JsonObject ?: return schema
-    if (BACKGROUND_INTENTION_FIELD in existingProps) return schema
-    val updatedProps = buildJsonObject {
-        for ((key, value) in existingProps) {
-            put(key, value)
-        }
-        put(BACKGROUND_INTENTION_FIELD, BACKGROUND_INTENTION_SCHEMA)
-    }
-    return buildJsonObject {
-        for ((key, value) in schema) {
-            if (key == "properties") {
-                put(key, updatedProps)
-            } else {
-                put(key, value)
-            }
-        }
-    }
-}
-
-/**
- * 从模型传入的工具参数中提取框架注入的 `intention` 字段并剥离，避免干扰严格入参校验。
- */
-internal fun extractAndStripIntention(arguments: JsonElement): Pair<String?, JsonElement> {
-    val obj = arguments as? JsonObject ?: return null to arguments
-    val raw = obj[BACKGROUND_INTENTION_FIELD] ?: return null to arguments
-    val intention = (raw as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-    val stripped = JsonObject(obj.filterKeys { it != BACKGROUND_INTENTION_FIELD })
-    return intention to stripped
-}
 
 /**
  * 同一个模型 step 内工具的并发策略。
@@ -144,7 +91,7 @@ enum class ToolRecoveryPolicy {
  * 声明单个工具是否允许在前台等待超时后自动转入后台运行。
  *
  * 等待阈值由会话配置 `chat.tools.backgroundThresholdSec` 统一控制，不设总超时上限；
- * [Enabled.defaultIntention] 在模型未填写框架注入的可选 `intention` 字段时提供兜底摘要。
+ * [Enabled.defaultIntention] 在模型未填写 `intention` 字段时提供兜底摘要。
  */
 sealed interface ToolBackgroundPolicy {
     data object Disabled : ToolBackgroundPolicy

@@ -5,8 +5,8 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.agent.tool.workToolSchema
 import java.nio.file.Path
 import java.sql.SQLException
 import java.time.ZoneId
@@ -54,7 +54,7 @@ fun queryHistoryTool(
             maxRows = maxRows,
             telegramSupergroup = chatId?.startsWith("telegram:-100") == true,
         ),
-        parameters = objectSchema {
+        parameters = workToolSchema {
             string(
                 name = "sql",
                 description = "One read-only SQLite SELECT statement.",
@@ -114,7 +114,7 @@ private fun historyToolDescription(
     append(
         "agent_steps(seq, started_at, started_at_sec, committed_at, model_name, text, tool_calls), " +
             "agent_messages(seq, from_agent, type, content, at, at_sec), " +
-            "background_tasks(id, seq, tool_name, intention, status, started_at, completed_at, " +
+            "background_tasks(id, seq, tool_name, original_motivation, intention, status, started_at, completed_at, " +
                 "completed_at_sec, final_summary, output_path).\n\n",
     )
     if (includeChat) {
