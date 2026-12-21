@@ -111,10 +111,14 @@ internal fun extractAndStripIntention(arguments: JsonElement): Pair<String?, Jso
 /**
  * 同一个模型 step 内工具的并发策略。
  *
- * 同一个 step 里的多个工具调用互相独立，模型不假设它们的先后；需要顺序的调用由模型在下一个 step 发起。
+ * `PRELUDE` 会先于其余泳道按模型写出顺序执行完毕，随后 `SERIAL` 与 `PARALLEL` 并发启动；
+ * `SERIAL` 和 `PARALLEL` 之间不保证先后，需要顺序的调用由模型在下一个 step 发起。
  * 最终写回 journal 的工具结果始终按模型输出的原始顺序排列。
  */
 enum class ToolExecutionLane {
+    /** 本 step 内最先按模型写出顺序执行完毕，供后续泳道看到它改写的运行期状态（如 enter_focus）。 */
+    PRELUDE,
+
     /** 按模型写出的顺序逐个执行（如 send_message、react_message、sleep）。 */
     SERIAL,
 

@@ -581,8 +581,9 @@ class AgentLoop(
     /**
      * 先批量校验本 step 的所有工具调用，再按 [ToolExecutionLane] 调度执行。
      *
-     * [ToolExecutionLane.SERIAL] 按模型写出的顺序逐个执行，[ToolExecutionLane.PARALLEL] 并发执行；
-     * 两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
+     * [ToolExecutionLane.PRELUDE] 先按模型写出顺序全部执行完毕，再同时启动 [ToolExecutionLane.SERIAL]
+     * （按写出顺序逐个执行）与 [ToolExecutionLane.PARALLEL]（并发执行）。
+     * 后两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
      * 最终结果仍按模型输出的原始顺序写回，保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
     private suspend fun executeTools(
@@ -590,6 +591,7 @@ class AgentLoop(
         toolsByName: Map<String, AgentTool>,
     ): List<StepEntry.ToolResult> {
         val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
+        val prelude = ArrayList<PreparedToolCall>()
         val serial = ArrayList<PreparedToolCall>()
         val parallel = ArrayList<PreparedToolCall>()
 
@@ -656,9 +658,14 @@ class AgentLoop(
                 intention = intention,
             )
             when (tool.lane) {
+                ToolExecutionLane.PRELUDE -> prelude += prepared
                 ToolExecutionLane.SERIAL -> serial += prepared
                 ToolExecutionLane.PARALLEL -> parallel += prepared
             }
+        }
+
+        for (item in prelude) {
+            executePrepared(item, results)
         }
 
         coroutineScope {
