@@ -35,8 +35,8 @@ class MessageLengthGuard(
             """
             Rejected: 单条消息太长了，在群聊里会显得刷屏。
             - 需要把事情讲完整时：直接在这一步里拆成 2–3 条短的 send_message 分开发出去（保持当前 still_working 值），每条像平时聊天那样只说一层意思。
-            - 如果只是日常回应：挑最关键的一两件事说，保持自然连贯的口语，不必把所有细节都塞进这一条。
-            - 此外，确保只提供回答问题必要的答案，减少解释和多余细节。群友想知道更多的话会主动问你。
+            - 如果是日常回应：挑最关键的一两件事自然地说，群友想知道更多的话会主动问你。
+            - 闲聊时，如果你只是想重复群里刚说过的话：直接调用 stay_silent。
             """.trimIndent(),
         )
     }
@@ -124,10 +124,17 @@ class RigidContrastGuard : SendMessageHook {
         }
         context.flag(FLAGGED)
 
+        val ackOption = acknowledgementOnlyHint(
+            canReact = context.canReact,
+            replyTo = context.replyToMessageId,
+            silentHint = "直接调用 stay_silent。",
+        )
         return SendMessageDecision.Reject(
             """
             Rejected: 草稿里使用了「不是…而是…」「是…不是…」或「不是…是…」的固定对比模板，容易带出无意义的转折。
-            请不要套用这类模板，重新组织表达后通过 send_message 发送：如果对比确实有意义就换种更自然的说法，没有意义则直接去掉转折。
+            - 如果有实质内容要说：直接说出你的观点或结论。对比确实有意义时，用自然的口语表达，再用 send_message 发送。
+            - 如果只是主动转述群里刚说过的话：直接调用 stay_silent。
+            - 如果只是想表示认同：$ackOption
             """.trimIndent(),
         )
     }
