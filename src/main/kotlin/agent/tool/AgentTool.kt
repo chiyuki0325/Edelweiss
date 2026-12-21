@@ -155,15 +155,43 @@ sealed interface ToolBackgroundPolicy {
 }
 
 /**
+ * 单个工具执行完后，对当前 step 是否继续进入下一轮模型调用的表态。
+ *
+ * - [CONTINUE]：产出了需要模型查看的新信息或显式要求继续（如同步工具结果、`send_message(still_working=true)`、报错）。
+ * - [STOP]：本工具已收尾或转入后台挂起，不要求立刻继续（如 `stay_silent`、`send_message(still_working=false)`、转后台结果）。
+ * - [DEFER]：只切换前置运行态（如 `enter_focus`），不主导本 step 是否继续；
+ *   同 step 存在其他工具时服从它们的结果，整步只有 [DEFER] 工具时才继续下一步。
+ */
+enum class ToolContinuation {
+    CONTINUE,
+    STOP,
+    DEFER,
+}
+
+/**
  * 一次工具执行的返回值。
  *
- * [stillWorking] 为 true 表示模型还需要继续调用模型或工具，AgentLoop 不应在当前 step 后停下。
+ * [continuation] 表达本工具对当前 step 结束后是否继续进入下一轮模型调用的意图；
+ * 布尔构造与 [stillWorking] 保留给只需明确继续或停止的常规工具使用。
  */
 data class ToolOutcome(
     val content: List<LlmInputContent>,
-    val stillWorking: Boolean = false,
+    val continuation: ToolContinuation = ToolContinuation.STOP,
     val isError: Boolean = false,
 ) {
+    /** 本工具是否显式要求继续下一步；[ToolContinuation.DEFER] 由 AgentLoop 在整步结算时统一展开。 */
+    val stillWorking: Boolean get() = continuation == ToolContinuation.CONTINUE
+
+    constructor(
+        content: List<LlmInputContent>,
+        stillWorking: Boolean,
+        isError: Boolean = false,
+    ) : this(
+        content = content,
+        continuation = if (stillWorking) ToolContinuation.CONTINUE else ToolContinuation.STOP,
+        isError = isError,
+    )
+
     companion object {
         fun text(
             text: String,
@@ -175,6 +203,16 @@ data class ToolOutcome(
             isError = isError,
         )
 
+        fun text(
+            text: String,
+            continuation: ToolContinuation,
+            isError: Boolean = false,
+        ): ToolOutcome = ToolOutcome(
+            content = listOf(LlmInputContent.Text(text)),
+            continuation = continuation,
+            isError = isError,
+        )
+
         fun json(
             element: JsonElement,
             stillWorking: Boolean = true,
@@ -182,6 +220,16 @@ data class ToolOutcome(
         ): ToolOutcome = text(
             text = element.toString(),
             stillWorking = stillWorking,
+            isError = isError,
+        )
+
+        fun json(
+            element: JsonElement,
+            continuation: ToolContinuation,
+            isError: Boolean = false,
+        ): ToolOutcome = text(
+            text = element.toString(),
+            continuation = continuation,
             isError = isError,
         )
 

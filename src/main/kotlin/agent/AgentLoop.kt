@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
+import ink.chyk.edelweiss.agent.tool.ToolContinuation
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
@@ -13,6 +14,7 @@ import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
+import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
@@ -587,11 +589,17 @@ class AgentLoop(
      * 后两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
      * 最终结果仍按模型输出的原始顺序写回，保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
+    private data class ExecutedToolResult(
+        val callId: String,
+        val content: List<LlmInputContent>,
+        val continuation: ToolContinuation,
+    )
+
     private suspend fun executeTools(
         calls: List<LlmOutputContent.ToolCall>,
         toolsByName: Map<String, AgentTool>,
     ): List<StepEntry.ToolResult> {
-        val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
+        val results = AtomicReferenceArray<ExecutedToolResult>(calls.size)
         val prelude = ArrayList<PreparedToolCall>()
         val serial = ArrayList<PreparedToolCall>()
         val parallel = ArrayList<PreparedToolCall>()
@@ -682,15 +690,28 @@ class AgentLoop(
             }
         }
 
-        return List(calls.size) { index -> checkNotNull(results.get(index)) }
+        val executed = List(calls.size) { index -> checkNotNull(results.get(index)) }
+        val allDeferred = executed.all { it.continuation == ToolContinuation.DEFER }
+        return executed.map { item ->
+            val stillWorking = when (item.continuation) {
+                ToolContinuation.CONTINUE -> true
+                ToolContinuation.STOP -> false
+                ToolContinuation.DEFER -> allDeferred
+            }
+            StepEntry.ToolResult(
+                callId = item.callId,
+                content = item.content,
+                stillWorking = stillWorking,
+            )
+        }
     }
 
-    private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
+    private fun errorToolResult(callId: String, message: String): ExecutedToolResult {
         val outcome = ToolOutcome.error(message, stillWorking = true)
-        return StepEntry.ToolResult(
+        return ExecutedToolResult(
             callId = callId,
             content = outcome.content,
-            stillWorking = outcome.stillWorking,
+            continuation = outcome.continuation,
         )
     }
 
@@ -700,7 +721,7 @@ class AgentLoop(
 
     private suspend fun executePrepared(
         item: PreparedToolCall,
-        results: AtomicReferenceArray<StepEntry.ToolResult>,
+        results: AtomicReferenceArray<ExecutedToolResult>,
     ) {
         currentCoroutineContext().ensureActive()
         val call = item.call
@@ -743,17 +764,18 @@ class AgentLoop(
 
         results.set(
             item.index,
-            StepEntry.ToolResult(
+            ExecutedToolResult(
                 callId = call.callId,
                 content = finalOutcome.content,
-                stillWorking = finalOutcome.stillWorking,
+                continuation = finalOutcome.continuation,
             ),
         )
     }
 
     /**
      * 可转后台的工具走 [BackgroundTaskManager]：前台窗口内跑完直接返回结果，
-     * 超时则登记为后台任务，返回 stillWorking 的结果让当前 step 结束。
+     * 超时则登记为后台任务，返回 [ToolContinuation.STOP] 结果：若同 step 无其他需要继续的工具，
+     * 本轮就此回到 IDLE，等待完成事件、进度心跳或新外部消息再唤醒。
      */
     private suspend fun runOrBackground(
         item: PreparedToolCall,
@@ -835,16 +857,15 @@ class AgentLoop(
             }
             append(
                 "message: Command is still running in the background. " +
-                    "To wait for the output, pause without further actions and you will be resumed automatically " +
-                    "when it finishes (or with a progress check if it goes quiet or runs for a long time). " +
-                    "Use kill_task to cancel.",
+                    "You will be resumed automatically when it finishes, or with a progress check if it goes quiet " +
+                    "or runs for a long time. Use kill_task to cancel.",
             )
             if (result.liveSummary.isNotBlank()) {
                 append("\n\n")
                 append(result.liveSummary)
             }
         }
-        return ToolOutcome.text(text = text, stillWorking = true)
+        return ToolOutcome.text(text = text, stillWorking = false)
     }
 
     //endregion

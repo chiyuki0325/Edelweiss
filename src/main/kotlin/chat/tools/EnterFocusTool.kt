@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat.tools
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.tool.AgentTool
+import ink.chyk.edelweiss.agent.tool.ToolContinuation
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
@@ -33,6 +34,6 @@ fun enterFocusTool(agent: Agent): AgentTool = agentTool(
     recoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     execute = {
         agent.tempStates[FOCUS_MODE] = true
-        ToolOutcome.json(ENTER_FOCUS_OK, stillWorking = true)
+        ToolOutcome.json(ENTER_FOCUS_OK, continuation = ToolContinuation.DEFER)
     },
 )
