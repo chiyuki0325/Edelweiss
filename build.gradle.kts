@@ -91,3 +91,13 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("clearContext") {
+    group = "application"
+    description = "离线推进指定聊天的时间线游标，在不删除历史数据的前提下强制清空模型上下文"
+    dependsOn(tasks.named("classes"))
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "ink.chyk.edelweiss.cli.ClearContextCliKt"
+    standardInput = System.`in`
+    workingDir = projectDir
+}
