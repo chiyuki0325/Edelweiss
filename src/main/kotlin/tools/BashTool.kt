@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.tools
 
+import ink.chyk.edelweiss.agent.background.ToolOutputProbe
 import ink.chyk.edelweiss.agent.background.ToolTaskProgress
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
@@ -11,6 +12,7 @@ import ink.chyk.edelweiss.agent.tool.truncateHeadByUtf8Bytes
 import ink.chyk.edelweiss.agent.tool.typedTool
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,6 +72,7 @@ fun bashTool(
         currentCoroutineContext()[ToolTaskProgress]?.let { progress ->
             progress.setOutputPath { outputPath }
             progress.setLiveSummary { "Command: `${summarizeCommand(args.command)}`" }
+            progress.setOutputProbe(WorkspaceOutputFileProbe(workspaceRuntime, outputPath))
         }
 
         val process = workspaceRuntime.startProcess(
@@ -198,6 +201,34 @@ private fun utf8ByteCount(text: String): Int = text.toByteArray(Charsets.UTF_8).
 private const val READ_CAP_BYTES = 2 * 1024 * 1024
 private const val EARLY_OUTPUT_CAP_BYTES = 4 * 1024
 private const val COMMAND_SUMMARY_MAX_CHARS = 100
+private val OUTPUT_PROBE_TIMEOUT = 5.seconds
+
+/** 通过 [WorkspaceRuntime] 探测工作区输出文件的实时字节数与末尾内容，兼容本机与隔离容器工作区。 */
+private class WorkspaceOutputFileProbe(
+    private val workspaceRuntime: WorkspaceRuntime,
+    private val outputPath: String,
+) : ToolOutputProbe {
+    private val quotedPath = shellSingleQuote(outputPath)
+
+    override suspend fun currentSizeBytes(): Long? {
+        val result = workspaceRuntime.exec(
+            command = "if [ -f $quotedPath ]; then stat -c %s -- $quotedPath 2>/dev/null || wc -c < $quotedPath; fi",
+            timeout = OUTPUT_PROBE_TIMEOUT,
+        )
+        if (result.exitCode != 0) return null
+        return result.output.trim().toLongOrNull()
+    }
+
+    override suspend fun readRecentOutput(maxBytes: Int): String? {
+        val result = workspaceRuntime.exec(
+            command = "if [ -f $quotedPath ]; then tail -c $maxBytes -- $quotedPath; fi",
+            timeout = OUTPUT_PROBE_TIMEOUT,
+        )
+        if (result.exitCode != 0) return null
+        // tail -c 按字节切分，开头可能切在多字节 UTF-8 字符中间，去掉前导替换符避免乱码
+        return result.output.trimStart('\uFFFD').takeIf { it.isNotBlank() }
+    }
+}
 
 private fun summarizeCommand(command: String): String {
     val singleLine = command.trim().replace(Regex("\\s+"), " ")

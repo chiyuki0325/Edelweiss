@@ -834,8 +834,10 @@ class AgentLoop(
                 append("output_file: ${result.outputPath}\n")
             }
             append(
-                "message: Command is still running and has been moved to a background task. " +
-                    "You will be notified automatically when it finishes. Use kill_task to cancel.",
+                "message: Command is still running in the background. " +
+                    "To wait for the output, pause without further actions and you will be resumed automatically " +
+                    "when it finishes (or with a progress check if it goes quiet or runs for a long time). " +
+                    "Use kill_task to cancel.",
             )
             if (result.liveSummary.isNotBlank()) {
                 append("\n\n")

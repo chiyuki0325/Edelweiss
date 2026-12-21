@@ -1,12 +1,16 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
+import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
 import ink.chyk.edelweiss.agent.compaction.ContextCompactor
 import ink.chyk.edelweiss.agent.compaction.safeContextWindow
+import ink.chyk.edelweiss.agent.events.RuntimeEvent
+import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
+import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
 import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.subagent.AgentMailbox
@@ -109,6 +113,11 @@ data class AgentSpec(
     val backgroundThreshold: Duration? = null,
 
     /**
+     * 后台任务运行中检查的心跳配置；null 时不主动发送 `task_still_running` 心跳（仅在终态推送完成事件）。
+     */
+    val backgroundHeartbeat: BackgroundTaskHeartbeatConfig? = null,
+
+    /**
      * 为 true 时，一段时间内不使用的话会被回收（如果采用的 AgentContext 是持久化的话可以重建）；
      * 常驻聊天 agent 保持 false。
      * */
@@ -148,6 +157,9 @@ data class AgentSpec(
         require(maxConcurrentToolCalls > 0) { "maxConcurrentToolCalls must be positive" }
         require(backgroundThreshold == null || backgroundThreshold.isPositive()) {
             "backgroundThreshold must be positive"
+        }
+        require(backgroundHeartbeat == null || backgroundThreshold != null) {
+            "backgroundHeartbeat requires backgroundThreshold"
         }
         require(compaction == null || persistJournal) {
             "In-memory agents (persistJournal = false) do not support compaction"
@@ -225,6 +237,7 @@ class Agent internal constructor(
     private lateinit var loop: AgentLoop
     private var compactor: ContextCompactor? = null
     private var backgroundTasks: BackgroundTaskManager? = null
+    private var runtimeEventTimeline: RuntimeEventTimeline? = null
 
     /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
     lateinit var tools: List<AgentTool>
@@ -265,6 +278,7 @@ class Agent internal constructor(
         tools: List<AgentTool>,
         backgroundTasks: BackgroundTaskManager?,
         compactor: ContextCompactor?,
+        runtimeEvents: RuntimeEventTimeline? = null,
     ) {
         require(context.agentId == id) {
             "Context belongs to ${context.agentId}, expected $id"
@@ -277,6 +291,7 @@ class Agent internal constructor(
         this.tools = tools
         this.backgroundTasks = backgroundTasks
         this.compactor = compactor
+        this.runtimeEventTimeline = runtimeEvents
     }
 
     val state: StateFlow<AgentState> get() = loop.state
@@ -289,6 +304,15 @@ class Agent internal constructor(
     /** 后台任务进入终态的事件流；未启用后台任务时为空。 */
     val backgroundTaskCompletions: Flow<BackgroundTaskRecord>
         get() = backgroundTasks?.taskCompletions ?: emptyFlow()
+
+    /** 系统运行时事件到达流（如后台任务运行中检查、未来定时提醒等）；未装配时间线时为空。 */
+    val runtimeEvents: Flow<RuntimeEvent>
+        get() = runtimeEventTimeline?.arrivals ?: emptyFlow()
+
+    /** 向本 agent 投递一条持久化运行时事件并唤醒调度器。 */
+    suspend fun publishRuntimeEvent(payload: RuntimeEventPayload): RuntimeEvent =
+        requireNotNull(runtimeEventTimeline) { "Agent $id has no runtime event timeline" }
+            .publish(this, payload)
 
     /** 最近一条已完成 step 的 ID（无已完成记录或尚未加载时为 null）。 */
     val lastCompletedStepId: Long? get() = context.lastCompletedStepId

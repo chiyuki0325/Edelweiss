@@ -19,6 +19,7 @@ import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
 import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
+import ink.chyk.edelweiss.agent.persistence.RuntimeEventRepository
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
 import ink.chyk.edelweiss.chat.model.ChatEvent
@@ -82,6 +83,7 @@ class EdelweissApp(
     val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
+    val runtimeEvents: RuntimeEventRepository = RuntimeEventRepository(database, sequences)
     val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
     val instantViewImages: TelegramInstantViewImageRepository = TelegramInstantViewImageRepository(database)
 
@@ -144,6 +146,7 @@ class EdelweissApp(
                 progressRepository = agentProgress,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
+                runtimeEventRepository = runtimeEvents,
                 mailboxStore = agentMessages,
                 sequencer = sequences,
                 pools = config.agentPoolSize,

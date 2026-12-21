@@ -6,12 +6,15 @@ import ink.chyk.edelweiss.agent.background.KILL_TASK_TOOL_NAME
 import ink.chyk.edelweiss.agent.compaction.ContextBudgetHook
 import ink.chyk.edelweiss.agent.compaction.ContextCompactor
 import ink.chyk.edelweiss.agent.compaction.ContextOverflow
+import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
+import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.PersistentBackgroundTaskStore
 import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
+import ink.chyk.edelweiss.agent.persistence.RuntimeEventRepository
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.subagent.AgentMailbox
@@ -57,6 +60,7 @@ class AgentRegistry(
     private val progressRepository: AgentProgressRepository,
     private val compactionRepository: AgentCompactionRepository? = null,
     private val backgroundTaskRepository: BackgroundTaskRepository? = null,
+    private val runtimeEventRepository: RuntimeEventRepository? = null,
     private val mailboxStore: AgentMailboxStore? = null,
     private val sequencer: SequenceRepository,
     pools: Map<String, Int>? = null,
@@ -181,6 +185,14 @@ class AgentRegistry(
         } else {
             TemporaryStepJournal(agentId = id)
         }
+        val runtimeEvents = RuntimeEventTimeline(
+            agentId = id,
+            store = if (spec.persistJournal && runtimeEventRepository != null) {
+                runtimeEventRepository
+            } else {
+                InMemoryRuntimeEventStore(agentSequencer)
+            },
+        )
         val persistentTasks = if (spec.backgroundThreshold != null && spec.persistJournal) {
             backgroundTaskRepository?.let { PersistentBackgroundTaskStore(agentId = id, repository = it) }
         } else null
@@ -189,6 +201,8 @@ class AgentRegistry(
                 owner = agent,
                 store = persistentTasks ?: InMemoryBackgroundTaskStore(agentId = id, sequencer = agentSequencer),
                 outputLimiter = spec.outputLimiter,
+                runtimeEvents = runtimeEvents,
+                heartbeatConfig = spec.backgroundHeartbeat,
             )
         } else null
         val resolvedMailboxStore = mailboxStore ?: parentMailbox?.store
@@ -238,6 +252,7 @@ class AgentRegistry(
             addAll(spec.externalTimelines)
             if (inbox != null) add(inbox)
             if (backgroundTasks != null) add(backgroundTasks.timeline)
+            add(runtimeEvents)
         }
 
         val context = AgentContext(
@@ -253,6 +268,9 @@ class AgentRegistry(
                 inbox?.restore(cutoff)
                 if (backgroundTasks != null && persistentTasks != null) {
                     backgroundTasks.timeline.restore(persistentTasks.loadCompleted(cutoff))
+                }
+                if (spec.persistJournal && runtimeEventRepository != null) {
+                    runtimeEvents.restore(cutoff)
                 }
             },
             persistState = spec.persistState,
@@ -305,7 +323,7 @@ class AgentRegistry(
         )
 
         // getting everything together... Bang!
-        agent.assemble(context, loop, tools, backgroundTasks, compactor)
+        agent.assemble(context, loop, tools, backgroundTasks, compactor, runtimeEvents)
         return agent
     }
 

@@ -15,6 +15,7 @@ import ink.chyk.edelweiss.database.tables.ClockTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
 import ink.chyk.edelweiss.database.tables.ModelUsageTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
+import ink.chyk.edelweiss.database.tables.RuntimeEventsTable
 import ink.chyk.edelweiss.database.tables.TelegramInstantViewImagesTable
 import java.sql.DriverManager
 import kotlin.io.path.Path
@@ -60,6 +61,7 @@ fun openDatabase(
             AgentCompactionsTable,
             BackgroundTasksTable,
             AgentMessagesTable,
+            RuntimeEventsTable,
             TelegramInstantViewImagesTable,
         )
         ClockTable.insertIgnore {

@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
+import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
 import ink.chyk.edelweiss.agent.compaction.ForcedSummaryTool
@@ -225,6 +226,7 @@ class ChatSession(
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                     outputLimiter = outputLimiter,
                     backgroundThreshold = chatConfig.tools.backgroundThreshold,
+                    backgroundHeartbeat = BackgroundTaskHeartbeatConfig(),
                     maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
                     compaction = AgentCompactionSpec(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,

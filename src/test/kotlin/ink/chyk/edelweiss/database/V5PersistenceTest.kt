@@ -318,7 +318,7 @@ class V5PersistenceTest {
             DriverManager.getConnection("jdbc:sqlite:$path").use { conn ->
                 conn.createStatement().executeQuery("PRAGMA user_version").use {
                     assertTrue(it.next())
-                    assertEquals(6, it.getInt(1))
+                    assertEquals(7, it.getInt(1))
                 }
                 conn.createStatement().executeQuery("SELECT text FROM agent_steps WHERE id = 7").use {
                     assertTrue(it.next())

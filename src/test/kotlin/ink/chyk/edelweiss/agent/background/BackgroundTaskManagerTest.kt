@@ -1,5 +1,9 @@
 package ink.chyk.edelweiss.agent.background
 
+import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
+import ink.chyk.edelweiss.agent.events.RuntimeEvent
+import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
+import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.scriptedLlm
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
@@ -7,6 +11,7 @@ import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.llm.LlmInputContent
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -848,6 +853,103 @@ class BackgroundTaskManagerTest {
                 assertTrue(record.finalSummary.orEmpty().contains("fetching..."))
                 assertFalse(manager.hasActiveTasks)
                 assertEquals(listOf(record), manager.completedTimeline())
+            } finally {
+                collector.cancel()
+                withContext(Dispatchers.IO) { manager.close() }
+            }
+        }
+
+    @Test
+    fun `heartbeat wakes quickly on quiet stall with backoff and slowly while output keeps growing`(): Unit =
+        runBlocking {
+            val clock = MutableClock(Instant.fromEpochMilliseconds(10_000L))
+            val runtimeTimeline = RuntimeEventTimeline(owner.id, InMemoryRuntimeEventStore(sequencer), clock = clock)
+            val manager = BackgroundTaskManager(
+                owner = owner,
+                store = HookedBackgroundTaskStore(),
+                clock = clock,
+                runtimeEvents = runtimeTimeline,
+                heartbeatConfig = BackgroundTaskHeartbeatConfig(
+                    quietInitialDelay = 30.seconds,
+                    activeInterval = 180.seconds,
+                    maxInterval = 300.seconds,
+                    pollInterval = 15.milliseconds,
+                    recentOutputMaxBytes = 512,
+                ),
+            )
+            val arrivals = Channel<RuntimeEvent>(Channel.UNLIMITED)
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+                runtimeTimeline.arrivals.collect { arrivals.send(it) }
+            }
+            val size = AtomicLong(100L)
+            val tail = AtomicReference("Do you want to continue? [Y/n]")
+            val monitorReady = CompletableDeferred<Unit>()
+            try {
+                val backgrounded = assertIs<RunOrBackgroundResult.Backgrounded>(
+                    manager.runOrBackground(
+                        toolName = "bash",
+                        intention = "install pkg",
+                        foregroundWait = 20.milliseconds,
+                        outputMaxBytes = 4096,
+                    ) {
+                        currentCoroutineContext()[ToolTaskProgress]?.let { progress ->
+                            progress.setOutputPath { "/tmp/bash-hb.txt" }
+                            progress.setOutputProbe(object : ToolOutputProbe {
+                                override suspend fun currentSizeBytes(): Long {
+                                    monitorReady.complete(Unit)
+                                    return size.get()
+                                }
+
+                                override suspend fun readRecentOutput(maxBytes: Int): String = tail.get()
+                            })
+                        }
+                        awaitCancellation()
+                    },
+                )
+                withTimeout(2.seconds) { monitorReady.await() }
+
+                // 无输出 20s 尚未到阈值；到 30s 触发首次静止心跳
+                clock.set(clock.now() + 20.seconds)
+                delay(50.milliseconds)
+                assertNull(arrivals.tryReceive().getOrNull())
+
+                clock.set(clock.now() + 10.seconds)
+                val first = assertIs<RuntimeEventPayload.TaskStillRunning>(
+                    withTimeout(2.seconds) { arrivals.receive() }.payload,
+                )
+                assertEquals(backgrounded.taskId, first.taskId)
+                assertEquals(30L, first.noOutputSec)
+                assertEquals("Do you want to continue? [Y/n]", first.recentOutput)
+
+                // 持续静止按指数退避到 60s
+                clock.set(clock.now() + 40.seconds)
+                delay(50.milliseconds)
+                assertNull(arrivals.tryReceive().getOrNull())
+
+                clock.set(clock.now() + 20.seconds)
+                val second = assertIs<RuntimeEventPayload.TaskStillRunning>(
+                    withTimeout(2.seconds) { arrivals.receive() }.payload,
+                )
+                assertEquals(90L, second.noOutputSec)
+
+                // 输出持续增长时走慢速活跃分支（180s），且不带 noOutputSec
+                tail.set("compiling module 99...")
+                repeat(17) {
+                    size.addAndGet(10L)
+                    clock.set(clock.now() + 10.seconds)
+                    delay(20.milliseconds)
+                }
+                assertNull(arrivals.tryReceive().getOrNull())
+
+                size.addAndGet(10L)
+                clock.set(clock.now() + 10.seconds)
+                val third = assertIs<RuntimeEventPayload.TaskStillRunning>(
+                    withTimeout(2.seconds) { arrivals.receive() }.payload,
+                )
+                assertNull(third.noOutputSec)
+                assertEquals("compiling module 99...", third.recentOutput)
+
+                manager.killTask(backgrounded.taskId)
             } finally {
                 collector.cancel()
                 withContext(Dispatchers.IO) { manager.close() }

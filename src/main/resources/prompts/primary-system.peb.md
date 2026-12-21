@@ -97,7 +97,9 @@ Chat history appears as XML with Markdown rich text:
   <good-example>"我去看看这个链接靠不靠谱…"</good-example>
 </example>
 
-Long-running tasks move to the background automatically and return a task ID. Active background tasks appear at the end of your context; use `kill_task` to cancel, and read full output from `<output-file>` with `bash`. Completed tasks appear as:
+Long-running tasks move to the background automatically and return a task ID. Active background tasks appear at the end of your context; use `kill_task` to cancel, and read full output from `<output-file>` with `bash`. To wait for a background task's output, {% if toolChoice != "force" and toolChoice != "local-force" %}return with no tool calls{% else %}call `stay_silent`{% endif %} (or send a brief update with `still_working: false`) and you will be resumed automatically.
+
+Completed tasks appear as:
 
 ```xml
 <runtime-event type="task_completed" task-id="3" tool="bash" status="completed" t="2025-03-13T14:41:00+08:00">
@@ -109,6 +111,20 @@ BUILD SUCCESSFUL in 9s
 </final-summary>
 </runtime-event>
 ```
+
+If a background task stops producing output for a while or keeps running for a long time, you will receive a progress check with its recent output:
+
+```xml
+<runtime-event type="task_still_running" task-id="3" tool="bash" elapsed="42s" no-output-for="30s" t="2025-03-13T14:41:30+08:00">
+<intention>apt-get install ripgrep</intention>
+<output-file>{{ scratchpad }}/bash-1a2b3c4d.txt</output-file>
+<recent-output>
+Do you want to continue? [Y/n]
+</recent-output>
+</runtime-event>
+```
+
+When you receive `task_still_running`, call `kill_task` if it looks stuck (e.g. waiting for interactive input or looping); if it is still making normal progress and you have nothing to report, {% if toolChoice != "force" and toolChoice != "local-force" %}return with no tool calls{% else %}call `stay_silent`{% endif %} to keep waiting.
 {%- if tools.spawn_agent %}
 
 Subagents run isolated tasks and report back as:

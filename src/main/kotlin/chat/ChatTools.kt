@@ -33,7 +33,6 @@ import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
-import ink.chyk.edelweiss.tools.SleepTool
 import ink.chyk.edelweiss.tools.bashTool
 import ink.chyk.edelweiss.tools.web.DeepSeekLink
 import ink.chyk.edelweiss.tools.web.DeepSeekSearchProvider
@@ -162,8 +161,6 @@ fun chatToolGroups(
                 StaySilentTool
             },
         )
-
-        add(SleepTool)
     }
     val allTools = shared + chatOnly
     val duplicates = allTools.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys

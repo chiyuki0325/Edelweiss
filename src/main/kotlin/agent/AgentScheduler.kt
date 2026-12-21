@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.agent.events.RuntimeEventArrived
 import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
 import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CoroutineScope
@@ -101,6 +102,8 @@ open class AgentScheduler(
     init {
         // 后台任务结束不需要掐断正在推理的那一轮，只要空闲下来后跑一次。
         wakeOn(agent.backgroundTaskCompletions) { record -> BackgroundTaskCompleted(record.id, record.seq) }
+        // 运行时事件（如后台任务停滞检查、未来定时提醒）已落库并进入时间线，唤醒一次让模型查看。
+        wakeOn(agent.runtimeEvents) { event -> RuntimeEventArrived(event.id, event.type, event.seq) }
         // 子代理寄来的信已经写进持有者的收件箱，唤醒一次让它进入下一份快照。
         wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id, message.seq) }
     }
