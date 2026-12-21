@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
  * 限制普通聊天消息的单条字节长度，督促模型把长回复拆成更自然的短消息。
  *
  * 处于 focus 模式、或正文含代码块 / 引用块时自动豁免。
+ * 本轮首次按 [maxBytes] 拦截；已经拦过一次后放宽到 1.5 倍，避免模型拆条后略微踩线又被挡回。
  */
 class MessageLengthGuard(
     private val maxBytes: Int,
@@ -25,19 +26,23 @@ class MessageLengthGuard(
         if (context.text.contains("```") || BLOCKQUOTE_LINE_REGEX.containsMatchIn(context.text)) {
             return SendMessageDecision.Allow
         }
+        val limit = if (context.wasFlagged(FLAGGED)) maxBytes + maxBytes / 2 else maxBytes
         val bytes = context.text.toByteArray(Charsets.UTF_8).size
-        if (bytes <= maxBytes) return SendMessageDecision.Allow
+        if (bytes <= limit) return SendMessageDecision.Allow
+        context.flag(FLAGGED)
 
         return SendMessageDecision.Reject(
             """
-            Rejected: message is too long ($bytes bytes > $maxBytes bytes).
-            Shorten the message or split it into multiple send_message calls (in one step, or across steps with still_working: true until the last step).
-            If you need to quote a large block of text verbatim, wrap it in a blockquote (> ) or code block (```).
+            Rejected: 单条消息太长了，在群聊里会显得刷屏。
+            - 需要把事情讲完整时：直接在这一步里拆成 2–3 条短的 send_message 分开发出去（保持当前 still_working 值），每条像平时聊天那样只说一层意思。
+            - 如果只是日常回应：挑最关键的一两件事说，保持自然连贯的口语，不必把所有细节都塞进这一条。
+            - 此外，确保只提供回答问题必要的答案，减少解释和多余细节。群友想知道更多的话会主动问你。
             """.trimIndent(),
         )
     }
 
     private companion object {
+        const val FLAGGED = "message_length_flagged"
         val BLOCKQUOTE_LINE_REGEX = Regex("^> ", RegexOption.MULTILINE)
     }
 }
