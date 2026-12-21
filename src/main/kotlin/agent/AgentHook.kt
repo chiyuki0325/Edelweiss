@@ -132,9 +132,6 @@ interface AgentHook {
 
     /**
      * 在流式接收模型事件时调用，早于 [AgentLoop] 把状态切到 [AgentState.ACTING]。
-     *
-     * 例如 `LOCAL_NONE` 收到首个 [LlmEvent.ToolCallDelta] 就要求中断并重试，
-     * 这样模型不会继续生成工具参数，状态也始终留在可以被打断的 [AgentState.REASONING]。
      */
     suspend fun onLlmEvent(call: LlmCall, event: LlmEvent, attempt: Int): LlmEventDecision =
         LlmEventDecision.Continue

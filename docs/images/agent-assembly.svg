@@ -36,10 +36,8 @@
 <text class="s" x="78" y="340">检查请求体积和压缩预算</text>
 <rect class="b" x="78" y="352" width="222" height="44"/>
 <text class="s" x="90" y="379">ContextCompactor</text>
-<rect class="b" x="326" y="296" width="202" height="48"/>
-<text class="s" x="338" y="325">LocalToolChoiceHook</text>
-<rect class="b" x="326" y="356" width="202" height="48"/>
-<text class="s" x="338" y="385">业务钩子</text>
+<rect class="b" x="326" y="296" width="202" height="112"/>
+<text class="s" x="338" y="356">业务钩子</text>
 <rect class="b" x="32" y="454" width="250" height="110"/>
 <text class="m" x="48" y="480">AgentContext</text>
 <text class="s" x="48" y="504">时间线、历史锁、摘要和位置</text>

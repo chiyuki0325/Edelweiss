@@ -9,7 +9,7 @@
 | **定位** | 拦截与改写执行流 | 只读事后观测，绝不干涉执行流 |
 | **装配时机** | `AgentSpec` 构造期静态装配，顺序固定、不热插拔 | `Agent` 创建后随时注册，返回注销句柄 `() -> Unit` |
 | **调用方式** | 运行协程内同步 / 挂起调用，返回控制决策 | 状态切换并释放锁后同步回调，异常仅记日志 |
-| **典型使用者** | `ContextBudgetHook`、`LocalToolChoiceHook` | `AgentScheduler` |
+| **典型使用者** | `ContextBudgetHook` | `AgentScheduler` |
 
 ## 静态切点（`AgentHook`）
 
@@ -25,7 +25,7 @@
 - `onStepComplete(completion)`：每个 step 落盘后（处于不可打断的 `AFTER_STEP`），返回 `Stop` 时本次运行就此收尾。
 - `onRunEnd(result)` 在运行收尾时调用。子代理在这里投递结果。被取消的运行不会经过这一步。
 
-`AgentRegistry` 装配预算检查钩子 `ContextBudgetHook`，并按模型配置选择是否加入 `LocalToolChoiceHook`。
+`AgentRegistry` 装配预算检查钩子 `ContextBudgetHook`。
 
 `onRunEnd` 返回后，只有正常完成的运行才推进已处理位置。随后执行循环回到空闲状态，发出 `RunEnded` 事件供调度器结算。
 

@@ -127,7 +127,6 @@ chats:
         maxConcurrentCalls: 8
         staySilent:
           # true 时为 stay_silent 附带可选 reason 字段，方便观察加密思维链模型的沉默原因
-          # 主聊天模型使用 toolChoice: FORCE 时，压缩器需要这个字段返回摘要，须设为 true
           recordReason: true
         sendMessage:
           # 非 focus 模式、不含代码块/引用块时的单条消息字节上限；设为 null 关闭限制
@@ -223,16 +222,6 @@ models:
 
     vision:
       maxImagesAllowed: 8
-
-    local-force-tools:
-      # toolChoice: FORCE / LOCAL_FORCE / NONE / LOCAL_NONE
-      # FORCE / NONE 会被传递给 API，但对于不支持 tool_choice 的供应商（如 DeepSeek）会报错
-      # LOCAL_FORCE / LOCAL_NONE 模式用提示词限定工具，如果模型不按规则调工具，则做本地重试
-      toolChoice: LOCAL_FORCE
-      localForceMaxRetries: 3
-
-    no-tools:
-      toolChoice: NONE
 
   entries:
     primary:

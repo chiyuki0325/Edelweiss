@@ -8,7 +8,7 @@
 | [compaction](compaction) | 上下文预算、摘要生成和压缩检查点 |
 | [subagent](subagent) | 子代理管理、收件箱和通信工具 |
 | [background](background) | 后台任务、进度和完成记录 |
-| [tool](tool) | 工具契约、参数定义、输出限制和工具选择策略 |
+| [tool](tool) | 工具契约、参数定义和输出限制 |
 | [persistence](persistence) | 各类仓库、持久化 step 日志和后台任务存储 |
 
 ## 一次运行和一次模型调用

@@ -504,8 +504,6 @@ data class ModelConfig(
     val timeoutSec: Long? = null,
     val maxConcurrency: Int? = null,
     val extraBody: JsonObject? = null,
-    val localForceMaxRetries: Int = 3,
-    val toolChoice: ToolChoice? = null,
     /**
      * 模型的物理上下文窗口（token 数）。
      *
@@ -517,9 +515,6 @@ data class ModelConfig(
     init {
         require(maxConcurrency == null || maxConcurrency > 0) {
             "maxConcurrency 必须为正整数"
-        }
-        require(localForceMaxRetries >= 0) {
-            "localForceMaxRetries 必须为非负整数"
         }
         require(contextWindowTokens > 0) {
             "contextWindowTokens 必须为正数"
@@ -536,8 +531,6 @@ data class ModelConfig(
                 "timeoutSec=$timeoutSec, " +
                 "maxConcurrency=$maxConcurrency, " +
                 "extraBodyKeys=${extraBody?.keys}, " +
-                "localForceMaxRetries=$localForceMaxRetries, " +
-                "toolChoice=$toolChoice, " +
                 "contextWindowTokens=$contextWindowTokens" +
                 ")"
 
@@ -551,13 +544,6 @@ enum class ModelApiFormat {
     CHAT_COMPLETIONS,
     RESPONSES,
     ANTHROPIC_MESSAGES,
-}
-
-enum class ToolChoice {
-    FORCE,
-    LOCAL_FORCE,
-    NONE,
-    LOCAL_NONE,
 }
 
 /**

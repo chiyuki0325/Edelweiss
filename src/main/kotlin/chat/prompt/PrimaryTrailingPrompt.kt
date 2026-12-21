@@ -1,7 +1,6 @@
 package ink.chyk.edelweiss.chat.prompt
 
 import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
-import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
@@ -19,7 +18,6 @@ internal fun renderPrimaryTrailingPrompt(
     prompts: PromptRenderer,
     now: Instant,
     zone: ZoneId = ZoneId.systemDefault(),
-    toolChoice: ToolChoice? = null,
     isInterrupted: Boolean = false,
     isMentioned: Boolean = false,
     isReplied: Boolean = false,
@@ -28,14 +26,12 @@ internal fun renderPrimaryTrailingPrompt(
     activeBackgroundTasks: List<ActiveBackgroundTask> = emptyList(),
 ): String {
     val timeNow = formatTrailingTime(now, zone)
-    val requireStaySilent = toolChoice == ToolChoice.FORCE || toolChoice == ToolChoice.LOCAL_FORCE
     val backgroundTasksXml = renderActiveBackgroundTasksXml(activeBackgroundTasks, zone)
 
     return prompts.render(
         templateName = PRIMARY_TRAILING_TEMPLATE,
         variables = mapOf(
             "timeNow" to timeNow,
-            "requireStaySilent" to requireStaySilent,
             "isInterrupted" to isInterrupted,
             "isMentioned" to isMentioned,
             "isReplied" to isReplied,

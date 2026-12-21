@@ -451,11 +451,8 @@ class AgentLoop(
     /**
      * 发起一次模型请求，并把 hook 的重试诉求收敛成一个最终的 [LlmResult]。
      *
-     * 协议层只认 FORCE / NONE；LOCAL_FORCE / LOCAL_NONE 这类「本地约束」由 [AgentHook] 在两个位置介入：
-     * [AgentHook.onLlmEvent] 在流式阶段掐断违规输出，[AgentHook.afterLlmCall] 拿到完整结果后再兜底。
-     *
      * 同一 step 内的重试共用一个 attempt 计数（从 0 开始，即第几次尝试）。重试用掉的 output token
-     * 也累进最终结果的 usage，否则模型越爱违规，账面上反而记得越少。
+     * 也累进最终结果的 usage。
      */
     private suspend fun requestCompletion(snapshot: AgentContext.Snapshot): LlmResult {
         var call = LlmCall(

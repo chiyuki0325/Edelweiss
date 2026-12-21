@@ -24,8 +24,6 @@ import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
-import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
-import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -85,15 +83,7 @@ data class AgentSpec(
     val tools: (Agent) -> List<AgentTool> = { emptyList() },
     val maxSteps: Int = 64,
 
-    /**
-     * 本地工具选择的拦截策略。
-     *
-     * `LOCAL_FORCE` / `LOCAL_NONE` 写不进协议层，由 [AgentRegistry] 按这里的策略决定是否挂载
-     * [LocalToolChoiceHook]：默认跟随模型配置，特定 agent 可以关掉或改成相反的策略。
-     */
-    val localToolChoice: LocalToolChoicePolicy = LocalToolChoicePolicy.Inherit,
-
-    /** 挂在运行生命周期上的扩展点；[AgentRegistry] 会把上下文预算和本地工具选择的 hook 接在后面。 */
+    /** 挂在运行生命周期上的扩展点；[AgentRegistry] 会把上下文预算检查钩子接在后面。 */
     val hooks: (Agent) -> List<AgentHook> = { emptyList() },
 
     /** 单次工具调用返回文本的字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。 */

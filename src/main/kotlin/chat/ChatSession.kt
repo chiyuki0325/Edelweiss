@@ -14,8 +14,6 @@ import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
-import ink.chyk.edelweiss.agent.compaction.ForcedSummaryTool
-import ink.chyk.edelweiss.agent.subagent.MESSAGE_AGENT_TOOL_NAME
 import ink.chyk.edelweiss.agent.subagent.SubagentSpec
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
@@ -34,12 +32,9 @@ import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
 import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
-import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
-import ink.chyk.edelweiss.chat.tools.STAY_SILENT_TOOL_NAME
 import ink.chyk.edelweiss.chat.tools.sendmessage.HumanLikenessTracker
 import ink.chyk.edelweiss.chat.tools.sendmessage.SEND_MESSAGE_TOOL_NAME
 import ink.chyk.edelweiss.config.ChatConfig
-import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
@@ -89,7 +84,6 @@ class ChatSession(
     private val instantViewImages: TelegramInstantViewImageRepository,
     private val mediaDescriber: MediaDescriber? = null,
     private val modelName: String,
-    private val toolChoice: ToolChoice? = null,
     private val mcpManager: McpClientManager,
     private val clock: Clock = Clock.System,
     internal val zone: ZoneId = ZoneId.systemDefault(),
@@ -181,7 +175,6 @@ class ChatSession(
                     compaction = AgentCompactionSpec(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
-                        forcedSummaryTool = ForcedSummaryTool(MESSAGE_AGENT_TOOL_NAME, "message"),
                     ),
                     toolOutputMaxBytes = chatConfig.tools.maxOutputBytes,
                     maxConcurrentToolCalls = chatConfig.tools.maxConcurrentCalls,
@@ -198,7 +191,6 @@ class ChatSession(
                             identityName = chatConfig.identityName,
                             modelName = modelName,
                             currentChannel = chatPlatform(chatId),
-                            toolChoice = toolChoice?.name?.lowercase()?.replace('_', '-').orEmpty(),
                             tools = agent.tools.map { it.name },
                             scratchpad = scratchpad,
                             skillCatalog = skillCatalog,
@@ -232,7 +224,6 @@ class ChatSession(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
                         instructionPrompt = { prompts.render(COMPACTION_PROMPT_TEMPLATE) },
-                        forcedSummaryTool = ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT),
                     ),
                     evictable = false,
                     persistJournal = true,
@@ -384,7 +375,6 @@ class ChatSession(
             prompts = prompts,
             now = clock.now(),
             zone = zone,
-            toolChoice = toolChoice,
             isInterrupted = scheduler.isInterruptedAfterStep(),
             isMentioned = triggers.isMentioned,
             isReplied = triggers.isReplied,

@@ -65,7 +65,6 @@ class ChatSessionRegistry(
                 instantViewImages = instantViewImages,
                 mediaDescriber = mediaDescriber,
                 modelName = models.getValue(chatConfig.model).model,
-                toolChoice = models[chatConfig.model]?.toolChoice,
                 mcpManager = mcpManager,
             )
         }

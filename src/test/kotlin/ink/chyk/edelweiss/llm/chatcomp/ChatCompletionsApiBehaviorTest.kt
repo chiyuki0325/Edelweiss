@@ -4,7 +4,6 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
-import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
 import ink.chyk.edelweiss.llm.LlmInputContent
@@ -44,14 +43,13 @@ class ChatCompletionsApiBehaviorTest {
     private val json = Json
 
     /**
-     * 文档：OpenAPI → ChatCompletionTool / ChatCompletionToolChoiceOption。
+     * 文档：OpenAPI → ChatCompletionTool。
      * https://github.com/openai/openai-openapi/blob/d7c0e715ec6c6a06f9eb8d20cc3d5a0949a7096a/openapi.yaml#L47369-L47413
-     * 行为：tools 必须是 function tool 的标准形状；强制调用映射为 tool_choice="required"。
+     * 行为：tools 必须是 function tool 的标准形状。
      */
     @Test
-    fun `function tools and forced tool choice use the standard shape`() = withChatApi(
+    fun `function tools use the standard shape`() = withChatApi(
         response = completeText("ok"),
-        toolChoice = ToolChoice.FORCE,
     ) { api, requestBodies ->
         val parameters = buildJsonObject {
             put("type", "object")
@@ -83,7 +81,6 @@ class ChatCompletionsApiBehaviorTest {
         assertEquals("get_weather", function["name"]?.jsonPrimitive?.content)
         assertEquals("Get current weather.", function["description"]?.jsonPrimitive?.content)
         assertEquals(parameters, function["parameters"])
-        assertEquals("required", body["tool_choice"]?.jsonPrimitive?.content)
     }
 
     /**
@@ -211,7 +208,6 @@ class ChatCompletionsApiBehaviorTest {
 
     private fun withChatApi(
         response: String,
-        toolChoice: ToolChoice? = null,
         block: suspend (ChatCompletionsApi, List<JsonObject>) -> Unit,
     ) {
         val requestBodies = mutableListOf<JsonObject>()
@@ -235,7 +231,6 @@ class ChatCompletionsApiBehaviorTest {
                     apiKey = "test-key",
                     model = "test-model",
                     apiFormat = ModelApiFormat.CHAT_COMPLETIONS,
-                    toolChoice = toolChoice,
                 ),
                 transport = SseHttpTransport(client),
                 json = json,
