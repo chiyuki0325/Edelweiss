@@ -198,8 +198,7 @@
   overflow: auto;
   max-height: 50vh;
   font: 12px/1.6 var(--mono);
-  margin: 0;
-  padding-right: 28px;
+  margin: 0 28px 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 2;
