@@ -20,7 +20,7 @@ class ChatCompletionsApi(
         val requestBody = buildRequest(config, call)
         val text = StringBuilder()
         val reasoning = StringBuilder()
-        val reasoningOpaque = StringBuilder()
+        var reasoningOpaque: String? = null
         val toolCalls = mutableMapOf<Int, ToolCallAccumulator>()
         var finishReason: String? = null
         var usage = LlmUsage()
@@ -62,14 +62,14 @@ class ChatCompletionsApi(
                 emit(LlmEvent.TextDelta(it))
             }
 
-            val reasoningDelta = REASONING_FIELDS
-                .mapNotNull(delta::string)
-                .joinToString("")
-            if (reasoningDelta.isNotEmpty()) {
+            val reasoningDelta = REASONING_FIELDS.firstNotNullOfOrNull { key ->
+                delta.string(key)?.takeIf(String::isNotEmpty)
+            }
+            if (reasoningDelta != null) {
                 reasoning.append(reasoningDelta)
                 emit(LlmEvent.ReasoningDelta(reasoningDelta))
             }
-            delta.string("reasoning_opaque")?.let(reasoningOpaque::append)
+            delta.string("reasoning_opaque")?.takeIf(String::isNotEmpty)?.let { reasoningOpaque = it }
 
             delta["tool_calls"]?.asArrayOrNull()?.forEach { element ->
                 val toolCall = element.asObjectOrNull() ?: return@forEach
@@ -96,18 +96,14 @@ class ChatCompletionsApi(
         }
 
         val content = buildList {
-            if (reasoning.isNotEmpty() || reasoningOpaque.isNotEmpty()) {
+            if (reasoning.isNotEmpty() || reasoningOpaque != null) {
                 add(
                     LlmOutputContent.Reasoning(
                         sourceFormat = format,
                         text = reasoning.toString(),
-                        opaque = reasoningOpaque
-                            .takeIf(StringBuilder::isNotEmpty)
-                            ?.let {
-                                buildJsonObject {
-                                    put("reasoning_opaque", it.toString())
-                                }
-                            },
+                        opaque = reasoningOpaque?.let { value ->
+                            buildJsonObject { put("reasoning_opaque", value) }
+                        },
                     ),
                 )
             }
