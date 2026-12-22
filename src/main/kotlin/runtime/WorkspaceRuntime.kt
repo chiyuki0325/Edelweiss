@@ -28,7 +28,7 @@ data class WorkspaceExecResult(
 /**
  * 工作区里正在运行的长时进程句柄，供后台任务管理器流式读取输出与终止。
  *
- * `stdout` 与 `stderr` 已合并到 [output]。
+ * [output] 默认合并 stdout 与 stderr；读取二进制流时可关闭合并。
  */
 class WorkspaceProcess internal constructor(
     private val process: Process,
@@ -113,9 +113,10 @@ class WorkspaceRuntime(
     }
 
     /** 启动一条长时命令并立即返回进程句柄，由调用方负责流式消费输出和回收。 */
-    fun startProcess(command: String): WorkspaceProcess {
+    fun startProcess(command: String, mergeStderr: Boolean = true): WorkspaceProcess {
         val process = ProcessBuilder(config.shell + command)
-            .redirectErrorStream(true)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .redirectErrorStream(mergeStderr)
             .start()
         runCatching { process.outputStream.close() }
         return WorkspaceProcess(process)

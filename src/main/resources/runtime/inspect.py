@@ -90,7 +90,7 @@ def open_path(path, directory):
             if directory or index < len(parts) - 1:
                 flags |= os.O_DIRECTORY
             elif not stat.S_ISREG(os.stat(part, dir_fd=fd, follow_symlinks=False).st_mode):
-                raise ValueError("仅支持预览普通文件")
+                raise ValueError("仅支持读取普通文件")
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
@@ -138,15 +138,37 @@ def listing(path, query):
     return dict(entries=files, truncated=truncated, skipped=skipped)
 
 
-def preview(path):
+def open_file(path):
     fd = open_path(path, False)
     try:
         meta = os.fstat(fd)
         if not stat.S_ISREG(meta.st_mode):
-            raise ValueError("仅支持预览普通文件")
-        data = os.read(fd, 1048576)
-    finally:
+            raise ValueError("仅支持读取普通文件")
+        return os.fdopen(fd, "rb"), meta
+    except BaseException:
         os.close(fd)
+        raise
+
+
+def download(path):
+    source, meta = open_file(path)
+    with source:
+        remaining = meta.st_size
+        out = sys.stdout.buffer
+        out.write(b"FILE" + remaining.to_bytes(8, "big"))
+        out.flush()
+        while remaining:
+            block = source.read(min(remaining, 65536))
+            if not block:
+                raise EOFError("文件读取提前结束")
+            out.write(block)
+            remaining -= len(block)
+
+
+def preview(path):
+    source, meta = open_file(path)
+    with source:
+        data = source.read(1048576)
     result = entry(os.path.basename(path), path, meta)
     image = None
     for prefix, mime in [(b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
@@ -168,8 +190,15 @@ def preview(path):
 
 
 args = json.loads(base64.b64decode(sys.argv[1]))
+action = args["action"]
+if action == "download":
+    try:
+        download(args["path"])
+    except (OSError, ValueError, EOFError):
+        sys.exit(1)
+    sys.exit(0)
+
 try:
-    action = args["action"]
     if action == "system":
         response = system()
     elif action == "files":

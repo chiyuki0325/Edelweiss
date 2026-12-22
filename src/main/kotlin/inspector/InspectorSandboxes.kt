@@ -4,19 +4,31 @@ import ink.chyk.edelweiss.config.RuntimeConfig
 import ink.chyk.edelweiss.runtime.Sandbox
 import ink.chyk.edelweiss.runtime.WorkspaceCatalog
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondOutputStream
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import java.io.DataInputStream
+import java.io.EOFException
 import java.lang.management.ManagementFactory
+import java.net.URLEncoder
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 private val script by lazy {
@@ -28,11 +40,14 @@ internal class SandboxQueries(private val catalog: WorkspaceCatalog) {
     private val slots = Semaphore(4)
     private val host = WorkspaceRuntime(RuntimeConfig())
 
-    private suspend fun probe(runtime: WorkspaceRuntime, args: JsonObject): JsonObject = slots.withPermit {
+    private fun command(args: JsonObject): String {
         val input = Base64.getEncoder().encodeToString(args.toString().toByteArray())
-        val command = """python3 -ISB -c "import base64;exec(base64.b64decode('$script'))" $input"""
+        return """python3 -ISB -c "import base64;exec(base64.b64decode('$script'))" $input"""
+    }
+
+    private suspend fun probe(runtime: WorkspaceRuntime, args: JsonObject): JsonObject = slots.withPermit {
         try {
-            val result = runtime.exec(command, 8.seconds)
+            val result = runtime.exec(command(args), 8.seconds)
             val error = when {
                 result.timedOut -> "读取工作区超时"
                 result.outputCapped -> "返回内容过大，请缩小搜索范围"
@@ -84,9 +99,51 @@ internal class SandboxQueries(private val catalog: WorkspaceCatalog) {
         }
     }
 
+    private fun validPath(path: String) =
+        path.startsWith("/") && ".." !in path.split('/') && '\u0000' !in path && path.length <= 4096
+
+    suspend fun download(call: ApplicationCall, id: String, path: String) {
+        val sandbox = catalog.sandboxes.find { it.id == id } ?: return call.respond(HttpStatusCode.NotFound)
+        if (!validPath(path) || path.endsWith('/')) return call.respond(HttpStatusCode.BadRequest)
+        val command = command(buildJsonObject {
+            put("action", "download")
+            put("path", path)
+        })
+        slots.withPermit {
+            withContext(Dispatchers.IO) {
+                sandbox.runtime.startProcess(command, mergeStderr = false).use { process ->
+                    val input = DataInputStream(process.output)
+                    val timeout = launch {
+                        delay(8.seconds)
+                        process.kill()
+                    }
+                    val size = try {
+                        if (!input.readNBytes(4).contentEquals("FILE".toByteArray())) null else input.readLong()
+                    } catch (_: EOFException) {
+                        null
+                    } finally {
+                        timeout.cancel()
+                    }
+                    if (size == null || size < 0) {
+                        call.respond(HttpStatusCode.NotFound)
+                        return@withContext
+                    }
+                    val name = URLEncoder.encode(path.substringAfterLast('/'), Charsets.UTF_8)
+                        .replace("+", "%20").replace("*", "%2A")
+                    call.response.header(HttpHeaders.ContentDisposition, "attachment; filename*=UTF-8''$name")
+                    call.respondOutputStream(ContentType.Application.OctetStream, contentLength = size) {
+                        withContext(Dispatchers.IO) {
+                            if (input.copyTo(this@respondOutputStream, 65536) != size) throw EOFException("文件长度已变化")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun files(id: String, path: String, query: String, preview: Boolean): JsonObject? {
         val sandbox = catalog.sandboxes.find { it.id == id } ?: return null
-        if (!path.startsWith("/") || ".." in path.split('/') || '\u0000' in path || path.length > 4096 || query.length > 256) {
+        if (!validPath(path) || query.length > 256) {
             return buildJsonObject { put("error", "路径或搜索条件无效") }
         }
         return probe(sandbox.runtime, buildJsonObject {
@@ -106,6 +163,10 @@ internal fun Route.sandboxRoutes(catalog: WorkspaceCatalog) {
     get("/sandboxes") {
         if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
         call.reply(queries.list(false))
+    }
+    get("/sandboxes/{id}/download") {
+        if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
+        queries.download(call, requireNotNull(call.parameters["id"]), call.request.queryParameters["path"].orEmpty())
     }
     for (action in listOf("files", "preview")) {
         get("/sandboxes/{id}/$action") {

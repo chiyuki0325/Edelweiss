@@ -128,9 +128,11 @@ export function Explorer() {
   function open(entry: Entry) {
     if (entry.sandbox) move({ ...home, id: entry.sandbox.id })
     else if (entry.kind === 'directory') move({ ...home, id, path: entry.path })
-    else {
-      select(entry.path)
-      showPreview(true)
+    else if (entry.kind === 'file' && id) {
+      const link = document.createElement('a')
+      link.href = 'api/sandboxes/' + id + '/download?' + new URLSearchParams({ path: entry.path })
+      link.download = entry.name
+      link.click()
     }
   }
   function startEdit() {
@@ -384,7 +386,8 @@ export function Explorer() {
                   tabIndex={selected === entry.path || (!item && i === 0) ? 0 : -1}
                   onClick={(e) => {
                     select(entry.path)
-                    if (e.detail === 0 || window.matchMedia('(pointer: coarse)').matches) open(entry)
+                    const folder = entry.kind === 'directory' || entry.kind === 'sandbox'
+                    if (e.detail === 0 || (folder && window.matchMedia('(pointer: coarse)').matches)) open(entry)
                   }}
                   onDoubleClick={() => open(entry)}
                 >
