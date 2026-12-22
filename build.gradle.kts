@@ -19,6 +19,46 @@ application {
     mainClass = "ink.chyk.edelweiss.MainKt"
 }
 
+fun hostPlatform(): String {
+    val osName = System.getProperty("os.name")
+    val os = when {
+        osName == "Mac OS X" -> "macos"
+        osName.startsWith("Win") -> "windows"
+        osName.startsWith("Linux") -> "linux"
+        else -> error("Unsupported OS for Skiko: $osName")
+    }
+    val arch = when (val osArch = System.getProperty("os.arch")) {
+        "x86_64", "amd64" -> "x64"
+        "aarch64", "arm64" -> "arm64"
+        else -> error("Unsupported arch for Skiko: $osArch")
+    }
+    return "$os-$arch"
+}
+
+val sqliteExtensionDirs = mapOf(
+    "linux-x64" to "linux-x86_64",
+    "linux-arm64" to "linux-aarch64",
+)
+val targetPlatform = providers.gradleProperty("target").orNull?.also {
+    require(it in sqliteExtensionDirs) {
+        "Unsupported -Ptarget=$it. Expected one of: ${sqliteExtensionDirs.keys.joinToString()}"
+    }
+} ?: hostPlatform()
+
+distributions.main {
+    distributionClassifier.set(targetPlatform)
+}
+
+tasks.processResources {
+    for ((platform, dir) in sqliteExtensionDirs) {
+        if (platform == targetPlatform) {
+            inputs.file("src/main/resources/native/$dir/libedelweiss_sqlite_ext.so")
+        } else {
+            exclude("native/$dir/**")
+        }
+    }
+}
+
 dependencies {
     // 核心库
     implementation(kotlin("stdlib"))
@@ -69,20 +109,8 @@ dependencies {
 
     // 图像处理与 Lottie 渲染（Skia / Skottie）
     val skikoVersion = "0.9.37.4"
-    val osName = System.getProperty("os.name")
-    val targetOs = when {
-        osName == "Mac OS X" -> "macos"
-        osName.startsWith("Win") -> "windows"
-        osName.startsWith("Linux") -> "linux"
-        else -> error("Unsupported OS for Skiko: $osName")
-    }
-    val targetArch = when (val osArch = System.getProperty("os.arch")) {
-        "x86_64", "amd64" -> "x64"
-        "aarch64" -> "arm64"
-        else -> error("Unsupported arch for Skiko: $osArch")
-    }
     implementation("org.jetbrains.skiko:skiko-awt:$skikoVersion")
-    runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$targetOs-$targetArch:$skikoVersion")
+    runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$targetPlatform:$skikoVersion")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
     testImplementation(kotlin("test"))

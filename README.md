@@ -11,3 +11,16 @@ Edelweiss 是使用 Kotlin 编写的，面向群聊的 AI agent 框架，支持 
 [聊天时间线与已读回执](docs/chat-timeline.md)介绍消息如何随读取发生变化。[多路时间线与上下文压缩](docs/context-and-compaction.md)介绍模型输入的组装、摘要和重启恢复。[历史回查](docs/history-query.md)介绍 `query_history` 的视图、权限和原生扩展。
 
 Edelweiss 的核心设计理念是**尊重模型天性**——顺应大模型在后训练与强化学习中熟悉的工作方式：外部消息与运行状态以贴近 chat template 的 XML 结构呈现、消息正文采用 Markdown；上下文压缩等采用极简提示词，不教模型做事；直接输出作为内部独白，发言、表态或保持沉默都交由原生 tool call 决定；参考 Codex 设计的 `bash` 落盘长输出、异步后台任务、子代理委派以及尾部软反馈等机制。Edelweiss 把群聊中的决策与执行留在模型最顺手的交互习惯里。
+
+## 构建 Linux 发行包
+
+按部署机器的架构选择 `-Ptarget`。每个发行包包含启动脚本、应用 JAR 和运行时依赖，Skiko 和 [SQLite 扩展](docs/history-query.md#原生扩展构建)只打包目标架构的版本。
+
+```bash
+./gradlew distTar -Ptarget=linux-x64
+./gradlew distTar -Ptarget=linux-arm64
+```
+
+将 `build/distributions/` 下文件名带对应平台的 TAR 包解压到装有 Java 21 的 Linux 机器上，在解压后的应用目录中放好 `config.yaml`，运行 `./bin/edelweiss`。需要 ZIP 包时用 `distZip`，需要展开的目录时用 `installDist`，后者输出到 `build/install/edelweiss-<平台>/`。
+
+不传 `-Ptarget` 时默认使用本机平台。本地运行和测试时省略这个参数，避免加载其他架构的原生库。
