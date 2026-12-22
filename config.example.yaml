@@ -37,6 +37,7 @@ agentPoolSize:
 #   requestTimeoutSec: 30
 
 # QQ 官方机器人（API v2，仅单聊和群聊，不接频道）。AppID / AppSecret 来自 QQ 开放平台。
+# 填好 qqbot 后运行 ./gradlew -q qqBotOpenId，私聊机器人或在群里 @它，复制输出的会话 ID 到 chats.entries。
 # qqbot:
 #   appId: "${QQBOT_APP_ID}"
 #   appSecret: "${QQBOT_APP_SECRET}"

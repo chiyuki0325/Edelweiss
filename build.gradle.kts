@@ -141,6 +141,13 @@ tasks.test {
     useJUnitPlatform()
 }
 
+tasks.register<JavaExec>("qqBotOpenId") {
+    group = "application"
+    description = "连接 QQ 官方机器人网关，显示收到消息的群聊和私聊 OpenID"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "ink.chyk.edelweiss.cli.QQBotOpenIdCliKt"
+}
+
 tasks.register<JavaExec>("clearContext") {
     group = "application"
     description = "离线推进指定聊天的时间线游标，在不删除历史数据的前提下强制清空模型上下文"

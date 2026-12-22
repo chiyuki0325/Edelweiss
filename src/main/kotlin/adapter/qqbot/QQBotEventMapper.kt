@@ -33,11 +33,13 @@ object QQBotEventMapper {
     private val FACE_ID = Regex("""faceId="([^"]*)"""")
     private val FACE_EXT = Regex("""ext="([^"]*)"""")
 
-    private val MESSAGE_EVENTS = setOf(
-        "C2C_MESSAGE_CREATE",
-        "GROUP_AT_MESSAGE_CREATE",
-        "GROUP_MESSAGE_CREATE",
-    )
+    internal fun chatId(eventType: String, data: JsonObject): String? = when (eventType) {
+        "C2C_MESSAGE_CREATE" -> (data["author"] as? JsonObject)?.let { author ->
+            (author.text("user_openid") ?: author.text("id"))?.let { "qqbot:c2c:$it" }
+        }
+        "GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE" -> data.text("group_openid")?.let { "qqbot:group:$it" }
+        else -> null
+    }
 
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp")
     private val VOICE_EXTENSIONS = setOf("silk", "amr", "mp3", "wav", "ogg", "m4a")
@@ -49,7 +51,7 @@ object QQBotEventMapper {
         receivedAt: Instant,
         selfUser: ChatUser?,
     ): ChatEvent? {
-        if (eventType !in MESSAGE_EVENTS) return null
+        val chatId = chatId(eventType, data) ?: return null
         val event = try {
             qqBotJson.decodeFromJsonElement<QQBotMessageEvent>(data)
         } catch (error: Exception) {
@@ -58,14 +60,6 @@ object QQBotEventMapper {
         }
 
         val isGroup = eventType == "GROUP_AT_MESSAGE_CREATE" || eventType == "GROUP_MESSAGE_CREATE"
-        val chatId = when {
-            eventType == "C2C_MESSAGE_CREATE" ->
-                (event.author.userOpenid ?: event.author.id)?.let { "qqbot:c2c:$it" }
-
-            isGroup -> event.groupOpenid?.let { "qqbot:group:$it" }
-            else -> null
-        } ?: return null
-
         val senderId = if (isGroup) {
             event.author.memberOpenid ?: event.author.id ?: event.author.userOpenid
         } else {

@@ -126,7 +126,7 @@ internal class QQBotGateway(
                                             ),
                                         )
                                     }
-                                    logger.info("QQ Bot gateway ready: sessionId={}", ready.sessionId)
+                                    logger.info("QQ Bot gateway ready")
                                 }
 
                                 "RESUMED" -> {
