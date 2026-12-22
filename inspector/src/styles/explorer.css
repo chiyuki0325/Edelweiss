@@ -19,13 +19,13 @@
 .file-address,
 .crumbs,
 .file-search,
-.explorer-tools,
 .explorer-status {
   display: flex;
   align-items: center;
 }
 .explorer-nav {
   padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
   gap: 10px;
 }
 .nav-buttons {
@@ -42,8 +42,16 @@
 }
 .file-address {
   flex: 1;
+  padding-inline-end: 3px;
 }
-.file-address:focus-within,
+.file-address > .fui-Button {
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  flex: none;
+}
+.file-address:has(input:focus),
 .file-search:focus-within {
   background: var(--surface);
   box-shadow: inset 0 -2px var(--accent);
@@ -101,16 +109,6 @@
 .app .crumbs button:not(.edit-address):hover,
 .app .file-search button:hover {
   background: var(--winui-subtle-fill-secondary);
-}
-.explorer-tools {
-  background: var(--surface);
-  border-block: 1px solid var(--line);
-  padding: 6px 18px;
-  gap: 6px;
-}
-.explorer-tools .fui-Button {
-  font-size: 13px;
-  font-weight: 400;
 }
 .explorer-status {
   font-size: 12px;
@@ -211,8 +209,7 @@
   margin-inline-start: 7px;
   vertical-align: middle;
 }
-.file-list,
-.file-grid {
+.file-list {
   padding: 6px 0 12px;
 }
 .app button.file-item {
@@ -259,26 +256,6 @@
   height: 21px;
   width: 21px;
   flex: none;
-}
-.file-grid {
-  display: grid;
-  align-content: start;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-  gap: 6px;
-}
-.file-grid .file-name {
-  display: flex;
-  flex-direction: column;
-  text-align: center;
-  padding: 6px;
-}
-.file-grid .file-name img,
-.file-grid .file-name svg {
-  width: 66px;
-  height: 66px;
-}
-.file-grid .file-name .clip {
-  width: 100%;
 }
 @container (width < 685px) {
   .file-columns,
@@ -419,9 +396,6 @@
   }
   .file-search {
     width: 100%;
-  }
-  .explorer-tools {
-    padding: 3px 10px;
   }
   .explorer-content {
     flex-direction: column;

@@ -9,9 +9,7 @@ import {
   ChevronUpRegular,
   DismissRegular,
   FolderOpenRegular,
-  GridRegular,
   HomeRegular,
-  ListRegular,
   PanelRightRegular,
   SearchRegular,
 } from '@fluentui/react-icons'
@@ -61,7 +59,6 @@ export function Explorer() {
   const [address, edit] = useState<string>()
   const [sort, order] = useState<Sort>('name')
   const [reverse, flip] = useState(false)
-  const [grid, setGrid] = useState(false)
   const [preview, showPreview] = useState(true)
   const [message, notify] = useState('')
   const [version, bump] = useState(0)
@@ -192,9 +189,7 @@ export function Explorer() {
       return
     }
     if (!e.key.startsWith('Arrow')) return
-    const tiles = pane.current?.querySelector('.file-grid')
-    const stride = tiles ? getComputedStyle(tiles).gridTemplateColumns.split(' ').length : 1
-    const delta = e.key === 'ArrowDown' ? stride : e.key === 'ArrowUp' ? -stride : e.key === 'ArrowRight' ? 1 : -1
+    const delta = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
     e.preventDefault()
     const next = i < 0 ? 0 : Math.max(0, Math.min(files.length - 1, i + delta))
     select(files[next].path)
@@ -277,6 +272,12 @@ export function Explorer() {
               <button className="edit-address" aria-label="编辑地址" onClick={startEdit} />
             </div>
           )}
+          <Action
+            label="预览"
+            icon={<PanelRightRegular />}
+            active={preview}
+            onClick={() => showPreview(!preview)}
+          />
         </div>
         <form
           className="file-search"
@@ -301,20 +302,6 @@ export function Explorer() {
             <SearchRegular />
           </button>
         </form>
-      </div>
-      <div className="explorer-tools">
-        <Button appearance="subtle" icon={grid ? <ListRegular /> : <GridRegular />} onClick={() => setGrid(!grid)}>
-          {grid ? '详细信息' : '大图标'}
-        </Button>
-        <div className="spacer" />
-        <Button
-          appearance="subtle"
-          icon={<PanelRightRegular />}
-          aria-pressed={preview}
-          onClick={() => showPreview(!preview)}
-        >
-          预览
-        </Button>
       </div>
       <div className="explorer-content">
         <nav className="file-sidebar" aria-label="文件夹">
@@ -350,22 +337,20 @@ export function Explorer() {
             if (e.target === e.currentTarget) select(undefined)
           }}
         >
-          {!grid && (
-            <div className="file-columns">
-              {(Object.keys(columns) as Sort[]).map((k) => (
-                <button
-                  key={k}
-                  onClick={() => {
-                    order(k)
-                    flip(k === sort ? !reverse : false)
-                  }}
-                >
-                  {columns[k]}
-                  {k === sort && (reverse ? <ChevronDownRegular /> : <ChevronUpRegular />)}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="file-columns">
+            {(Object.keys(columns) as Sort[]).map((k) => (
+              <button
+                key={k}
+                onClick={() => {
+                  order(k)
+                  flip(k === sort ? !reverse : false)
+                }}
+              >
+                {columns[k]}
+                {k === sort && (reverse ? <ChevronDownRegular /> : <ChevronUpRegular />)}
+              </button>
+            ))}
+          </div>
           {error ? (
             <Empty>
               {error}
@@ -376,7 +361,7 @@ export function Explorer() {
           ) : !files.length ? (
             <Empty>{query ? '没有匹配的项目' : id ? '此文件夹为空' : '尚未配置沙箱'}</Empty>
           ) : (
-            <div className={grid ? 'file-grid' : 'file-list'}>
+            <div className="file-list">
               {files.map((entry, i) => (
                 <button
                   key={entry.path}
@@ -399,13 +384,9 @@ export function Explorer() {
                       {entry.sandbox?.hostname && <small className="ellipsis">{entry.sandbox.hostname}</small>}
                     </span>
                   </span>
-                  {!grid && (
-                    <>
-                      <span>{modified(entry)}</span>
-                      <span>{fileType(entry)}</span>
-                      <span>{entry.kind === 'file' && bytes(entry.size ?? 0)}</span>
-                    </>
-                  )}
+                  <span>{modified(entry)}</span>
+                  <span>{fileType(entry)}</span>
+                  <span>{entry.kind === 'file' && bytes(entry.size ?? 0)}</span>
                 </button>
               ))}
             </div>
