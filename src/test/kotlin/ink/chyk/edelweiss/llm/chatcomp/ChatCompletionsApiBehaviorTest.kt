@@ -208,9 +208,12 @@ class ChatCompletionsApiBehaviorTest {
     @Test
     fun `reasoning aliases share one delta and replay uses the last opaque value`() = withChatApi(
         response = chatSse(
-            """{"choices":[{"index":0,"delta":{"reasoning":"ha","reasoning_content":"ha"}}]}""",
-            """{"choices":[{"index":0,"delta":{"reasoning":"ha","reasoning_content":"ha"}}]}""",
-            """{"choices":[{"index":0,"delta":{"reasoning_text":"","reasoning":"!"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_content":"ha","reasoning":"ha"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_content":"ha","reasoning":"ignored","reasoning_text":"ignored"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_content":"","reasoning":"ignored"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_content":null,"reasoning":"!","reasoning_text":"ignored"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning":"!"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_text":"!"}}]}""",
             """{"choices":[{"index":0,"delta":{"reasoning_opaque":"first"}}]}""",
             """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
             """{"choices":[{"index":0,"delta":{"reasoning_opaque":"last"}}]}""",
@@ -218,15 +221,15 @@ class ChatCompletionsApiBehaviorTest {
         ),
     ) { api, requestBodies ->
         val events = api.execute(LlmCall(listOf(user("hi")))).toList()
-        assertEquals(listOf("ha", "ha", "!"), events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text })
+        assertEquals(listOf("ha", "ha", "!", "!", "!"), events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text })
         val content = events.completed().content
         val reasoning = content.single() as LlmOutputContent.Reasoning
-        assertEquals("haha!", reasoning.text)
+        assertEquals("haha!!!", reasoning.text)
         assertEquals("last", reasoning.opaque?.get("reasoning_opaque")?.jsonPrimitive?.content)
 
         api.execute(LlmCall(listOf(user("hi"), LlmMessage.Assistant(content), user("next")))).toList()
         val replay = requestBodies.last().messages().single { it.role() == "assistant" }
-        assertEquals("haha!", replay["reasoning_content"]?.jsonPrimitive?.content)
+        assertEquals("haha!!!", replay["reasoning_content"]?.jsonPrimitive?.content)
         assertEquals("last", replay["reasoning_opaque"]?.jsonPrimitive?.content)
     }
 

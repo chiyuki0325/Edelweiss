@@ -62,10 +62,10 @@ class ChatCompletionsApi(
                 emit(LlmEvent.TextDelta(it))
             }
 
-            val reasoningDelta = REASONING_FIELDS.firstNotNullOfOrNull { key ->
-                delta.string(key)?.takeIf(String::isNotEmpty)
-            }
-            if (reasoningDelta != null) {
+            val reasoningDelta = delta.string("reasoning_content")
+                ?: delta.string("reasoning")
+                ?: delta.string("reasoning_text")
+            if (!reasoningDelta.isNullOrEmpty()) {
                 reasoning.append(reasoningDelta)
                 emit(LlmEvent.ReasoningDelta(reasoningDelta))
             }
@@ -341,14 +341,6 @@ class ChatCompletionsApi(
         var callId: String = ""
         val name = StringBuilder()
         val arguments = StringBuilder()
-    }
-
-    private companion object {
-        val REASONING_FIELDS = listOf(
-            "reasoning_text",
-            "reasoning_content",
-            "reasoning",
-        )
     }
 }
 
