@@ -233,6 +233,67 @@ class ChatCompletionsApiBehaviorTest {
         assertEquals("last", replay["reasoning_opaque"]?.jsonPrimitive?.content)
     }
 
+    /**
+     * 兼容行为：部分实现（如 MiniMax M4）在流式 tool_calls 的后续分片里
+     * 继续给出 `"id":""`，不能用它覆盖首个分片里已经拿到的有效 id。
+     * 并行调用中未提供 id 的分片也要保留各自的 id，并让回放时的
+     * tool_call_id 仍能对应上。
+     */
+    @Test
+    fun `blank tool call id in later deltas keeps the first valid id`() = withChatApi(
+        response = chatSse(
+            """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_01","type":"function","function":{"name":"get_weather","arguments":""}}]}}]}""",
+            """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_02","type":"function","function":{"name":"get_time","arguments":""}}]}}]}""",
+            """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":"{\"location\":\"Shanghai\"}"}}]}}]}""",
+            """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"","function":{"arguments":""}}]}}]}""",
+            """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"","function":{"arguments":"{\"timezone\":\"Asia/Shanghai\"}"}}]}}]}""",
+            """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""",
+        ),
+    ) { api, requestBodies ->
+        val tools = listOf(
+            LlmTool(name = "get_weather", parameters = buildJsonObject { put("type", "object") }),
+            LlmTool(name = "get_time", parameters = buildJsonObject { put("type", "object") }),
+        )
+        val result = api.execute(
+            LlmCall(messages = listOf(user("weather and time?")), tools = tools),
+        ).toList().completed()
+        val calls = result.content.filterIsInstance<LlmOutputContent.ToolCall>()
+
+        assertEquals(listOf("call_01", "call_02"), calls.map { it.callId })
+        assertEquals("Shanghai", calls[0].arguments.jsonObject["location"]?.jsonPrimitive?.content)
+        assertEquals("Asia/Shanghai", calls[1].arguments.jsonObject["timezone"]?.jsonPrimitive?.content)
+
+        api.execute(
+            LlmCall(
+                messages = listOf(
+                    user("weather and time?"),
+                    LlmMessage.Assistant(result.content),
+                    LlmMessage.ToolResult(
+                        callId = calls[0].callId,
+                        content = listOf(LlmInputContent.Text("sunny")),
+                    ),
+                    LlmMessage.ToolResult(
+                        callId = calls[1].callId,
+                        content = listOf(LlmInputContent.Text("09:00")),
+                    ),
+                ),
+                tools = tools,
+            ),
+        ).toList()
+
+        val messages = requestBodies.last().messages()
+        val replayedCalls = messages.single { it.role() == "assistant" }["tool_calls"]!!
+            .jsonArray.map { it.jsonObject }
+        assertEquals(
+            listOf("call_01", "call_02"),
+            replayedCalls.map { it["id"]?.jsonPrimitive?.content },
+        )
+        assertEquals(
+            listOf("call_01", "call_02"),
+            messages.filter { it.role() == "tool" }.map { it["tool_call_id"]?.jsonPrimitive?.content },
+        )
+    }
+
     private fun withChatApi(
         response: String,
         block: suspend (ChatCompletionsApi, List<JsonObject>) -> Unit,

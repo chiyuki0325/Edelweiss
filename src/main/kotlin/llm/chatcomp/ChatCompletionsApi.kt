@@ -82,7 +82,7 @@ class ChatCompletionsApi(
                 val accumulator = toolCalls.getOrPut(index) {
                     ToolCallAccumulator()
                 }
-                callId?.let { accumulator.callId = it }
+                callId?.takeIf { it.isNotBlank() }?.let { accumulator.callId = it }
                 name?.let(accumulator.name::append)
                 accumulator.arguments.append(argumentsDelta)
                 emit(
