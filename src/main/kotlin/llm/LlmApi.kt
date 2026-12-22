@@ -243,15 +243,22 @@ data class LlmTool(
     val description: String? = null,
 )
 
+@Serializable
 sealed interface LlmEvent {
+    @Serializable
+    @SerialName("textDelta")
     data class TextDelta(
         val text: String,
     ) : LlmEvent
 
+    @Serializable
+    @SerialName("reasoningDelta")
     data class ReasoningDelta(
         val text: String,
     ) : LlmEvent
 
+    @Serializable
+    @SerialName("toolCallDelta")
     data class ToolCallDelta(
         val index: Int,
         val callId: String? = null,
@@ -259,17 +266,21 @@ sealed interface LlmEvent {
         val argumentsDelta: String = "",
     ) : LlmEvent
 
+    @Serializable
+    @SerialName("completed")
     data class Completed(
         val result: LlmResult,
     ) : LlmEvent
 }
 
+@Serializable
 data class LlmResult(
     val content: List<LlmOutputContent>,
     val usage: LlmUsage = LlmUsage(),
     val finishReason: String? = null,
 )
 
+@Serializable
 data class LlmUsage(
     /** 总输入 token，包含命中缓存的输入与写入缓存的输入。 */
     val inputTokens: Long = 0,

@@ -235,7 +235,7 @@ class Agent internal constructor(
     internal suspend fun receive(from: String, type: AgentMessageType, content: String): AgentMessage =
         withHistoryLock {
             requireNotNull(inbox).deliver(from, type, content)
-        }
+        }.also { emitEvent(AgentEvent.MessageArrived(it)) }
 
     private lateinit var loop: AgentLoop
     private var compactor: ContextCompactor? = null
@@ -332,6 +332,8 @@ class Agent internal constructor(
     val hasUnfinishedToolLoop: Boolean get() = context.hasUnfinishedToolLoop
 
     fun start(): Boolean = loop.start()
+    internal fun start(reasons: List<RunTrigger>): Boolean = loop.start(reasons)
+    internal fun emitEvent(event: AgentEvent) = loop.emitEvent(event)
 
     fun interrupt(): Boolean = loop.interrupt()
 

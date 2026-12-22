@@ -10,15 +10,17 @@
 <ul id="tree"></ul>
 <details>
   <summary>最近事件</summary>
-  <pre id="events"></pre>
+  <div id="events"></div>
 </details>
 <hr>
 <div id="actions"></div>
+<pre id="live"></pre>
 <pre id="data"></pre>
 <script>
 const get = id => document.getElementById(id)
-let selected, generation = 0, timer, lastGraph
-const api = async path => {
+let socket, selected, waiting, graphVersion = 0
+const primary = new Map()
+async function api(path) {
   const response = await fetch('/api/' + path)
   if (!response.ok) throw Error(response.status + ' ' + await response.text())
   return response.json()
@@ -29,79 +31,189 @@ function button(text, action) {
   b.onclick = action
   return b
 }
+function subscription(type, node) {
+  if (!node || socket?.readyState !== WebSocket.OPEN) return
+  if (node.kind === 'chat') socket.send(JSON.stringify({type, chatId:node.key}))
+  else if (node.kind === 'agent' || node.kind === 'task') socket.send(JSON.stringify({type, agentId:node.key}))
+  else return false
+  return true
+}
+function select(node) {
+  subscription('unsubscribe', waiting?.node ?? selected?.node)
+  waiting = selected = null
+  for (const id of ['actions','data','live']) get(id).replaceChildren()
+  if (!node) return
+  if (subscription('subscribe', node)) waiting = {node}
+  else show(node)
+}
+function render() {
+  const {view, node, data} = selected
+  let result = data
+  if (view === 'structured' || view === 'rendered') {
+    result = data ? {seq:data.structured.seq, attempt:data.attempt, [view]:data[view]} : '尚未发起请求'
+  }
+  if (node.kind === 'task') result = data.activeTasks.find(t => t.id === node.taskId) ?? '任务已结束'
+  get('data').textContent = JSON.stringify(result, null, 2)
+}
 async function show(node, view = '', before = '') {
-  const current = ++generation
   const context = view === 'structured' || view === 'rendered'
   const cached = context && selected?.node === node ? selected.request : undefined
-  selected = {node, view, before}
+  const panel = selected = {node, view, before, pending:[]}
   const actions = get('actions')
   actions.replaceChildren(node.key + ' ', button('详情', () => show(node)))
   const tabs = node.kind === 'agent'
     ? {structured:'Structured', rendered:'Rendered', steps:'Steps', tasks:'Tasks', mailbox:'Mailbox'}
     : node.kind === 'chat' ? {timeline:'Timeline'} : {}
   for (const [key, label] of Object.entries(tabs)) actions.append(button(label, () => show(node, key)))
+  actions.append(button('关闭', () => select(null)))
   const section = context ? 'context' : view
   const path = (node.kind === 'task' ? 'agents' : node.kind + 's') + '/' + encodeURIComponent(node.key)
   get('data').textContent = '…'
   try {
     const data = cached ?? await api(path + (section ? '/' + section : '') + (before ? '?before=' + before : ''))
-    if (current !== generation) return
-    let result = data
-    if (context) {
-      selected.request = data
-      result = data ? {seq:data.structured.seq, attempt:data.attempt, [view]:data[view]} : '尚未发起请求'
-    }
-    if (node.kind === 'task') result = data.activeTasks.find(t => t.id === node.taskId) ?? '任务已结束'
+    if (panel !== selected) return
+    panel.data = data
+    if (context) panel.request = data
     if (view === 'steps' && data.nextBefore) actions.append(button('更早', () => show(node, view, data.nextBefore)))
-    get('data').textContent = JSON.stringify(result, null, 2)
+    for (const update of panel.pending) apply(update)
+    panel.pending = null
+    render()
   } catch (e) {
-    if (current === generation) get('data').textContent = String(e)
+    if (panel === selected) {
+      panel.pending = null
+      get('data').textContent = String(e)
+    }
   }
 }
-async function topology() {
-  try {
-    const graph = await api('topology')
-    const signature = JSON.stringify(graph)
-    if (signature === lastGraph) return
-    lastGraph = signature
-    const {nodes, edges} = graph
-    const items = new Map()
-    for (const node of nodes) {
-      const li = document.createElement('li')
-      li.append(button([node.label, node.key === node.label ? '' : node.key, node.state].filter(Boolean).join(' · '), () => show(node)))
-      items.set(node.id, li)
+function apply({event:e, state, type, agentId, parentId}) {
+  const {view, data, node, before} = selected
+  if (e?.request && (view === 'structured' || view === 'rendered')) {
+    selected.data = selected.request = e.request
+  } else if (!data) return false
+  else if (view === 'steps' && !before && e?.step) {
+    data.steps = [e.step, ...data.steps.filter(s => s.seq !== e.seq)].sort((a,b) => b.seq - a.seq)
+  } else if (view === 'timeline' && e?.mutation) {
+    const nodes = new Map(data.map(n => [n.seq, n]))
+    for (const seq of e.mutation.removed) nodes.delete(seq)
+    for (const n of [...e.mutation.replaced, ...e.mutation.appended]) nodes.set(n.seq, n)
+    selected.data = [...nodes.values()].sort((a,b) => a.seq - b.seq)
+  } else if (view === 'timeline' && e?.type === 'compactionCompleted') {
+    selected.data = data.filter(n => n.seq > e.cutoffSeq)
+  } else if (view === 'mailbox' && type === 'created' && parentId === node.key) {
+    if (!data.children.includes(agentId)) data.children.push(agentId)
+  } else if (view === 'mailbox' && e?.message) {
+    if (!data.messages.some(m => m.id === e.message.id)) data.messages.push(e.message)
+  } else if (e?.task && (view === 'tasks' || (!view && data.activeTasks))) {
+    const key = view === 'tasks' ? 'active' : 'activeTasks'
+    data[key] = data[key].filter(t => t.id !== e.task.id)
+    if (e.type === 'taskStarted') data[key].push(e.task)
+    else if (data.completed && !data.completed.some(t => t.id === e.task.id)) data.completed.push(e.task)
+  } else if (!view && node.kind === 'chat' && e?.scheduler) data.scheduler = e.scheduler
+  else if (!view && node.kind === 'chat' && e?.mutation?.title) data.title = e.mutation.title
+  else if (!view && node.kind === 'agent' && state) {
+    data.state = state
+    if (e?.request) Object.assign(data, {lastRequestSeq:e.seq, attempt:e.attempt, readUpToSeq:e.request.structured.readUpToSeq})
+    if (e?.step) {
+      data.lastCompletedStepId = e.step.id
+      data.hasUnfinishedToolLoop = e.step.entries.some(entry => entry.stillWorking)
     }
-    for (const edge of edges) {
-      const parent = items.get(edge.from)
-      if (!parent.querySelector('ul')) parent.append(document.createElement('ul'))
-      parent.querySelector('ul').append(items.get(edge.to))
+    if (e?.type === 'compactionStarted') data.compacting = true
+    if (e?.type === 'compactionCompleted' || (e?.type === 'compactionFailed' && !e.willRetry)) data.compacting = false
+    if (e?.type === 'runEnded') data.handledUpToSeq = e.handledUpToSeq
+    if (type === 'removed') data.closing = true
+  } else return false
+  return true
+}
+function receive(update) {
+  const {event:e, agentId, chatId, type} = update
+  if (type === 'topology') {
+    graphVersion++
+    draw(update.topology)
+    return
+  }
+  if (type === 'subscribed' && waiting && waiting.node.key === (agentId ?? chatId)) {
+    show(waiting.node, waiting.view, waiting.before)
+    waiting = null
+  }
+  const node = selected?.node
+  const matches = node && (node.kind === 'chat'
+    ? node.key === chatId && (!agentId || (e?.type === 'compactionCompleted' && primary.get(node.id) === agentId))
+    : node.key === agentId || (selected.view === 'mailbox' && update.parentId === node.key))
+  if (e?.type === 'requestDelta') {
+    if (matches) {
+      const d = e.delta
+      if (d.type === 'toolCallDelta') get('live').append('\n[' + d.index + '] ' + (d.name ?? '') + d.argumentsDelta)
+      else get('live').append(d.text)
     }
-    get('tree').replaceChildren(...[...items.values()].filter(li => !li.parentNode))
-    if (!nodes.length) get('tree').textContent = '暂无节点'
-  } catch (e) {
-    lastGraph = undefined
+    return
+  }
+  const entry = document.createElement('details')
+  const label = document.createElement('summary')
+  label.textContent = [agentId ?? chatId, e?.type ?? type, e?.toolName, e?.callId, update.state].filter(Boolean).join(' · ')
+  entry.append(label)
+  entry.ontoggle = () => {
+    if (entry.open && !entry.lastElementChild.matches('pre')) {
+      const pre = document.createElement('pre')
+      pre.textContent = JSON.stringify(update, null, 2)
+      entry.append(pre)
+    }
+  }
+  const log = get('events')
+  log.prepend(entry)
+  if (log.childElementCount > 30) log.lastChild.remove()
+  if (matches) {
+    if (e?.type === 'requestStarted') get('live').textContent = '#' + e.seq + ' / ' + e.attempt + '\n'
+    if (e?.type === 'toolCallStarted') get('live').append('\n' + e.toolName + ' ' + e.callId + ' ' + JSON.stringify(e.arguments) + '\n')
+    if (e?.type === 'toolCallEnded') get('live').append(e.toolName + ' ' + e.callId + ' ' + e.durationMs + 'ms ' + JSON.stringify(e.content ?? e.error) + '\n')
+    if (e?.type === 'requestFailed') get('live').append('\n' + e.error)
+    if (selected.pending) selected.pending.push(update)
+    else if (apply(update)) render()
+  }
+}
+function draw(graph) {
+  const items = new Map()
+  for (const node of graph.nodes) {
+    const li = document.createElement('li')
+    li.append(button([node.label, node.key === node.label ? '' : node.key, node.state].filter(Boolean).join(' · '), () => select(node)))
+    items.set(node.id, li)
+  }
+  primary.clear()
+  for (const edge of graph.edges) {
+    if (edge.kind === 'primary') primary.set(edge.from, graph.nodes.find(n => n.id === edge.to).key)
+    const parent = items.get(edge.from)
+    if (!parent.querySelector('ul')) parent.append(document.createElement('ul'))
+    parent.querySelector('ul').append(items.get(edge.to))
+  }
+  get('tree').replaceChildren(...[...items.values()].filter(li => !li.parentNode))
+  if (!graph.nodes.length) get('tree').textContent = '暂无节点'
+}
+function refresh() {
+  const version = ++graphVersion
+  api('topology').then(graph => {
+    if (version === graphVersion) draw(graph)
+  }).catch(e => {
+    if (version !== graphVersion) return
     get('tree').textContent = String(e)
-  }
-}
-get('refresh').onclick = () => {
-  topology()
+  })
   if (selected) {
     selected.request = undefined
     show(selected.node, selected.view, selected.before)
   }
 }
+get('refresh').onclick = refresh
 function connect() {
-  const socket = new WebSocket('ws://' + location.host + '/api/events')
-  socket.onopen = () => { get('status').textContent = '已连接'; topology() }
-  socket.onmessage = e => {
-    const log = get('events')
-    log.textContent = [e.data, ...log.textContent.split('\n').slice(0, 29)].join('\n')
-    if (!timer) timer = setTimeout(() => { timer = null; topology() }, 250)
+  socket = new WebSocket('ws://' + location.host + '/api/events')
+  socket.onopen = () => {
+    get('status').textContent = '已连接'
+    const panel = waiting ?? selected
+    if (subscription('subscribe', panel?.node)) {
+      waiting = {node:panel.node, view:panel.view, before:panel.before}
+      selected = null
+    } else if (panel) show(panel.node, panel.view, panel.before)
   }
+  socket.onmessage = e => receive(JSON.parse(e.data))
   socket.onclose = () => { get('status').textContent = '重连中'; setTimeout(connect, 2000) }
 }
-setInterval(topology, 5000)
-topology()
 connect()
 </script>
 </body>

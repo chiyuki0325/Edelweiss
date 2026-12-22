@@ -89,7 +89,7 @@ class AgentSchedulerTest {
     fun `message read by a later step of the same run does not trigger a second run`() = runBlocking {
         val sequencer = InMemorySequencer()
         val store = InMemoryAgentMailboxStore(sequencer)
-        val childId = store.insertTask("holder", "initial task")
+        val childId = store.insertTask("holder", "initial task").to
 
         val toolStarted = CompletableDeferred<Unit>()
         val releaseTool = CompletableDeferred<Unit>()
@@ -144,7 +144,7 @@ class AgentSchedulerTest {
     fun `message arriving after the last step snapshot still triggers a second run`() = runBlocking {
         val sequencer = InMemorySequencer()
         val store = InMemoryAgentMailboxStore(sequencer)
-        val childId = store.insertTask("holder", "initial task")
+        val childId = store.insertTask("holder", "initial task").to
 
         val firstSnapshotDone = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()
@@ -187,7 +187,7 @@ class AgentSchedulerTest {
     fun `MAX_STEPS after reading a message keeps the pending wake and the unread watermark`() = runBlocking {
         val sequencer = InMemorySequencer()
         val store = InMemoryAgentMailboxStore(sequencer)
-        val childId = store.insertTask("holder", "initial task")
+        val childId = store.insertTask("holder", "initial task").to
 
         val toolStarted = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()

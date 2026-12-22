@@ -13,8 +13,8 @@ interface AgentMailboxStore {
     /** 写一行并返回；seq 由全局时钟在同一事务里发放。 */
     suspend fun insert(from: String, to: String, type: AgentMessageType, content: String): AgentMessage
 
-    /** 写 task 行：先插占位行拿到主键，回填 to_agent，同一事务；返回新子代理的 id。 */
-    suspend fun insertTask(from: String, content: String): String
+    /** 写 task 行：先插占位行拿到主键，回填 to_agent，同一事务；返回这封任务信。 */
+    suspend fun insertTask(from: String, content: String): AgentMessage
 
     /** 恢复指定收件人尚未压缩的来信。 */
     suspend fun load(agentId: String, after: Long): List<AgentMessage>
@@ -51,10 +51,10 @@ class InMemoryAgentMailboxStore(
         message
     }
 
-    override suspend fun insertTask(from: String, content: String): String = mutex.withLock {
+    override suspend fun insertTask(from: String, content: String): AgentMessage = mutex.withLock {
         val id = nextId.incrementAndGet()
         val childId = "sa-$id"
-        messages += AgentMessage(
+        val message = AgentMessage(
             id = id,
             seq = sequencer.next(),
             from = from,
@@ -63,7 +63,8 @@ class InMemoryAgentMailboxStore(
             content = content,
             at = clock.now(),
         )
-        childId
+        messages += message
+        message
     }
 
     override suspend fun load(agentId: String, after: Long): List<AgentMessage> =

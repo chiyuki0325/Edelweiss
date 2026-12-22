@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent.background
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
@@ -120,6 +121,7 @@ class BackgroundTaskManager(
         intention: String?,
         foregroundWait: Duration,
         outputMaxBytes: Int,
+        onBackgrounded: (ActiveBackgroundTask) -> Unit = {},
         block: suspend () -> ToolOutcome,
     ): RunOrBackgroundResult {
         check(!closed.get()) { "BackgroundTaskManager is closed" }
@@ -188,6 +190,10 @@ class BackgroundTaskManager(
             throw error
         }
 
+        val active = managed.snapshot()
+        runCatching { onBackgrounded(active) }
+            .onFailure { logger.warn("Background task listener failed: id={}", managed.id, it) }
+
         // 4. 若该任务注册了输出探测且启用了心跳，挂接运行中状态监控协程；任务收尾前先取消它，防止晚到的心跳越过终态事件
         val promotedAt = clock.now()
         val monitorJob = if (runtimeEvents != null && heartbeatConfig != null) {
@@ -242,8 +248,8 @@ class BackgroundTaskManager(
         )
         return RunOrBackgroundResult.Backgrounded(
             taskId = managed.id,
-            outputPath = runCatching { progress.currentOutputPath() }.getOrNull(),
-            liveSummary = runCatching { progress.currentLiveSummary() }.getOrDefault(""),
+            outputPath = active.outputPath,
+            liveSummary = active.liveSummary,
         )
     }
 
@@ -398,6 +404,7 @@ class BackgroundTaskManager(
                     ).also(timeline::append)
                 }
                 activeTasks.remove(managed.id)
+                owner.emitEvent(AgentEvent.TaskCompleted(record))
                 logger.info(
                     "Background task finished: id={} agentId={} tool={} status={}",
                     managed.id, agentId, managed.toolName, status,
@@ -435,17 +442,17 @@ class BackgroundTaskManager(
     /** 当前仍在运行的后台任务快照，供尾部提示词展示。 */
     fun activeTasks(): List<ActiveBackgroundTask> = activeTasks.values
         .sortedBy { it.id }
-        .map { managed ->
-            ActiveBackgroundTask(
-                id = managed.id,
-                toolName = managed.toolName,
-                originalMotivation = managed.originalMotivation,
-                intention = managed.intention,
-                startedAt = managed.startedAt,
-                liveSummary = runCatching { managed.progress.currentLiveSummary() }.getOrDefault(""),
-                outputPath = runCatching { managed.progress.currentOutputPath() }.getOrNull(),
-            )
-        }
+        .map { it.snapshot() }
+
+    private fun ManagedTask.snapshot() = ActiveBackgroundTask(
+        id = id,
+        toolName = toolName,
+        originalMotivation = originalMotivation,
+        intention = intention,
+        startedAt = startedAt,
+        liveSummary = runCatching { progress.currentLiveSummary() }.getOrDefault(""),
+        outputPath = runCatching { progress.currentOutputPath() }.getOrNull(),
+    )
 
     internal val timeline = RecordTimeline<BackgroundTaskRecord>()
 

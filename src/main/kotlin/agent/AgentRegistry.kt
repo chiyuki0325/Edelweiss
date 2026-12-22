@@ -291,6 +291,7 @@ class AgentRegistry(
                 tools = llmTools,
                 spec = compactionSpec,
                 instructionPrompt = { compactionSpec.instructionPrompt(agent) },
+                onEvent = agent::emitEvent,
                 contextWindowTokens = contextWindowTokens,
             )
         }

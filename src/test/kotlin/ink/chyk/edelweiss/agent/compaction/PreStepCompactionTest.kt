@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.agent.compaction
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentContext
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
@@ -88,6 +89,7 @@ class PreStepCompactionTest {
             tools = emptyList(),
             spec = spec,
             instructionPrompt = { "COMPACT_NOW" },
+            onEvent = agent::emitEvent,
             contextWindowTokens = contextWindowTokens,
         )
         val budgetHook = ContextBudgetHook(
@@ -174,6 +176,8 @@ class PreStepCompactionTest {
             sequencer = sequencer,
         )
 
+        val events = CopyOnWriteArrayList<AgentEvent>()
+        agent.addEventListener { events += it }
         try {
             val result = agent.runAndAwait()
             assertEquals(RunEndReason.COMPLETED, result.reason)
@@ -188,6 +192,8 @@ class PreStepCompactionTest {
 
             val mainText = calls[1].flattenedText()
             val request = assertNotNull(agent.lastRequest)
+            assertEquals(calls[0], events.filterIsInstance<AgentEvent.CompactionStarted>().single().call)
+            assertEquals(request.snapshot.checkpoint, events.filterIsInstance<AgentEvent.CompactionCompleted>().single().checkpoint)
             assertEquals(calls[1], request.call)
             assertEquals("SUMMARY_OF_RECENT", request.snapshot.checkpoint?.summary)
             assertEquals(timeline.entries(), request.snapshot.entries)

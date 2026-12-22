@@ -128,7 +128,7 @@ open class AgentScheduler(
      * 空闲且没有被 [hold] 住就立刻启动；否则原因进待跑队列，等回到空闲且阻断解除后自动拉起。
      */
     fun requestRun(reason: RunTrigger, interrupt: Boolean = false) {
-        withLock {
+        updateState {
             if (closed) {
                 logger.info("Run request ignored: agentId={} reason={} state=closed", agent.id, reason)
                 return
@@ -200,7 +200,7 @@ open class AgentScheduler(
 
     /** 叠加一个阻断原因。存在任一阻断时不启动新的运行，阻断期间到达的请求照常进待跑队列。 */
     fun hold(reason: HoldReason) {
-        withLock {
+        updateState {
             if (closed || !holds.add(reason)) return
             logger.info("Scheduler held: agentId={} reason={} pending={}", agent.id, reason, pendingReasons.size)
             onHeld(reason)
@@ -210,7 +210,7 @@ open class AgentScheduler(
 
     /** 解除一个阻断原因；队列非空且没有别的阻断时立刻拉起。 */
     fun release(reason: HoldReason) {
-        withLock {
+        updateState {
             if (closed || !holds.remove(reason)) return
             logger.info("Scheduler released: agentId={} reason={} pending={}", agent.id, reason, pendingReasons.size)
             onReleased(reason)
@@ -290,7 +290,7 @@ open class AgentScheduler(
         startedRunReasons = reasons
         stepConsumedUpToSeq = null
         activeRunReasons = reasons
-        if (!agent.start()) {
+        if (!agent.start(reasons)) {
             logger.info("Run start rejected: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
             startedRunReasons = previousStarted
             stepConsumedUpToSeq = previousConsumed
@@ -324,8 +324,18 @@ open class AgentScheduler(
         }
     }
 
+    protected inline fun <T> updateState(block: () -> T): T = withLock {
+        try {
+            block()
+        } finally {
+            if (lock.holdCount == 1) onStateChanged()
+        }
+    }
+
+    protected open fun onStateChanged() {}
+
     private fun onStepCompleted(event: AgentEvent.StepCompleted) {
-        withLock {
+        updateState {
             if (closed || !runInFlight) return
             stepConsumedUpToSeq = maxOf(stepConsumedUpToSeq ?: Long.MIN_VALUE, event.readUpToSeq)
             // 已被本步快照读走的原因在后续 step 或打断重跑里都不应再重复触发尾部提示
@@ -350,7 +360,7 @@ open class AgentScheduler(
         seq?.let { it <= readUpToSeq } ?: true
 
     private fun onRunEnd(event: AgentEvent.RunEnded) {
-        withLock {
+        updateState {
             if (closed || !runInFlight) return
             runInFlight = false
             val bySelf = interruptedBySelf

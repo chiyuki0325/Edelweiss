@@ -28,6 +28,7 @@ import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import java.nio.file.Path
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
 import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
+import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
@@ -45,6 +46,7 @@ import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.skills.scanSkills
 import io.ktor.client.HttpClient
 import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -56,8 +58,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -122,8 +122,13 @@ class ChatSession(
     @Volatile
     private var state: RunningState? = null
 
-    private val timelineChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val changes = timelineChanges.asSharedFlow()
+    private val timelineListeners = CopyOnWriteArrayList<(ChatMutation) -> Unit>()
+
+    internal fun addTimelineListener(listener: (ChatMutation) -> Unit): () -> Unit {
+        timelineListeners += listener
+        return { timelineListeners.remove(listener) }
+    }
+
     val title: String? get() = timeline.currentTitle
     val chatId: String get() = adapter.chatId
     val agentId: String get() = "chat:$chatId"
@@ -333,7 +338,6 @@ class ChatSession(
 
     private fun handleTypingEvent(indicator: WorkingTypingIndicator, event: AgentEvent) {
         when (event) {
-            is AgentEvent.RequestStarted -> Unit
             is AgentEvent.StepCompleted ->
                 indicator.onStepCompleted(event.stepNumber, event.willContinue)
 
@@ -345,6 +349,7 @@ class ChatSession(
 
             is AgentEvent.RunEnded ->
                 indicator.onRunEnded()
+            else -> Unit
         }
     }
 
@@ -405,19 +410,19 @@ class ChatSession(
     /** 平台按群串行提交已脱敏的事件。OneBot 在同一事务中确认原始收件箱记录。 */
     suspend fun accept(event: ChatEvent, acknowledge: () -> Unit = {}) {
         val running = requireNotNull(state) { "Chat session stopped: $chatId" }
-        val node = running.agent.withHistoryLock {
-            val mutation = repository.write {
+        val mutation = running.agent.withHistoryLock {
+            repository.write {
                 archive(event)
                 val changes = ChatProjector(::nextSeq).project(event, timeline, running.agent.readUpToSeq)
                 apply(chatId, changes, timeline.compactedTitle)
                 acknowledge()
                 changes
-            }
-            timeline.apply(mutation)
-            mutation.newMessage
+            }.also(timeline::apply)
         }
-
-        timelineChanges.tryEmit(Unit)
+        for (listener in timelineListeners) {
+            runCatching { listener(mutation) }.onFailure { logger.warn("Chat timeline listener failed", it) }
+        }
+        val node = mutation.newMessage
         // 即使第一条入站事件是反应或编辑，也可以提前查询自身身份，供后续 @ 判定使用。
         triggerSelfUserRefresh(running)
         if (node == null || node.message.isMyself || node.message.isSelfSent) return

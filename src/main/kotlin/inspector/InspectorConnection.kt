@@ -1,0 +1,107 @@
+package ink.chyk.edelweiss.inspector
+
+import ink.chyk.edelweiss.agent.AgentEvent
+import io.ktor.server.websocket.DefaultWebSocketServerSession
+import io.ktor.websocket.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.*
+
+@Serializable
+private data class Subscription(val type: String, val agentId: String? = null, val chatId: String? = null)
+
+/** 每条连接独立订阅。确认帧与数据帧在同一队列排队，序列化和网络写入都在发送协程中进行。 */
+internal class InspectorConnection(private val detach: (InspectorConnection) -> Unit) : AutoCloseable {
+    private val agents = mutableSetOf<String>()
+    private val chats = mutableSetOf<String>()
+    private val outbox = Channel<() -> JsonObject>(256)
+    val frames = outbox.receiveAsFlow().map { it() }
+
+    @Synchronized
+    fun publish(update: InspectorEvent) {
+        val detailed = if (update.agentId != null) update.agentId in agents else update.chatId in chats
+        if (!detailed && (update.event is AgentEvent.RequestDelta || update.scheduler != null)) return
+        enqueue { update.toJson(detailed) }
+    }
+
+    private var previousGraph: Topology? = null
+
+    fun topology(graph: Topology) {
+        if (graph == previousGraph) return
+        previousGraph = graph
+        enqueue {
+            buildJsonObject {
+                put("type", "topology")
+                put("topology", json(graph))
+            }
+        }
+    }
+
+    @Synchronized
+    fun command(text: String) {
+        val command = try {
+            inspectorJson.decodeFromString<Subscription>(text)
+        } catch (_: SerializationException) {
+            return errorReply("Invalid subscription JSON")
+        }
+        val keys = when {
+            command.agentId != null && command.chatId == null -> agents
+            command.chatId != null && command.agentId == null -> chats
+            else -> return errorReply("Specify exactly one of agentId or chatId")
+        }
+        val id = command.agentId ?: command.chatId!!
+        if (id.isBlank()) return errorReply("Empty subscription id")
+        val reply = when (command.type) {
+            "subscribe" -> {
+                keys.add(id)
+                "subscribed"
+            }
+            "unsubscribe" -> {
+                keys.remove(id)
+                "unsubscribed"
+            }
+            else -> return errorReply("Expected subscribe or unsubscribe")
+        }
+        enqueue { json(command.copy(type = reply)).jsonObject }
+    }
+
+    private fun errorReply(message: String) = enqueue {
+        buildJsonObject {
+            put("type", "error")
+            put("message", message)
+        }
+    }
+
+    private fun enqueue(frame: () -> JsonObject) {
+        // 慢客户端需要重连并重新取得初始状态，不能让 agent 等待浏览器。
+        if (outbox.trySend(frame).isFailure) outbox.close()
+    }
+
+    suspend fun serve(socket: DefaultWebSocketServerSession) = coroutineScope {
+        val sender = launch {
+            frames.collect { socket.send(it.toString()) }
+            socket.close(CloseReason(1013, "Event queue full, reconnect and reload"))
+        }
+        try {
+            for (frame in socket.incoming) {
+                if (frame !is Frame.Text) {
+                    socket.close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Expected JSON text"))
+                    break
+                }
+                command(frame.readText())
+            }
+        } finally {
+            sender.cancel()
+        }
+    }
+
+    override fun close() {
+        detach(this)
+        outbox.cancel()
+    }
+}

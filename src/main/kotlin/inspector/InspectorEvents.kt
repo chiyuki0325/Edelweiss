@@ -3,18 +3,22 @@ package ink.chyk.edelweiss.inspector
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentState
+import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
+import ink.chyk.edelweiss.chat.timeline.ChatMutation
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.*
 
-@Serializable
 internal data class InspectorEvent(
     val type: String,
     val chatId: String,
@@ -22,19 +26,71 @@ internal data class InspectorEvent(
     val instanceId: String? = null,
     val state: AgentState? = null,
     val event: AgentEvent? = null,
+    val parentId: String? = null,
+    val mutation: ChatMutation? = null,
+    val scheduler: ChatAgentScheduler.ChatSnapshot? = null,
     val at: Instant = Clock.System.now(),
-)
+) {
+    fun toJson(detailed: Boolean) = buildJsonObject {
+        put("type", type)
+        put("chatId", chatId)
+        put("agentId", agentId)
+        put("instanceId", instanceId)
+        put("state", state?.name)
+        put("at", at.toString())
+        if (type == "created") put("parentId", parentId)
+        put("event", when {
+            event != null -> event.toJson(detailed)
+            detailed && mutation != null -> buildJsonObject {
+                put("type", "chatUpdated")
+                put("mutation", json(mutation))
+            }
+            detailed && scheduler != null -> buildJsonObject {
+                put("type", "schedulerChanged")
+                put("scheduler", scheduler.toJson())
+            }
+            else -> JsonNull
+        })
+    }
+}
 
 internal class InspectorEvents {
-    private val updates = MutableSharedFlow<InspectorEvent>(
-        extraBufferCapacity = 256,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val stream = updates.asSharedFlow()
+    private val connections = CopyOnWriteArrayList<InspectorConnection>()
+
+    private val topologyChanged = Channel<Unit>(Channel.CONFLATED)
+
+    /** 状态变化时合并相邻通知。平台连接独立于 agent 生命周期，空闲时也要检查连接状态。 */
+    fun observeTopology(scope: CoroutineScope, read: () -> Topology) {
+        scope.launch {
+            while (isActive) {
+                withTimeoutOrNull(5_000) { topologyChanged.receive() }
+                if (connections.isEmpty()) continue
+                delay(100)
+                val graph = read()
+                for (connection in connections) connection.topology(graph)
+            }
+        }
+    }
+
+    fun connect() = InspectorConnection { connections.remove(it) }.also {
+        connections += it
+        topologyChanged.trySend(Unit)
+    }
+
+    private fun broadcast(event: InspectorEvent) {
+        for (connection in connections) connection.publish(event)
+        if (event.type != "agent" || event.event is AgentEvent.TaskStarted || event.event is AgentEvent.TaskCompleted) {
+            topologyChanged.trySend(Unit)
+        }
+    }
 
     fun observe(agent: Agent) {
         fun publish(type: String, event: AgentEvent? = null, state: AgentState = agent.state.value) {
-            updates.tryEmit(InspectorEvent(type, agent.chatId, agent.id, agent.instanceId, state, event))
+            if (connections.isEmpty()) return
+            broadcast(InspectorEvent(
+                type, agent.chatId, agent.id, agent.instanceId, state, event,
+                parentId = agent.parentMailbox?.ownerId,
+            ))
         }
 
         publish("created")
@@ -50,8 +106,15 @@ internal class InspectorEvents {
     }
 
     fun observe(session: ChatSession, scope: CoroutineScope) {
+        val unsubscribe = session.addTimelineListener { mutation ->
+            broadcast(InspectorEvent("timeline", session.chatId, mutation = mutation))
+        }
+        scope.coroutineContext.job.invokeOnCompletion { unsubscribe() }
+        val scheduler = session.scheduler ?: return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            session.changes.collect { updates.tryEmit(InspectorEvent("timeline", session.chatId)) }
+            scheduler.changes.collect {
+                broadcast(InspectorEvent("scheduler", session.chatId, scheduler = it))
+            }
         }
     }
 }

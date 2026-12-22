@@ -80,7 +80,7 @@ internal fun ChatAgentScheduler.ChatSnapshot.toJson() = buildJsonObject {
     put("interruptedAfterStep", interruptedAfterStep)
 }
 
-private fun RunTrigger.toJson() = buildJsonObject {
+internal fun RunTrigger.toJson() = buildJsonObject {
     put("seq", seq)
     when (val trigger = this@toJson) {
         is ChatTrigger.Message -> {

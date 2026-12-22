@@ -14,6 +14,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 
@@ -101,8 +103,8 @@ class ChatAgentScheduler(
      * 即时消息绕过防抖直接提交；普通消息先攒批。正在推理时交给父类按 [interruptInFlight] 决定掐不掐断，
      * 掐断后仍然继续防抖。
      */
-    fun onMessage(trigger: ChatTrigger.Message = ChatTrigger.Message()): Unit = withLock {
-        if (isClosed) return@withLock
+    fun onMessage(trigger: ChatTrigger.Message = ChatTrigger.Message()): Unit = updateState {
+        if (isClosed) return@updateState
         logger.info(
             "Scheduler message: agentId={} mentioned={} replied={} associatedChannelPost={} state={} offline={}",
             agent.id, trigger.isMentioned, trigger.isReplied, trigger.isAssociatedChannelPost,
@@ -110,7 +112,7 @@ class ChatAgentScheduler(
         )
         if (trigger.seq != null && isSettledLocked(trigger.seq)) {
             logger.info("Scheduler message ignored (already settled): agentId={} seq={}", agent.id, trigger.seq)
-            return@withLock
+            return@updateState
         }
         val immediate = trigger.isMentioned || trigger.isReplied || trigger.isAssociatedChannelPost
         cancelTimer()
@@ -119,7 +121,7 @@ class ChatAgentScheduler(
             pendingDebounceSeq = null
             stopWaitingLocked()
             requestRun(trigger, interrupt = interruptInFlight)
-            return@withLock
+            return@updateState
         }
         pendingDebounce = true
         trigger.seq?.let { seq ->
@@ -139,9 +141,9 @@ class ChatAgentScheduler(
     }
 
     /** 收到正在输入信号。只延长等待窗口，不单独拉起运行。 */
-    fun onTyping(userId: String? = null): Unit = withLock {
-        if (isClosed) return@withLock
-        if (userId != null && userId in debounce.typingExemptUsers) return@withLock
+    fun onTyping(userId: String? = null): Unit = updateState {
+        if (isClosed) return@updateState
+        if (userId != null && userId in debounce.typingExemptUsers) return@updateState
         lastTypingAtMs = now()
         if (batchDeadlineMs != null || timer != null) scheduleWaitLocked(extend = true)
     }
@@ -251,17 +253,17 @@ class ChatAgentScheduler(
         }
     }
 
-    private fun onTimer(generation: Long): Unit = withLock {
-        if (isClosed || generation != timerGeneration) return@withLock
+    private fun onTimer(generation: Long): Unit = updateState {
+        if (isClosed || generation != timerGeneration) return@updateState
         timer = null
-        if (hasAnyHold || agent.state.value > AgentState.IDLE) return@withLock
+        if (hasAnyHold || agent.state.value > AgentState.IDLE) return@updateState
         val nowMs = now()
         val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs)
         val typingIsRecent = nowMs - lastTypingAtMs < TYPING_VALIDITY_MS
         if (typingIsRecent && nowMs < deadlineMs) {
             logger.info("Debounce timer extended by typing: agentId={} deadlineInMs={}", agent.id, deadlineMs - nowMs)
             scheduleWaitLocked(extend = true)
-            return@withLock
+            return@updateState
         }
         logger.info("Debounce timer fired: agentId={} requesting run", agent.id)
         val batched = ChatTrigger.Message(seq = pendingDebounceSeq)
@@ -310,6 +312,13 @@ class ChatAgentScheduler(
         val pendingDebounceSeq: Long?,
         val interruptedAfterStep: Boolean,
     )
+
+    private val stateChanges = MutableStateFlow<ChatSnapshot?>(null)
+    internal val changes = stateChanges.filterNotNull()
+
+    override fun onStateChanged() {
+        if (stateChanges.subscriptionCount.value > 0) stateChanges.value = chatSnapshot()
+    }
 
     internal fun chatSnapshot(): ChatSnapshot = withLock {
         ChatSnapshot(snapshot(), debounceWaiting, batchDeadlineMs, pendingDebounceSeq, isInterruptedAfterStep())

@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent.compaction
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentRegistry
@@ -62,6 +63,7 @@ class ContextCompactor(
     /** 模型物理上下文窗口（token 数）；待压缩前缀超过其安全上限时从最旧处掐头跳过。 */
     private val contextWindowTokens: Long = ModelConfig.DEFAULT_CONTEXT_WINDOW_TOKENS,
     private val clock: Clock = Clock.System,
+    private val onEvent: (AgentEvent) -> Unit = {},
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val safeWindowTokens: Long = safeContextWindow(contextWindowTokens)
@@ -123,13 +125,14 @@ class ContextCompactor(
         var lastError: Exception? = null
         for (attempt in 1..spec.maxAttempts) {
             val checkpoint = try {
-                buildCheckpoint()
+                buildCheckpoint(attempt - 1)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: NothingToCompactException) {
                 logger.debug("Skipping compaction for {}: {}", context.agentId, error.message)
                 return CompactionOutcome.NothingToCompact
             } catch (error: Exception) {
+                onEvent(AgentEvent.CompactionFailed(error.toString(), attempt < spec.maxAttempts))
                 lastError = error
                 logger.warn(
                     "Compaction attempt failed: agentId={} attempt={}/{} error={}",
@@ -146,8 +149,10 @@ class ContextCompactor(
             return withContext(NonCancellable) {
                 try {
                     context.applyCompaction(checkpoint)
+                    onEvent(AgentEvent.CompactionCompleted(checkpoint))
                     CompactionOutcome.Compacted
                 } catch (error: Exception) {
+                    onEvent(AgentEvent.CompactionFailed(error.toString(), willRetry = false))
                     logger.error(
                         "Failed to commit compaction: agentId={}",
                         context.agentId, error,
@@ -166,7 +171,7 @@ class ContextCompactor(
     //region 切片与请求组装
 
     /** 未读区计入保留预算，但切点不能越过读取压缩材料时的已读位置。 */
-    private suspend fun buildCheckpoint(): CompactionCheckpoint {
+    private suspend fun buildCheckpoint(attempt: Int): CompactionCheckpoint {
         val history = context.readForCompaction()
         val previous = history.checkpoint
         val leading = history.leading
@@ -219,7 +224,9 @@ class ContextCompactor(
         val messages = context.buildPrefix(leading, entries.subList(start, cut), previous, start > 0)
         val fullMessages = messages + instructionMessage
 
-        val assistant = execute(LlmCall(messages = fullMessages, system = system, tools = tools))
+        val call = LlmCall(messages = fullMessages, system = system, tools = tools)
+        onEvent(AgentEvent.CompactionStarted(attempt, previous, cutoffSeq, call))
+        val assistant = execute(call)
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
         val summary = extractPlainText(assistant)
 

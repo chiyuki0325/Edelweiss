@@ -31,11 +31,15 @@ class AgentRequestTest {
             listOf(LlmOutputContent.Text("ok"))
         }
         newTestAgent("test", llm, listOf(inbox), hooks = listOf(hook), sequencer = sequencer).use { agent ->
+            val requests = mutableListOf<AgentRequest>()
+            agent.addEventListener { if (it is AgentEvent.RequestStarted) requests += it.request }
             val original = agent.receive("child", AgentMessageType.MESSAGE, "before")
             assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
             agent.receive("child", AgentMessageType.MESSAGE, "after")
 
             val request = assertNotNull(agent.lastRequest)
+            assertEquals(calls, requests.map { it.call })
+            assertEquals(listOf(0, 1), requests.map { it.attempt })
             assertEquals(listOf(original), request.snapshot.entries)
             assertEquals(1, request.attempt)
             assertEquals("attempt 1", request.call.system)

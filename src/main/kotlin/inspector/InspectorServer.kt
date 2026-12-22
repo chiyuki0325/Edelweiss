@@ -9,9 +9,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.websocket.*
-import io.ktor.websocket.*
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 
@@ -48,6 +46,7 @@ internal class InspectorServer(
             timeout = 20.seconds
             maxFrameSize = 4096
         }
+        events.observeTopology(this, queries::topology)
         app.chatSessionRegistry.all.forEach { events.observe(it, this) }
         routing {
             get("/") { call.respondText(page, ContentType.Text.Html) }
@@ -83,17 +82,7 @@ internal class InspectorServer(
                     detail("mailbox") { queries.mailbox(it) }
                 }
                 webSocket("/events") {
-                    val sender = launch {
-                        events.stream.collect { send(inspectorJson.encodeToString(it)) }
-                    }
-                    try {
-                        for (frame in incoming) {
-                            close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Read-only stream"))
-                            break
-                        }
-                    } finally {
-                        sender.cancel()
-                    }
+                    events.connect().use { it.serve(this) }
                 }
             }
         }

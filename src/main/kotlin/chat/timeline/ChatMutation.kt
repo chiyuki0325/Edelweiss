@@ -1,8 +1,10 @@
 package ink.chyk.edelweiss.chat.timeline
 
 import ink.chyk.edelweiss.chat.model.ChatUser
+import kotlinx.serialization.Serializable
 
 /** 同一次投影的落库和内存更新共用这一份变更。 */
+@Serializable
 data class ChatMutation(
     val appended: List<ChatNode> = emptyList(),
     val replaced: List<ChatNode> = emptyList(),
