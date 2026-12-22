@@ -1,8 +1,4 @@
-# Edelweiss Next Agent Guide (WIP)
-
-## 什么是 Edelweiss？
-
-Edelweiss 本来是用 TS 编写的一个聊天用 Agent 框架，本分支（Edelweiss Next）是对其的重构，使用 Kotlin 语言实现。
+# Edelweiss Agent Guide
 
 ## 关于设计
 
