@@ -22,10 +22,10 @@ import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.model.parseCommand
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
-import java.nio.file.Path
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
 import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
 import ink.chyk.edelweiss.chat.timeline.ChatMutation
@@ -45,6 +45,7 @@ import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.skills.scanSkills
 import io.ktor.client.HttpClient
+import java.nio.file.Path
 import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,6 +65,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
+
+private const val INSPECT_LABEL = "打开 Edelweiss Inspector"
+private val inspectorTicket = Regex("""#inspect=[A-Za-z0-9_-]{43}""")
 
 private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 
@@ -90,6 +94,7 @@ class ChatSession(
     private val mcpManager: McpClientManager,
     private val clock: Clock = Clock.System,
     internal val zone: ZoneId = ZoneId.systemDefault(),
+    private val inspectorLink: ((String) -> String)? = null,
 ) : AutoCloseable {
     // 把同生共死的运行期资源打成一个包，由 start/stop 原子切换，避免平铺多个可空字段造成状态撕裂。
     private class RunningState(
@@ -97,12 +102,16 @@ class ChatSession(
         val scheduler: ChatAgentScheduler,
         val scope: CoroutineScope,
         val schedulingQueue: Channel<ChatNode.Message>,
-        val notices: Channel<String>,
+        val notices: Channel<OutgoingMessage>,
         val compacting: AtomicBoolean,
         val consumerJob: Job,
         val typingIndicator: WorkingTypingIndicator?,
         val removeAgentEventListener: () -> Unit,
     )
+
+    private fun RunningState.notice(text: String, disableLinkPreview: Boolean = false) {
+        notices.trySend(OutgoingMessage(text, disableLinkPreview = disableLinkPreview))
+    }
 
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
@@ -304,7 +313,7 @@ class ChatSession(
             agent.addEventListener { event -> handleTypingEvent(typingIndicator, event) }
         }
         val schedulingQueue = Channel<ChatNode.Message>(chatConfig.eventQueueCapacity)
-        val notices = Channel<String>(Channel.UNLIMITED)
+        val notices = Channel<OutgoingMessage>(Channel.UNLIMITED)
         lateinit var running: RunningState
         val consumerJob = scope.launch(start = CoroutineStart.LAZY) {
             for (node in schedulingQueue) handleMessageSafely(running, node)
@@ -323,9 +332,9 @@ class ChatSession(
         consumerJob.start()
         scope.launch {
             // 机械回复按入队顺序逐条发送，不占用串行事件循环
-            for (text in notices) {
+            for (notice in notices) {
                 try {
-                    adapter.sendMessage(OutgoingMessage(text))
+                    adapter.sendMessage(notice)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -410,6 +419,24 @@ class ChatSession(
     /** 平台按群串行提交已脱敏的事件。OneBot 在同一事务中确认原始收件箱记录。 */
     suspend fun accept(event: ChatEvent, acknowledge: () -> Unit = {}) {
         val running = requireNotNull(state) { "Chat session stopped: $chatId" }
+        val message = event.payload as? ChatEventPayload.Message
+        val command = when (val first = message?.content?.firstOrNull()) {
+            is ChatContent.Command -> first
+            is ChatContent.Text -> parseCommand(first.text)
+            else -> null
+        }
+        if (command?.name == "inspect" && message != null && isAddressedToMe(command)) {
+            repository.write { acknowledge() }
+            if (!message.isMyself && !message.isSelfSent && chatConfig.inspector.allows(message.sender?.id)) {
+                inspectorLink?.let { running.notice("[$INSPECT_LABEL](${it(chatId)})", disableLinkPreview = true) }
+            }
+            return
+        }
+        val content = message?.content ?: (event.payload as? ChatEventPayload.Edit)?.content
+        if (content != null && isInspectorNotice(content, message)) {
+            repository.write { acknowledge() }
+            return
+        }
         val mutation = running.agent.withHistoryLock {
             repository.write {
                 archive(event)
@@ -432,6 +459,19 @@ class ChatSession(
                 "Chat scheduling queue {}: chatId={} seq={} messageId={} receivedAt={}; message remains in history",
                 if (result.isClosed) "closed" else "full", chatId, node.seq, node.message.messageId, node.receivedAt,
             )
+        }
+    }
+
+    private fun isInspectorNotice(content: List<ChatContent>, message: ChatEventPayload.Message?): Boolean {
+        val text = content.plainText()
+        if ((message?.isSelfSent == true || message?.isMyself == true) && text.trim() == INSPECT_LABEL) return true
+        if (inspectorTicket.containsMatchIn(text) || inspectorTicket.containsMatchIn(message?.replyQuoteText.orEmpty())) return true
+        return content.any {
+            when (it) {
+                is ChatContent.Link -> inspectorTicket.containsMatchIn(it.url)
+                is ChatContent.LinkPreview -> inspectorTicket.containsMatchIn(it.url)
+                else -> false
+            }
         }
     }
 
@@ -519,7 +559,7 @@ class ChatSession(
             "offline" -> {
                 if (!running.scheduler.isOffline) {
                     setOffline(running, offline = true)
-                    running.notices.trySend(OFFLINE_NOTICE)
+                    running.notice(OFFLINE_NOTICE)
                 }
                 true
             }
@@ -527,7 +567,7 @@ class ChatSession(
             "online" -> {
                 if (running.scheduler.isOffline) {
                     setOffline(running, offline = false)
-                    running.notices.trySend(ONLINE_NOTICE)
+                    running.notice(ONLINE_NOTICE)
                 }
                 true
             }
@@ -550,12 +590,12 @@ class ChatSession(
     private fun compactInBackground(running: RunningState) {
         running.scope.launch {
             if (!running.compacting.compareAndSet(false, true)) {
-                running.notices.trySend(COMPACT_BUSY_NOTICE)
+                running.notice(COMPACT_BUSY_NOTICE)
                 return@launch
             }
             try {
-                running.notices.trySend(COMPACT_START_NOTICE)
-                running.notices.trySend(
+                running.notice(COMPACT_START_NOTICE)
+                running.notice(
                     when (running.agent.compact()) {
                         CompactionOutcome.Compacted -> COMPACT_DONE_NOTICE
                         CompactionOutcome.NothingToCompact -> COMPACT_NOTHING_NOTICE
@@ -567,7 +607,7 @@ class ChatSession(
                 throw error
             } catch (error: Exception) {
                 logger.error("Manual compaction failed: chatId={}", chatId, error)
-                running.notices.trySend(COMPACT_FAILED_NOTICE)
+                running.notice(COMPACT_FAILED_NOTICE)
             } finally {
                 running.compacting.set(false)
             }

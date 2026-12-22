@@ -84,7 +84,8 @@ export const tone = (n: Item) =>
 
 export function Glyph({ node }: { node: Item }) {
   const icons = {
-    client: node.key === 'telegram' ? <img src="/breeze/telegram.svg" alt="" draggable={false} /> : <PeopleColor />,
+    client:
+      node.key === 'telegram' ? <img src="./breeze/telegram.svg" alt="" draggable={false} /> : <PeopleColor />,
     group: <ClockColor />,
     adapter: <PuzzlePieceColor />,
     chat: <ChatMultipleColor />,
@@ -99,7 +100,7 @@ export function Glyph({ node }: { node: Item }) {
 export function ReasoningIcon() {
   return (
     <svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true" className="reasoning-icon">
-      <use href="/reasoning.svg#reasoning" />
+      <use href="./reasoning.svg#reasoning" />
     </svg>
   )
 }

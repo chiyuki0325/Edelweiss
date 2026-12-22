@@ -126,7 +126,7 @@ class TelegramClient(
     suspend fun sendMessage(chatId: String, message: OutgoingMessage): TelegramMessage {
         if (message.attachments.isEmpty()) {
             val htmlText = renderTelegramHtml(message.text, foldLongMessage = true)
-            return sendMessage(chatId, htmlText, message.replyToMessageId, html = true)
+            return sendMessage(chatId, htmlText, message.replyToMessageId, html = true, disableLinkPreview = message.disableLinkPreview)
         }
         val renderedCaption = message.text
             .takeIf { it.isNotEmpty() }
@@ -162,7 +162,9 @@ class TelegramClient(
         text: String,
         replyToMessageId: String? = null,
         html: Boolean = false,
+        disableLinkPreview: Boolean = false,
     ): TelegramMessage = decode(call("sendMessage", buildJsonObject {
+        if (disableLinkPreview) put("disableLinkPreview", true)
         put("chatId", rawChatId(chatId))
         put("text", text)
         put("html", html)

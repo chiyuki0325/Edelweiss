@@ -35,6 +35,7 @@ data class OutgoingMessage(
     val text: String = "",
     val replyToMessageId: String? = null, // 当前chat内被回复消息的平台原始ID
     val attachments: List<OutgoingAttachment> = emptyList(),
+    val disableLinkPreview: Boolean = false,
 ) {
     init {
         require(text.isNotBlank() || attachments.isNotEmpty()) { "Message must contain text or attachments" }

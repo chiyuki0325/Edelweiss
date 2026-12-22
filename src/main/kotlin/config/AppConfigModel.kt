@@ -4,6 +4,7 @@ import com.sksamuel.hoplite.ConfigLoaderBuilder
 import com.sksamuel.hoplite.ExperimentalHoplite
 import com.sksamuel.hoplite.addPathSource
 import java.net.Proxy
+import java.net.URI
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.time.Duration
@@ -97,10 +98,27 @@ data class AppConfig(
     }
 }
 
-data class InspectorConfig(val port: Int = 13003) {
+data class InspectorConfig(
+    val enabled: Boolean = false,
+    val port: Int = 13003,
+    val publicUrl: String? = null,
+    val password: String = "",
+) {
+    val baseUrl: String get() = (publicUrl ?: "http://127.0.0.1:$port").trimEnd('/') + "/"
+
     init {
         require(port in 1..65535) { "inspector.port必须为有效端口" }
+        require(!enabled || password.isNotBlank()) { "启用 Inspector 时必须设置 inspector.password" }
+        val uri = URI(baseUrl)
+        require(uri.scheme in setOf("http", "https") && uri.host != null &&
+            uri.userInfo == null && uri.query == null && uri.fragment == null) { "inspector.publicUrl 必须是 HTTP(S) 基地址" }
     }
+
+    override fun toString() = "InspectorConfig(enabled=$enabled, port=$port, publicUrl=$publicUrl, password=***)"
+}
+
+data class ChatInspectorConfig(val enabledUsers: List<String> = emptyList()) {
+    fun allows(id: String?) = !id.isNullOrBlank() && (id in enabledUsers || "everyone" in enabledUsers)
 }
 
 /** 单个chat的消费配置，接入目标由AppConfig.chats的key指定。 */
@@ -109,6 +127,7 @@ data class ChatConfig(
     val model: String = "primary",
     /** 该聊天的工作区运行时配置；不配置时使用本机默认命令前缀。 */
     val runtime: RuntimeConfig = RuntimeConfig(),
+    val inspector: ChatInspectorConfig = ChatInspectorConfig(),
     /**
      * 本 chat 的提示词覆盖文件夹，相对工作目录；不配置时默认是 `./prompts`。
      * 该 chat 用到的提示词模板按「本文件夹 → classpath `prompts/`」查找同名文件。

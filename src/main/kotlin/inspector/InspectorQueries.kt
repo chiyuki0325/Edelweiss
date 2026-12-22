@@ -27,6 +27,7 @@ internal data class Node(
     val taskId: Long? = null,
     val debounceWindow: ChatAgentScheduler.DebounceWindow? = null,
     val failure: String? = null,
+    @kotlinx.serialization.Transient val chatId: String? = null,
 )
 
 @Serializable
@@ -38,7 +39,14 @@ internal data class Edge(
 )
 
 @Serializable
-internal data class Topology(val nodes: List<Node>, val edges: List<Edge>)
+internal data class Topology(val nodes: List<Node>, val edges: List<Edge>) {
+    fun forChat(chatId: String?): Topology {
+        if (chatId == null) return this
+        val visible = nodes.filter { it.chatId == chatId }
+        val ids = visible.mapTo(mutableSetOf()) { it.id }
+        return Topology(visible, edges.filter { it.from in ids && it.to in ids })
+    }
+}
 
 internal class InspectorQueries(private val app: EdelweissApp) {
     //region 聊天标题
@@ -87,12 +95,12 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             nodes += Node("client:${client.platform}", "client", client.platform, client.platform, state)
         }
         for ((id, adapter) in app.adapters) {
-            nodes += Node("adapter:$id", "adapter", id, adapter.javaClass.simpleName)
+            nodes += Node("adapter:$id", "adapter", id, adapter.javaClass.simpleName, chatId = id)
             edges += Edge("client:${adapter.client.platform}", "adapter:$id", "client")
         }
         for ((id, chat) in sessions) {
             val state = if (chat.scheduler?.isOffline == true) "OFFLINE" else "ONLINE"
-            nodes += Node("chat:$id", "chat", id, title(chat) ?: id, state, debounceWindow = chat.scheduler?.debounceWindow)
+            nodes += Node("chat:$id", "chat", id, title(chat) ?: id, state, debounceWindow = chat.scheduler?.debounceWindow, chatId = id)
             edges += Edge("adapter:$id", "chat:$id", "adapter")
         }
         val failures = app.modelRequests.lastFailures(agents.keys)
@@ -101,6 +109,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             val failure = failures[id]
             nodes += Node(
                 "agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId,
+                chatId = agent.chatId,
                 failure = runFailures[id] ?: failure?.let { row ->
                     row.error?.let { it.status?.let { code -> "HTTP $code" } ?: it.type.substringAfterLast('.') }
                         ?: row.status
@@ -120,7 +129,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             }
             for ((taskId, tool) in agent.activeTaskNames()) {
                 val nodeId = "task:$id:$taskId"
-                nodes += Node(nodeId, "task", id, tool, "RUNNING", agent.instanceId, taskId)
+                nodes += Node(nodeId, "task", id, tool, "RUNNING", agent.instanceId, taskId, chatId = agent.chatId)
                 edges += Edge("agent:$id", nodeId, "task")
             }
         }

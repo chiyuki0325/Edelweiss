@@ -249,6 +249,29 @@ class ChatTimelineTest {
     }
 
     @Test
+    fun `inspect commands and echoed links are acknowledged without entering the chat timeline`(): Unit = runBlocking {
+        withSession { _, session ->
+            var acknowledged = 0
+            val link = "https://example.org/?node=chat%3Aonebot%3A123#inspect=" + "x".repeat(43)
+            val messages = listOf(
+                Message("1", listOf(Command("inspect")), alice),
+                msg("2", "/inspect"),
+                msg("3", link).copy(isSelfSent = true),
+                Message("4", listOf(ink.chyk.edelweiss.chat.model.ChatContent.Link(link, listOf(Text("查看")))), isMyself = true),
+            )
+            for (payload in messages) session.accept(ChatEvent(chatId, now, now, payload)) { acknowledged++ }
+            assertEquals(4, acknowledged)
+            assertTrue(session.recentHistory().isEmpty())
+            DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
+                db.createStatement().executeQuery("SELECT count(*) FROM chat_events").use {
+                    assertTrue(it.next())
+                    assertEquals(0, it.getInt(1))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `edits duplicates and own messages cannot undo a queued offline command`(): Unit = runBlocking {
         withSession { app, session ->
             val offline = Message("A", listOf(Command("offline")), alice)

@@ -68,7 +68,7 @@ internal class InspectorEvents {
                 val previews = activities.mapNotNull { (id, activity) ->
                     activity.preview?.let { id to it }
                 }.toMap()
-                for (connection in connections) connection.activity(previews)
+                for (connection in connections) connection.activity(previews) { activities[it]?.chatId }
                 delay(120)
             }
         }
@@ -93,11 +93,12 @@ internal class InspectorEvents {
         topologyChanged.trySend(Unit)
     }
 
-    fun connect() = InspectorConnection { connections.remove(it) }.also {
-        connections += it
-        refreshTopology()
-        activityChanged.trySend(Unit)
-    }
+    fun connect(session: InspectorSession, owner: (String) -> String?) =
+        InspectorConnection(session.chatId, owner) { connections.remove(it) }.also {
+            connections += it
+            refreshTopology()
+            activityChanged.trySend(Unit)
+        }
 
     private fun broadcast(event: InspectorEvent) {
         for (connection in connections) connection.publish(event)
@@ -118,7 +119,7 @@ internal class InspectorEvents {
             ))
         }
 
-        val activity = AgentActivity()
+        val activity = AgentActivity(agent.chatId)
         activities[agent.instanceId] = activity
         publish("created")
         val unsubscribe = agent.addEventListener {

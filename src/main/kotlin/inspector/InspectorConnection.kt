@@ -16,7 +16,11 @@ import kotlinx.serialization.json.*
 private data class Subscription(val type: String, val agentId: String? = null, val chatId: String? = null)
 
 /** 每条连接独立订阅。确认帧与数据帧在同一队列排队，序列化和网络写入都在发送协程中进行。 */
-internal class InspectorConnection(private val detach: (InspectorConnection) -> Unit) : AutoCloseable {
+internal class InspectorConnection(
+    private val chatId: String? = null,
+    private val owner: (String) -> String? = { null },
+    private val detach: (InspectorConnection) -> Unit,
+) : AutoCloseable {
     private val agents = mutableSetOf<String>()
     private val chats = mutableSetOf<String>()
     private val outbox = Channel<() -> JsonObject>(256)
@@ -24,6 +28,7 @@ internal class InspectorConnection(private val detach: (InspectorConnection) -> 
 
     @Synchronized
     fun publish(update: InspectorEvent) {
+        if (chatId != null && update.chatId != chatId) return
         val detailed = if (update.agentId != null) update.agentId in agents else update.chatId in chats
         if (!detailed && (update.event is AgentEvent.RequestDelta || update.scheduler != null)) return
         enqueue { update.toJson(detailed) }
@@ -31,7 +36,8 @@ internal class InspectorConnection(private val detach: (InspectorConnection) -> 
 
     private var previousActivity = emptyMap<String, ActivityPreview>()
 
-    fun activity(previews: Map<String, ActivityPreview>) {
+    fun activity(all: Map<String, ActivityPreview>, instanceChat: (String) -> String?) {
+        val previews = if (chatId == null) all else all.filterKeys { instanceChat(it) == chatId }
         if (previousActivity == previews) return
         previousActivity = previews
         enqueue {
@@ -44,7 +50,8 @@ internal class InspectorConnection(private val detach: (InspectorConnection) -> 
 
     private var previousGraph: Topology? = null
 
-    fun topology(graph: Topology) {
+    fun topology(all: Topology) {
+        val graph = all.forChat(chatId)
         if (graph == previousGraph) return
         previousGraph = graph
         enqueue {
@@ -69,6 +76,10 @@ internal class InspectorConnection(private val detach: (InspectorConnection) -> 
         }
         val id = command.agentId ?: command.chatId!!
         if (id.isBlank()) return errorReply("Empty subscription id")
+        if (chatId != null && command.type == "subscribe") {
+            val target = command.agentId?.let(owner) ?: command.chatId
+            if (target != chatId) return errorReply("Subscription not permitted")
+        }
         val reply = when (command.type) {
             "subscribe" -> {
                 keys.add(id)

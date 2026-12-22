@@ -28,6 +28,7 @@ import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.inspector.InspectorAuth
 import ink.chyk.edelweiss.inspector.InspectorEvents
 import ink.chyk.edelweiss.inspector.InspectorServer
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
@@ -145,7 +146,8 @@ class EdelweissApp(
             )
 
             mediaCache = MediaCache(Path(config.mediaCache.dir), config.mediaCache.ttl)
-            val inspectorEvents = config.inspector?.let { InspectorEvents() }
+            val auth = config.inspector?.takeIf { it.enabled }?.let { InspectorAuth(it) }
+            val inspectorEvents = auth?.let { InspectorEvents() }
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,
@@ -179,6 +181,7 @@ class EdelweissApp(
             adapters = chatAdapters
 
             chatSessionRegistry = ChatSessionRegistry(
+                inspectorLink = auth?.let { it::link },
                 chats = config.chats,
                 adapters = adapters,
                 eventRepository = chatEvents,
@@ -194,7 +197,7 @@ class EdelweissApp(
                 models = config.models,
                 mcpManager = mcpManager,
             )
-            inspector = config.inspector?.let { InspectorServer(this, it.port, requireNotNull(inspectorEvents)) }
+            inspector = auth?.let { InspectorServer(this, it, requireNotNull(inspectorEvents)) }
         } catch (error: Throwable) {
             closeHttpClients()
             throw error

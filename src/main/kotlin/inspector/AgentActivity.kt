@@ -16,7 +16,7 @@ internal data class ActivityPreview(
     val count: Int = 1,
 )
 
-internal class AgentActivity {
+internal class AgentActivity(val chatId: String? = null) {
     private val tools = linkedMapOf<Pair<Long, String>, ActivityPreview>()
 
     @Volatile

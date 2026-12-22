@@ -38,6 +38,7 @@ import { Models } from './Models'
 import { groupIdle } from './groups'
 import { Topology } from './Topology'
 import { Inspector } from './Inspector'
+import { SessionGate, SignOut, type Session } from './Session'
 import { useWorkspaceTabs } from './WorkspaceTabs'
 
 const themes = { system: '跟随系统', light: '浅色', dark: '深色' }
@@ -138,9 +139,33 @@ function Search({ nodes, choose }: { nodes: Item[]; choose: (key: string) => voi
 function App() {
   const [mode, setMode] = useState<ThemeMode>(() => (localStorage.getItem('theme') as ThemeMode) || 'system')
   const { theme, resolved } = useWinuiTheme(mode)
+  return (
+    <WinuiStringsProvider locale="zh-Hans">
+      <FluentProvider theme={theme}>
+        <div className={'app ' + resolved}>
+          <SessionGate>
+            {(session) => <Workspace session={session} mode={mode} setMode={setMode} resolved={resolved} />}
+          </SessionGate>
+        </div>
+      </FluentProvider>
+    </WinuiStringsProvider>
+  )
+}
+
+function Workspace({
+  session,
+  mode,
+  setMode,
+  resolved,
+}: {
+  session: Session
+  mode: ThemeMode
+  setMode: (value: ThemeMode) => void
+  resolved: string
+}) {
   const graph = useFeed(() => feed.graph)
   const status = useFeed(() => feed.status)
-  const { active, open, items, nodes, select, close } = useWorkspaceTabs(graph)
+  const { active, open, items, nodes, select, close } = useWorkspaceTabs(graph, session)
   const node = nodes.get(active)
   const toolbar = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -175,172 +200,168 @@ function App() {
   }
   const lists: Kind[] = ['client', 'chat', 'agent', 'task']
   return (
-    <WinuiStringsProvider locale="zh-Hans">
-      <FluentProvider theme={theme}>
-        <div className={'app ' + resolved}>
-          <header>
-            <div className="brand">
-              <img src="/edelweiss.svg" alt="" />
-              <strong>Edelweiss</strong>
-              <span>Inspector</span>
-            </div>
-            <Search nodes={graph.nodes} choose={select} />
-            <div className="header-right">
-              {status !== '已连接' && (
-                <>
-                  <span className="status idle" role="status">
-                    {status}
-                  </span>
-                  <span className="rule" />
-                </>
-              )}
-              <Menu>
-                <MenuTrigger disableButtonEnhancement>
-                  <Button
-                    icon={resolved === 'light' ? <BrightnessHighRegular /> : <WeatherMoonRegular />}
-                    aria-label="外观"
-                    appearance="subtle"
-                  />
-                </MenuTrigger>
-                <MenuPopover>
-                  <MenuList>
-                    {(Object.keys(themes) as ThemeMode[]).map((t) => (
-                      <MenuItem
-                        key={t}
-                        icon={
-                          t === 'system' ? (
-                            <DarkThemeRegular />
-                          ) : t === 'light' ? (
-                            <BrightnessHighRegular />
-                          ) : (
-                            <WeatherMoonRegular />
-                          )
-                        }
-                        secondaryContent={mode === t ? <CheckmarkRegular /> : null}
-                        onClick={() => {
-                          setMode(t)
-                          localStorage.setItem('theme', t)
-                        }}
-                      >
-                        {themes[t]}
-                      </MenuItem>
-                    ))}
-                  </MenuList>
-                </MenuPopover>
-              </Menu>
-            </div>
-          </header>
-          <main>
-            <div className="workspace">
-              <div className="toolbar" ref={toolbar}>
-                <TabView
-                  ariaLabel="主视图"
-                  className="workspace-tabs"
-                  items={items}
-                  selectedValue={active}
-                  onSelect={select}
-                  onClose={close}
-                />
-                {active === 'map' && (
-                  <div className="map-actions">
-                    <Menu>
-                      <MenuTrigger disableButtonEnhancement>
-                        <Button appearance="subtle" icon={<FilterRegular />} aria-label="筛选节点">
-                          <span className="wide">{filter ? kindNames[filter] : '筛选'}</span>
-                        </Button>
-                      </MenuTrigger>
-                      <MenuPopover>
-                        <MenuList>
-                          <MenuItem
-                            icon={!filter ? <CheckmarkRegular /> : null}
-                            onClick={() => filterBy(undefined)}
-                          >
-                            全部节点
-                          </MenuItem>
-                          {lists.map((k) => (
-                            <MenuItem
-                              key={k}
-                              icon={filter === k ? <CheckmarkRegular /> : null}
-                              secondaryContent={counts(k)}
-                              onClick={() => filterBy(k)}
-                            >
-                              {kindNames[k]}
-                            </MenuItem>
-                          ))}
-                        </MenuList>
-                      </MenuPopover>
-                    </Menu>
-                    <Menu>
-                      <MenuTrigger disableButtonEnhancement>
-                        <Button icon={<OrganizationRegular />} appearance="subtle" aria-label="布局">
-                          <span className="wide">布局</span>
-                        </Button>
-                      </MenuTrigger>
-                      <MenuPopover>
-                        <MenuList>
-                          <MenuItem
-                            icon={<ArrowAutofitHeightRegular />}
-                            secondaryContent={!horizontal ? <CheckmarkRegular /> : null}
-                            onClick={() => orient(false)}
-                          >
-                            纵向排列
-                          </MenuItem>
-                          <MenuItem
-                            icon={<ArrowAutofitWidthRegular />}
-                            secondaryContent={horizontal ? <CheckmarkRegular /> : null}
-                            onClick={() => orient(true)}
-                          >
-                            横向排列
-                          </MenuItem>
-                        </MenuList>
-                      </MenuPopover>
-                    </Menu>
-                  </div>
-                )}
-              </div>
-              <div className="workspace-content">
-                <div className="canvas" inert={active !== 'map'}>
-                  {!visible.length ? (
-                    status === '已连接' ? (
-                      <Empty>{filter ? '当前筛选下没有节点' : '暂无运行节点'}</Empty>
-                    ) : (
-                      <Spinner label={status} />
-                    )
-                  ) : (
-                    <ReactFlowProvider key={filter ?? 'all'}>
-                      <Topology graph={filtered} pick={selectCard} horizontal={horizontal} />
-                    </ReactFlowProvider>
-                  )}
-                </div>
-                <Activity mode={active === 'models' ? 'visible' : 'hidden'}>
-                  <Models graph={graph} />
-                </Activity>
-                {open.map((id) => {
-                  const item = nodes.get(id)
-                  return (
-                    <Activity key={id} mode={active === id ? 'visible' : 'hidden'}>
-                      {item ? (
-                        <Inspector key={item.instanceId} node={item} chart={graph} pick={select} />
-                      ) : (
-                        <div className="missing-node">
-                          {status !== '已连接' || !graph.nodes.length ? (
-                            <Spinner label={status === '已连接' ? '加载中' : status} />
-                          ) : (
-                            <Empty>
-                              该节点已离开运行拓扑<small>{id}</small>
-                            </Empty>
-                          )}
-                        </div>
-                      )}
-                    </Activity>
-                  )
-                })}
-              </div>
-            </div>
-          </main>
+    <>
+      <header>
+        <div className="brand">
+          <img src="./edelweiss.svg" alt="" />
+          <strong>Edelweiss</strong>
+          <span>Inspector</span>
         </div>
-      </FluentProvider>
-    </WinuiStringsProvider>
+        <Search nodes={graph.nodes} choose={select} />
+        <div className="header-right">
+          {status !== '已连接' && (
+            <>
+              <span className="status idle" role="status">
+                {status}
+              </span>
+              <span className="rule" />
+            </>
+          )}
+          <Menu>
+            <MenuTrigger disableButtonEnhancement>
+              <Button
+                icon={resolved === 'light' ? <BrightnessHighRegular /> : <WeatherMoonRegular />}
+                aria-label="外观"
+                appearance="subtle"
+              />
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                {(Object.keys(themes) as ThemeMode[]).map((t) => (
+                  <MenuItem
+                    key={t}
+                    icon={
+                      t === 'system' ? (
+                        <DarkThemeRegular />
+                      ) : t === 'light' ? (
+                        <BrightnessHighRegular />
+                      ) : (
+                        <WeatherMoonRegular />
+                      )
+                    }
+                    secondaryContent={mode === t ? <CheckmarkRegular /> : null}
+                    onClick={() => {
+                      setMode(t)
+                      localStorage.setItem('theme', t)
+                    }}
+                  >
+                    {themes[t]}
+                  </MenuItem>
+                ))}
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+          <SignOut />
+        </div>
+      </header>
+      <main>
+        <div className="workspace">
+          <div className="toolbar" ref={toolbar}>
+            <TabView
+              ariaLabel="主视图"
+              className="workspace-tabs"
+              items={items}
+              selectedValue={active}
+              onSelect={select}
+              onClose={close}
+            />
+            {active === 'map' && (
+              <div className="map-actions">
+                <Menu>
+                  <MenuTrigger disableButtonEnhancement>
+                    <Button appearance="subtle" icon={<FilterRegular />} aria-label="筛选节点">
+                      <span className="wide">{filter ? kindNames[filter] : '筛选'}</span>
+                    </Button>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      <MenuItem icon={!filter ? <CheckmarkRegular /> : null} onClick={() => filterBy(undefined)}>
+                        全部节点
+                      </MenuItem>
+                      {lists.map((k) => (
+                        <MenuItem
+                          key={k}
+                          icon={filter === k ? <CheckmarkRegular /> : null}
+                          secondaryContent={counts(k)}
+                          onClick={() => filterBy(k)}
+                        >
+                          {kindNames[k]}
+                        </MenuItem>
+                      ))}
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+                <Menu>
+                  <MenuTrigger disableButtonEnhancement>
+                    <Button icon={<OrganizationRegular />} appearance="subtle" aria-label="布局">
+                      <span className="wide">布局</span>
+                    </Button>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      <MenuItem
+                        icon={<ArrowAutofitHeightRegular />}
+                        secondaryContent={!horizontal ? <CheckmarkRegular /> : null}
+                        onClick={() => orient(false)}
+                      >
+                        纵向排列
+                      </MenuItem>
+                      <MenuItem
+                        icon={<ArrowAutofitWidthRegular />}
+                        secondaryContent={horizontal ? <CheckmarkRegular /> : null}
+                        onClick={() => orient(true)}
+                      >
+                        横向排列
+                      </MenuItem>
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+              </div>
+            )}
+          </div>
+          <div className="workspace-content">
+            <div className="canvas" inert={active !== 'map'}>
+              {!visible.length ? (
+                status === '已连接' ? (
+                  <Empty>{filter ? '当前筛选下没有节点' : '暂无运行节点'}</Empty>
+                ) : (
+                  <Spinner label={status} />
+                )
+              ) : (
+                <ReactFlowProvider key={filter ?? 'all'}>
+                  <Topology graph={filtered} pick={selectCard} horizontal={horizontal} />
+                </ReactFlowProvider>
+              )}
+            </div>
+            {session.admin && (
+              <Activity mode={active === 'models' ? 'visible' : 'hidden'}>
+                <Models graph={graph} />
+              </Activity>
+            )}
+            {open.map((id) => {
+              const item = nodes.get(id)
+              return (
+                <Activity key={id} mode={active === id ? 'visible' : 'hidden'}>
+                  {item ? (
+                    <Inspector key={item.instanceId} node={item} chart={graph} pick={select} />
+                  ) : (
+                    <div className="missing-node">
+                      {status !== '已连接' || !graph.nodes.length ? (
+                        <Spinner label={status === '已连接' ? '加载中' : status} />
+                      ) : (
+                        <Empty>
+                          该节点已离开运行拓扑<small>{id}</small>
+                        </Empty>
+                      )}
+                    </div>
+                  )}
+                </Activity>
+              )
+            })}
+          </div>
+        </div>
+      </main>
+    </>
   )
 }
 createRoot(document.getElementById('root')!).render(<App />)

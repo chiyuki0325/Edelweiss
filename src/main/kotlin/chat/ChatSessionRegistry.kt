@@ -36,6 +36,7 @@ class ChatSessionRegistry(
     private val blockedUsers: BlockedUserPolicy,
     private val models: Map<String, ModelConfig> = emptyMap(),
     private val mcpManager: McpClientManager,
+    private val inspectorLink: ((String) -> String)? = null,
 ) {
     private val adapters: Map<String, Adapter> = adapters.toMap()
 
@@ -54,6 +55,7 @@ class ChatSessionRegistry(
             ChatSession(
                 adapter = requireNotNull(adapters[chatId]) { "Unknown adapter for chat '$chatId'" },
                 chatConfig = chatConfig,
+                inspectorLink = inspectorLink,
                 blockedUsers = blockedUsers,
                 repository = eventRepository,
                 modeRepository = modeRepository,

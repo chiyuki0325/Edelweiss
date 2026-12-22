@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { CubeRegular, FlowchartRegular } from '@fluentui/react-icons'
 import { feed, useFeed } from './live'
 import { subtitle, title, type Graph, type Item } from './protocol'
+import type { Session } from './Session'
 import { Glyph } from './ui'
 
 //region 页签导航
 
-const storageKey = 'inspector.nodeTabs'
 const fixed = [
   { value: 'map', header: '拓扑图', icon: <FlowchartRegular /> },
   { value: 'models', header: '模型', icon: <CubeRegular /> },
@@ -16,8 +16,11 @@ function isNode(value: string) {
   return value !== 'map' && value !== 'models'
 }
 
-function currentPage() {
-  return new URLSearchParams(location.search).get('node') || (history.state?.view === 'models' ? 'models' : 'map')
+function currentPage(admin: boolean) {
+  return (
+    new URLSearchParams(location.search).get('node') ||
+    (admin && history.state?.view === 'models' ? 'models' : 'map')
+  )
 }
 
 function navigate(value: string) {
@@ -39,19 +42,20 @@ function visit({ open, recent }: Tabs, value: string): Tabs {
   }
 }
 
-function initialTabs() {
+function initialTabs(storageKey: string, admin: boolean) {
   const open = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]') as string[]
-  return visit({ open, recent: ['map'] }, currentPage())
+  return visit({ open, recent: ['map'] }, currentPage(admin))
 }
 
-export function useWorkspaceTabs(graph: Graph) {
-  const [tabs, setTabs] = useState(initialTabs)
+export function useWorkspaceTabs(graph: Graph, { admin, chatId }: Session) {
+  const storageKey = 'inspector.nodeTabs:' + (admin ? 'admin' : chatId)
+  const [tabs, setTabs] = useState(() => initialTabs(storageKey, admin))
   const active = tabs.recent[0]
   useEffect(() => {
     sessionStorage.setItem(storageKey, JSON.stringify(tabs.open))
   }, [tabs.open])
   useEffect(() => {
-    const restore = () => setTabs((previous) => visit(previous, currentPage()))
+    const restore = () => setTabs((previous) => visit(previous, currentPage(admin)))
     window.addEventListener('popstate', restore)
     return () => window.removeEventListener('popstate', restore)
   }, [])
@@ -82,7 +86,7 @@ export function useWorkspaceTabs(graph: Graph) {
 
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]))
   const items = [
-    ...fixed,
+    ...(admin ? fixed : fixed.slice(0, 1)),
     ...tabs.open.map((id) => {
       const node = nodes.get(id)
       const header = node ? tabTitle(node, graph) : id

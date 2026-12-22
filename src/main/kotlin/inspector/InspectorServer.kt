@@ -5,43 +5,28 @@ import ink.chyk.edelweiss.agent.Agent
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.cio.CIO
-import io.ktor.server.http.content.staticResources
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.http.content.staticResources
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.websocket.*
+import io.ktor.websocket.close
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 
 internal class InspectorServer(
     private val app: EdelweissApp,
-    private val port: Int,
+    private val auth: InspectorAuth,
     private val events: InspectorEvents,
 ) : AutoCloseable {
+    private val port = auth.config.port
     private val queries = InspectorQueries(app)
     private val engine = embeddedServer(CIO, host = "127.0.0.1", port = port) {
-        val hosts = buildSet {
-            add("localhost:$port")
-            add("127.0.0.1:$port")
-            if (port == 80) addAll(listOf("localhost", "127.0.0.1"))
-        }
-        install(createApplicationPlugin("InspectorLocalAccess") {
-            onCall { call ->
-                val host = call.request.headers[HttpHeaders.Host]
-                val origin = call.request.headers[HttpHeaders.Origin]
-                call.response.header(HttpHeaders.CacheControl, "no-store")
-                call.response.header("X-Content-Type-Options", "nosniff")
-                call.response.header(
-                    "Content-Security-Policy",
-                    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
-                )
-                if (host !in hosts || (origin != null && origin != "http://$host")) {
-                    call.respond(HttpStatusCode.Forbidden)
-                }
-            }
-        })
+        inspectorAccess(auth)
         install(WebSockets) {
             pingPeriod = 20.seconds
             timeout = 20.seconds
@@ -58,8 +43,11 @@ internal class InspectorServer(
         }
         routing {
             staticResources("/", "inspector")
+            sessions(auth)
             route("/api") {
+                install(auth.protectedApi())
                 get("/models") {
+                    if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
                     val hours = (call.request.queryParameters["hours"] ?: "24").toIntOrNull()
                     if (hours == null || hours !in 1..720) {
                         call.respondText("Expected hours in 1..720", status = HttpStatusCode.BadRequest)
@@ -67,8 +55,9 @@ internal class InspectorServer(
                     }
                     call.reply(queries.models(hours))
                 }
-                get("/topology") { call.reply(json(queries.topology())) }
+                get("/topology") { call.reply(json(queries.topology().forChat(call.session.chatId))) }
                 get("/requests") {
+                    if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
                     val params = call.request.queryParameters
                     val before = params["before"]?.toLongOrNull()
                     val hours = (params["hours"] ?: "24").toIntOrNull()
@@ -78,15 +67,26 @@ internal class InspectorServer(
                     }
                     call.reply(queries.requests(params["agentId"], params["chatId"], before, hours, params["issues"] == "true"))
                 }
-                get("/clients/{id}") { call.reply(queries.client(call.id)) }
-                get("/adapters/{id}") { call.reply(queries.adapter(call.id)) }
+                get("/clients/{id}") {
+                    if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
+                    call.reply(queries.client(call.id))
+                }
+                get("/adapters/{id}") {
+                    if (!call.session.permits(call.id)) return@get call.respond(HttpStatusCode.Forbidden)
+                    call.reply(queries.adapter(call.id))
+                }
                 get("/chats/{id}") {
+                    if (!call.session.permits(call.id)) return@get call.respond(HttpStatusCode.Forbidden)
                     call.reply(app.chatSessionRegistry.find(call.id)?.let(queries::chat))
                 }
                 get("/chats/{id}/timeline") {
+                    if (!call.session.permits(call.id)) return@get call.respond(HttpStatusCode.Forbidden)
                     call.reply(app.chatSessionRegistry.find(call.id)?.let { json(it.recentHistory()) })
                 }
                 suspend fun ApplicationCall.history(read: suspend (String, Long?, Int) -> JsonElement?) {
+                    val chat = session.chatId
+                    if (chat != null && app.agentRegistry.find(id)?.chatId != chat &&
+                        id !in app.agentMessages.childIds("chat:$chat")) return respond(HttpStatusCode.Forbidden)
                     val params = request.queryParameters
                     val before = params["before"]?.toLongOrNull()
                     val limit = (params["limit"] ?: "25").toIntOrNull()
@@ -101,7 +101,11 @@ internal class InspectorServer(
                 route("/agents/{id}") {
                     fun Route.detail(path: String, read: suspend (Agent) -> JsonElement) {
                         get(path) {
-                            call.reply(app.agentRegistry.find(call.id)?.let { read(it) })
+                            val agent = app.agentRegistry.find(call.id)
+                            if (!call.session.admin && agent?.chatId != call.session.chatId) {
+                                return@get call.respond(HttpStatusCode.Forbidden)
+                            }
+                            call.reply(agent?.let { read(it) })
                         }
                     }
                     detail("") { queries.agent(it) }
@@ -110,7 +114,16 @@ internal class InspectorServer(
                     detail("mailbox") { queries.mailbox(it) }
                 }
                 webSocket("/events") {
-                    events.connect().use { it.serve(this) }
+                    val session = call.session
+                    val expiry = launch {
+                        withTimeoutOrNull(session.expires - Clock.System.now()) { session.revoked.await() }
+                        this@webSocket.close()
+                    }
+                    try {
+                        events.connect(session) { app.agentRegistry.find(it)?.chatId }.use { it.serve(this) }
+                    } finally {
+                        expiry.cancel()
+                    }
                 }
             }
         }
@@ -126,7 +139,7 @@ internal class InspectorServer(
 
 private val ApplicationCall.id get() = requireNotNull(parameters["id"])
 
-private suspend fun ApplicationCall.reply(body: JsonElement?) {
+internal suspend fun ApplicationCall.reply(body: JsonElement?) {
     if (body == null) respondText("Not found", status = HttpStatusCode.NotFound)
     else respondText(body.toString(), ContentType.Application.Json)
 }

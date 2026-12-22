@@ -1,7 +1,7 @@
 import type { ClientRequest, IncomingMessage } from 'node:http'
 import { defineConfig } from 'vite'
 
-const target = 'http://127.0.0.1:13003'
+const target = process.env.INSPECTOR_TARGET || 'http://127.0.0.1:13003'
 const server = {
   host: '127.0.0.1',
   port: 5173,
@@ -17,6 +17,7 @@ function forwardLocalOrigin(out: ClientRequest, req: IncomingMessage) {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [
     {
       name: 'local-ui-fonts',

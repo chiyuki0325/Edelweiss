@@ -54,9 +54,7 @@ class Feed {
     let stopped = false
     let timer = 0
     const open = () => {
-      const ws = new WebSocket(
-        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/events',
-      )
+      const ws = new WebSocket(new URL('api/events', location.href).href.replace(/^http/, 'ws'))
       this.socket = ws
       ws.onopen = () => {
         this.status = '已连接'
@@ -70,6 +68,7 @@ class Feed {
         if (stopped) return
         this.ready = undefined
         this.previews = {}
+        window.dispatchEvent(new Event('inspector-disconnected'))
         this.status = '重新连接中'
         this.change()
         timer = window.setTimeout(open, 2000)
@@ -248,7 +247,7 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
     const controller = new AbortController()
     const resource = page === 'client' || page === 'adapter' || page === 'chat' ? page + 's' : 'agents'
     const subpath = ['client', 'adapter', 'chat', 'info'].includes(page) ? '' : '/' + page
-    const path = '/api/' + resource + '/' + encodeURIComponent(key) + subpath + (before ? '?before=' + before : '')
+    const path = 'api/' + resource + '/' + encodeURIComponent(key) + subpath + (before ? '?before=' + before : '')
     const apply = changes[page]
     const pending: Update[] = []
     let loaded = false

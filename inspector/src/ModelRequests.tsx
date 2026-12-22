@@ -136,7 +136,7 @@ export function ModelRequests({ chat, hours, refresh }: { chat: string; hours: n
     if (chat) params.set('chatId', chat)
     if (before) params.set('before', String(before))
     if (filter === 'issues') params.set('issues', 'true')
-    fetch('/api/requests?' + params, { signal: controller.signal })
+    fetch('api/requests?' + params, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw Error('读取请求记录失败 HTTP ' + response.status)
         const body = await response.json()

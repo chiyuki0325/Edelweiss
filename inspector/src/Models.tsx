@@ -36,7 +36,7 @@ export function Models({ graph }: { graph: Graph }) {
   useEffect(() => {
     let timer = 0
     const controller = new AbortController()
-    fetch('/api/models?hours=' + hours, { signal: controller.signal })
+    fetch('api/models?hours=' + hours, { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw Error('读取模型用量失败 HTTP ' + res.status)
         const report = await res.json()
