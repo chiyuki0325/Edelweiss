@@ -1,0 +1,243 @@
+.row,
+.section-title,
+.field,
+.navrow,
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.row,
+.section-title {
+  justify-content: space-between;
+}
+.rule {
+  height: 18px;
+  width: 1px;
+  background: var(--line);
+  flex-shrink: 0;
+}
+
+.floating {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.status .reasoning-icon {
+  font-size: 16px;
+}
+.status.good {
+  color: var(--success);
+}
+.status.busy {
+  color: var(--accent);
+}
+.status.bad {
+  color: var(--danger);
+}
+
+.glyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+.glyph svg,
+.glyph img {
+  height: 100%;
+  width: 100%;
+}
+
+.app button.navrow {
+  width: 100%;
+  padding: 10px 14px;
+  text-align: left;
+  gap: 12px;
+}
+.app button.navrow:hover {
+  background: var(--hover);
+}
+.app button.navrow.current {
+  background: var(--accent-soft);
+}
+.app button.navrow + .navrow {
+  border-top: 1px solid var(--hair);
+}
+.navrow .glyph {
+  width: 30px;
+  height: 30px;
+}
+.navrow > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.navrow > svg {
+  color: var(--muted);
+  font-size: 17px;
+}
+
+.section-title {
+  margin: 0 2px 8px;
+  min-height: 20px;
+}
+.section-title strong {
+  font-size: 14px;
+}
+.settings-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.settings-list [role='group'] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-list p + .code {
+  margin-top: 10px;
+}
+.block {
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  box-shadow: 0 1px 1px #121f3405;
+}
+.block > * + *,
+.fold-body > .fold + .fold {
+  border-top: 1px solid var(--hair);
+}
+.field {
+  padding: 10px 14px;
+  min-height: 42px;
+  gap: 10px;
+  font-size: 13px;
+}
+.field > svg,
+.fold > summary > svg:first-child {
+  color: var(--muted);
+  font-size: 18px;
+}
+.field > span {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.field > div {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-weight: 500;
+}
+
+.fold > summary {
+  padding: 12px 14px;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 13px;
+}
+.fold > summary:hover,
+.fold[open] > summary {
+  background: var(--hover);
+}
+.fold > summary > .caret {
+  font-size: 15px;
+  color: var(--muted);
+  margin-left: auto;
+}
+.fold[open] > summary > .caret {
+  transform: rotate(90deg);
+}
+.fold-body {
+  background: var(--winui-card-background-fill-secondary);
+  padding: 12px 14px;
+  border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+.fold-body > .fold {
+  margin-inline: -10px;
+}
+.fold-body > .fold > summary {
+  padding-inline: 10px;
+  gap: 8px;
+}
+.fold-body > * + * {
+  margin-top: 9px;
+}
+.fold-body > .muted,
+.prose {
+  white-space: pre-wrap;
+}
+.raw > summary {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 3px 2px;
+}
+.raw[open] > summary {
+  margin-bottom: 6px;
+}
+.code {
+  border-radius: 6px;
+  padding: 10px 12px;
+  position: relative;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.code pre {
+  overflow: auto;
+  max-height: 50vh;
+  font: 12px/1.6 var(--mono);
+  margin: 0;
+  padding-right: 28px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.code > .fui-Button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+.fold-body > .fold > summary > svg:first-child {
+  font-size: 19px;
+}
+
+.empty {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 102px;
+  color: var(--muted);
+  padding: 18px;
+  text-align: center;
+  font-size: 13px;
+}
+.empty > svg {
+  font-size: 27px;
+}
+
+.notice {
+  color: var(--accent);
+  padding: 9px 14px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+}
+
+.app .failure-summary,
+.app .failure-icon,
+.app .fold > summary > .failure-icon {
+  color: var(--danger);
+}

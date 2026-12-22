@@ -1,0 +1,266 @@
+.conversation {
+  container: conversation / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.conversation[data-layout='left'] {
+  --agent-margin: 0;
+  --agent-corners: 4px 15px 15px 15px;
+}
+@container conversation (min-width: 900px) {
+  .conversation[data-layout='auto'] > * {
+    --agent-margin: 0;
+    --agent-corners: 4px 15px 15px 15px;
+  }
+}
+.message-row > summary {
+  display: flex;
+}
+.outgoing .bubble,
+.outgoing > .bubble-details,
+.context-tool > details > summary,
+.context-tool > details > .fold-body,
+.task-return > summary,
+.task-return > .bubble-details {
+  margin-inline-start: var(--agent-margin, auto);
+}
+.conversation .bubble-details,
+.context-tool > details > .fold-body {
+  max-width: min(92%, 960px);
+}
+.bubble {
+  max-width: min(76%, 850px);
+  min-width: 0;
+  padding: 9px 14px 11px;
+  border-radius: 4px 15px 15px 15px;
+  background: var(--surface);
+  color: var(--colorNeutralForeground1);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+.outgoing .bubble {
+  border-radius: var(--agent-corners, 15px 4px 15px 15px);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 13%, var(--accent-soft));
+}
+.bubble.agent-mail {
+  background: var(--mail-soft);
+  border-color: color-mix(in srgb, var(--mail) 16%, var(--mail-soft));
+}
+.agent-mail .bubble-meta strong {
+  color: var(--mail);
+}
+.message-row[open] .bubble,
+.bubble:hover {
+  border-color: var(--connector);
+}
+.bubble-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 18px;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.bubble-meta strong {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.bubble-meta small {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 9px;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.bubble-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  max-height: 32vh;
+  overflow: auto;
+  user-select: text;
+}
+.bubble-text code,
+.bubble-text pre,
+.rendered-call {
+  font: 13px/1.5 var(--mono);
+  white-space: pre-wrap;
+}
+.bubble-text pre,
+.bubble-text blockquote {
+  margin: 4px 0 7px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.bubble-text blockquote {
+  border-inline-start: 3px solid var(--accent);
+  font-size: 13px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.bubble-text .forward {
+  display: block;
+}
+
+.bubble-details {
+  margin-top: 6px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.bubble-details > * + * {
+  margin-top: 8px;
+}
+.chat-notice > summary {
+  margin: 0 auto;
+  width: fit-content;
+  text-align: center;
+  max-width: 85%;
+  font-size: 12px;
+  line-height: 18px;
+  padding: 4px 12px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--connector) 19%, transparent);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.chat-notice > summary svg {
+  vertical-align: -2px;
+  margin-right: 5px;
+  font-size: 14px;
+}
+.chat-notice > .code {
+  margin-top: 8px;
+}
+.conversation > .fold,
+.context-tool > details > summary,
+.context-tool .fold-body {
+  border-radius: 8px;
+  overflow: hidden;
+}
+.conversation > details.fold[open] {
+  background: var(--surface);
+}
+.context-tool > details > summary {
+  width: fit-content;
+  max-width: min(76%, 850px);
+}
+.context-tool > .silent > summary {
+  padding: 3px 8px;
+}
+.context-tool > details > .fold-body {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+}
+
+.bubble-sender {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.sender-tag {
+  font-size: 11px;
+  line-height: 17px;
+  padding: 0 5px;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+  color: var(--muted);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.sender-tag[data-role='owner'] {
+  color: #ad5000;
+  background: #ffedd5;
+}
+.sender-tag[data-role='admin'] {
+  color: #14733f;
+  background: #dcf5e6;
+}
+.dark .sender-tag[data-role='owner'] {
+  color: #ffb664;
+  background: #50351c;
+}
+.dark .sender-tag[data-role='admin'] {
+  color: #78dda0;
+  background: #1b422e;
+}
+.task-return > summary {
+  width: fit-content;
+  max-width: min(76%, 850px);
+  border-inline-start: 3px solid var(--connector);
+  border-radius: 4px 10px 10px 4px;
+  padding: 9px 13px;
+  background: color-mix(in srgb, var(--connector) 11%, transparent);
+}
+.task-return > summary:hover,
+.task-return[open] > summary {
+  background: color-mix(in srgb, var(--connector) 18%, transparent);
+}
+.return-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+.return-head > svg {
+  font-size: 17px;
+  color: var(--muted);
+}
+.return-head span:not(.status) {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.return-head small {
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.task-return pre {
+  font: 13px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.task-return > summary pre {
+  margin: 5px 0 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+.return-notes {
+  display: block;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .context-tool > details > summary {
+    max-width: 100%;
+  }
+  .bubble {
+    max-width: 90%;
+    padding: 7px 10px 9px;
+  }
+  .bubble-meta {
+    gap: 2px 9px;
+  }
+  .bubble-meta small {
+    font-size: 10px;
+  }
+  .task-return > summary {
+    max-width: 100%;
+  }
+}

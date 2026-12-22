@@ -1,3 +1,10 @@
+# 启用本机 Inspector 后访问 http://127.0.0.1:13003/，可查看聊天内容、模型请求和工具结果。
+# inspector:
+#   enabled: true
+#   port: 13003
+#   publicUrl: http://127.0.0.1:13003
+#   password: "${INSPECTOR_PASSWORD}"
+
 database:
   path: "./data/edelweiss.db"
 
@@ -65,6 +72,8 @@ chats:
     default:
       # models.entries里的key；不写时用primary
       model: primary
+      # inspector:
+      #   enabledUsers: [10001, 10002]  # ["everyone"] 允许所有人使用 /inspect
 
       # 该聊天的工作区运行时配置；不写时使用下方本机默认值，也可替换为 docker exec / ssh 等隔离环境命令前缀。
       # runtime:

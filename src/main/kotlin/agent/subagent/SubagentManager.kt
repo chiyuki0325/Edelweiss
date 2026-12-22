@@ -1,6 +1,8 @@
 package ink.chyk.edelweiss.agent.subagent
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentEvent
+import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentRegistry
@@ -76,7 +78,8 @@ class SubagentManager internal constructor(
     ): String {
         require(task.isNotBlank()) { "task must not be blank" }
         checkOpen()
-        val childId = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput))
+        val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput))
+        val childId = message.to
         mailbox.addChild(childId)
         pin(childId)
         try {
@@ -86,6 +89,7 @@ class SubagentManager internal constructor(
                 cleanup(runtime)
                 error("Subagent manager is closed")
             }
+            runtime.agent.emitEvent(AgentEvent.MessageArrived(message))
             runtime.scheduler.requestRun(SubagentStarted(childId))
             if (!isOpen()) {
                 cleanup(runtime)
@@ -178,6 +182,7 @@ class SubagentManager internal constructor(
             null
         }
         return AgentSpec(
+            kind = AgentKind.SUBAGENT,
             model = spec.model ?: holderModel,
             chatId = holderChatId,
             systemPrompt = spec.systemPrompt,

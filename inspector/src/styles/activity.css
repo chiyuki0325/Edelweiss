@@ -1,0 +1,201 @@
+.activity > summary {
+  padding: 15px 20px 18px;
+}
+.activity > summary:hover,
+.activity[open] > summary {
+  background: var(--hover);
+}
+.silent-line,
+.silent > summary {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 12px;
+}
+.silent-line {
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+}
+.silent-line svg,
+.silent .caret {
+  font-size: 17px;
+}
+.activity.silent > summary {
+  padding-block: 11px;
+  line-height: 20px;
+}
+.recent > summary,
+.recent-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.recent-entry {
+  gap: 8px;
+}
+.recent-entry + .recent-entry {
+  margin-top: 8px;
+}
+.recent-entry .command {
+  font: 13px/20px var(--mono);
+}
+.recent-entry > svg,
+.recent .caret {
+  color: var(--muted);
+  font-size: 17px;
+}
+.overview .activity > summary {
+  padding: 13px 14px;
+}
+.recent time,
+.silent time {
+  color: var(--muted);
+  font-size: 12px;
+}
+.call-preview + .silent-line,
+.silent-line + .silent-line {
+  margin-top: 10px;
+}
+.activity-meta,
+.call-preview,
+.tool-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.activity-meta {
+  color: var(--muted);
+  font-size: 12px;
+  gap: 16px;
+}
+.activity-meta > b {
+  color: var(--accent);
+  font-size: 13px;
+}
+.activity-meta .caret {
+  font-size: 17px;
+}
+.activity[open] .caret {
+  transform: rotate(90deg);
+}
+.call-preview {
+  align-items: baseline;
+  margin-top: 10px;
+  gap: 10px;
+}
+.tool-label {
+  gap: 8px;
+}
+.tool-label > svg {
+  font-size: 19px;
+}
+.tool-label {
+  color: var(--colorNeutralForeground1);
+  font-size: 13px;
+  line-height: 22px;
+}
+.tool-label > svg {
+  color: var(--accent);
+}
+.call-preview .tool-label > b {
+  align-self: baseline;
+}
+.call-preview .tool-label {
+  flex: none;
+  max-width: 36%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.preview-text,
+.preview-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  line-height: 22px;
+}
+.preview-text.command {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.app .preview-note {
+  margin-top: 4px;
+  line-height: 20px;
+  font-size: 13px;
+  -webkit-line-clamp: 2;
+}
+.activity > .fold-body {
+  padding: 16px 20px;
+}
+.step-meta,
+.step-tokens,
+.step-tokens > span {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.step-meta {
+  gap: 12px;
+  min-width: 0;
+}
+.step-tokens {
+  gap: 8px;
+}
+.step-contents {
+  overflow-wrap: anywhere;
+}
+.step-contents [data-settings-card-icon] + span {
+  grid-template-columns: minmax(0, 1fr);
+}
+.step-contents [data-settings-card-icon] + span > :nth-child(2) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.step-contents .tool-pair strong {
+  margin-top: 0;
+}
+.tool-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+  gap: 12px;
+}
+.tool-pair > div {
+  min-width: 0;
+}
+.tool-pair strong {
+  display: block;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.tool-pair .code + .code {
+  margin-top: 6px;
+}
+@media (max-width: 760px) {
+  .activity > summary,
+  .activity > .fold-body {
+    padding: 12px;
+  }
+  .call-preview {
+    display: block;
+  }
+  .call-preview .tool-label {
+    margin-bottom: 4px;
+    max-width: none;
+  }
+  .activity-meta,
+  .step-meta {
+    gap: 7px;
+  }
+  .activity-meta > small:not(.step-meta) {
+    display: none;
+  }
+  .tool-label {
+    flex-wrap: wrap;
+  }
+}

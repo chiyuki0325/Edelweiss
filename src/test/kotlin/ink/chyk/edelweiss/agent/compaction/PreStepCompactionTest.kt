@@ -2,10 +2,13 @@ package ink.chyk.edelweiss.agent.compaction
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentContext
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentLoop
+import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.scriptedLlm
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
@@ -27,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -69,7 +73,7 @@ class PreStepCompactionTest {
         contextWindowTokens: Long,
         sequencer: Sequencer,
     ): Agent {
-        val agent = Agent(id)
+        val agent = Agent(id, AgentSpec("fake", "test-chat"), contextWindowTokens)
         val context = AgentContext(
             agentId = id,
             externalTimelines = listOf(timeline),
@@ -86,6 +90,7 @@ class PreStepCompactionTest {
             tools = emptyList(),
             spec = spec,
             instructionPrompt = { "COMPACT_NOW" },
+            onEvent = agent::emitEvent,
             contextWindowTokens = contextWindowTokens,
         )
         val budgetHook = ContextBudgetHook(
@@ -110,7 +115,9 @@ class PreStepCompactionTest {
 
     @Test
     fun `compaction preserves tools but retries a tool call until it receives a text summary`(): Unit = runBlocking {
-        val repo = tempCompactionRepo()
+        val db = openDatabase(Files.createTempDirectory("edelweiss-compaction-test").resolve("test.db").toString())
+        val repo = AgentCompactionRepository(db)
+        val runs = AgentRunRepository(db)
         val id = "summary"
         val sequencer = InMemorySequencer()
         val timeline = RecordTimeline<TextEntry>().apply {
@@ -132,9 +139,10 @@ class PreStepCompactionTest {
             }
         }
         val spec = AgentCompactionSpec(1_000, 0, maxAttempts = 2, retryDelay = Duration.ZERO)
-        val compactor = ContextCompactor(context, llm, "chat", tools, spec, { "COMPACT" })
+        val compactor = ContextCompactor(context, llm, "chat", tools, spec, { "COMPACT" }, runRepository = runs)
         assertEquals(CompactionOutcome.Compacted, compactor.compactionJob(this).await())
         assertEquals("summary", repo.load(id)?.summary)
+        assertEquals("validate", runs.errors(id).single().subject)
     }
 
     @Test
@@ -172,6 +180,8 @@ class PreStepCompactionTest {
             sequencer = sequencer,
         )
 
+        val events = CopyOnWriteArrayList<AgentEvent>()
+        agent.addEventListener { events += it }
         try {
             val result = agent.runAndAwait()
             assertEquals(RunEndReason.COMPLETED, result.reason)
@@ -185,6 +195,12 @@ class PreStepCompactionTest {
             assertFalse(compactionText.contains("MSG-10 "), "workingWindow 内的最新消息不应进摘要")
 
             val mainText = calls[1].flattenedText()
+            val request = assertNotNull(agent.lastRequest)
+            assertEquals(calls[0], events.filterIsInstance<AgentEvent.CompactionStarted>().single().call)
+            assertEquals(request.snapshot.checkpoint, events.filterIsInstance<AgentEvent.CompactionCompleted>().single().checkpoint)
+            assertEquals(calls[1], request.call)
+            assertEquals("SUMMARY_OF_RECENT", request.snapshot.checkpoint?.summary)
+            assertEquals(timeline.entries(), request.snapshot.entries)
             assertTrue(mainText.contains("SUMMARY_OF_RECENT"), "主请求应看到新摘要")
             assertTrue(mainText.contains("MSG-10 "), "主请求应看到 workingWindow 内的最新消息")
             assertFalse(mainText.contains("MSG-1 "), "主请求不应再看到被压掉的旧消息")
@@ -305,6 +321,7 @@ class PreStepCompactionTest {
             withTimeout(5_000) { compactionStarted.await() }
             assertTrue(agent.interrupt(), "等待前置压缩期间应处于 REASONING 并允许打断")
             firstRun.join()
+            assertNull(agent.lastRequest)
 
             val secondRun = launch {
                 val r = agent.runAndAwait()

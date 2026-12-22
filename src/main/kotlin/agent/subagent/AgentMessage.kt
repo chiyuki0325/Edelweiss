@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
+import kotlinx.serialization.Serializable
 
 /** 子代理信箱里的消息类型。写入数据库时使用小写名称。 */
 enum class AgentMessageType {
@@ -32,6 +33,7 @@ enum class AgentMessageType {
  * [seq] 与时间线使用同一套全局序号，[at] 只用于渲染和排查。
  * [parentId] 是读取收件箱时由时间线填上的收信人父代理 id：发送方等于它时渲染成 `parent`。
  */
+@Serializable
 data class AgentMessage(
     val id: Long,
     override val seq: Long,

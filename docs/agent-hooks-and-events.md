@@ -37,4 +37,22 @@
 
 - **不经 `StateFlow` 合并**：`Agent.state` 是 `StateFlow`，瞬时完成的运行（`IDLE -> REASONING -> IDLE`）可能被值合并吞掉。动态事件监听直接由 `AgentLoop` 内部维护的 `CopyOnWriteArrayList` 同步派发，每次事件必达。
 - **锁外同步回调**：发出 `AgentEvent.RunEnded` 时，状态已经切回 `AgentState.IDLE` 且内部 `lifecycleLock` 已释放，监听器里可以直接调 `agent.start()` 或 `agent.interrupt()`；监听器抛出的异常只记日志，不影响其他监听者。
-- **平滑扩展**：事件收敛在 `sealed interface AgentEvent` 下。当前包含 `RunEnded(reason)`、`StepCompleted(stepNumber, willContinue, readUpToSeq)`、`ToolCallStarted(callId, toolName)` 和 `ToolCallEnded(callId, toolName, stillWorking)`；`StepCompleted` 在 step 落盘并走完 `onStepComplete` 之后发出，`willContinue` 表示循环接下来真的还会再跑一个 step，`readUpToSeq` 是该步快照读到的最新外部序号。后续需要观测更多只读节点时，直接往 `AgentEvent` 追加不可变子类型即可，无需在 `Agent` 上平铺新的 `addXxxListener` 方法。
+- **事件内容**见 [AgentEvent.kt](../src/main/kotlin/agent/AgentEvent.kt)。`StepCompleted` 在 step 落盘并走完 `onStepComplete` 之后发出，`willContinue` 表示循环接下来是否还会再跑一个 step，`readUpToSeq` 是该步快照读到的最新外部序号。
+
+## Inspector 订阅
+
+Inspector 用 HTTP 读取打开面板时的初始状态，用 WebSocket 接收后续变化。连接 `/api/events` 即可收到拓扑、全局状态、生命周期和工具摘要。打开 agent 或聊天详情时，在同一条连接上按需订阅。
+
+```json
+{"type":"subscribe","agentId":"sa-6"}
+```
+
+订阅 agent 后，`requestStarted` 携带这次尝试的结构化快照和经过 hook 改写的请求。`requestDelta` 携带模型输出增量。同一个 agent 实例内，`seq` 和 `attempt` 标识一次请求，`seq` 和 `callId` 标识一次工具调用。并行工具可能以不同于调用的顺序结束，转后台后通过 `taskStarted` 中的 `taskId` 对应到 `taskCompleted`。
+
+```json
+{"type":"subscribe","chatId":"telegram:-123"}
+```
+
+订阅聊天后，`chatUpdated` 携带聊天投影的新增、替换和移除记录，`schedulerChanged` 携带调度器状态。需要查看群内某个 agent 的模型输入和工具详情时，单独订阅它的 `agentId`。
+
+收到 `subscribed` 后读取详情初始状态，读取期间到达的增量按顺序应用到该状态上。关闭面板时将同一条订阅消息的 `type` 换成 `unsubscribe`，服务端回复 `unsubscribed`。事件流不回放，断线重连后需要重新订阅并读取初始状态。

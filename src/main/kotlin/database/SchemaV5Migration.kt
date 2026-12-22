@@ -45,10 +45,6 @@ internal fun migrateToV5(connection: Connection) {
     if ("media_descriptions" in tables && "updated_at_ms" in connection.columnNames("media_descriptions")) {
         migrateMediaDescriptionsToV5(connection)
     }
-    if ("model_usage_hourly" in tables && "hour_start_ms" in connection.columnNames("model_usage_hourly")) {
-        migrateModelUsageToV5(connection)
-    }
-
     connection.executeSql("PRAGMA user_version = 5")
 }
 
@@ -367,39 +363,6 @@ private fun migrateMediaDescriptionsToV5(connection: Connection) {
         """.trimIndent(),
     )
     connection.replaceTable("media_descriptions", "_new_media_descriptions")
-}
-
-private fun migrateModelUsageToV5(connection: Connection) {
-    connection.checkMillisInNanosRange("model_usage_hourly", "hour_start_ms")
-    connection.executeSql(
-        """
-        CREATE TABLE _new_model_usage_hourly (
-            chat_id TEXT NOT NULL,
-            hour_start_ns BIGINT NOT NULL,
-            model_key TEXT NOT NULL,
-            calls BIGINT NOT NULL,
-            input_tokens BIGINT NOT NULL,
-            output_tokens BIGINT NOT NULL,
-            cache_read_tokens BIGINT NOT NULL,
-            cache_measured_input_tokens BIGINT NOT NULL,
-            cache_measured_calls BIGINT NOT NULL,
-            PRIMARY KEY (chat_id, hour_start_ns, model_key)
-        )
-        """.trimIndent(),
-    )
-    connection.executeSql(
-        """
-        INSERT INTO _new_model_usage_hourly (
-            chat_id, hour_start_ns, model_key, calls, input_tokens, output_tokens,
-            cache_read_tokens, cache_measured_input_tokens, cache_measured_calls
-        )
-        SELECT chat_id, hour_start_ms * $NANOS_PER_MILLI, model_key, calls, input_tokens, output_tokens,
-               cache_read_tokens, cache_measured_input_tokens, cache_measured_calls
-        FROM model_usage_hourly
-        """.trimIndent(),
-    )
-    connection.replaceTable("model_usage_hourly", "_new_model_usage_hourly")
-    connection.executeSql("CREATE INDEX model_usage_hourly_model_key_hour_start_ns ON model_usage_hourly (model_key, hour_start_ns)")
 }
 
 private fun Connection.replaceTable(oldTable: String, newTable: String) {

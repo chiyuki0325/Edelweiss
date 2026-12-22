@@ -25,6 +25,7 @@ import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -138,6 +139,7 @@ data class AgentSpec(
 
     /** 所属池子；evictable = true 时受该池子的上限约束。 */
     val pool: String = AgentRegistry.DEFAULT_POOL,
+    val kind: AgentKind = AgentKind.GENERIC,
 ) {
     init {
         require(model.isNotBlank()) { "model must not be blank" }
@@ -171,10 +173,12 @@ data class AgentSpec(
     }
 }
 
+enum class AgentKind { GENERIC, CHAT, SUBAGENT, VISION }
+
 /**
  * 一个 agent 的运行期实体，持有执行循环与上下文，对外提供启动、打断和状态查询。
  *
- * 实例分两步建出来：[AgentRegistry] 先建壳（只有 [id]、[evictable] 和 [tempStates]），
+ * 实例分两步建出来：[AgentRegistry] 先建壳，
  * 把壳交给配方里的工具工厂和 hook 工厂，再建 [AgentContext] 和 [AgentLoop]，最后用 [assemble] 补上。
  * 配方里的回调因此在建工具、建 hook 的那一刻就能拿到这个 agent。
  *
@@ -182,14 +186,23 @@ data class AgentSpec(
  */
 class Agent internal constructor(
     val id: String,
-    val evictable: Boolean = false,
-    val pool: String = AgentRegistry.DEFAULT_POOL,
+    spec: AgentSpec,
+    val contextWindowTokens: Long,
     /** 父代理的信箱；顶层 agent 为 null。 */
     val parentMailbox: AgentMailbox? = null,
 ) : AutoCloseable {
     init {
         require(id.isNotBlank()) { "agentId must not be blank" }
     }
+
+    /** 同一个 [id] 被淘汰后重建时，新旧实例各有自己的标识。 */
+    val instanceId = UUID.randomUUID().toString()
+    val chatId = spec.chatId
+    val kind = spec.kind
+    val model = spec.model
+    val persistJournal = spec.persistJournal
+    val evictable = spec.evictable
+    val pool = spec.pool
 
     /** 本 agent 一次运行期间的临时状态，[AgentLoop] 每次启动时清空。 */
     val tempStates = TemporaryStates()
@@ -222,7 +235,7 @@ class Agent internal constructor(
     internal suspend fun receive(from: String, type: AgentMessageType, content: String): AgentMessage =
         withHistoryLock {
             requireNotNull(inbox).deliver(from, type, content)
-        }
+        }.also { emitEvent(AgentEvent.MessageArrived(it)) }
 
     private lateinit var loop: AgentLoop
     private var compactor: ContextCompactor? = null
@@ -288,6 +301,15 @@ class Agent internal constructor(
 
     val lastActiveAt: Instant get() = loop.lastActiveAt
 
+    /** 最近一次推理的结构化上下文和实际请求，首次请求前及关闭后为 null。 */
+    val lastRequest: AgentRequest? get() = loop.lastRequest
+    val cacheUsage: AgentCacheUsage get() = loop.cacheUsage
+    val isCompacting: Boolean get() = compactor?.isCompacting == true
+
+    internal suspend fun recentSteps() = context.recentSteps()
+
+    internal fun activeTaskNames(): Map<Long, String> = backgroundTasks?.activeTaskNames().orEmpty()
+
     /** 当前仍在运行的后台任务；未启用后台任务时为空列表。 */
     val activeBackgroundTasks: List<ActiveBackgroundTask> get() = backgroundTasks?.activeTasks().orEmpty()
 
@@ -311,6 +333,8 @@ class Agent internal constructor(
     val hasUnfinishedToolLoop: Boolean get() = context.hasUnfinishedToolLoop
 
     fun start(): Boolean = loop.start()
+    internal fun start(reasons: List<RunTrigger>): Boolean = loop.start(reasons)
+    internal fun emitEvent(event: AgentEvent) = loop.emitEvent(event)
 
     fun interrupt(): Boolean = loop.interrupt()
 

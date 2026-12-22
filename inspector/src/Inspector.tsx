@@ -1,0 +1,326 @@
+import { useState, type ReactNode } from 'react'
+import {
+  CalendarClockRegular,
+  ChevronRightRegular,
+  DatabaseRegular,
+  FlashRegular,
+  ClockRegular,
+  LayerRegular,
+  Memory16Regular,
+} from '@fluentui/react-icons'
+import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
+import { ModelIcon } from './ModelIcon'
+import { RunFailure, runStatus } from './Runs'
+import { RequestFailure } from './ModelRequests'
+import { ActivityRows } from './Activity'
+import { ToolIcon } from './tools'
+import { feed, useFeed, usePage } from './live'
+import {
+  adapterNames,
+  capabilityNames,
+  kindNames,
+  platformNames,
+  num,
+  time,
+  title,
+  triggerLabels,
+  percent,
+  type AgentInfo,
+  type Graph,
+  type Item,
+} from './protocol'
+import { Block, Code, Copy, Empty, Field, Glyph, Raw, Section, Status, Tab, TabList } from './ui'
+import { Context, Load, Mailbox, Steps, Tasks } from './History'
+
+//region Agent 概览
+
+function RecentActivity({ node, open }: { node: Item; open: () => void }) {
+  const result = usePage(node, 'steps')
+  return (
+    <Block
+      name="最近活动"
+      action={
+        <button className="link" onClick={open}>
+          活动轨迹 <ChevronRightRegular />
+        </button>
+      }
+    >
+      <Load result={result}>{(page) => <ActivityRows page={page} view="recent" />}</Load>
+    </Block>
+  )
+}
+
+function Related({ node, graph, pick }: { node: Item; graph: Graph; pick: (id: string) => void }) {
+  const adjacent = graph.edges.flatMap((e) => (e.to === node.id ? [e.from] : e.from === node.id ? [e.to] : []))
+  const rows = graph.nodes.filter((n) => adjacent.includes(n.id))
+  return rows.length ? (
+    <Block name="关联节点" action={<small>{rows.length}</small>}>
+      {rows.map((n) => (
+        <button key={n.id} className="navrow" onClick={() => pick(n.id)}>
+          <Glyph node={n} />
+          <span className="ellipsis">
+            {title(n)}
+            {n.label === 'SUBAGENT' && <small> {n.key}</small>}
+          </span>
+          <ChevronRightRegular />
+        </button>
+      ))}
+    </Block>
+  ) : null
+}
+
+function Overview({
+  node,
+  info,
+  steps,
+  related,
+}: {
+  node: Item
+  info: AgentInfo
+  steps: () => void
+  related: ReactNode
+}) {
+  const latest = info.cacheUsage.latest
+  return (
+    <>
+      {info.lastRun && (info.lastRun.error || info.lastRun.endReason === 'MAX_STEPS') ? (
+        <RunFailure key={info.lastRun.runId} run={info.lastRun} />
+      ) : (
+        info.failure && <RequestFailure key={info.failure.id} row={info.failure} />
+      )}
+      <div className="overview-col">
+        <Block name="运行信息">
+          <Field icon={<ModelIcon name={info.modelName ?? info.model} />} label="模型">
+            {info.modelName ?? info.model}
+          </Field>
+          <Field icon={<Memory16Regular />} label="上下文窗口">
+            {num(info.contextWindowTokens)} tokens
+          </Field>
+          <Field icon={<CalendarClockRegular />} label="最近活跃">
+            <span title={new Date(info.lastActiveAt).toLocaleString()}>{time(info.lastActiveAt)}</span>
+          </Field>
+          <Field icon={<DatabaseRegular />} label="历史记录">
+            {info.persistJournal ? '持久化' : '仅内存'}
+          </Field>
+          <Field icon={<LayerRegular />} label="运行池">
+            {info.pool}
+          </Field>
+        </Block>
+        <Block name="缓存命中率">
+          <Field label="最近一次请求">
+            <b>{latest ? percent(latest.cacheReadTokens, latest.inputTokens) : '暂无数据'}</b>
+          </Field>
+          <Field label="当前实例累计">
+            <b>{percent(info.cacheUsage.cacheReadTokens, info.cacheUsage.measuredInputTokens)}</b>
+          </Field>
+        </Block>
+        <Block name="处理进度">
+          {info.lastRun && <Field label="最近运行">{runStatus(info.lastRun)}</Field>}
+          <Field label="后台任务">{info.activeTasks.length}</Field>
+          {info.compacting && <Field label="上下文">压缩中</Field>}
+        </Block>
+        {related}
+        <Raw value={info} />
+      </div>
+      <RecentActivity node={node} open={steps} />
+      <Section name="可用工具" action={<small>{info.tools.length} 个</small>}>
+        <div className="settings-list">
+          {!info.tools.length && <Empty>未配置工具</Empty>}
+          {info.tools.map((t) => (
+            <SettingsExpander key={t.name} icon={<ToolIcon name={t.name} />} header={t.name}>
+              <p>{t.description}</p>
+              <Code value={t.parameters} />
+            </SettingsExpander>
+          ))}
+        </div>
+      </Section>
+    </>
+  )
+}
+
+//endregion
+
+//region 节点详情
+
+const labels: Record<string, string> = {
+  overview: '概览',
+  context: '上下文',
+  steps: '活动轨迹',
+  tasks: '后台任务',
+  mailbox: '信箱',
+}
+function AgentPanel({
+  node,
+  tab,
+  go,
+  pick,
+  related,
+}: {
+  node: Item
+  tab: string
+  go: (tab: string) => void
+  pick: (id: string) => void
+  related: ReactNode
+}) {
+  if (tab === 'context') return <Context node={node} />
+  if (tab === 'steps') return <Steps node={node} />
+  if (tab === 'tasks') return <Tasks node={node} />
+  if (tab === 'mailbox') return <Mailbox node={node} pick={pick} />
+  return <AgentOverview node={node} related={related} steps={() => go('steps')} />
+}
+
+function AgentOverview({ node, related, steps }: { node: Item; related: ReactNode; steps: () => void }) {
+  const result = usePage(node, 'info')
+  return (
+    <Load result={result}>{(info) => <Overview node={node} info={info} related={related} steps={steps} />}</Load>
+  )
+}
+function ChatPanel({ node }: { node: Item }) {
+  const result = usePage(node, 'chat')
+  const adapter = usePage(node, 'adapter')
+  return (
+    <Load result={result}>
+      {(info) => (
+        <>
+          <Block name="会话信息">
+            <Field label="会话标题">{node.label !== node.key ? node.label : info.title}</Field>
+            <Field label="平台">{platformNames[info.platform] ?? info.platform}</Field>
+            <Field label="聊天 Agent">{info.agentId}</Field>
+          </Block>
+          <Load result={adapter}>
+            {(platform) => (
+              <Block name="适配器">
+                <Field label="类型">
+                  <span title={platform.adapter}>{adapterNames[platform.adapter] ?? platform.adapter}</span>
+                </Field>
+                <Field label="平台能力">
+                  {platform.capabilities.length
+                    ? platform.capabilities.map((name, index) => (
+                        <span className="capability" key={name} title={name}>
+                          {capabilityNames[name] ?? name}
+                          {index < platform.capabilities.length - 1 && '、'}
+                        </span>
+                      ))
+                    : '无'}
+                </Field>
+              </Block>
+            )}
+          </Load>
+          {info.scheduler && (
+            <Section name="调度器">
+              <div className="settings-list">
+                <div className="block">
+                  <Field label="本轮运行">{info.scheduler.runInFlight ? '运行中' : '空闲'}</Field>
+                  <Field label="防抖">{info.scheduler.debounceWaiting ? '等待中' : '未等待'}</Field>
+                  <Field label="阻断原因">{info.scheduler.holds.join(', ') || '无'}</Field>
+                </div>
+                <SettingsExpander
+                  header="本轮触发原因"
+                  icon={<FlashRegular />}
+                  description={triggerLabels(info.scheduler.runTriggers).join('、') || '无'}
+                >
+                  <Code value={info.scheduler.runTriggers} />
+                </SettingsExpander>
+                <SettingsExpander
+                  header="待处理触发"
+                  icon={<ClockRegular />}
+                  description={triggerLabels(info.scheduler.pending).join('、') || '无'}
+                >
+                  <Code value={info.scheduler.pending} />
+                </SettingsExpander>
+              </div>
+            </Section>
+          )}
+          <Raw value={node.label === node.key ? info : { ...info, title: node.label }} />
+        </>
+      )}
+    </Load>
+  )
+}
+
+function PlatformPanel({ node }: { node: Item }) {
+  const result = usePage(node, 'client')
+  return (
+    <Load result={result}>
+      {(info) => (
+        <>
+          <Block name={kindNames[node.kind] + '信息'}>
+            <Field label="平台">{platformNames[info.platform] ?? info.platform}</Field>
+            <>
+              <Field label="运行状态">{node.state !== 'STOPPED' ? '运行中' : '已停止'}</Field>
+              <Field label="连接状态">
+                <Status value={node.state} />
+              </Field>
+              <Field label="已绑定会话">{info.chatIds.length}</Field>
+            </>
+          </Block>
+          <Raw value={info} />
+        </>
+      )}
+    </Load>
+  )
+}
+
+//endregion
+
+//region 详情页
+
+interface Props {
+  node: Item
+  chart: Graph
+  pick: (id: string) => void
+}
+export function Inspector({ node, chart, pick }: Props) {
+  const [tab, go] = useState('overview')
+  const tabs = node.kind === 'agent' ? ['overview', 'context', 'steps', 'tasks', 'mailbox'] : ['overview']
+  const status = useFeed(() => feed.status)
+  return (
+    <section className="inspector" aria-label={title(node) + ' 详情'}>
+      <div className="panel-head">
+        <Glyph node={node} />
+        <div className="clip">
+          <div className="panel-title">
+            <h2 className="ellipsis">{title(node)}</h2>
+            <Status value={node.state} />
+          </div>
+          <div className="identifier">
+            <small className="ellipsis" title={node.key}>
+              {node.key}
+            </small>
+            <Copy text={node.key} />
+          </div>
+        </div>
+      </div>
+      {tabs.length > 1 && (
+        <TabList className="panel-tabs" selectedValue={tab} onTabSelect={(_, d) => go(String(d.value))}>
+          {tabs.map((t) => (
+            <Tab value={t} key={t}>
+              {labels[t]}
+            </Tab>
+          ))}
+        </TabList>
+      )}
+      <div className={'panel-body ' + (tab === 'overview' ? 'overview ' + node.kind : '')} key={tab}>
+        {status !== '已连接' && <div className="notice">实时连接已断开，正在重新连接</div>}
+        {node.kind === 'agent' ? (
+          <AgentPanel
+            node={node}
+            tab={tab}
+            go={go}
+            pick={pick}
+            related={<Related node={node} graph={chart} pick={pick} />}
+          />
+        ) : node.kind === 'chat' ? (
+          <ChatPanel node={node} />
+        ) : node.kind === 'task' ? (
+          <Tasks node={node} />
+        ) : (
+          <PlatformPanel node={node} />
+        )}
+        {tab === 'overview' && node.kind !== 'agent' && <Related node={node} graph={chart} pick={pick} />}
+      </div>
+    </section>
+  )
+}
+
+//endregion

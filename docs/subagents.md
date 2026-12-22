@@ -291,7 +291,7 @@ object AgentMessagesTable : Table("agent_messages") {
 ```text
 t0    [持有者 step N] 模型调用 spawn_agent(task = "查一下 X 的定价")
       ├─ SubagentManager：持有者正在关闭 → 工具返回错误，结束
-      ├─ insertTask(from = chat:C, content = …) → sa-417；mailbox.addChild(sa-417)
+      ├─ insertTask(from = chat:C, content = …) → AgentMessage(to = sa-417, …)；mailbox.addChild(sa-417)
       ├─ registry.getOrCreate("sa-417", parentMailbox = 持有者的信箱) { 子代理配方 }
       │     装配 Agent + 基类 AgentScheduler；登记关闭回调
       ├─ scheduler.requestRun(Started)

@@ -42,6 +42,21 @@ class ChatAgentSchedulerTest {
     private val debounce = DebounceConfig(initialDelayMs = 120, typingExtendMs = 120, maxDelayMs = 5_000)
 
     @Test
+    fun `the displayed debounce window follows extensions and clears when cancelled`() {
+        var nowMs = 100_000L
+        val agent = newTestAgent("chat-agent", GatedLlm()).also { agents += it }
+        val config = DebounceConfig(initialDelayMs = 5_000, typingExtendMs = 4_000, maxDelayMs = 8_000)
+        val scheduler = ChatAgentScheduler(agent, config, now = { nowMs }).also { schedulers += it }
+        scheduler.onMessage()
+        assertEquals(ChatAgentScheduler.DebounceWindow(100_000, 105_000), scheduler.debounceWindow)
+        nowMs += 4_500
+        scheduler.onTyping()
+        assertEquals(ChatAgentScheduler.DebounceWindow(104_500, 108_000), scheduler.debounceWindow)
+        scheduler.goOffline()
+        assertEquals(null, scheduler.debounceWindow)
+    }
+
+    @Test
     fun `interrupting a run does not restart the max debounce deadline`() = runBlocking {
         val llm = GatedLlm()
         val agent = newTestAgent("chat-agent", llm).also { agents += it }

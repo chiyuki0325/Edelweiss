@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
  * 同一平台的多个Adapter共用平台Client及其连接、联系人缓存。
  */
 interface Adapter {
+    val client: PlatformClient
     val chatId: String
     suspend fun getMe(): ChatUser
     suspend fun getTitle(): String
@@ -34,6 +35,7 @@ data class OutgoingMessage(
     val text: String = "",
     val replyToMessageId: String? = null, // 当前chat内被回复消息的平台原始ID
     val attachments: List<OutgoingAttachment> = emptyList(),
+    val disableLinkPreview: Boolean = false,
 ) {
     init {
         require(text.isNotBlank() || attachments.isNotEmpty()) { "Message must contain text or attachments" }

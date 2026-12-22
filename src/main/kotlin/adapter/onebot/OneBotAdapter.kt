@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonObject
 
 open class OneBotAdapter(
     override val chatId: String,
-    protected val client: OneBotClient,
+    final override val client: OneBotClient,
 ) : Adapter, PlatformApiAdapter {
     override val platformApiSpec = PlatformApiSpec(
         description = "Call the OneBot 11 API for the current chat. Returns the API data as JSON.",

@@ -19,7 +19,7 @@ class ChatTimeline(
     private val announcedUsers = HashSet<String>()
     var compactedTitle: String? = null
         private set
-    var currentTitle: String? = null
+    @Volatile var currentTitle: String? = null
         private set
 
     fun original(id: String): ChatNode? = originals[id]?.let(nodes::get)?.node
@@ -169,24 +169,24 @@ class ChatTimeline(
         node is ChatNode.Message && node.message.isSelfSent
     }
 
-    private class MetaEntry(
-        private val chatId: String,
-        private val chatName: String?,
+    class MetaEntry internal constructor(
+        val chatId: String,
+        val chatName: String?,
         private val renderer: ChatRenderer,
     ) : TimelineEntry {
         override val seq: Long = 0L
         override fun toMessages(): List<LlmMessage> = listOf(renderer.renderMeta(chatId, chatName))
     }
 
-    private class LeadingUserProfileEntry(
-        private val user: ChatUser,
+    class LeadingUserProfileEntry internal constructor(
+        val user: ChatUser,
         private val renderer: ChatRenderer,
     ) : TimelineEntry {
         override val seq: Long = 0L
         override fun toMessages(): List<LlmMessage> = listOf(renderer.renderUserProfile(user))
     }
 
-    private class Entry(val node: ChatNode, val renderer: ChatRenderer) : TimelineEntry {
+    class Entry internal constructor(val node: ChatNode, private val renderer: ChatRenderer) : TimelineEntry {
         override val seq = node.seq
         override fun toMessages(): List<LlmMessage> = listOfNotNull(renderer.render(node))
     }

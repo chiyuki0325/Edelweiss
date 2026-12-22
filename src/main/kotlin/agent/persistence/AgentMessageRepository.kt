@@ -62,8 +62,8 @@ class AgentMessageRepository(
         }
     }
 
-    /** 写 task 行并返回新子代理的 id；占位与回填在同一事务里。 */
-    override suspend fun insertTask(from: String, content: String): String = withContext(Dispatchers.IO) {
+    /** 写 task 行并返回这封任务信；占位与回填在同一事务里。 */
+    override suspend fun insertTask(from: String, content: String): AgentMessage = withContext(Dispatchers.IO) {
         val at = clock.now()
         transaction(database) {
             val seq = sequences.nextInTransaction()
@@ -81,7 +81,7 @@ class AgentMessageRepository(
                 it[toAgent] = childId
             }
             check(updated == 1) { "Cannot backfill task message: id=$rowId" }
-            childId
+            AgentMessage(rowId, seq, from, childId, AgentMessageType.TASK, content, instantFromEpochNanos(atNs))
         }
     }
 

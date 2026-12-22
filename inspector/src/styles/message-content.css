@@ -1,0 +1,119 @@
+.markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  min-width: 0;
+}
+.markdown.inline,
+.markdown.inline > p {
+  display: inline;
+}
+
+.app .markdown :is(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6, hr, .table-scroll) {
+  margin: 0.55em 0;
+}
+.app .markdown :is(p, li) {
+  white-space: pre-line;
+}
+.app .markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.app .markdown h1 {
+  font-size: 1.3em;
+}
+.app .markdown h2 {
+  font-size: 1.18em;
+}
+.app .markdown h3 {
+  font-size: 1.08em;
+}
+.app .markdown :is(ul, ol) {
+  padding-inline-start: 1.6em;
+}
+.app .markdown .task-list-item {
+  list-style: none;
+}
+.app .markdown .task-list-item input {
+  margin-left: -1.4em;
+}
+.app .markdown hr {
+  border: 0;
+  border-top: 1px solid var(--connector);
+}
+.app .markdown blockquote {
+  display: block;
+  padding: 4px 10px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  font-size: inherit;
+  -webkit-line-clamp: unset;
+}
+.app .markdown pre {
+  padding: 10px 12px;
+  border-radius: 6px;
+  overflow-x: auto;
+  white-space: pre;
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+}
+.markdown code {
+  font: 0.92em/1.55 var(--mono);
+}
+.app .markdown pre code {
+  white-space: pre;
+}
+.markdown :not(pre) > code,
+.bubble-text > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 13%, transparent);
+}
+.markdown .table-scroll {
+  overflow-x: auto;
+}
+.markdown table {
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+.markdown :is(th, td) {
+  border: 1px solid var(--connector);
+  padding: 4px 9px;
+}
+.markdown th {
+  background: color-mix(in srgb, var(--muted) 10%, transparent);
+}
+.app .markdown > :first-child,
+.app .markdown :is(blockquote, li) > :first-child {
+  margin-top: 0;
+}
+.app .markdown > :last-child,
+.app .markdown :is(blockquote, li) > :last-child {
+  margin-bottom: 0;
+}
+.chat-link {
+  color: var(--accent);
+}
+
+.bubble-text .chat-link,
+.attachment {
+  color: var(--accent);
+}
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.attachment svg {
+  font-size: 17px;
+}
+.attachment > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.attachment + .attachment,
+.markdown + .attachment {
+  margin-top: 4px;
+}

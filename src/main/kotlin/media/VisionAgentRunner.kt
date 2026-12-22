@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.media
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
@@ -102,10 +103,11 @@ class VisionAgentRunner(
         seed: VisionSeed,
     ): Pair<Agent, QuestionTimeline> {
         val memorySequencer = InMemorySequencer()
-        val seedEntry = StaticEntry(memorySequencer.next(), seed.messages)
+        val seedEntry = VisionEntry(memorySequencer.next(), seed.messages)
         val timeline = QuestionTimeline(memorySequencer, seedEntry)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
+            kind = AgentKind.VISION,
                 model = model,
                 chatId = chatId,
                 systemPrompt = { seed.systemPrompt },
@@ -145,11 +147,11 @@ class VisionAgentRunner(
     private suspend fun <T> withSessionLock(agentId: String, block: suspend () -> T): T =
         locks[(agentId.hashCode() and Int.MAX_VALUE) % locks.size].withLock { block() }
 
-    private class QuestionTimeline(private val sequencer: Sequencer, seed: StaticEntry) {
-        val entries = RecordTimeline<StaticEntry>().apply { append(seed) }
+    private class QuestionTimeline(private val sequencer: Sequencer, seed: VisionEntry) {
+        val entries = RecordTimeline<VisionEntry>().apply { append(seed) }
 
         suspend fun append(question: String) {
-            entries.append(StaticEntry(
+            entries.append(VisionEntry(
                 seq = sequencer.next(),
                 messages = listOf(LlmMessage.User(listOf(LlmInputContent.Text(question)))),
             ))
@@ -164,9 +166,9 @@ class VisionAgentRunner(
 }
 
 /** 压成定长消息的时间线条目：读图会话的首条种子与每轮追问都用它。 */
-private class StaticEntry(
+class VisionEntry internal constructor(
     override val seq: Long,
-    private val messages: List<LlmMessage>,
+    val messages: List<LlmMessage>,
 ) : TimelineEntry {
     override fun toMessages(): List<LlmMessage> = messages
 }

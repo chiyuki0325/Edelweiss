@@ -17,6 +17,7 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
 import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.RuntimeEventRepository
@@ -27,14 +28,17 @@ import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.inspector.InspectorAuth
+import ink.chyk.edelweiss.inspector.InspectorEvents
+import ink.chyk.edelweiss.inspector.InspectorServer
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmJson
-import ink.chyk.edelweiss.llm.LlmUsageSink
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.llmHttpClient
-import ink.chyk.edelweiss.llm.persistence.ModelUsageRepository
+import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
+import ink.chyk.edelweiss.llm.persistence.ModelRequestRepository
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
@@ -81,7 +85,8 @@ class EdelweissApp(
     val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
-    val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
+    val agentRuns = AgentRunRepository(database)
+    val modelRequests = ModelRequestRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
     val runtimeEvents: RuntimeEventRepository = RuntimeEventRepository(database, sequences)
@@ -107,6 +112,7 @@ class EdelweissApp(
     val adapters: Map<String, Adapter>
 
     val chatSessionRegistry: ChatSessionRegistry
+    private val inspector: InspectorServer?
 
     @Volatile
     private var started = false
@@ -127,9 +133,7 @@ class EdelweissApp(
                     model = model,
                     transport = SseHttpTransport(modelClient(model.proxy)),
                     json = LlmJson,
-                    usageSink = LlmUsageSink { chatId, usage ->
-                        modelUsage.record(modelKey, chatId, usage)
-                    },
+                    requestLog = ModelRequestLog(database, modelKey),
                 )
             }
             systemOneClient = config.systemOne?.let { SystemOneClient(it, modelClient(it.proxy), LlmJson) }
@@ -142,9 +146,12 @@ class EdelweissApp(
             )
 
             mediaCache = MediaCache(Path(config.mediaCache.dir), config.mediaCache.ttl)
+            val auth = config.inspector?.takeIf { it.enabled }?.let { InspectorAuth(it) }
+            val inspectorEvents = auth?.let { InspectorEvents() }
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,
+                runRepository = agentRuns,
                 progressRepository = agentProgress,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
@@ -152,6 +159,7 @@ class EdelweissApp(
                 mailboxStore = agentMessages,
                 sequencer = sequences,
                 pools = config.agentPoolSize,
+                onCreated = inspectorEvents?.let { it::observe },
             )
             visionAgentRunner = VisionAgentRunner(agentRegistry)
             val promptRenderers = config.chats.mapValues { (_, chat) ->
@@ -173,6 +181,7 @@ class EdelweissApp(
             adapters = chatAdapters
 
             chatSessionRegistry = ChatSessionRegistry(
+                inspectorLink = auth?.let { it::link },
                 chats = config.chats,
                 adapters = adapters,
                 eventRepository = chatEvents,
@@ -188,6 +197,7 @@ class EdelweissApp(
                 models = config.models,
                 mcpManager = mcpManager,
             )
+            inspector = auth?.let { InspectorServer(this, it, requireNotNull(inspectorEvents)) }
         } catch (error: Throwable) {
             closeHttpClients()
             throw error
@@ -201,6 +211,8 @@ class EdelweissApp(
 
         // 1. 启动会话前先把上次进程遗留的未完成后台任务标为 INTERRUPTED，避免卡在 RUNNING 状态
         val interruptedTasks = runBlocking {
+            agentRuns.interruptPending()
+            modelRequests.interruptPending()
             backgroundTaskRepository.markRunningAsInterrupted(
                 completedAt = Clock.System.now(),
                 summary = "Task interrupted: runtime restarted.",
@@ -223,6 +235,7 @@ class EdelweissApp(
                 client.start()
                 startedClients += client
             }
+            inspector?.start()
         } catch (error: Throwable) {
             startedClients.asReversed().forEach { client ->
                 runCatching { client.stop() }.onFailure {
@@ -262,6 +275,8 @@ class EdelweissApp(
         if (closed) return
         closed = true
         started = false
+
+        runCatching { inspector?.close() }.onFailure { logger.warn("Failed to stop Inspector", it) }
 
         // 1. 停止媒体缓存的定时清理
         mediaCacheCleanupScope?.cancel()

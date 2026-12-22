@@ -1,0 +1,31 @@
+.login-page {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 24px;
+}
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 360px);
+  padding: 32px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.login-form .brand {
+  margin-bottom: 18px;
+}
+.login-form h2 {
+  margin-bottom: 12px;
+}
+.login-form [role='alert'] {
+  color: var(--danger);
+  font-size: 13px;
+}
+.login-form button[type='submit'] {
+  margin-top: 16px;
+}

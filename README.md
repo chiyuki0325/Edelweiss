@@ -12,7 +12,15 @@ Edelweiss 是使用 Kotlin 编写的，面向群聊的 AI agent 框架，支持 
 
 Edelweiss 的核心设计理念是**尊重模型天性**——顺应大模型在后训练与强化学习中熟悉的工作方式：外部消息与运行状态以贴近 chat template 的 XML 结构呈现、消息正文采用 Markdown；上下文压缩等采用极简提示词，不教模型做事；直接输出作为内部独白，发言、表态或保持沉默都交由原生 tool call 决定；参考 Codex 设计的 `bash` 落盘长输出、异步后台任务、子代理委派以及尾部软反馈等机制。Edelweiss 把群聊中的决策与执行留在模型最顺手的交互习惯里。
 
+## Inspector
+
+在 `config.example.yaml` 中查看 `inspector` 和各聊天的 `inspector.enabledUsers` 配置。启用后必须提供管理员密码。反向代理部署时将 `publicUrl` 指向浏览器访问的公开地址，转发 HTTP 与 WebSocket。
+
+允许的用户发送 `/inspect` 可以获取当前聊天的访问链接。管理员可以查看宿主机与沙箱信息、浏览沙箱文件。系统信息和文件浏览使用宿主机与沙箱内的 `python3` 标准库。使用本机运行时时，管理员可读取服务账号可访问的本机文件。
+
 ## 构建 Linux 发行包
+
+构建时需要 Node.js 和 pnpm。Gradle 会从 `inspector/` 构建 Inspector 前端，并将静态资源打进应用 JAR。运行发行包时无需单独启动前端。
 
 按部署机器的架构选择 `-Ptarget`。每个发行包包含启动脚本、应用 JAR 和运行时依赖，Skiko 和 [SQLite 扩展](docs/history-query.md#原生扩展构建)只打包目标架构的版本。
 

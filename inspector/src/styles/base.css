@@ -1,0 +1,140 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+.app {
+  --accent: #0067c0;
+  --accent-soft: #e2f0fe;
+  --mail: #90368a;
+  --mail-soft: #f6e9fa;
+  --line: #dfe3e9;
+  --hair: #eaecef;
+  --muted: #606773;
+  --soft: #f5f6f8;
+  --surface: #fff;
+  --canvas: #f7f9fc;
+  --grid: #cdd5e1;
+  --connector: #98abc2;
+  --hover: #f0f3f7;
+  --head: #eff4fa;
+  --success: #118052;
+  --danger: #be3030;
+  --shadow: 0 2px 5px #1c355019, 0 1px 2px #14274808;
+  --mono: 'Cascadia Mono', Consolas, monospace;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  background: linear-gradient(105deg, #adcbff29, transparent 36%, #ab90ff0b 70%, #91e5ed1a), var(--head);
+  font-variant-numeric: tabular-nums;
+}
+.app.dark {
+  --accent: #64baff;
+  --accent-soft: #123b59;
+  --mail: #f1b4eb;
+  --mail-soft: #452b49;
+  --line: #41454b;
+  --hair: #393c40;
+  --muted: #b6bdc9;
+  --soft: #232528;
+  --surface: #2d3034;
+  --canvas: #1a1d21;
+  --grid: #3b424a;
+  --connector: #76879a;
+  --hover: #393d42;
+  --head: #21252b;
+  --success: #6ed7a1;
+  --danger: #ff9999;
+  --shadow: 0 3px 7px #0004;
+}
+.app h2,
+.app h3,
+.app p {
+  margin: 0;
+}
+.app h2 {
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+}
+.app h3,
+.app b,
+.app strong {
+  font-weight: 600;
+}
+.app button:not(.fui-Button, .fui-Tab, :where(.workspace-tabs button)) {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.app button:focus-visible,
+.app summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.app small,
+.app .muted {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.app svg {
+  flex-shrink: 0;
+}
+.app small svg {
+  vertical-align: -2px;
+  margin-right: 2px;
+}
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+}
+.spacer,
+.clip {
+  flex: 1;
+  min-width: 0;
+}
+
+.app button.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 13px;
+  border-radius: 4px;
+}
+.app button.link:hover {
+  text-decoration: underline;
+}
+.app button.link + button.link {
+  margin-left: 12px;
+}
+.link svg {
+  font-size: 14px;
+}
+
+.app summary {
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+
+.app .fui-Tab {
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .app h2 {
+    font-size: 16px;
+  }
+}

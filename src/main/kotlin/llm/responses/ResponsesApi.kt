@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.llm.responses
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.llm.*
+import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import io.ktor.http.*
 import kotlinx.coroutines.flow.Flow
@@ -13,8 +14,8 @@ class ResponsesApi(
     model: ModelConfig,
     transport: SseHttpTransport,
     json: Json,
-    usageSink: LlmUsageSink? = null,
-) : LlmApi(model, transport, json, usageSink) {
+    requestLog: ModelRequestLog? = null,
+) : LlmApi(model, transport, json, requestLog) {
     override fun stream(
         call: LlmCall,
     ): Flow<LlmEvent> = flow {

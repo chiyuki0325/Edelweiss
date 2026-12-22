@@ -2,10 +2,13 @@ package ink.chyk.edelweiss.agent.compaction
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentContext
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.AgentRunContext
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.TokenEstimator
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.llm.LlmApi
@@ -15,6 +18,10 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmTool
+import ink.chyk.edelweiss.llm.ModelRequest
+import ink.chyk.edelweiss.llm.RequestPurpose
+import ink.chyk.edelweiss.util.ExecutionError
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
@@ -23,6 +30,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +70,8 @@ class ContextCompactor(
     /** 模型物理上下文窗口（token 数）；待压缩前缀超过其安全上限时从最旧处掐头跳过。 */
     private val contextWindowTokens: Long = ModelConfig.DEFAULT_CONTEXT_WINDOW_TOKENS,
     private val clock: Clock = Clock.System,
+    private val onEvent: (AgentEvent) -> Unit = {},
+    private val runRepository: AgentRunRepository? = null,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val safeWindowTokens: Long = safeContextWindow(contextWindowTokens)
@@ -85,7 +95,8 @@ class ContextCompactor(
     val maxContextTokens: Long get() = spec.maxContextTokens
 
     private val stateLock = Mutex()
-    private var inFlight: Deferred<CompactionOutcome>? = null
+    @Volatile private var inFlight: Deferred<CompactionOutcome>? = null
+    val isCompacting: Boolean get() = inFlight?.isActive == true
 
     /**
      * 拿到正在进行的压缩任务，没有就用 [scope] 起一个。
@@ -97,7 +108,8 @@ class ContextCompactor(
         scope: CoroutineScope,
         onOutcome: (CompactionOutcome) -> Unit = {},
     ): Deferred<CompactionOutcome> = stateLock.withLock {
-        inFlight ?: scope.async(start = CoroutineStart.LAZY) { compact(onOutcome) }
+        val run = currentCoroutineContext()[AgentRunContext]
+        inFlight ?: scope.async(run ?: EmptyCoroutineContext, start = CoroutineStart.LAZY) { compact(onOutcome) }
             .also { job ->
                 inFlight = job
                 job.start()
@@ -122,13 +134,15 @@ class ContextCompactor(
         var lastError: Exception? = null
         for (attempt in 1..spec.maxAttempts) {
             val checkpoint = try {
-                buildCheckpoint()
+                buildCheckpoint(attempt - 1)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: NothingToCompactException) {
                 logger.debug("Skipping compaction for {}: {}", context.agentId, error.message)
                 return CompactionOutcome.NothingToCompact
             } catch (error: Exception) {
+                if (error is CompactionInvalidOutputException) recordFailure("validate", error)
+                onEvent(AgentEvent.CompactionFailed(error.toString(), attempt < spec.maxAttempts))
                 lastError = error
                 logger.warn(
                     "Compaction attempt failed: agentId={} attempt={}/{} error={}",
@@ -145,8 +159,11 @@ class ContextCompactor(
             return withContext(NonCancellable) {
                 try {
                     context.applyCompaction(checkpoint)
+                    onEvent(AgentEvent.CompactionCompleted(checkpoint))
                     CompactionOutcome.Compacted
                 } catch (error: Exception) {
+                    recordFailure("commit", error)
+                    onEvent(AgentEvent.CompactionFailed(error.toString(), willRetry = false))
                     logger.error(
                         "Failed to commit compaction: agentId={}",
                         context.agentId, error,
@@ -165,7 +182,7 @@ class ContextCompactor(
     //region 切片与请求组装
 
     /** 未读区计入保留预算，但切点不能越过读取压缩材料时的已读位置。 */
-    private suspend fun buildCheckpoint(): CompactionCheckpoint {
+    private suspend fun buildCheckpoint(attempt: Int): CompactionCheckpoint {
         val history = context.readForCompaction()
         val previous = history.checkpoint
         val leading = history.leading
@@ -218,7 +235,9 @@ class ContextCompactor(
         val messages = context.buildPrefix(leading, entries.subList(start, cut), previous, start > 0)
         val fullMessages = messages + instructionMessage
 
-        val assistant = execute(LlmCall(messages = fullMessages, system = system, tools = tools))
+        val call = LlmCall(messages = fullMessages, system = system, tools = tools)
+        onEvent(AgentEvent.CompactionStarted(attempt, previous, cutoffSeq, call))
+        val assistant = execute(call, attempt)
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
         val summary = extractPlainText(assistant)
 
@@ -242,9 +261,20 @@ class ContextCompactor(
         return text
     }
 
-    private suspend fun execute(call: LlmCall): LlmMessage.Assistant? {
+    private suspend fun recordFailure(stage: String, error: Exception) {
+        runRepository?.issue(
+            context.agentId, currentCoroutineContext()[AgentRunContext]?.id, "compaction", stage,
+            ExecutionError.from(error, compactionLlm.config.apiKey),
+        )
+    }
+
+    private suspend fun execute(call: LlmCall, attempt: Int): LlmMessage.Assistant? {
         var completed: List<LlmOutputContent>? = null
-        compactionLlm.execute(call, chatId).collect { event ->
+        val request = ModelRequest(
+            chatId, context.agentId, currentCoroutineContext()[AgentRunContext]?.id,
+            attempt = attempt, purpose = RequestPurpose.COMPACTION,
+        )
+        compactionLlm.execute(call, request).collect { event ->
             if (event is LlmEvent.Completed) completed = event.result.content
         }
         return completed?.let(LlmMessage::Assistant)

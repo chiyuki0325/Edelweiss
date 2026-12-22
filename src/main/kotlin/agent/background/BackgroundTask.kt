@@ -14,6 +14,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.serialization.Serializable
 
 internal fun StringBuilder.appendTaskMotivation(originalMotivation: String?, intention: String?) {
     if (!originalMotivation.isNullOrBlank()) {
@@ -36,6 +37,7 @@ enum class BackgroundTaskStatus {
  * 进入终态后同时作为 [TimelineEntry] 参与 [AgentContext] 时间线归并，以进入终态时领取的 [seq] 为排序键，
  * 让任务完成通知按进入时间线的顺序插入聊天与 step 之间。
  */
+@Serializable
 data class BackgroundTaskRecord(
     val id: Long,
     override val seq: Long,
@@ -87,6 +89,7 @@ data class BackgroundTaskRecord(
  *
  * 与持久化的 [BackgroundTaskRecord] 分离：[liveSummary] 每次快照时现取，反映工具当前上报的运行摘要。
  */
+@Serializable
 data class ActiveBackgroundTask(
     val id: Long,
     val toolName: String,

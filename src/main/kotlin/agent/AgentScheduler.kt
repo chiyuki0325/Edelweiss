@@ -71,6 +71,11 @@ open class AgentScheduler(
     /** 本次运行启动时交割下来的原因；被打断时只有它们进入 [carriedOverReasons]，不与运行中到达的 [pendingReasons] 重复。 */
     private var startedRunReasons: List<RunTrigger> = emptyList()
 
+    /** 启动本轮的全部原因。后续 step 消费触发消息时，仍可查看本轮的起因。 */
+    @Volatile
+    internal var runTriggers: List<RunTrigger> = emptyList()
+        private set
+
     /** 本轮已完成 step 读到的最大外部序号；后续 step 拼尾部提示词时据此裁掉已看过的触发原因。 */
     private var stepConsumedUpToSeq: Long? = null
 
@@ -97,6 +102,18 @@ open class AgentScheduler(
         }
     }
 
+    internal data class Snapshot(
+        val holds: Set<HoldReason>,
+        val runInFlight: Boolean,
+        val pending: List<RunTrigger>,
+        val active: List<RunTrigger>,
+        val carriedOver: List<RunTrigger>,
+    )
+
+    internal fun snapshot(): Snapshot = withLock {
+        Snapshot(holds.toSet(), runInFlight, pendingReasons, activeRunReasons, carriedOverReasons)
+    }
+
     private val logger = LoggerFactory.getLogger(javaClass)
 
     init {
@@ -116,7 +133,7 @@ open class AgentScheduler(
      * 空闲且没有被 [hold] 住就立刻启动；否则原因进待跑队列，等回到空闲且阻断解除后自动拉起。
      */
     fun requestRun(reason: RunTrigger, interrupt: Boolean = false) {
-        withLock {
+        updateState {
             if (closed) {
                 logger.info("Run request ignored: agentId={} reason={} state=closed", agent.id, reason)
                 return
@@ -188,7 +205,7 @@ open class AgentScheduler(
 
     /** 叠加一个阻断原因。存在任一阻断时不启动新的运行，阻断期间到达的请求照常进待跑队列。 */
     fun hold(reason: HoldReason) {
-        withLock {
+        updateState {
             if (closed || !holds.add(reason)) return
             logger.info("Scheduler held: agentId={} reason={} pending={}", agent.id, reason, pendingReasons.size)
             onHeld(reason)
@@ -198,7 +215,7 @@ open class AgentScheduler(
 
     /** 解除一个阻断原因；队列非空且没有别的阻断时立刻拉起。 */
     fun release(reason: HoldReason) {
-        withLock {
+        updateState {
             if (closed || !holds.remove(reason)) return
             logger.info("Scheduler released: agentId={} reason={} pending={}", agent.id, reason, pendingReasons.size)
             onReleased(reason)
@@ -278,7 +295,7 @@ open class AgentScheduler(
         startedRunReasons = reasons
         stepConsumedUpToSeq = null
         activeRunReasons = reasons
-        if (!agent.start()) {
+        if (!agent.start(reasons)) {
             logger.info("Run start rejected: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
             startedRunReasons = previousStarted
             stepConsumedUpToSeq = previousConsumed
@@ -288,6 +305,7 @@ open class AgentScheduler(
         logger.info("Run started: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
         pendingReasons = emptyList()
         carriedOverReasons = emptyList()
+        runTriggers = reasons
         runInFlight = true
         onRunStarted()
     }
@@ -312,8 +330,18 @@ open class AgentScheduler(
         }
     }
 
+    protected inline fun <T> updateState(block: () -> T): T = withLock {
+        try {
+            block()
+        } finally {
+            if (lock.holdCount == 1) onStateChanged()
+        }
+    }
+
+    protected open fun onStateChanged() {}
+
     private fun onStepCompleted(event: AgentEvent.StepCompleted) {
-        withLock {
+        updateState {
             if (closed || !runInFlight) return
             stepConsumedUpToSeq = maxOf(stepConsumedUpToSeq ?: Long.MIN_VALUE, event.readUpToSeq)
             // 已被本步快照读走的原因在后续 step 或打断重跑里都不应再重复触发尾部提示
@@ -338,9 +366,10 @@ open class AgentScheduler(
         seq?.let { it <= readUpToSeq } ?: true
 
     private fun onRunEnd(event: AgentEvent.RunEnded) {
-        withLock {
+        updateState {
             if (closed || !runInFlight) return
             runInFlight = false
+            runTriggers = emptyList()
             val bySelf = interruptedBySelf
             interruptedBySelf = false
             carriedOverReasons = if (bySelf) startedRunReasons else emptyList()

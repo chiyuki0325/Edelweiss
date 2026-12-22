@@ -16,8 +16,10 @@
 
 通过`execute`调用时，并发限制覆盖整个流消费周期。并发上限按模型实例隔离：同一个配置项被多个chat复用时共享一个信号量，两个指向相同端点的配置项则各自限流。
 
-## 用量口径与上报
+## 请求记录与用量
 
-`LlmApi.execute(call, chatId)`在收到 `LlmEvent.Completed` 时把归一化后的 `LlmUsage` 交给可选的上报回调。`inputTokens` 始终表示总输入，包含命中缓存和写入缓存的输入：Chat Completions / Responses 的协议字段本身已包含；Anthropic Messages 会把 `input_tokens` 与两个缓存字段相加后再上报。`cacheReadTokens == null` 表示提供方没有上报缓存命中，不等同于命中 0；`cacheCreationTokens` 只记提供方明确上报的缓存写入。中途取消或失败、没有 `Completed` 的请求拿不到 usage，不上报。
+应用为各模型配置绑定 `ModelRequestLog`。`LlmApi.execute` 在收集流时记录一次请求，普通推理、重试和上下文压缩都写入 `model_requests`。请求记录独立于 Agent 的 Step，失败的请求也能查询。请求明细不保存完整输入输出。
+
+`LlmUsage.inputTokens` 包含命中缓存和写入缓存的输入。Chat Completions 和 Responses 的协议字段本身已包含；Anthropic Messages 会把普通输入、缓存读和缓存写相加。`cacheReadTokens == null` 表示提供方没有上报缓存命中，不等同于命中 0；`cacheCreationTokens` 只记提供方明确上报的缓存写入。收到完整响应后重试，已经产生的用量仍计入统计。
 
 协议细节见[Chat Completions](chatcomp/README.md)、[Responses](responses/README.md)和[Anthropic Messages](messages/README.md)，HTTP分帧见[transport](transport/README.md)。独立的 System One 判别式打分客户端见 [SystemOneClient.kt](SystemOneClient.kt)。

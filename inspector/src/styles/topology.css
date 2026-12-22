@@ -1,0 +1,198 @@
+.canvas {
+  position: absolute;
+  inset: 0;
+  background: var(--canvas);
+  overflow: hidden;
+}
+.canvas[inert] {
+  opacity: 0;
+}
+
+.canvas > .empty,
+.canvas > .fui-Spinner {
+  height: 100%;
+}
+.react-flow {
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--canvas) 65%, transparent);
+}
+.react-flow .react-flow__minimap {
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+}
+.react-flow__node-card {
+  border-radius: 10px;
+  cursor: pointer;
+}
+.card {
+  position: relative;
+  height: 100%;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--connector) 45%, var(--surface));
+  box-shadow:
+    0 3px 8px #26467410,
+    0 1px 2px #193e6114;
+  color: var(--colorNeutralForeground1);
+  transition:
+    box-shadow 0.5s,
+    border-color 0.5s,
+    background 0.5s;
+}
+.debounce-track {
+  position: absolute;
+  inset: auto 9px 0;
+  height: 3px;
+  pointer-events: none;
+}
+.debounce-track span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: debounce-countdown linear forwards;
+}
+@keyframes debounce-countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .debounce-track span {
+    animation-timing-function: steps(5);
+  }
+}
+.card:hover {
+  border-color: var(--connector);
+  box-shadow: 0 4px 14px #28445c26;
+}
+.card.chosen {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 5px color-mix(in srgb, var(--accent) 11%, transparent),
+    var(--shadow);
+}
+.card .row {
+  line-height: 21px;
+  font-size: 14px;
+  margin-bottom: 3px;
+}
+.card .status {
+  font-size: 11px;
+  gap: 5px;
+}
+.card small {
+  font-size: 12px;
+}
+.card-stream,
+.card-call > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.card-stream > span {
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.card-call > div {
+  font-weight: 600;
+}
+.card-call svg,
+.card-stream svg {
+  font-size: 15px;
+  color: var(--accent);
+}
+.card .react-flow__handle {
+  border: 1.6px solid var(--connector);
+  width: 8px;
+  height: 8px;
+  background: var(--surface);
+}
+.card.chosen .react-flow__handle {
+  border-color: var(--accent);
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  z-index: 5;
+  padding: 4px;
+  gap: 2px;
+}
+.zoom .percent {
+  width: 53px;
+  font-size: 13px !important;
+}
+.zoom .rule {
+  margin: 0 4px;
+}
+
+.app .react-flow__attribution {
+  background: none;
+  margin: 4px 9px;
+}
+.app .react-flow__attribution a {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.app .card.lit {
+  background-color: var(--accent-soft);
+  transition-duration: 90ms;
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent),
+    0 0 22px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app .card {
+    transition: none;
+  }
+}
+
+.react-flow__node.compact .card {
+  gap: 7px;
+  padding: 0 8px;
+}
+.react-flow__node.compact .glyph {
+  width: 29px;
+  height: 29px;
+}
+.react-flow__node.compact .row {
+  gap: 4px;
+  font-size: 13px;
+}
+.react-flow__node.compact .card small {
+  font-size: 11px;
+}
+.react-flow__node.compact .card .status {
+  gap: 2px;
+}
+
+@media (max-width: 760px) {
+  .zoom {
+    left: 12px;
+    bottom: 12px;
+  }
+}
+.card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

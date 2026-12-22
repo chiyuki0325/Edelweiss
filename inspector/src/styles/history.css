@@ -1,0 +1,95 @@
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.app button.more {
+  padding: 12px 0;
+  width: 100%;
+  justify-content: center;
+  gap: 14px;
+}
+.app button.more::before,
+.app button.more::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+}
+
+.context-header,
+.context-prompt {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.context-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.context-header .context-prompt {
+  margin-bottom: 7px;
+}
+.prompt-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.prompt-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.prompt-text {
+  white-space: pre-wrap;
+}
+.prompt-text.preview {
+  max-height: 3lh;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.app .context-users button {
+  text-align: left;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+}
+.app .context-users button:hover,
+.app .context-users button[aria-expanded='true'] {
+  text-decoration-color: currentColor;
+}
+.context-header .context-id {
+  color: color-mix(in srgb, var(--muted) 75%, var(--soft));
+}
+.profile-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.context-options {
+  flex-wrap: wrap;
+}
+.context-options .fui-Select {
+  margin-inline-start: auto;
+}
+
+.prompt-text.preview .markdown {
+  line-height: inherit;
+}
+.app .prompt-text.preview .markdown :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6) {
+  margin-block: 0;
+  padding-block: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.app .prompt-text .markdown :is(h1, h2, h3, h4, h5, h6, strong) {
+  color: inherit;
+}
