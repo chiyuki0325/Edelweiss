@@ -171,12 +171,14 @@ function Workspace({
   const node = nodes.get(active)
   const toolbar = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const element = toolbar.current
-    if (!element) return
+    const strip = toolbar.current?.querySelector('[role="tablist"]')?.parentElement
+    if (!strip) return
     const reveal = () =>
-      element.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      strip
+        .querySelector('[data-selected]')
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
     const observer = new ResizeObserver(reveal)
-    observer.observe(element)
+    observer.observe(strip)
     const frame = requestAnimationFrame(reveal)
     return () => {
       observer.disconnect()
