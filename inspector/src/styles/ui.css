@@ -159,6 +159,7 @@
   transform: rotate(90deg);
 }
 .fold-body {
+  background: var(--winui-card-background-fill-secondary);
   padding: 12px 14px;
   border-top: 1px solid var(--hair);
   overflow-wrap: anywhere;

@@ -148,8 +148,7 @@
   border-radius: 8px;
   overflow: hidden;
 }
-.conversation > details.fold[open],
-.context-tool > details > .fold-body {
+.conversation > details.fold[open] {
   background: var(--surface);
 }
 .context-tool > details > summary {
