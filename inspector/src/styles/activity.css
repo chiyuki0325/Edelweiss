@@ -103,9 +103,6 @@
 .call-preview .tool-label > b {
   align-self: baseline;
 }
-.tool-label small {
-  overflow-wrap: anywhere;
-}
 .call-preview .tool-label {
   flex: none;
   max-width: 36%;
@@ -135,12 +132,33 @@
 .activity > .fold-body {
   padding: 16px 20px;
 }
-.tool-detail {
-  padding: 8px 0;
+.step-meta,
+.step-tokens,
+.step-tokens > span {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
 }
-.tool-detail + .tool-detail {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
+.step-meta {
+  gap: 12px;
+  min-width: 0;
+}
+.step-tokens {
+  gap: 8px;
+}
+.step-contents {
+  overflow-wrap: anywhere;
+}
+.step-contents [data-settings-card-icon] + span {
+  grid-template-columns: minmax(0, 1fr);
+}
+.step-contents [data-settings-card-icon] + span > :nth-child(2) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.step-contents .tool-pair strong {
+  margin-top: 0;
 }
 .tool-pair {
   display: grid;
@@ -170,10 +188,11 @@
     margin-bottom: 4px;
     max-width: none;
   }
-  .activity-meta {
+  .activity-meta,
+  .step-meta {
     gap: 7px;
   }
-  .activity-meta small {
+  .activity-meta > small:not(.step-meta) {
     display: none;
   }
   .tool-label {

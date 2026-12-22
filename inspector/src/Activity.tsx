@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRegular, ArrowDownRegular, ChatRegular, ChevronRightRegular } from '@fluentui/react-icons'
+import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
+import {
+  WrenchRegular,
+  ArrowUpRegular,
+  ArrowDownRegular,
+  ChatRegular,
+  ChevronRightRegular,
+} from '@fluentui/react-icons'
 import {
   num,
   time,
@@ -21,12 +28,12 @@ type RecordEntry = Step['entries'][number]
 
 function ToolDetail({ call, result, pending }: { call: Content; result?: RecordEntry; pending?: boolean }) {
   return (
-    <section className="tool-detail">
-      <div className="tool-label">
-        <ToolIcon name={call.name} />
-        <b>{call.name}</b>
-        <small>{call.callId}</small>
-      </div>
+    <SettingsExpander
+      defaultOpen
+      icon={<ToolIcon name={call.name} />}
+      header={call.name ?? '工具调用'}
+      description={call.callId}
+    >
       <div className="tool-pair">
         <div>
           <strong>参数</strong>
@@ -41,7 +48,7 @@ function ToolDetail({ call, result, pending }: { call: Content; result?: RecordE
           )}
         </div>
       </div>
-    </section>
+    </SettingsExpander>
   )
 }
 
@@ -54,18 +61,35 @@ export function Contents({
   results?: RecordEntry[]
   pending?: boolean
 }) {
-  return items.map((b, i) => {
-    if (b.type === 'tool_call')
-      return <ToolDetail key={i} call={b} result={results.find((r) => r.callId === b.callId)} pending={pending} />
-    if (b.type === 'reasoning')
-      return (
-        <Fold key={i} icon={<ReasoningIcon />} title="推理内容">
-          <Code value={b.text} />
-        </Fold>
-      )
-    if (b.type === 'image') return <Code key={i} value={b} />
-    return <Code key={i} value={b.text ?? b.refusal ?? b} />
-  })
+  if (!items.length) return null
+  return (
+    <div className="settings-list step-contents">
+      {items.map((b, i) => {
+        if (b.type === 'tool_call')
+          return (
+            <ToolDetail
+              key={b.callId ?? i}
+              call={b}
+              result={results.find((r) => r.callId === b.callId)}
+              pending={pending}
+            />
+          )
+        if (b.type === 'reasoning')
+          return (
+            <SettingsExpander
+              key={i}
+              icon={<ReasoningIcon />}
+              header="推理内容"
+              description={b.text?.trim().replace(/\s+/g, ' ') || undefined}
+            >
+              <Code value={b.text} />
+            </SettingsExpander>
+          )
+        if (b.type === 'image') return <Code key={i} value={b} />
+        return <Code key={i} value={b.text ?? b.refusal ?? b} />
+      })}
+    </div>
+  )
 }
 
 function CallPreview({ call }: { call: Content }) {
@@ -162,28 +186,41 @@ export function StepRow({
     (e) => e.type === 'tool_result' && (!visibleCalls || visibleCalls.some((c) => c.callId === e.callId)),
   )
   const prose = contentText(output.filter((b) => b.type === 'text' || b.type === 'refusal'))
+  const tokens = (
+    <span className="step-tokens">
+      <span>
+        <ArrowUpRegular aria-label="输入" />
+        {num(step.inputTokens)}
+      </span>
+      <span>
+        <ArrowDownRegular aria-label="输出" />
+        {num(step.outputTokens)}
+      </span>
+    </span>
+  )
+  const meta = (
+    <small className="step-meta">
+      {tokens}
+      <span className="ellipsis" title={step.modelName}>
+        {step.modelName}
+      </span>
+      <time>
+        {time(step.stepStartedAt)}
+        {step.committedAt && ' – ' + time(step.committedAt)}
+      </time>
+    </small>
+  )
   const body = (
     <>
-      <div className="muted">
-        {step.modelName}　{time(step.stepStartedAt)} – {time(step.committedAt)}
-      </div>
       <Contents items={output} results={results} pending={step.status === 'PENDING'} />
       {results
         .filter((r) => !calls.some((c) => c.callId === r.callId))
         .map((r, i) => (
-          <div key={i}>
-            结果 {r.callId}
+          <SettingsExpander key={r.callId ?? i} icon={<WrenchRegular />} header="工具结果" description={r.callId}>
             <Contents items={r.content} />
-          </div>
+          </SettingsExpander>
         ))}
       <Raw value={step} />
-    </>
-  )
-  const tokens = (
-    <>
-      <ArrowUpRegular />
-      {num(step.inputTokens)}　<ArrowDownRegular />
-      {num(step.outputTokens)}
     </>
   )
   const status = step.status !== 'COMPLETED' && <Status value={step.status} />
@@ -227,7 +264,7 @@ export function StepRow({
         </summary>
         {expanded && (
           <div className="fold-body">
-            <small>{tokens}</small>
+            {meta}
             {body}
           </div>
         )}
@@ -243,7 +280,7 @@ export function StepRow({
         tag={status}
         sub={first ? describeCall(first).body : prose || time(step.stepStartedAt)}
       >
-        <small>{tokens}</small>
+        {meta}
         {body}
       </Fold>
     )
@@ -252,8 +289,14 @@ export function StepRow({
     <details className="activity" open={expanded} onToggle={(e) => set(e.currentTarget.open)}>
       <summary>
         <div className="activity-meta">
-          <time>{time(step.stepStartedAt)}</time>
-          <small>{tokens}</small>
+          {expanded ? (
+            meta
+          ) : (
+            <>
+              <time>{time(step.stepStartedAt)}</time>
+              <small>{tokens}</small>
+            </>
+          )}
           <div className="spacer" />
           {status}
           <ChevronRightRegular className="caret" />
