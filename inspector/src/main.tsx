@@ -34,6 +34,7 @@ import {
 } from './ui'
 import { kindNames, title, type Item, type Kind } from './protocol'
 import { feed, useFeed } from './live'
+import { Explorer } from './Explorer'
 import { System } from './System'
 import { Models } from './Models'
 import { groupIdle } from './groups'
@@ -170,10 +171,17 @@ function Workspace({
   const node = nodes.get(active)
   const toolbar = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      toolbar.current?.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    })
-    return () => cancelAnimationFrame(frame)
+    const element = toolbar.current
+    if (!element) return
+    const reveal = () =>
+      element.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const observer = new ResizeObserver(reveal)
+    observer.observe(element)
+    const frame = requestAnimationFrame(reveal)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
   }, [active])
   const [expanded, setExpanded] = useState(new Set<string>())
   const [horizontal, orient] = useState(() => window.innerWidth >= 1150)
@@ -342,6 +350,11 @@ function Workspace({
             {session.admin && (
               <Activity mode={active === 'system' ? 'visible' : 'hidden'}>
                 <System graph={graph} />
+              </Activity>
+            )}
+            {session.admin && (
+              <Activity mode={active === 'files' ? 'visible' : 'hidden'}>
+                <Explorer />
               </Activity>
             )}
             {open.map((id) => {

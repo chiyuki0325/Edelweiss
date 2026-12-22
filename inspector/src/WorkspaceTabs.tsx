@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CubeRegular, DesktopPulseRegular, FlowchartRegular } from '@fluentui/react-icons'
+import { CubeRegular, DesktopPulseRegular, FlowchartRegular, FolderRegular } from '@fluentui/react-icons'
 import { feed, useFeed } from './live'
 import { subtitle, title, type Graph, type Item } from './protocol'
 import type { Session } from './Session'
@@ -11,6 +11,7 @@ const fixed = [
   { value: 'map', header: '拓扑图', icon: <FlowchartRegular /> },
   { value: 'models', header: '模型', icon: <CubeRegular /> },
   { value: 'system', header: '系统信息', icon: <DesktopPulseRegular /> },
+  { value: 'files', header: '文件', icon: <FolderRegular /> },
 ]
 
 function isNode(value: string) {
