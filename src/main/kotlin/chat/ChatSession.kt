@@ -95,6 +95,7 @@ class ChatSession(
     private val clock: Clock = Clock.System,
     internal val zone: ZoneId = ZoneId.systemDefault(),
     private val inspectorLink: ((String) -> String)? = null,
+    val workspaceRuntime: WorkspaceRuntime = WorkspaceRuntime(chatConfig.runtime),
 ) : AutoCloseable {
     // 把同生共死的运行期资源打成一个包，由 start/stop 原子切换，避免平铺多个可空字段造成状态撕裂。
     private class RunningState(
@@ -116,7 +117,6 @@ class ChatSession(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val lifecycleMutex = Mutex()
     private val prompts: PromptRenderer = PromptRenderer.forChat(chatConfig.promptOverrideDir)
-    val workspaceRuntime: WorkspaceRuntime = WorkspaceRuntime(chatConfig.runtime)
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(workspaceRuntime)
     private val selfUserRefreshInFlight = AtomicBoolean(false)
 

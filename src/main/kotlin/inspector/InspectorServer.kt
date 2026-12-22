@@ -46,6 +46,7 @@ internal class InspectorServer(
             sessions(auth)
             route("/api") {
                 install(auth.protectedApi())
+                sandboxRoutes(app.chatSessionRegistry.workspaces)
                 get("/models") {
                     if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
                     val hours = (call.request.queryParameters["hours"] ?: "24").toIntOrNull()

@@ -12,7 +12,7 @@ import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
-import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.runtime.WorkspaceCatalog
 import java.nio.file.Path
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +39,7 @@ class ChatSessionRegistry(
     private val inspectorLink: ((String) -> String)? = null,
 ) {
     private val adapters: Map<String, Adapter> = adapters.toMap()
+    val workspaces = WorkspaceCatalog(chats.mapValues { it.value.runtime })
 
     @Volatile
     private var sessions: Map<String, ChatSession> = emptyMap()
@@ -55,6 +56,7 @@ class ChatSessionRegistry(
             ChatSession(
                 adapter = requireNotNull(adapters[chatId]) { "Unknown adapter for chat '$chatId'" },
                 chatConfig = chatConfig,
+                workspaceRuntime = workspaces.forChat(chatId),
                 inspectorLink = inspectorLink,
                 blockedUsers = blockedUsers,
                 repository = eventRepository,
