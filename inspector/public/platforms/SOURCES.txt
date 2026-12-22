@@ -1,0 +1,8 @@
+onebot.png — OneBot Community (MIT, see OneBot-LICENSE.txt)
+https://github.com/botuniverse/onebot/blob/d533f0fca3bd14781d4461776dba8d907d9de253/specs/assets/images/logo.png
+
+qq.png — 腾讯 QQ
+com.qq.QQ Flatpak · export/share/icons/hicolor/512x512/apps/com.qq.QQ.png
+
+telegram.svg — Telegram (Logo.svg)
+https://telegram.org/press

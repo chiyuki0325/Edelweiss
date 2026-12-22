@@ -82,10 +82,16 @@ export function Copy({ text }: { text: string }) {
 export const tone = (n: Item) =>
   n.kind !== 'agent' ? n.kind : n.label === 'VISION' ? 'vision' : n.label === 'SUBAGENT' ? 'child' : 'agent'
 
+const platformIcons: Record<string, string> = {
+  telegram: './platforms/telegram.svg',
+  onebot: './platforms/onebot.png',
+  qqbot: './platforms/qq.png',
+}
+
 export function Glyph({ node }: { node: Item }) {
+  const platformIcon = platformIcons[node.key]
   const icons = {
-    client:
-      node.key === 'telegram' ? <img src="./breeze/telegram.svg" alt="" draggable={false} /> : <PeopleColor />,
+    client: platformIcon ? <img src={platformIcon} alt="" draggable={false} /> : <PeopleColor />,
     group: <ClockColor />,
     adapter: <PuzzlePieceColor />,
     chat: <ChatMultipleColor />,
