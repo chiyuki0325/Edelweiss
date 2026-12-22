@@ -36,6 +36,13 @@ agentPoolSize:
 #   accessToken: "${ONEBOT_ACCESS_TOKEN}"
 #   requestTimeoutSec: 30
 
+# QQ 官方机器人（API v2，仅单聊和群聊，不接频道）。AppID / AppSecret 来自 QQ 开放平台。
+# qqbot:
+#   appId: "${QQBOT_APP_ID}"
+#   appSecret: "${QQBOT_APP_SECRET}"
+#   apiBaseUrl: "https://api.bot.qq.com"
+#   requestTimeoutSec: 30
+
 # Telegram的chat还需要列入Node桥接端的白名单。
 # chats 同样支持 profiles / entries / use 复用公共配置；不需要复用时也可以直接写成平铺 map。
 # mcpServers 定义 MCP server，只有被 chats 引用的条目才会连接；同样支持 profiles / entries / use，
@@ -216,6 +223,10 @@ chats:
   #   "onebot:123456789":
   #     use: [default]
   #   "onebot:private:987654321":
+  #     use: [default]
+  #   "qqbot:group:GROUP_OPENID":
+  #     use: [default]
+  #   "qqbot:c2c:USER_OPENID":
   #     use: [default]
 
 models:

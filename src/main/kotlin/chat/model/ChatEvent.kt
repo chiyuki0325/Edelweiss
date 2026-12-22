@@ -14,6 +14,8 @@ data class ChatEvent(
     // telegram:-100xxx
     // onebot:xxx
     // onebot:private:xxx
+    // qqbot:group:xxx
+    // qqbot:c2c:xxx
     val chatId: String,
     val receivedAt: Instant, // Kotlin收到平台帧的时间，早于成员信息等异步补全操作
     val occurredAt: Instant, // 平台提供的事件发生时间；编辑事件使用编辑时间，平台缺失时间时可回退到接收时间

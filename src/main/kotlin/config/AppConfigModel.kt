@@ -26,7 +26,8 @@ data class AppConfig(
     val mcpServers: Map<String, McpServerConfig> = emptyMap(),
     val telegram: TelegramConfig? = null,
     val onebot: OneBotConfig? = null,
-    // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456；同时决定要启动哪些平台。
+    val qqbot: QQBotConfig? = null,
+    // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456、qqbot:group:xxx、qqbot:c2c:xxx；同时决定要启动哪些平台。
     val chats: Map<String, ChatConfig> = emptyMap(),
     val toolProxy: Proxy? = null,
     val inspector: InspectorConfig? = null,
@@ -522,6 +523,30 @@ data class TelegramConfig(
     }
 
     override fun toString(): String = "TelegramConfig(key=***, requestTimeoutSec=$requestTimeoutSec)"
+}
+
+/**
+ * QQ 官方 Bot 的连接配置。
+ *
+ * AppID / AppSecret 来自 QQ 开放平台；API v2 的 token、消息和富媒体接口都在 [apiBaseUrl] 下。
+ */
+data class QQBotConfig(
+    val appId: String,
+    val appSecret: String,
+    val apiBaseUrl: String = "https://api.bot.qq.com",
+    val requestTimeoutSec: Long = 30,
+) {
+    init {
+        require(appId.isNotBlank()) { "qqbot.appId不能为空" }
+        require(appSecret.isNotBlank()) { "qqbot.appSecret不能为空" }
+        require(apiBaseUrl.startsWith("http://") || apiBaseUrl.startsWith("https://")) {
+            "qqbot.apiBaseUrl必须是HTTP(S)地址"
+        }
+        require(requestTimeoutSec > 0) { "qqbot.requestTimeoutSec必须为正数" }
+    }
+
+    override fun toString(): String =
+        "QQBotConfig(appId=$appId, appSecret=***, apiBaseUrl=$apiBaseUrl, requestTimeoutSec=$requestTimeoutSec)"
 }
 
 data class ModelConfig(

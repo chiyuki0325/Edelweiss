@@ -9,6 +9,8 @@ import ink.chyk.edelweiss.adapter.onebot.OneBotAdapter
 import ink.chyk.edelweiss.adapter.onebot.OneBotClient
 import ink.chyk.edelweiss.adapter.onebot.OneBotGroupAdapter
 import ink.chyk.edelweiss.adapter.onebot.persistence.OneBotInboxRepository
+import ink.chyk.edelweiss.adapter.qqbot.QQBotAdapter
+import ink.chyk.edelweiss.adapter.qqbot.QQBotClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramAdapter
 import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
@@ -362,6 +364,21 @@ class EdelweissApp(
                         } else {
                             OneBotGroupAdapter(chatId, client)
                         }
+                    }
+                }
+
+                "qqbot" -> {
+                    val settings = requireNotNull(config.qqbot) { "QQBot chats require qqbot configuration" }
+                    val client = QQBotClient(
+                        config = settings,
+                        allowedChats = chatIds.toSet(),
+                        accept = ::acceptEvent,
+                        blockedUsers = blockedUsers,
+                        mediaProcessor = inboundMediaProcessor,
+                    )
+                    clients += client
+                    for (chatId in chatIds) {
+                        chatAdapters[chatId] = QQBotAdapter(chatId, client)
                     }
                 }
 

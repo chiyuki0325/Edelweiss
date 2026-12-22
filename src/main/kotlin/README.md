@@ -20,7 +20,7 @@ adapter ────→ chat.model ←──── chat.timeline ────→
 |---|---|
 | [agent](agent/README.md) | `AgentRegistry` 装配 agent，`AgentLoop` 执行，`AgentContext` 管理历史，`AgentScheduler` 调度 |
 | [chat](chat/README.md) | `ChatSession` 连接平台、聊天时间线、提示词和工具 |
-| [adapter](adapter/README.md) | Telegram 和 OneBot 客户端、平台接口及出站格式转换 |
+| [adapter](adapter/README.md) | Telegram、OneBot 和 QQ 官方 Bot 客户端、平台接口及出站格式转换 |
 | [llm](llm/README.md) | 模型协议、流式传输和用量记录 |
 | [media](media/README.md) | 媒体缓存、描述和视觉会话 |
 | `tools` | 命令执行、休眠和 Web 工具。聊天专用工具在 `chat.tools`，工具契约在 `agent.tool` |

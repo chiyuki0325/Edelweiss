@@ -375,12 +375,14 @@ export const kindNames: Record<Kind, string> = {
 export const platformNames: Record<string, string> = {
   telegram: 'Telegram',
   onebot: 'QQ OneBot',
+  qqbot: 'QQ 官方机器人',
 }
 export const adapterNames: Record<string, string> = {
   TelegramAdapter: 'Telegram 私聊',
   TelegramGroupAdapter: 'Telegram 群聊',
   OneBotAdapter: 'QQ 私聊（OneBot）',
   OneBotGroupAdapter: 'QQ 群聊（OneBot）',
+  QQBotAdapter: 'QQ 官方机器人',
 }
 export const capabilityNames: Record<string, string> = {
   history: '查询历史消息',
@@ -400,7 +402,7 @@ export const title = (n: Item) => {
   if (n.kind === 'client') return platformNames[n.key] ?? n.key
   if (n.kind === 'chat' && (!n.label || n.label === n.key)) {
     if (n.key.startsWith('telegram:')) return n.key.startsWith('telegram:-') ? 'Telegram 群聊' : 'Telegram 私聊'
-    return n.key.startsWith('onebot:private:') ? 'QQ 私聊' : 'QQ 群聊'
+    return n.key.startsWith('onebot:private:') || n.key.startsWith('qqbot:c2c:') ? 'QQ 私聊' : 'QQ 群聊'
   }
   if (n.kind === 'agent') return agentNames[n.label] ?? n.label
   if (n.kind === 'task') return n.label + ' #' + n.taskId
@@ -409,7 +411,7 @@ export const title = (n: Item) => {
 export function subtitle(n: Item) {
   if (n.kind === 'group') return n.members?.length + ' 个视觉 Agent'
   if (n.kind === 'client') return '平台客户端'
-  if (n.kind === 'adapter') return n.label.includes('Group') ? '群组适配器' : '私聊适配器'
+  if (n.kind === 'adapter') return n.label.includes('Group') || n.key.startsWith('qqbot:group:') ? '群组适配器' : '私聊适配器'
   if (n.kind === 'agent' && n.label === 'VISION') return 'media:' + n.key.split(':').at(-1)?.slice(-12)
   if (n.kind === 'task') return '后台任务'
   return n.key

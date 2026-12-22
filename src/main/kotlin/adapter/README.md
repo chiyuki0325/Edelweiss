@@ -22,4 +22,4 @@
 
 调度队列满时，历史已经提交并进入内存。通知不会自动补投。
 
-各平台将消息转换成[统一聊天模型](../chat/model/README.md)。平台细节见 [Telegram](telegram/README.md) 和 [OneBot](onebot/README.md)。
+各平台将消息转换成[统一聊天模型](../chat/model/README.md)。平台细节见 [Telegram](telegram/README.md)、[OneBot](onebot/README.md) 和 [QQ 官方 Bot](qqbot/README.md)。
