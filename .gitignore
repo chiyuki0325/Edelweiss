@@ -4,6 +4,7 @@ build/
 /data/
 /prompts/
 /docs/local-prod.md
+/deploy.sh
 node_modules/
 /telegram-bridge/.env
 /telegram-bridge/session.txt

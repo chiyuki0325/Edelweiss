@@ -1,34 +1,40 @@
-# Edelweiss
+# ❄️ Edelweiss
 
-**⚠️ 注意：本项目仍在积极开发中。暂不推荐使用。**
+Edelweiss 是使用 Kotlin 编写、面向群聊场景的 AI agent 框架。
 
----
+### ✍️ 设计理念
 
-Edelweiss 是使用 Kotlin 编写的，面向群聊的 AI agent 框架，支持 Telegram 与 QQ 平台。
+Edelweiss 的核心设计理念是**尊重模型天性**——顺应大模型在后训练与强化学习中熟悉的工作方式：
 
-它继承并演化了 [旧版 Cahciua v1](https://github.com/Menci/Cahciua/blob/0af799ee900add74b80e137146f513e54806abad/docs/dcp-design.md) 的 **DCP（Deterministic Context Pipeline）** 机制。群聊、子代理来信、后台任务和 agent 自己的工作记录各有一条时间线。每次推理前，agent 从内存中取得快照，按统一序号归并这些记录。未读消息的编辑直接更新原文，已读消息的编辑作为新记录追加。
+- 外部消息与运行状态以贴近 chat template 的 XML 结构呈现，消息正文采用 Markdown；
+- 上下文压缩等环节使用极简提示词，毕竟这些过程模型已经被训练过千万次；
+- 模型的直接文本输出作为内部独白，发言、表态或保持沉默都交由原生 tool call 决定；
+- 参考 Codex 设计了 `bash` 超长输出自动落盘、慢任务自动转异步后台任务、子代理委派等机制。
 
-[聊天时间线与已读回执](docs/chat-timeline.md)介绍消息如何随读取发生变化。[多路时间线与上下文压缩](docs/context-and-compaction.md)介绍模型输入的组装、摘要和重启恢复。[历史回查](docs/history-query.md)介绍 `query_history` 的视图、权限和原生扩展。
+我们希望把群聊中的决策与执行，留在模型最顺手的交互习惯里。
 
-Edelweiss 的核心设计理念是**尊重模型天性**——顺应大模型在后训练与强化学习中熟悉的工作方式：外部消息与运行状态以贴近 chat template 的 XML 结构呈现、消息正文采用 Markdown；上下文压缩等采用极简提示词，不教模型做事；直接输出作为内部独白，发言、表态或保持沉默都交由原生 tool call 决定；参考 Codex 设计的 `bash` 落盘长输出、异步后台任务、子代理委派以及尾部软反馈等机制。Edelweiss 把群聊中的决策与执行留在模型最顺手的交互习惯里。
+### 📜 上下文构造
 
-## Inspector
+Edelweiss 继承并演化了 [旧版 Cahciua v1](https://github.com/Menci/Cahciua/blob/0af799ee900add74b80e137146f513e54806abad/docs/dcp-design.md) 的 **Deterministic Context Pipeline** 机制：不维护上下文，而是维护上下文的构造过程。群聊消息、子代理来信、后台任务和 agent 自己的工作记录各自维护一条时间线；每次调用模型前，agent 取得各条时间线的统一快照，按统一序号回放并归并这些记录。
 
-在 `config.example.yaml` 中查看 `inspector` 和各聊天的 `inspector.enabledUsers` 配置。启用后必须提供管理员密码。反向代理部署时将 `publicUrl` 指向浏览器访问的公开地址，转发 HTTP 与 WebSocket。
+![多路时间线按逻辑时钟归并](docs/images/dcp-overview.svg)
 
-允许的用户发送 `/inspect` 可以获取当前聊天的访问链接。管理员可以查看宿主机与沙箱信息、浏览沙箱文件。系统信息和文件浏览使用宿主机与沙箱内的 `python3` 标准库。使用本机运行时时，管理员可读取服务账号可访问的本机文件。
+每次调用模型，还会更新「已读位置」。这样可以做到，未读消息的编辑直接更新原文，已读消息的编辑则作为新记录追加，从而在不破坏前缀缓存的前提下还原真实的阅读顺序。
 
-## 构建 Linux 发行包
+### 🛠 功能特性
 
-构建时需要 Node.js 和 pnpm。Gradle 会从 `inspector/` 构建 Inspector 前端，并将静态资源打进应用 JAR。运行发行包时无需单独启动前端。
+- **多平台按需接入**：支持 Telegram、QQ OneBot 11 与 QQ 官方 Bot。
+- **主模型纯文字**：主模型输入采用纯文字，识图等采用其他模型的旁支对话，不强依赖多模态。
+- **面向群聊的调度与拟人化**：支持入站消息防抖与「正在输入」顺延、推理阶段新消息打断、基于上下文预算的异步自动压缩，针对各个模型特调的预置提示词，以及拟人化风格提醒。
+- **灵活的扩展与隔离工作区**：内置 `bash`、SQLite 历史回查、联网搜索 / 网页抓取、子代理委派，同时支持采用 Skills 与 MCP 集成更多能力。支持将工作区隔离到 Docker / LXC / SSH 等外部环境。支持按群覆盖人设与提示词模板。
+- **Inspector Web UI**：以人性化的方式查看 agent 拓扑、聊天上下文、模型请求与用量、工具结果，以及管理员侧的宿主机 / 沙箱信息与文件浏览。
 
-按部署机器的架构选择 `-Ptarget`。每个发行包包含启动脚本、应用 JAR 和运行时依赖，Skiko 和 [SQLite 扩展](docs/history-query.md#原生扩展构建)只打包目标架构的版本。
+### 👀 快速开始
 
-```bash
-./gradlew distTar -Ptarget=linux-x64
-./gradlew distTar -Ptarget=linux-arm64
-```
+详细部署步骤（含各平台接入与 systemd 常驻配置）请阅读 [部署 Edelweiss](docs/deploying-edelweiss.md)，配置人设、提示词、工具与隔离工作区请阅读 [自定义 Edelweiss](docs/customizing-edelweiss.md)。
 
-将 `build/distributions/` 下文件名带对应平台的 TAR 包解压到装有 Java 21 的 Linux 机器上，在解压后的应用目录中放好 `config.yaml`，运行 `./bin/edelweiss`。需要 ZIP 包时用 `distZip`，需要展开的目录时用 `installDist`，后者输出到 `build/install/edelweiss-<平台>/`。
+### 🌟 特别感谢
 
-不传 `-Ptarget` 时默认使用本机平台。本地运行和测试时省略这个参数，避免加载其他架构的原生库。
+- Edelweiss 从 [Menci](https://github.com/Menci) 的 [Cahciua](https://github.com/Menci/Cahciua) 中获取了大量设计思路，包括 DCP、模型特调提示词、拟人化风格提醒等。Edelweiss 是 Cahciua 的伴生项目。
+- [Star Brilliant](https://github.com/m13253)、[Yuu](https://github.com/tommy0103) 等同好提供的灵感和具体建议。
+

@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 404" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">多路时间线按逻辑时钟归并</title>
+<desc id="description">消息、工作记录、后台任务与多 agent 协作各自维护一条时间线，共享逻辑时钟。每次调用模型前取得快照，按序号归并成有序的模型上下文。</desc>
+<style>
+.b,.n,.lane,.line,.arrow,.blue{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.n,.lane{rx:10}
+.lane{stroke-dasharray:5 5}
+.n,.blue{stroke:#3b82c4;stroke-width:1.7}
+.n{stroke-dasharray:6 5}
+.t{font-size:16px;font-weight:650;fill:#1f2328}
+.m{font-size:14px;fill:#1f2328}
+.s{font-size:13px;fill:#59636e}
+.k{font-size:14px;fill:#2f6fb3}
+.kt{font-size:16px;font-weight:650;fill:#2f6fb3}
+.arrow{marker-end:url(#g)}
+.blue{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k,.kt{fill:#6cb6ff}.b,.lane,.line,.arrow{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<text class="t" x="50" y="34" text-anchor="middle">逻辑时钟</text>
+<text class="t" x="170" y="34" text-anchor="middle">消息</text>
+<text class="t" x="328" y="34" text-anchor="middle">工作记录</text>
+<text class="t" x="486" y="34" text-anchor="middle">后台任务</text>
+<text class="t" x="644" y="34" text-anchor="middle">多 agent 协作</text>
+<text class="kt" x="883" y="34" text-anchor="middle">模型上下文</text>
+
+<rect class="lane" x="96" y="54" width="148" height="308"/>
+<rect class="lane" x="254" y="54" width="148" height="308"/>
+<rect class="lane" x="412" y="54" width="148" height="308"/>
+<rect class="lane" x="570" y="54" width="148" height="308"/>
+
+<path class="arrow" d="M50 62V362"/>
+
+<rect x="34" y="74" width="32" height="30" rx="7" fill="#2f6fb3"/>
+<text x="50" y="95" font-size="15" fill="white" text-anchor="middle">1</text>
+<rect class="b" x="104" y="66" width="132" height="46"/>
+<text class="m" x="170" y="86" text-anchor="middle">小雪</text>
+<text class="s" x="170" y="104" text-anchor="middle">帮查日志和 PR</text>
+
+<rect x="34" y="132" width="32" height="30" rx="7" fill="#2f6fb3"/>
+<text x="50" y="153" font-size="15" fill="white" text-anchor="middle">2</text>
+<rect class="b" x="262" y="124" width="132" height="46"/>
+<text class="m" x="328" y="144" text-anchor="middle">工具调用</text>
+<text class="s" x="328" y="162" text-anchor="middle">跑 bash、派子代理</text>
+
+<rect x="34" y="190" width="32" height="30" rx="7" fill="#2f6fb3"/>
+<text x="50" y="211" font-size="15" fill="white" text-anchor="middle">3</text>
+<rect class="b" x="104" y="182" width="132" height="46"/>
+<text class="m" x="170" y="202" text-anchor="middle">小花</text>
+<text class="s" x="170" y="220" text-anchor="middle">我也遇到了</text>
+
+<rect x="34" y="248" width="32" height="30" rx="7" fill="#2f6fb3"/>
+<text x="50" y="269" font-size="15" fill="white" text-anchor="middle">4</text>
+<rect class="b" x="420" y="240" width="132" height="46"/>
+<text class="m" x="486" y="260" text-anchor="middle">bash 完成</text>
+<text class="s" x="486" y="278" text-anchor="middle">日志发现 OOM</text>
+
+<rect x="34" y="306" width="32" height="30" rx="7" fill="#2f6fb3"/>
+<text x="50" y="327" font-size="15" fill="white" text-anchor="middle">5</text>
+<rect class="b" x="578" y="298" width="132" height="46"/>
+<text class="m" x="644" y="318" text-anchor="middle">子代理来信</text>
+<text class="s" x="644" y="336" text-anchor="middle">PR 无异常</text>
+
+<path class="blue" d="M726 205H774"/>
+<text class="k" x="750" y="194" text-anchor="middle">归并</text>
+
+<rect class="n" x="782" y="54" width="202" height="308"/>
+
+<rect x="794" y="77" width="24" height="24" rx="6" fill="#2f6fb3"/>
+<text x="806" y="94" font-size="13" fill="white" text-anchor="middle">1</text>
+<text class="m" x="826" y="94">小雪：帮查日志和 PR</text>
+<path class="line" d="M794 118H972" stroke-opacity="0.35"/>
+
+<rect x="794" y="135" width="24" height="24" rx="6" fill="#2f6fb3"/>
+<text x="806" y="152" font-size="13" fill="white" text-anchor="middle">2</text>
+<text class="m" x="826" y="152">跑 bash、派子代理</text>
+<path class="line" d="M794 176H972" stroke-opacity="0.35"/>
+
+<rect x="794" y="193" width="24" height="24" rx="6" fill="#2f6fb3"/>
+<text x="806" y="210" font-size="13" fill="white" text-anchor="middle">3</text>
+<text class="m" x="826" y="210">小花：我也遇到了</text>
+<path class="line" d="M794 234H972" stroke-opacity="0.35"/>
+
+<rect x="794" y="251" width="24" height="24" rx="6" fill="#2f6fb3"/>
+<text x="806" y="268" font-size="13" fill="white" text-anchor="middle">4</text>
+<text class="m" x="826" y="268">bash：日志发现 OOM</text>
+<path class="line" d="M794 292H972" stroke-opacity="0.35"/>
+
+<rect x="794" y="309" width="24" height="24" rx="6" fill="#2f6fb3"/>
+<text x="806" y="326" font-size="13" fill="white" text-anchor="middle">5</text>
+<text class="m" x="826" y="326">子代理：PR 无异常</text>
+
+<text class="s" x="407" y="392" text-anchor="middle">各条独立时间线共享同一套逻辑时钟</text>
+<text class="s" x="883" y="392" text-anchor="middle">单次上下文快照</text>
+</svg>
