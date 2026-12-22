@@ -203,7 +203,7 @@ class ChatEventRepository(
     suspend fun isMessageFromMyself(
         chatId: String,
         messageId: String,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean? = withContext(Dispatchers.IO) {
         val payloads = transaction(database) {
             ChatEventsTable.selectAll()
                 .where {
@@ -212,9 +212,8 @@ class ChatEventRepository(
                 }
                 .map { it[ChatEventsTable.payload] }
         }
-        payloads.any { raw ->
-            val decoded = json.decodeFromString<ChatEventPayload>(raw)
-            decoded is ChatEventPayload.Message && decoded.isMyself
+        payloads.firstNotNullOfOrNull { raw ->
+            (json.decodeFromString<ChatEventPayload>(raw) as? ChatEventPayload.Message)?.isMyself
         }
     }
 

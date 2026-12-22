@@ -386,21 +386,15 @@ class ChatSession(
             .filterIsInstance<ChatTrigger.Message>()
             // 只保留已进本步快照的触发，避免 capture() 与 trailingPrompt() 之间晚到的消息提前泄漏进本步
             .filter { it.seq == null || it.seq <= readUpToSeq }
-            .fold(ChatTrigger.Message()) { acc, next ->
-                ChatTrigger.Message(
-                    isMentioned = acc.isMentioned || next.isMentioned,
-                    isReplied = acc.isReplied || next.isReplied,
-                    isAssociatedChannelPost = acc.isAssociatedChannelPost || next.isAssociatedChannelPost,
-                )
-            }
         return renderPrimaryTrailingPrompt(
             prompts = prompts,
             now = clock.now(),
             zone = zone,
             isInterrupted = scheduler.isInterruptedAfterStep(),
-            isMentioned = triggers.isMentioned,
-            isReplied = triggers.isReplied,
-            isAssociatedChannelPost = triggers.isAssociatedChannelPost,
+            isMentioned = triggers.any { it.isMentioned },
+            isReplied = triggers.any { it.isReplied },
+            isAssociatedChannelPost = triggers.any { it.isAssociatedChannelPost },
+            isReplyToOther = triggers.any { it.isReplyToOther },
             humanLikenessXml = humanLikenessTracker.renderXml(),
             activeBackgroundTasks = agent.activeBackgroundTasks,
         )
@@ -620,18 +614,19 @@ class ChatSession(
 
     private suspend fun classifyTriggers(running: RunningState, node: ChatNode.Message): ChatTrigger.Message {
         val message = node.message
-        val isReplied = isReplyingToMe(message.replyToMessageId, running.agent)
+        val replyTargetIsSelf = isReplyingToMe(message.replyToMessageId, running.agent)
         val isMentioned = isMentioningMe(running, message)
         return ChatTrigger.Message(
             isMentioned = isMentioned,
-            isReplied = isReplied,
+            isReplied = replyTargetIsSelf == true,
+            isReplyToOther = replyTargetIsSelf == false,
             isAssociatedChannelPost = message.isAssociatedChannelPost,
             seq = node.seq,
         )
     }
 
-    private suspend fun isReplyingToMe(replyToId: String?, owner: Agent): Boolean {
-        if (replyToId == null) return false
+    private suspend fun isReplyingToMe(replyToId: String?, owner: Agent): Boolean? {
+        if (replyToId == null) return null
         val local = owner.withHistoryLock { timeline.original(replyToId) }
         return if (local is ChatNode.Message) local.message.isMyself
         else repository.isMessageFromMyself(chatId, replyToId)

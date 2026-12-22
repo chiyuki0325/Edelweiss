@@ -13,6 +13,9 @@ You were mentioned.
 {%- elseif isReplied %}
 
 Someone replied to your message.
+{%- elseif isReplyToOther %}
+
+No one is replying to you. Think twice before responding.
 {%- endif %}
 {%- if isAssociatedChannelPost %}
 

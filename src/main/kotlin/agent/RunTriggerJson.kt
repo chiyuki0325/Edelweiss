@@ -14,6 +14,7 @@ internal fun RunTrigger.toTriggerJson() = buildJsonObject {
             put("kind", "message")
             put("isMentioned", trigger.isMentioned)
             put("isReplied", trigger.isReplied)
+            put("isReplyToOther", trigger.isReplyToOther)
             put("isAssociatedChannelPost", trigger.isAssociatedChannelPost)
         }
         is BackgroundTaskCompleted -> {
