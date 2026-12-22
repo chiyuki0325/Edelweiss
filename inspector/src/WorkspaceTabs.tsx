@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CubeRegular, FlowchartRegular } from '@fluentui/react-icons'
+import { CubeRegular, DesktopPulseRegular, FlowchartRegular } from '@fluentui/react-icons'
 import { feed, useFeed } from './live'
 import { subtitle, title, type Graph, type Item } from './protocol'
 import type { Session } from './Session'
@@ -10,24 +10,25 @@ import { Glyph } from './ui'
 const fixed = [
   { value: 'map', header: '拓扑图', icon: <FlowchartRegular /> },
   { value: 'models', header: '模型', icon: <CubeRegular /> },
+  { value: 'system', header: '系统信息', icon: <DesktopPulseRegular /> },
 ]
 
 function isNode(value: string) {
-  return value !== 'map' && value !== 'models'
+  return !fixed.some((tab) => tab.value === value)
 }
 
 function currentPage(admin: boolean) {
-  return (
-    new URLSearchParams(location.search).get('node') ||
-    (admin && history.state?.view === 'models' ? 'models' : 'map')
-  )
+  const node = new URLSearchParams(location.search).get('node')
+  if (node && isNode(node)) return node
+  const view = history.state?.view
+  return admin && fixed.some((tab) => tab.value === view) ? String(view) : 'map'
 }
 
 function navigate(value: string) {
   const url = new URL(location.href)
   if (isNode(value)) url.searchParams.set('node', value)
   else url.searchParams.delete('node')
-  history.pushState(value === 'models' ? { view: value } : null, '', url)
+  history.pushState(isNode(value) ? null : { view: value }, '', url)
 }
 
 interface Tabs {

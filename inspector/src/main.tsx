@@ -34,6 +34,7 @@ import {
 } from './ui'
 import { kindNames, title, type Item, type Kind } from './protocol'
 import { feed, useFeed } from './live'
+import { System } from './System'
 import { Models } from './Models'
 import { groupIdle } from './groups'
 import { Topology } from './Topology'
@@ -336,6 +337,11 @@ function Workspace({
             {session.admin && (
               <Activity mode={active === 'models' ? 'visible' : 'hidden'}>
                 <Models graph={graph} />
+              </Activity>
+            )}
+            {session.admin && (
+              <Activity mode={active === 'system' ? 'visible' : 'hidden'}>
+                <System graph={graph} />
               </Activity>
             )}
             {open.map((id) => {

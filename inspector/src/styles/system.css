@@ -1,0 +1,99 @@
+.system-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.system-content {
+  width: min(100%, 1060px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  margin-inline: auto;
+  padding: 26px 28px 48px;
+}
+.machine {
+  border: 1px solid var(--winui-card-stroke-default);
+  background: var(--winui-card-background-fill-default);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.machine + .machine {
+  margin-top: 6px;
+}
+.machine-summary {
+  display: flex;
+  align-items: center;
+  padding: 18px 22px;
+  gap: 18px;
+}
+.machine-summary > svg {
+  font-size: 36px;
+}
+.machine-name {
+  min-width: 0;
+  flex: 1;
+}
+.machine-name small {
+  display: block;
+  margin-top: 3px;
+}
+.machine-name strong > span {
+  font-weight: 400;
+}
+.memory {
+  width: 38%;
+  font-size: 13px;
+}
+.memory .row span:last-child {
+  color: var(--muted);
+}
+.memory progress {
+  width: 100%;
+  display: block;
+  margin-top: 9px;
+  height: 5px;
+  border-radius: 4px;
+  border: 0;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--accent);
+}
+.memory progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.memory progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 4px;
+}
+.memory progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 4px;
+}
+.machine-info {
+  padding: 4px 22px 4px 76px;
+  background: var(--winui-card-background-fill-secondary);
+  border-top: 1px solid var(--winui-card-stroke-default);
+}
+.machine-info .field {
+  padding-inline: 0;
+}
+.machine-info .field + .field {
+  border-top: 1px solid var(--winui-divider-stroke-default);
+}
+@media (max-width: 760px) {
+  .system-content {
+    padding: 16px 12px 32px;
+    gap: 16px;
+  }
+  .machine-summary {
+    padding: 14px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .memory {
+    width: 100%;
+  }
+  .machine-info {
+    padding-inline: 14px;
+  }
+}
