@@ -3,8 +3,8 @@ package ink.chyk.edelweiss.llm.persistence
 import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.ModelRequestsTable as Requests
 import ink.chyk.edelweiss.database.toEpochNanos
-import ink.chyk.edelweiss.llm.RequestError
 import ink.chyk.edelweiss.llm.RequestStatus
+import ink.chyk.edelweiss.util.ExecutionError
 import java.sql.Connection
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -57,7 +57,7 @@ data class RequestRecord(
     val outputTokens: Long?,
     val cacheReadTokens: Long?,
     val cacheCreationTokens: Long?,
-    val error: RequestError?,
+    val error: ExecutionError?,
 )
 
 class ModelRequestRepository(private val database: Database) {
@@ -144,6 +144,13 @@ class ModelRequestRepository(private val database: Database) {
         }
     }
 
+    suspend fun forRuns(runIds: List<String>): List<RequestRecord> = withContext(Dispatchers.IO) {
+        transaction(database) {
+            Requests.selectAll().where { Requests.runId inList runIds }
+                .orderBy(Requests.id to SortOrder.ASC).map(::record)
+        }
+    }
+
     private fun record(row: ResultRow) = RequestRecord(
         id = row[Requests.id],
         chatId = row[Requests.chatId],
@@ -162,6 +169,6 @@ class ModelRequestRepository(private val database: Database) {
         outputTokens = row[Requests.outputTokens],
         cacheReadTokens = row[Requests.cacheReadTokens],
         cacheCreationTokens = row[Requests.cacheCreationTokens],
-        error = row[Requests.error]?.let { Json.decodeFromString<RequestError>(it) },
+        error = row[Requests.error]?.let { Json.decodeFromString<ExecutionError>(it) },
     )
 }

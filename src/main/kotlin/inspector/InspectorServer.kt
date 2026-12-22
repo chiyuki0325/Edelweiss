@@ -86,16 +86,18 @@ internal class InspectorServer(
                 get("/chats/{id}/timeline") {
                     call.reply(app.chatSessionRegistry.find(call.id)?.let { json(it.recentHistory()) })
                 }
-                get("/agents/{id}/steps") {
-                    val params = call.request.queryParameters
+                suspend fun ApplicationCall.history(read: suspend (String, Long?, Int) -> JsonElement?) {
+                    val params = request.queryParameters
                     val before = params["before"]?.toLongOrNull()
                     val limit = (params["limit"] ?: "25").toIntOrNull()
                     if (limit == null || limit !in 1..100 || ("before" in params && (before == null || before < 1))) {
-                        call.respondText("Expected before > 0 and limit in 1..100", status = HttpStatusCode.BadRequest)
-                        return@get
+                        respondText("Expected before > 0 and limit in 1..100", status = HttpStatusCode.BadRequest)
+                        return
                     }
-                    call.reply(queries.steps(call.id, before, limit))
+                    reply(read(id, before, limit))
                 }
+                get("/agents/{id}/runs") { call.history(queries::runs) }
+                get("/agents/{id}/steps") { call.history(queries::steps) }
                 route("/agents/{id}") {
                     fun Route.detail(path: String, read: suspend (Agent) -> JsonElement) {
                         get(path) {

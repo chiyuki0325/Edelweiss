@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.inspector
 import ink.chyk.edelweiss.EdelweissApp
 import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.toTriggerJson
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
@@ -95,11 +96,12 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             edges += Edge("adapter:$id", "chat:$id", "adapter")
         }
         val failures = app.modelRequests.lastFailures(agents.keys)
+        val runFailures = app.agentRuns.lastFailureTypes(agents.keys)
         for ((id, agent) in agents) {
             val failure = failures[id]
             nodes += Node(
                 "agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId,
-                failure = failure?.let { row ->
+                failure = runFailures[id] ?: failure?.let { row ->
                     row.error?.let { it.status?.let { code -> "HTTP $code" } ?: it.type.substringAfterLast('.') }
                         ?: row.status
                 },
@@ -113,7 +115,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
                 val triggers = if (primary) chat.scheduler?.runTriggers.orEmpty() else emptyList()
                 edges += Edge(
                     "chat:${chat.chatId}", "agent:$id", if (primary) "primary" else "associated",
-                    triggers.map { it.toJson() },
+                    triggers.map { it.toTriggerJson() },
                 )
             }
             for ((taskId, tool) in agent.activeTaskNames()) {
@@ -201,6 +203,8 @@ internal class InspectorQueries(private val app: EdelweissApp) {
     }
 
     suspend fun agent(agent: Agent) = buildJsonObject {
+        val run = app.agentRuns.latest(agent.id, limit = 1).firstOrNull()
+        put("lastRun", json(run))
         put("failure", json(app.modelRequests.lastFailures(listOf(agent.id))[agent.id]))
         put("id", agent.id)
         put("instanceId", agent.instanceId)
@@ -243,11 +247,35 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         val issues = app.modelRequests.latest(
             agentId = id, from = next?.stepStartedAt, until = boundary?.stepStartedAt, issuesOnly = true, limit = limit,
         )
-        if (agent == null && page.isEmpty() && issues.isEmpty() && before == null) return null
+        val errors = app.agentRuns.errors(id, from = next?.stepStartedAt, until = boundary?.stepStartedAt, limit = limit)
+        val runs = app.agentRuns.latest(
+            id, from = next?.stepStartedAt, until = boundary?.stepStartedAt, limit = limit, abnormalOnly = true,
+        )
+        if (agent == null && page.isEmpty() && issues.isEmpty() && errors.isEmpty() && runs.isEmpty() && before == null) return null
         return buildJsonObject {
             put("steps", json(page.take(limit)))
             put("issues", json(issues))
+            put("errors", json(errors))
+            put("runs", json(runs))
             put("nextBefore", next?.seq)
+        }
+    }
+
+    suspend fun runs(id: String, before: Long?, limit: Int): JsonObject {
+        val rows = app.agentRuns.latest(id, before = before, limit = limit + 1)
+        val page = rows.take(limit)
+        val ids = page.map { it.runId }
+        val requests = app.modelRequests.forRuns(ids).groupBy { it.runId }
+        val errors = app.agentRuns.errors(id, runIds = ids).groupBy { it.runId }
+        return buildJsonObject {
+            putJsonArray("runs") {
+                for (run in page) addJsonObject {
+                    json(run).jsonObject.forEach { (key, value) -> put(key, value) }
+                    put("requests", json(requests[run.runId].orEmpty()))
+                    put("errors", json(errors[run.runId].orEmpty()))
+                }
+            }
+            put("nextBefore", if (rows.size > limit) page.last().id else null)
         }
     }
 

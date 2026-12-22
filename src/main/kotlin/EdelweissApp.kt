@@ -17,6 +17,7 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
 import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.RuntimeEventRepository
@@ -83,6 +84,7 @@ class EdelweissApp(
     val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
+    val agentRuns = AgentRunRepository(database)
     val modelRequests = ModelRequestRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
@@ -147,6 +149,7 @@ class EdelweissApp(
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,
+                runRepository = agentRuns,
                 progressRepository = agentProgress,
                 compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
@@ -205,6 +208,7 @@ class EdelweissApp(
 
         // 1. 启动会话前先把上次进程遗留的未完成后台任务标为 INTERRUPTED，避免卡在 RUNNING 状态
         val interruptedTasks = runBlocking {
+            agentRuns.interruptPending()
             modelRequests.interruptPending()
             backgroundTaskRepository.markRunningAsInterrupted(
                 completedAt = Clock.System.now(),

@@ -10,6 +10,7 @@ import {
 } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
 import { ModelIcon } from './ModelIcon'
+import { RunFailure, runStatus } from './Runs'
 import { RequestFailure } from './ModelRequests'
 import { ActivityRows } from './Activity'
 import { ToolIcon } from './tools'
@@ -82,7 +83,11 @@ function Overview({
   const latest = info.cacheUsage.latest
   return (
     <>
-      {info.failure && <RequestFailure key={info.failure.id} row={info.failure} />}
+      {info.lastRun && (info.lastRun.error || info.lastRun.endReason === 'MAX_STEPS') ? (
+        <RunFailure key={info.lastRun.runId} run={info.lastRun} />
+      ) : (
+        info.failure && <RequestFailure key={info.failure.id} row={info.failure} />
+      )}
       <div className="overview-col">
         <Block name="运行信息">
           <Field icon={<ModelIcon name={info.modelName ?? info.model} />} label="模型">
@@ -110,6 +115,7 @@ function Overview({
           </Field>
         </Block>
         <Block name="处理进度">
+          {info.lastRun && <Field label="最近运行">{runStatus(info.lastRun)}</Field>}
           <Field label="后台任务">{info.activeTasks.length}</Field>
           {info.compacting && <Field label="上下文">压缩中</Field>}
         </Block>

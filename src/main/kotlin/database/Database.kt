@@ -3,8 +3,10 @@ package ink.chyk.edelweiss.database
 import ink.chyk.edelweiss.chat.persistence.ChatTimelineFts
 import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.tables.AgentCompactionsTable
+import ink.chyk.edelweiss.database.tables.AgentErrorsTable
 import ink.chyk.edelweiss.database.tables.AgentMessagesTable
 import ink.chyk.edelweiss.database.tables.AgentProgressTable
+import ink.chyk.edelweiss.database.tables.AgentRunsTable
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
@@ -56,6 +58,8 @@ fun openDatabase(
             AgentProgressTable,
             OneBotInboxTable,
             AgentStepsTable,
+            AgentRunsTable,
+            AgentErrorsTable,
             MediaDescriptionsTable,
             ModelRequestsTable,
             AgentCompactionsTable,

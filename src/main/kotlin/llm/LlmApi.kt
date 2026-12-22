@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.llm.messages.AnthropicMessagesApi
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
 import ink.chyk.edelweiss.llm.responses.ResponsesApi
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
+import ink.chyk.edelweiss.util.ExecutionError
 import ink.chyk.edelweiss.util.outboundHttpClient
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -93,7 +94,7 @@ abstract class LlmApi(
             throw error
         } finally {
             if (recordId != null) {
-                requestLog?.finish(recordId, status, result, failure?.let { RequestError.from(it, config.apiKey) })
+                requestLog?.finish(recordId, status, result, failure?.let { ExecutionError.from(it, config.apiKey) })
             }
         }
     }

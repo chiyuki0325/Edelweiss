@@ -253,16 +253,23 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
     const pending: Update[] = []
     let loaded = false
     const off = feed.listen((u) => {
-      if (!apply || before || u.event?.type === 'requestDelta') return
+      if (before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
       const type = u.event?.type
       if (
-        (page === 'steps' || page === 'info') &&
-        (type === 'requestFailed' || type === 'requestRetried' || type === 'compactionFailed')
+        ((page === 'steps' || page === 'info' || page === 'runs') &&
+          (type === 'requestFailed' ||
+            type === 'requestRetried' ||
+            type === 'compactionFailed' ||
+            type === 'runEnded' ||
+            (type === 'toolCallEnded' && u.event?.isError))) ||
+        ((page === 'runs' || page === 'info') && type === 'runStarted') ||
+        (page === 'runs' && (type === 'requestCompleted' || type === 'compactionCompleted'))
       ) {
         setRetry((i) => i + 1)
         return
       }
+      if (!apply) return
       if (!loaded) pending.push(u)
       else
         setResult((prev) => {

@@ -4,8 +4,8 @@ import ink.chyk.edelweiss.database.tables.ModelRequestsTable as Requests
 import ink.chyk.edelweiss.database.toEpochNanos
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.ModelRequest
-import ink.chyk.edelweiss.llm.RequestError
 import ink.chyk.edelweiss.llm.RequestStatus
+import ink.chyk.edelweiss.util.ExecutionError
 import kotlin.time.Clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -48,7 +48,7 @@ class ModelRequestLog(
         recordId: Long,
         outcome: RequestStatus,
         result: LlmResult?,
-        failure: RequestError?,
+        failure: ExecutionError?,
     ) {
         val end = clock.now().toEpochNanos()
         write {

@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
 import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.PersistentBackgroundTaskStore
@@ -62,6 +63,7 @@ class AgentRegistry(
     pools: Map<String, Int>? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
     private val onCreated: ((Agent) -> Unit)? = null,
+    private val runRepository: AgentRunRepository? = null,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
     private val poolLimits: Map<String, Int> =
@@ -292,6 +294,7 @@ class AgentRegistry(
                 spec = compactionSpec,
                 instructionPrompt = { compactionSpec.instructionPrompt(agent) },
                 onEvent = agent::emitEvent,
+                runRepository = runRepository,
                 contextWindowTokens = contextWindowTokens,
             )
         }
@@ -320,6 +323,7 @@ class AgentRegistry(
             backgroundTasks = backgroundTasks,
             backgroundThreshold = spec.backgroundThreshold,
             maxConcurrentToolCalls = spec.maxConcurrentToolCalls,
+            runRepository = runRepository,
         )
 
         // getting everything together... Bang!

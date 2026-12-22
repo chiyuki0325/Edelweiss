@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.Sequencer
@@ -84,6 +85,7 @@ internal fun newTestAgent(
     hooks: List<AgentHook> = emptyList(),
     sequencer: Sequencer = InMemorySequencer(),
     maxSteps: Int = 4,
+    runRepository: AgentRunRepository? = null,
     trailingPrompt: suspend () -> String? = { null },
 ): Agent {
     val agent = Agent(id, AgentSpec("fake", "test-chat"), llm.config.contextWindowTokens)
@@ -107,6 +109,7 @@ internal fun newTestAgent(
         tempStates = agent.tempStates,
         hooks = hooks,
         maxSteps = maxSteps,
+        runRepository = runRepository,
     )
     agent.assemble(context, loop, tools, backgroundTasks = null, compactor = null)
     return agent

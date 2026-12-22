@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.inspector
 
 import ink.chyk.edelweiss.agent.AgentEvent
+import ink.chyk.edelweiss.agent.toTriggerJson
 import kotlinx.serialization.json.*
 
 internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
@@ -13,7 +14,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
     when (val event = this@toJson) {
         is AgentEvent.RunStarted -> {
             put("type", "runStarted")
-            put("reasons", JsonArray(event.reasons.map { it.toJson() }))
+            put("reasons", JsonArray(event.reasons.map { it.toTriggerJson() }))
         }
         is AgentEvent.RunEnded -> {
             put("type", "runEnded")

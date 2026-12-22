@@ -27,10 +27,11 @@ import org.slf4j.LoggerFactory
  * - v6 -> v7：创建 `runtime_events` 表，持久化系统投递给 agent 上下文的运行时事件时间线。
  * - v7 -> v8：后台任务增加 `original_motivation`，记录发起工作的初衷。
  * - v8 -> v9：移除旧模型用量小时桶，由 model_requests 记录新请求。
+ * - v9 -> v10：由 openDatabase 创建 agent_runs 和 agent_errors。
  */
 internal object SchemaMigrator {
     private val logger = LoggerFactory.getLogger(javaClass)
-    internal const val SCHEMA_VERSION = 9
+    internal const val SCHEMA_VERSION = 10
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(

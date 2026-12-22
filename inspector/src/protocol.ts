@@ -205,7 +205,33 @@ export interface RequestRecord {
   error: { type: string; message: string; status?: number; responseBody?: string; stackTrace: string } | null
 }
 
+export interface AgentError {
+  id: number
+  at: string
+  source: 'tool' | 'validation' | 'hook' | 'compaction'
+  subject: string
+  callId: string | null
+  error: NonNullable<RequestRecord['error']>
+}
+
+export interface RunRecord {
+  id: number
+  runId: string
+  startedAt: string
+  endedAt: string | null
+  triggers: Trigger[]
+  endReason: 'COMPLETED' | 'FAILED' | 'INTERRUPTED' | 'STOPPED' | 'MAX_STEPS' | null
+  failedRequestId: number | null
+  error: RequestRecord['error']
+}
+
+export interface RunDetails extends RunRecord {
+  requests: RequestRecord[]
+  errors: AgentError[]
+}
+
 export interface AgentInfo {
+  lastRun: RunRecord | null
   failure: RequestRecord | null
   cacheUsage: CacheUsage
   state: string
@@ -271,7 +297,14 @@ export interface Pages {
   chat: ChatInfo
   client: { platform: string; running: boolean; connected: boolean; chatIds: string[] }
   adapter: { platform: string; adapter: string; chatId: string; capabilities: string[] }
-  steps: { steps: Step[]; issues: RequestRecord[]; nextBefore: number | null }
+  steps: {
+    steps: Step[]
+    issues: RequestRecord[]
+    errors: AgentError[]
+    runs: RunRecord[]
+    nextBefore: number | null
+  }
+  runs: { runs: RunDetails[]; nextBefore: number | null }
   context: RequestData | null
   tasks: { active: Task[]; completed: Task[] }
   mailbox: { children: string[]; messages: Mail[] }

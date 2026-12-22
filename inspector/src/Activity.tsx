@@ -11,6 +11,7 @@ import {
   type Task,
   type RuntimeEvent,
 } from './protocol'
+import { AgentErrorRow, RunRow } from './Runs'
 import { RequestRow } from './ModelRequests'
 import { AttachmentLabel, MessageText } from './MessageContent'
 import { ToolIcon, describeCall } from './tools'
@@ -128,17 +129,18 @@ function Preview({
 
 export function ActivityRows({ page, view }: { page: Pages['steps']; view: 'history' | 'recent' }) {
   const rows = [
+    ...(page.errors ?? []).map((issue) => ({ at: Date.parse(issue.at), issue })),
+    ...(page.runs ?? []).map((run) => ({ at: Date.parse(run.endedAt ?? run.startedAt), run })),
     ...page.steps.map((step) => ({ at: Date.parse(step.committedAt ?? step.stepStartedAt), step })),
     ...(page.issues ?? []).map((request) => ({ at: Date.parse(request.endedAt ?? request.startedAt), request })),
   ].sort((a, b) => b.at - a.at)
   if (!rows.length) return <Empty>暂无活动记录</Empty>
-  return (view === 'recent' ? rows.slice(0, 8) : rows).map((row) =>
-    'request' in row ? (
-      <RequestRow key={'request-' + row.request.id} row={row.request} />
-    ) : (
-      <StepRow key={row.step.seq} step={row.step} view={view} />
-    ),
-  )
+  return (view === 'recent' ? rows.slice(0, 8) : rows).map((row) => {
+    if ('issue' in row) return <AgentErrorRow key={'error-' + row.issue.id} issue={row.issue} />
+    if ('run' in row) return <RunRow key={row.run.runId} run={row.run} />
+    if ('request' in row) return <RequestRow key={'request-' + row.request.id} row={row.request} />
+    return <StepRow key={row.step.seq} step={row.step} view={view} />
+  })
 }
 
 export function StepRow({

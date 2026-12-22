@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.scriptedLlm
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
@@ -114,7 +115,9 @@ class PreStepCompactionTest {
 
     @Test
     fun `compaction preserves tools but retries a tool call until it receives a text summary`(): Unit = runBlocking {
-        val repo = tempCompactionRepo()
+        val db = openDatabase(Files.createTempDirectory("edelweiss-compaction-test").resolve("test.db").toString())
+        val repo = AgentCompactionRepository(db)
+        val runs = AgentRunRepository(db)
         val id = "summary"
         val sequencer = InMemorySequencer()
         val timeline = RecordTimeline<TextEntry>().apply {
@@ -136,9 +139,10 @@ class PreStepCompactionTest {
             }
         }
         val spec = AgentCompactionSpec(1_000, 0, maxAttempts = 2, retryDelay = Duration.ZERO)
-        val compactor = ContextCompactor(context, llm, "chat", tools, spec, { "COMPACT" })
+        val compactor = ContextCompactor(context, llm, "chat", tools, spec, { "COMPACT" }, runRepository = runs)
         assertEquals(CompactionOutcome.Compacted, compactor.compactionJob(this).await())
         assertEquals("summary", repo.load(id)?.summary)
+        assertEquals("validate", runs.errors(id).single().subject)
     }
 
     @Test

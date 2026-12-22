@@ -1,12 +1,14 @@
 package ink.chyk.edelweiss.agent.compaction
 
 import ink.chyk.edelweiss.agent.Agent
-import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentContext
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.AgentRunContext
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.TokenEstimator
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.llm.LlmApi
@@ -18,6 +20,8 @@ import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmTool
 import ink.chyk.edelweiss.llm.ModelRequest
 import ink.chyk.edelweiss.llm.RequestPurpose
+import ink.chyk.edelweiss.util.ExecutionError
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
@@ -26,6 +30,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,6 +71,7 @@ class ContextCompactor(
     private val contextWindowTokens: Long = ModelConfig.DEFAULT_CONTEXT_WINDOW_TOKENS,
     private val clock: Clock = Clock.System,
     private val onEvent: (AgentEvent) -> Unit = {},
+    private val runRepository: AgentRunRepository? = null,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val safeWindowTokens: Long = safeContextWindow(contextWindowTokens)
@@ -102,7 +108,8 @@ class ContextCompactor(
         scope: CoroutineScope,
         onOutcome: (CompactionOutcome) -> Unit = {},
     ): Deferred<CompactionOutcome> = stateLock.withLock {
-        inFlight ?: scope.async(start = CoroutineStart.LAZY) { compact(onOutcome) }
+        val run = currentCoroutineContext()[AgentRunContext]
+        inFlight ?: scope.async(run ?: EmptyCoroutineContext, start = CoroutineStart.LAZY) { compact(onOutcome) }
             .also { job ->
                 inFlight = job
                 job.start()
@@ -134,6 +141,7 @@ class ContextCompactor(
                 logger.debug("Skipping compaction for {}: {}", context.agentId, error.message)
                 return CompactionOutcome.NothingToCompact
             } catch (error: Exception) {
+                if (error is CompactionInvalidOutputException) recordFailure("validate", error)
                 onEvent(AgentEvent.CompactionFailed(error.toString(), attempt < spec.maxAttempts))
                 lastError = error
                 logger.warn(
@@ -154,6 +162,7 @@ class ContextCompactor(
                     onEvent(AgentEvent.CompactionCompleted(checkpoint))
                     CompactionOutcome.Compacted
                 } catch (error: Exception) {
+                    recordFailure("commit", error)
                     onEvent(AgentEvent.CompactionFailed(error.toString(), willRetry = false))
                     logger.error(
                         "Failed to commit compaction: agentId={}",
@@ -252,9 +261,19 @@ class ContextCompactor(
         return text
     }
 
+    private suspend fun recordFailure(stage: String, error: Exception) {
+        runRepository?.issue(
+            context.agentId, currentCoroutineContext()[AgentRunContext]?.id, "compaction", stage,
+            ExecutionError.from(error, compactionLlm.config.apiKey),
+        )
+    }
+
     private suspend fun execute(call: LlmCall, attempt: Int): LlmMessage.Assistant? {
         var completed: List<LlmOutputContent>? = null
-        val request = ModelRequest(chatId, context.agentId, attempt = attempt, purpose = RequestPurpose.COMPACTION)
+        val request = ModelRequest(
+            chatId, context.agentId, currentCoroutineContext()[AgentRunContext]?.id,
+            attempt = attempt, purpose = RequestPurpose.COMPACTION,
+        )
         compactionLlm.execute(call, request).collect { event ->
             if (event is LlmEvent.Completed) completed = event.result.content
         }

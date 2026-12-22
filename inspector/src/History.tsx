@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { ChevronDownRegular, DocumentTextRegular, MailRegular, WrenchRegular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
 import { time, title, type Item, type RequestData, type Sender } from './protocol'
+import { RunRow } from './Runs'
 import { ActivityRows, TaskRow } from './Activity'
 import { MessageText } from './MessageContent'
 import { ContextEntry, RenderedMessage } from './Conversation'
@@ -84,16 +85,35 @@ function StepOutput({ node }: { node: Item }) {
 }
 
 export function Steps({ node }: { node: Item }) {
+  const [view, setView] = useState<'steps' | 'runs'>('steps')
   const [pages, set] = useState<number[]>([])
-  const result = usePage(node, 'steps', pages.at(-1))
+  const result = usePage(node, view, pages.at(-1))
   return (
     <>
+      <TabList
+        size="small"
+        selectedValue={view}
+        onTabSelect={(_, d) => {
+          if (d.value === view) return
+          set([])
+          setView(d.value === 'runs' ? 'runs' : 'steps')
+        }}
+      >
+        <Tab value="steps">按时间</Tab>
+        <Tab value="runs">按运行</Tab>
+      </TabList>
       {!pages.length && <StepOutput node={node} />}
       <Load result={result}>
         {(page) => (
           <>
             <div className="block">
-              <ActivityRows page={page} view="history" />
+              {'steps' in page ? (
+                <ActivityRows page={page} view="history" />
+              ) : page.runs.length ? (
+                page.runs.map((run) => <RunRow key={run.runId} run={run} />)
+              ) : (
+                <Empty>暂无运行记录</Empty>
+              )}
             </div>
             <Pager
               page={pages.length + 1}

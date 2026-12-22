@@ -105,7 +105,7 @@ function CardNode({ id, data, selected }: NodeProps<Card>) {
             )
           ) : (
             <span className="card-state">
-              {failure && <WarningFilled className="failure-icon" aria-label="上次模型请求异常" />}
+              {failure && <WarningFilled className="failure-icon" aria-label="最近运行异常" />}
               <Status value={failure && item.state === 'IDLE' ? 'FAILED' : item.state} />
             </span>
           )}

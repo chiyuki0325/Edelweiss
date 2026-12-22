@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.agent.LlmCallDecision
 import ink.chyk.edelweiss.agent.LlmEventDecision
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.newTestAgent
+import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
@@ -98,11 +99,17 @@ class ModelRequestsTest {
                 )
             }
         }
-        newTestAgent("chat:b", llm).use {
+        newTestAgent("chat:b", llm, runRepository = AgentRunRepository(db)).use {
             assertEquals(RunEndReason.FAILED, it.runAndAwait().reason)
             assertTrue(it.recentSteps().isEmpty())
         }
-        val row = ModelRequestRepository(openDatabase(file)).latest("chat:b").single()
+        val reopened = openDatabase(file)
+        val row = ModelRequestRepository(reopened).latest("chat:b").single()
+        val run = AgentRunRepository(reopened).latest("chat:b").single()
+        assertEquals(run.runId, row.runId)
+        assertEquals("FAILED", run.endReason)
+        assertEquals(row.id, run.failedRequestId)
+        assertNull(run.error)
         assertEquals("FAILED", row.status)
         assertEquals("primary", row.modelKey)
         assertEquals("demo", row.modelName)

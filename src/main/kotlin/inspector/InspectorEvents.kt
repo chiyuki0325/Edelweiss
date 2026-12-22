@@ -102,7 +102,7 @@ internal class InspectorEvents {
     private fun broadcast(event: InspectorEvent) {
         for (connection in connections) connection.publish(event)
         when (event.event) {
-            null, is AgentEvent.TaskStarted, is AgentEvent.TaskCompleted,
+            null, is AgentEvent.RunEnded, is AgentEvent.TaskStarted, is AgentEvent.TaskCompleted,
             is AgentEvent.RequestFailed, is AgentEvent.RequestCompleted,
             is AgentEvent.CompactionFailed, is AgentEvent.CompactionCompleted -> refreshTopology()
             else -> Unit

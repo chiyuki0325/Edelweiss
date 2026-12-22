@@ -236,6 +236,7 @@
 }
 
 .app .failure-summary,
-.app .failure-icon {
+.app .failure-icon,
+.app .fold > summary > .failure-icon {
   color: var(--danger);
 }
