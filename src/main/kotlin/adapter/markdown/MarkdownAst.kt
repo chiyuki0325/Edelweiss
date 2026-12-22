@@ -61,7 +61,7 @@ internal object MarkdownAst {
         .extensions(
             listOf(
                 TablesExtension.create(),
-                StrikethroughExtension.create(),
+                StrikethroughExtension.builder().requireTwoTildes(true).build(),
                 AutolinkExtension.create(),
                 SpoilerExtension,
             ),
