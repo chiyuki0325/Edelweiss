@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.config.ChatInspectorConfig
 import ink.chyk.edelweiss.config.InspectorConfig
 import kotlin.test.*
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.take
@@ -14,6 +15,29 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonObject
 
 class InspectorAuthTest {
+    @Test
+    fun `chat access lasts thirty minutes from redemption while admin stays signed in until logout`() {
+        var now = Instant.fromEpochSeconds(0)
+        val config = InspectorConfig(enabled = true, password = "admin-secret")
+        val auth = InspectorAuth(config, object : Clock { override fun now() = now })
+        val (adminKey, admin) = assertNotNull(auth.login("admin-secret", null))
+        val ticket = auth.link("qqbot:group:test").substringAfter("#inspect=")
+        now += 4.minutes
+        val (chatKey, chat) = assertNotNull(auth.login(null, ticket))
+        now += 29.minutes
+        assertSame(chat, auth.lookup(chatKey))
+        now += 1.minutes
+        assertNull(auth.lookup(chatKey))
+        assertTrue(chat.revoked.isCompleted)
+        now += 365.days
+        auth.link("onebot:1")
+        assertNull(admin.expires)
+        assertSame(admin, auth.lookup(adminKey))
+        auth.logout(adminKey)
+        assertTrue(admin.revoked.isCompleted)
+        assertNull(auth.lookup(adminKey))
+    }
+
     @Test
     fun `ticket is single use time limited and cannot grant admin`() {
         var now = Instant.fromEpochSeconds(0)

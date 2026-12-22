@@ -5,7 +5,7 @@ import { Action, Button, Input, Spinner } from './ui'
 export interface Session {
   admin: boolean
   chatId: string | null
-  expiresAt: number
+  expiresAt: number | null
 }
 
 async function exchange(credentials?: { password: string } | { ticket: string }) {
@@ -51,7 +51,9 @@ export function SessionGate({ children }: { children: (session: Session) => Reac
 
   useEffect(() => {
     if (!session) return
-    const timer = setTimeout(() => location.reload(), Math.max(0, session.expiresAt - Date.now()))
+    const timer = session.expiresAt == null
+      ? undefined
+      : window.setTimeout(() => location.reload(), Math.max(0, session.expiresAt - Date.now()))
     const check = () =>
       exchange()
         .then((current) => {

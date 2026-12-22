@@ -117,7 +117,9 @@ internal class InspectorServer(
                 webSocket("/events") {
                     val session = call.session
                     val expiry = launch {
-                        withTimeoutOrNull(session.expires - Clock.System.now()) { session.revoked.await() }
+                        val expires = session.expires
+                        if (expires == null) session.revoked.await()
+                        else withTimeoutOrNull(expires - Clock.System.now()) { session.revoked.await() }
                         this@webSocket.close()
                     }
                     try {

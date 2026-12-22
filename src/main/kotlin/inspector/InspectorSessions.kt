@@ -8,7 +8,6 @@ import io.ktor.server.routing.*
 import io.ktor.util.AttributeKey
 import io.ktor.utils.io.readBuffer
 import java.net.URI
-import kotlin.time.Clock
 import kotlinx.io.readString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -58,7 +57,7 @@ internal fun InspectorAuth.protectedApi() = createRouteScopedPlugin("InspectorSe
 internal fun Route.sessions(auth: InspectorAuth) {
     val url = URI(auth.config.baseUrl)
     val cookieName = auth.cookieName()
-    fun ApplicationCall.setSession(value: String, seconds: Int) {
+    fun ApplicationCall.setSession(value: String, seconds: Int?) {
         response.cookies.append(Cookie(
             cookieName, value, encoding = CookieEncoding.RAW, maxAge = seconds,
             path = url.rawPath, secure = url.scheme == "https", httpOnly = true,
@@ -84,7 +83,7 @@ internal fun Route.sessions(auth: InspectorAuth) {
         val login = auth.login(input.password, input.ticket)
             ?: return@post call.respond(HttpStatusCode.Unauthorized)
         auth.logout(call.request.cookies[cookieName])
-        call.setSession(login.first, (login.second.expires - Clock.System.now()).inWholeSeconds.toInt())
+        call.setSession(login.first, login.second.lifetime?.inWholeSeconds?.toInt())
         call.reply(login.second.toJson())
     }
     delete("/api/session") {
