@@ -1,3 +1,7 @@
+# 启用本机 Inspector 后访问 http://127.0.0.1:13003/，可查看聊天内容、模型请求和工具结果。
+# inspector:
+#   port: 13003
+
 database:
   path: "./data/edelweiss.db"
 

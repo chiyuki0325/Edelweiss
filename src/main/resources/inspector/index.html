@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Edelweiss Inspector</title>
+<body>
+<strong>Edelweiss Inspector</strong>
+<button id="refresh">刷新</button>
+<span id="status">连接中</span>
+<ul id="tree"></ul>
+<details>
+  <summary>最近事件</summary>
+  <pre id="events"></pre>
+</details>
+<hr>
+<div id="actions"></div>
+<pre id="data"></pre>
+<script>
+const get = id => document.getElementById(id)
+let selected, generation = 0, timer, lastGraph
+const api = async path => {
+  const response = await fetch('/api/' + path)
+  if (!response.ok) throw Error(response.status + ' ' + await response.text())
+  return response.json()
+}
+function button(text, action) {
+  const b = document.createElement('button')
+  b.textContent = text
+  b.onclick = action
+  return b
+}
+async function show(node, view = '', before = '') {
+  const current = ++generation
+  const context = view === 'structured' || view === 'rendered'
+  const cached = context && selected?.node === node ? selected.request : undefined
+  selected = {node, view, before}
+  const actions = get('actions')
+  actions.replaceChildren(node.key + ' ', button('详情', () => show(node)))
+  const tabs = node.kind === 'agent'
+    ? {structured:'Structured', rendered:'Rendered', steps:'Steps', tasks:'Tasks', mailbox:'Mailbox'}
+    : node.kind === 'chat' ? {timeline:'Timeline'} : {}
+  for (const [key, label] of Object.entries(tabs)) actions.append(button(label, () => show(node, key)))
+  const section = context ? 'context' : view
+  const path = (node.kind === 'task' ? 'agents' : node.kind + 's') + '/' + encodeURIComponent(node.key)
+  get('data').textContent = '…'
+  try {
+    const data = cached ?? await api(path + (section ? '/' + section : '') + (before ? '?before=' + before : ''))
+    if (current !== generation) return
+    let result = data
+    if (context) {
+      selected.request = data
+      result = data ? {seq:data.structured.seq, attempt:data.attempt, [view]:data[view]} : '尚未发起请求'
+    }
+    if (node.kind === 'task') result = data.activeTasks.find(t => t.id === node.taskId) ?? '任务已结束'
+    if (view === 'steps' && data.nextBefore) actions.append(button('更早', () => show(node, view, data.nextBefore)))
+    get('data').textContent = JSON.stringify(result, null, 2)
+  } catch (e) {
+    if (current === generation) get('data').textContent = String(e)
+  }
+}
+async function topology() {
+  try {
+    const graph = await api('topology')
+    const signature = JSON.stringify(graph)
+    if (signature === lastGraph) return
+    lastGraph = signature
+    const {nodes, edges} = graph
+    const items = new Map()
+    for (const node of nodes) {
+      const li = document.createElement('li')
+      li.append(button([node.label, node.key === node.label ? '' : node.key, node.state].filter(Boolean).join(' · '), () => show(node)))
+      items.set(node.id, li)
+    }
+    for (const edge of edges) {
+      const parent = items.get(edge.from)
+      if (!parent.querySelector('ul')) parent.append(document.createElement('ul'))
+      parent.querySelector('ul').append(items.get(edge.to))
+    }
+    get('tree').replaceChildren(...[...items.values()].filter(li => !li.parentNode))
+    if (!nodes.length) get('tree').textContent = '暂无节点'
+  } catch (e) {
+    lastGraph = undefined
+    get('tree').textContent = String(e)
+  }
+}
+get('refresh').onclick = () => {
+  topology()
+  if (selected) {
+    selected.request = undefined
+    show(selected.node, selected.view, selected.before)
+  }
+}
+function connect() {
+  const socket = new WebSocket('ws://' + location.host + '/api/events')
+  socket.onopen = () => { get('status').textContent = '已连接'; topology() }
+  socket.onmessage = e => {
+    const log = get('events')
+    log.textContent = [e.data, ...log.textContent.split('\n').slice(0, 29)].join('\n')
+    if (!timer) timer = setTimeout(() => { timer = null; topology() }, 250)
+  }
+  socket.onclose = () => { get('status').textContent = '重连中'; setTimeout(connect, 2000) }
+}
+setInterval(topology, 5000)
+topology()
+connect()
+</script>
+</body>
+</html>

@@ -28,6 +28,7 @@ data class AppConfig(
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456；同时决定要启动哪些平台。
     val chats: Map<String, ChatConfig> = emptyMap(),
     val toolProxy: Proxy? = null,
+    val inspector: InspectorConfig? = null,
 ) {
     init {
         require(agentPoolSize.keys.all { it.isNotBlank() }) { "agentPoolSize的池子名不能为空" }
@@ -93,6 +94,12 @@ data class AppConfig(
                 .build()
                 .loadConfigOrThrow()
         }
+    }
+}
+
+data class InspectorConfig(val port: Int = 13003) {
+    init {
+        require(port in 1..65535) { "inspector.port必须为有效端口" }
     }
 }
 

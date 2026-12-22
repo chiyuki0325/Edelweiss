@@ -473,6 +473,7 @@ class AgentLoop(
                 synchronized(lifecycleLock) {
                     if (!closed) lastRequest = AgentRequest(snapshot, call, attempt)
                 }
+                emitEvent(AgentEvent.RequestStarted(snapshot.seq, attempt))
                 llm.execute(call, chatId).collect { event ->
                     for (hook in hooks) {
                         val decision = runHook(hook) { it.onLlmEvent(call, event, attempt) } ?: continue

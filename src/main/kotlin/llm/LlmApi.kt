@@ -146,21 +146,29 @@ fun llmHttpClient(
         }
     }
 
+@Serializable
 data class LlmCall(
     val messages: List<LlmMessage>,
     val system: String? = null,
     val tools: List<LlmTool> = emptyList(),
 )
 
+@Serializable
 sealed interface LlmMessage {
+    @Serializable
+    @SerialName("user")
     data class User(
         val content: List<LlmInputContent>,
     ) : LlmMessage
 
+    @Serializable
+    @SerialName("assistant")
     data class Assistant(
         val content: List<LlmOutputContent>,
     ) : LlmMessage
 
+    @Serializable
+    @SerialName("tool_result")
     data class ToolResult(
         val callId: String,
         val content: List<LlmInputContent>,
@@ -228,6 +236,7 @@ sealed interface LlmOutputContent {
     ) : LlmOutputContent
 }
 
+@Serializable
 data class LlmTool(
     val name: String,
     val parameters: JsonObject,

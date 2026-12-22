@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.agent.compaction
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentLoop
+import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
@@ -70,7 +71,7 @@ class PreStepCompactionTest {
         contextWindowTokens: Long,
         sequencer: Sequencer,
     ): Agent {
-        val agent = Agent(id)
+        val agent = Agent(id, AgentSpec("fake", "test-chat"), contextWindowTokens)
         val context = AgentContext(
             agentId = id,
             externalTimelines = listOf(timeline),

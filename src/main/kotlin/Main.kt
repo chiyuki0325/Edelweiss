@@ -24,7 +24,7 @@ fun main() {
         throw error
     }
 
-    if (config.chats.isNotEmpty()) {
+    if (config.chats.isNotEmpty() || config.inspector != null) {
         shutdownLatch.await()
     } else {
         runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }

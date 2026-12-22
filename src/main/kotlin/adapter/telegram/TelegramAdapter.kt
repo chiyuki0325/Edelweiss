@@ -10,7 +10,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 open class TelegramAdapter(
     override val chatId: String,
-    protected val client: TelegramClient,
+    final override val client: TelegramClient,
 ) : ReactionAdapter, TypingAdapter, TypingPollAdapter, InstantViewAdapter, PlatformApiAdapter {
     override val platformApiSpec = PlatformApiSpec(
         description = "Call the Telegram Bot API for the current chat. Returns the API's result as JSON.",

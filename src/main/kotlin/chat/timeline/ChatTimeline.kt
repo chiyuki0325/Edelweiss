@@ -19,7 +19,7 @@ class ChatTimeline(
     private val announcedUsers = HashSet<String>()
     var compactedTitle: String? = null
         private set
-    var currentTitle: String? = null
+    @Volatile var currentTitle: String? = null
         private set
 
     fun original(id: String): ChatNode? = originals[id]?.let(nodes::get)?.node

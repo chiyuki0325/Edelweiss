@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
  * 同一平台的多个Adapter共用平台Client及其连接、联系人缓存。
  */
 interface Adapter {
+    val client: PlatformClient
     val chatId: String
     suspend fun getMe(): ChatUser
     suspend fun getTitle(): String

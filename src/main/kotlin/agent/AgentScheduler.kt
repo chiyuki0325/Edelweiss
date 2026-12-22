@@ -97,6 +97,18 @@ open class AgentScheduler(
         }
     }
 
+    internal data class Snapshot(
+        val holds: Set<HoldReason>,
+        val runInFlight: Boolean,
+        val pending: List<RunTrigger>,
+        val active: List<RunTrigger>,
+        val carriedOver: List<RunTrigger>,
+    )
+
+    internal fun snapshot(): Snapshot = withLock {
+        Snapshot(holds.toSet(), runInFlight, pendingReasons, activeRunReasons, carriedOverReasons)
+    }
+
     private val logger = LoggerFactory.getLogger(javaClass)
 
     init {

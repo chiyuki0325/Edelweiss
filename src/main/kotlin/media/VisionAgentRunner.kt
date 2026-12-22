@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.media
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
@@ -106,6 +107,7 @@ class VisionAgentRunner(
         val timeline = QuestionTimeline(memorySequencer, seedEntry)
         val agent = agentRegistry.getOrCreate(agentId) {
             AgentSpec(
+            kind = AgentKind.VISION,
                 model = model,
                 chatId = chatId,
                 systemPrompt = { seed.systemPrompt },

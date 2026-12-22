@@ -27,6 +27,8 @@ import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.inspector.InspectorEvents
+import ink.chyk.edelweiss.inspector.InspectorServer
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.llm.LlmApi
@@ -107,6 +109,7 @@ class EdelweissApp(
     val adapters: Map<String, Adapter>
 
     val chatSessionRegistry: ChatSessionRegistry
+    private val inspector: InspectorServer?
 
     @Volatile
     private var started = false
@@ -142,6 +145,7 @@ class EdelweissApp(
             )
 
             mediaCache = MediaCache(Path(config.mediaCache.dir), config.mediaCache.ttl)
+            val inspectorEvents = config.inspector?.let { InspectorEvents() }
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,
@@ -152,6 +156,7 @@ class EdelweissApp(
                 mailboxStore = agentMessages,
                 sequencer = sequences,
                 pools = config.agentPoolSize,
+                onCreated = inspectorEvents?.let { it::observe },
             )
             visionAgentRunner = VisionAgentRunner(agentRegistry)
             val promptRenderers = config.chats.mapValues { (_, chat) ->
@@ -188,6 +193,7 @@ class EdelweissApp(
                 models = config.models,
                 mcpManager = mcpManager,
             )
+            inspector = config.inspector?.let { InspectorServer(this, it.port, requireNotNull(inspectorEvents)) }
         } catch (error: Throwable) {
             closeHttpClients()
             throw error
@@ -223,6 +229,7 @@ class EdelweissApp(
                 client.start()
                 startedClients += client
             }
+            inspector?.start()
         } catch (error: Throwable) {
             startedClients.asReversed().forEach { client ->
                 runCatching { client.stop() }.onFailure {
@@ -262,6 +269,8 @@ class EdelweissApp(
         if (closed) return
         closed = true
         started = false
+
+        runCatching { inspector?.close() }.onFailure { logger.warn("Failed to stop Inspector", it) }
 
         // 1. 停止媒体缓存的定时清理
         mediaCacheCleanupScope?.cancel()

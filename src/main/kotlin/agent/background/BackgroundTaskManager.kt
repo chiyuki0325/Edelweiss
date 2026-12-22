@@ -430,6 +430,8 @@ class BackgroundTaskManager(
 
     //region 状态查询与时间线恢复
 
+    internal fun activeTaskNames(): Map<Long, String> = activeTasks.values.associate { it.id to it.toolName }
+
     /** 当前仍在运行的后台任务快照，供尾部提示词展示。 */
     fun activeTasks(): List<ActiveBackgroundTask> = activeTasks.values
         .sortedBy { it.id }

@@ -86,7 +86,7 @@ internal fun newTestAgent(
     maxSteps: Int = 4,
     trailingPrompt: suspend () -> String? = { null },
 ): Agent {
-    val agent = Agent(id)
+    val agent = Agent(id, AgentSpec("fake", "test-chat"), llm.config.contextWindowTokens)
     val inbox = externalTimelines.filterIsInstance<AgentInboxTimeline>().singleOrNull()
     agent.attachSubagentSupport(inbox, null, kotlinx.coroutines.flow.emptyFlow())
     val context = AgentContext(

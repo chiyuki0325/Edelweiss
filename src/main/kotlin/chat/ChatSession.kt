@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.adapter.chatPlatform
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
+import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
@@ -55,6 +56,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -119,6 +122,9 @@ class ChatSession(
     @Volatile
     private var state: RunningState? = null
 
+    private val timelineChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val changes = timelineChanges.asSharedFlow()
+    val title: String? get() = timeline.currentTitle
     val chatId: String get() = adapter.chatId
     val agentId: String get() = "chat:$chatId"
     val agent: Agent? get() = state?.agent
@@ -183,6 +189,7 @@ class ChatSession(
 
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
+                    kind = AgentKind.CHAT,
                     model = chatConfig.model,
                     chatId = chatId,
                     systemPrompt = { agent ->
@@ -326,6 +333,7 @@ class ChatSession(
 
     private fun handleTypingEvent(indicator: WorkingTypingIndicator, event: AgentEvent) {
         when (event) {
+            is AgentEvent.RequestStarted -> Unit
             is AgentEvent.StepCompleted ->
                 indicator.onStepCompleted(event.stepNumber, event.willContinue)
 
@@ -409,6 +417,7 @@ class ChatSession(
             mutation.newMessage
         }
 
+        timelineChanges.tryEmit(Unit)
         // 即使第一条入站事件是反应或编辑，也可以提前查询自身身份，供后续 @ 判定使用。
         triggerSelfUserRefresh(running)
         if (node == null || node.message.isMyself || node.message.isSelfSent) return

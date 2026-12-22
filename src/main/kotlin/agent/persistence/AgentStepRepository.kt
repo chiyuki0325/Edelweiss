@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -87,13 +88,26 @@ class AgentStepRepository(
     suspend fun load(
         agentId: String,
         after: Long = 0,
+    ): List<AgentStep> = query(agentId, after = after)
+
+    suspend fun latest(agentId: String, before: Long?, limit: Int): List<AgentStep> =
+        query(agentId, before = before, limit = limit, order = SortOrder.DESC)
+
+    private suspend fun query(
+        agentId: String,
+        after: Long? = null,
+        before: Long? = null,
+        limit: Int? = null,
+        order: SortOrder = SortOrder.ASC,
     ): List<AgentStep> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
-            AgentStepsTable.selectAll()
+            val query = AgentStepsTable.selectAll()
                 .where { AgentStepsTable.agentId eq agentId }
-                .andWhere { AgentStepsTable.seq greater after }
-                .orderBy(AgentStepsTable.seq to SortOrder.ASC)
-                .toList()
+                .orderBy(AgentStepsTable.seq to order)
+            if (after != null) query.andWhere { AgentStepsTable.seq greater after }
+            if (before != null) query.andWhere { AgentStepsTable.seq less before }
+            if (limit != null) query.limit(limit)
+            query.toList()
         }
         rows.map { row ->
             AgentStep(

@@ -227,6 +227,8 @@ class AgentContext(
 
     //region Step 日志
 
+    internal suspend fun recentSteps() = withHistoryLock { journal.entries() + journal.pendingSteps() }
+
     /** 模型返回后、工具执行前，把 assistant 内容作为 PENDING step 落盘。 */
     suspend fun beginStep(
         snapshot: Snapshot,

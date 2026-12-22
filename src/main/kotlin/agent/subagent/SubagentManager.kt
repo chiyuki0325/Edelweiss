@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent.subagent
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentRegistry
@@ -178,6 +179,7 @@ class SubagentManager internal constructor(
             null
         }
         return AgentSpec(
+            kind = AgentKind.SUBAGENT,
             model = spec.model ?: holderModel,
             chatId = holderChatId,
             systemPrompt = spec.systemPrompt,

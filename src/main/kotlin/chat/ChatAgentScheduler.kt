@@ -303,6 +303,18 @@ class ChatAgentScheduler(
 
     //endregion
 
+    internal data class ChatSnapshot(
+        val scheduler: Snapshot,
+        val debounceWaiting: Boolean,
+        val batchDeadlineMs: Long?,
+        val pendingDebounceSeq: Long?,
+        val interruptedAfterStep: Boolean,
+    )
+
+    internal fun chatSnapshot(): ChatSnapshot = withLock {
+        ChatSnapshot(snapshot(), debounceWaiting, batchDeadlineMs, pendingDebounceSeq, isInterruptedAfterStep())
+    }
+
     /** 进入离线：之后任何输入都不再拉起运行，已经在跑的那一轮不打断。 */
     fun goOffline() = hold(HoldReason.OFFLINE)
 

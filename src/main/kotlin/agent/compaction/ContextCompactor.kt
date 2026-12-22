@@ -85,7 +85,8 @@ class ContextCompactor(
     val maxContextTokens: Long get() = spec.maxContextTokens
 
     private val stateLock = Mutex()
-    private var inFlight: Deferred<CompactionOutcome>? = null
+    @Volatile private var inFlight: Deferred<CompactionOutcome>? = null
+    val isCompacting: Boolean get() = inFlight?.isActive == true
 
     /**
      * 拿到正在进行的压缩任务，没有就用 [scope] 起一个。

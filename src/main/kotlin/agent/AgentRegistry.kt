@@ -61,6 +61,7 @@ class AgentRegistry(
     private val sequencer: SequenceRepository,
     pools: Map<String, Int>? = null,
     private val maxEvictable: Int = DEFAULT_MAX_EVICTABLE,
+    private val onCreated: ((Agent) -> Unit)? = null,
 ) : AutoCloseable {
     private val llms: Map<String, LlmApi> = llms.toMap()
     private val poolLimits: Map<String, Int> =
@@ -99,8 +100,10 @@ class AgentRegistry(
             agent.close()
             error("AgentRegistry is closed")
         }
-        if (created && agent.evictable) {
-            evictOverflow(protectedId = id)
+        if (created) {
+            runCatching { onCreated?.invoke(agent) }
+                .onFailure { logger.warn("Agent creation listener failed: agentId={}", id, it) }
+            if (agent.evictable) evictOverflow(protectedId = id)
         }
         return agent
     }
@@ -167,8 +170,9 @@ class AgentRegistry(
     }
 
     private fun createAgent(id: String, spec: AgentSpec, parentMailbox: AgentMailbox?): Agent {
-        val agent = Agent(id, spec.evictable, spec.pool, parentMailbox)
         val llm = requireNotNull(llms[spec.model]) { "Unknown model: ${spec.model}" }
+        val contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens
+        val agent = Agent(id, spec, contextWindowTokens, parentMailbox)
         // 纯内存 agent 的序号只在它自己的上下文里有意义，不必每次取号都写数据库。
         val agentSequencer = if (spec.persistJournal) {
             sequencer
@@ -276,7 +280,6 @@ class AgentRegistry(
             currentModelName = llm.config.model,
         )
         val llmTools = tools.map { it.toLlmTool() }
-        val contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens
         val compactor = spec.compaction?.let { compactionSpec ->
             requireNotNull(compactionRepository) {
                 "Compaction requires AgentRegistry.compactionRepository"

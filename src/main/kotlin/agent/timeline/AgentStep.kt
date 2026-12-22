@@ -13,6 +13,7 @@ import kotlinx.serialization.Serializable
  * step 是模型调用边界，不是业务上的「一轮」。一个 step 内 assistant 的内容和它触发的
  * 所有工具结果是一个原子单位：要么整体可见，要么整体不可见。
  */
+@Serializable
 data class AgentStep(
     /** 数据库记录 ID；为空表示还没有落盘。 */
     val id: Long = 0,
