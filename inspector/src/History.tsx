@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDownRegular, DocumentTextRegular, MailRegular, WrenchRegular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
 import { time, title, type Item, type RequestData, type Sender } from './protocol'
@@ -218,6 +218,17 @@ export function Context({ node }: { node: Item }) {
   useEffect(() => setLayout(chatLayout()), [])
   const [mode, setMode] = useState('structured')
   const result = usePage(node, 'context')
+  const options = useRef<HTMLDivElement>(null)
+  const positioned = useRef<string>(null)
+  const loaded = result.data != null
+  useLayoutEffect(() => {
+    if (!loaded || positioned.current === mode) return
+    const panel = options.current?.closest<HTMLElement>('.panel-body')
+    if (!panel) return
+    panel.scrollTop = panel.scrollHeight
+    positioned.current = mode
+  }, [loaded, mode])
+
   return (
     <Load result={result}>
       {(request) => {
@@ -225,7 +236,7 @@ export function Context({ node }: { node: Item }) {
         const { structured: s, rendered: r } = request
         return (
           <>
-            <div className="row context-options">
+            <div ref={options} className="row context-options">
               <TabList size="small" selectedValue={mode} onTabSelect={(_, d) => setMode(String(d.value))}>
                 <Tab value="structured">框架维护的上下文</Tab>
                 <Tab value="rendered">模型收到的上下文</Tab>
