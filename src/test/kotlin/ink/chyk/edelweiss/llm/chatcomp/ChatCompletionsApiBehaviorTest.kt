@@ -29,15 +29,14 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
- * Chat Completions 的标准协议行为契约。
+ * Chat Completions 的标准协议与兼容字段测试。
  *
  * 依据固定提交上的 OpenAI OpenAPI：
  * https://github.com/openai/openai-openapi/blob/d7c0e715ec6c6a06f9eb8d20cc3d5a0949a7096a/openapi.yaml
- * 这里只覆盖标准化的消息、工具调用、流式 chunk 与 usage 字段。
+ * 标准协议测试覆盖消息、工具调用、流式 chunk 与 usage 字段。
  *
  * reasoning 在 Chat Completions 中没有标准字段；不同兼容实现使用
  * `reasoning_content`、`reasoning_text` 或 `reasoning` 等私有字段。
- * 因此本文件不测试 reasoning，避免把某一家实现固化成协议契约。
  */
 class ChatCompletionsApiBehaviorTest {
     private val json = Json
@@ -204,6 +203,31 @@ class ChatCompletionsApiBehaviorTest {
         assertEquals(10L, result.usage.inputTokens)
         assertEquals(3L, result.usage.outputTokens)
         assertEquals(4L, result.usage.cacheReadTokens)
+    }
+
+    @Test
+    fun `reasoning aliases share one delta and replay uses the last opaque value`() = withChatApi(
+        response = chatSse(
+            """{"choices":[{"index":0,"delta":{"reasoning":"ha","reasoning_content":"ha"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning":"ha","reasoning_content":"ha"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_text":"","reasoning":"!"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_opaque":"first"}}]}""",
+            """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_opaque":"last"}}]}""",
+            """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+        ),
+    ) { api, requestBodies ->
+        val events = api.execute(LlmCall(listOf(user("hi")))).toList()
+        assertEquals(listOf("ha", "ha", "!"), events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text })
+        val content = events.completed().content
+        val reasoning = content.single() as LlmOutputContent.Reasoning
+        assertEquals("haha!", reasoning.text)
+        assertEquals("last", reasoning.opaque?.get("reasoning_opaque")?.jsonPrimitive?.content)
+
+        api.execute(LlmCall(listOf(user("hi"), LlmMessage.Assistant(content), user("next")))).toList()
+        val replay = requestBodies.last().messages().single { it.role() == "assistant" }
+        assertEquals("haha!", replay["reasoning_content"]?.jsonPrimitive?.content)
+        assertEquals("last", replay["reasoning_opaque"]?.jsonPrimitive?.content)
     }
 
     private fun withChatApi(
