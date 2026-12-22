@@ -202,6 +202,18 @@ const downloadBotFile = async (fileId: string): Promise<Buffer> => {
 };
 
 await bot.init();
+try {
+  await bot.api.setMyCommands([
+    { command: 'online', description: '恢复聊天' },
+    { command: 'offline', description: '暂停聊天' },
+    { command: 'compact', description: '压缩当前会话的上下文' },
+    { command: 'inspect', description: '打开本群的 Edelweiss Inspector' },
+  ]);
+} catch (error) {
+  const reason = error instanceof GrammyError ? error.description : String(error);
+  process.stderr.write(`Telegram command registration failed: ${reason}\n`);
+}
+
 const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, params, uploadedFile) => {
   try {
     if (method === 'getMe') return botUser(bot.botInfo);
