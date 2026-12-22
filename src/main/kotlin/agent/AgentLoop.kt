@@ -118,6 +118,10 @@ class AgentLoop(
     var lastActiveAt: Instant = clock.now()
         private set
 
+    @Volatile
+    var lastRequest: AgentRequest? = null
+        private set
+
     //endregion
 
     //region 对外生命周期控制
@@ -162,14 +166,7 @@ class AgentLoop(
         true
     }
 
-    override fun close() {
-        synchronized(lifecycleLock) {
-            if (closed) return
-            closing = true
-            closed = true
-            scope.cancel()
-        }
-    }
+    override fun close() = finishClose()
 
     /**
      * 仅在空闲时关闭循环，避免淘汰判定与并发启动之间出现竞态。
@@ -205,6 +202,7 @@ class AgentLoop(
             if (closed) return
             closing = true
             closed = true
+            lastRequest = null
             scope.cancel()
         }
     }
@@ -472,6 +470,9 @@ class AgentLoop(
             var completed: LlmResult? = null
             var retryCall: LlmCall? = null
             try {
+                synchronized(lifecycleLock) {
+                    if (!closed) lastRequest = AgentRequest(snapshot, call, attempt)
+                }
                 llm.execute(call, chatId).collect { event ->
                     for (hook in hooks) {
                         val decision = runHook(hook) { it.onLlmEvent(call, event, attempt) } ?: continue
@@ -878,6 +879,13 @@ class AgentLoop(
 }
 
 //region 对外公开类型
+
+/** 同一步内各次尝试共用 [snapshot]，每次交给模型的 [call] 都包含当次 hook 的改写。[attempt] 从 0 开始。 */
+data class AgentRequest(
+    val snapshot: AgentContext.Snapshot,
+    val call: LlmCall,
+    val attempt: Int,
+)
 
 /** 一次运行收尾后的结果。[assistant] 是最后一轮的 assistant 消息，出错或被打断时为 null。 */
 data class RunResult(

@@ -288,6 +288,9 @@ class Agent internal constructor(
 
     val lastActiveAt: Instant get() = loop.lastActiveAt
 
+    /** 最近一次推理的结构化上下文和实际请求，首次请求前及关闭后为 null。 */
+    val lastRequest: AgentRequest? get() = loop.lastRequest
+
     /** 当前仍在运行的后台任务；未启用后台任务时为空列表。 */
     val activeBackgroundTasks: List<ActiveBackgroundTask> get() = backgroundTasks?.activeTasks().orEmpty()
 

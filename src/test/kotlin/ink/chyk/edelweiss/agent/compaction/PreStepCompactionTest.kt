@@ -27,6 +27,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -185,6 +186,10 @@ class PreStepCompactionTest {
             assertFalse(compactionText.contains("MSG-10 "), "workingWindow 内的最新消息不应进摘要")
 
             val mainText = calls[1].flattenedText()
+            val request = assertNotNull(agent.lastRequest)
+            assertEquals(calls[1], request.call)
+            assertEquals("SUMMARY_OF_RECENT", request.snapshot.checkpoint?.summary)
+            assertEquals(timeline.entries(), request.snapshot.entries)
             assertTrue(mainText.contains("SUMMARY_OF_RECENT"), "主请求应看到新摘要")
             assertTrue(mainText.contains("MSG-10 "), "主请求应看到 workingWindow 内的最新消息")
             assertFalse(mainText.contains("MSG-1 "), "主请求不应再看到被压掉的旧消息")
@@ -305,6 +310,7 @@ class PreStepCompactionTest {
             withTimeout(5_000) { compactionStarted.await() }
             assertTrue(agent.interrupt(), "等待前置压缩期间应处于 REASONING 并允许打断")
             firstRun.join()
+            assertNull(agent.lastRequest)
 
             val secondRun = launch {
                 val r = agent.runAndAwait()

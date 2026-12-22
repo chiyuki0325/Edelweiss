@@ -114,6 +114,10 @@ class AgentContext(
         val seq: Long,
         val startedAt: Instant,
         val system: String,
+        val leading: List<TimelineEntry>,
+        val checkpoint: CompactionCheckpoint?,
+        val entries: List<TimelineEntry>,
+        val trailingPrompt: String?,
         val messages: List<LlmMessage>,
         val estimatedTokens: Long = 0,
     ) {
@@ -159,13 +163,23 @@ class AgentContext(
 
     suspend fun snapshot(): Snapshot {
         val data = capture(forStep = true)
-        val rendered = buildPrefix(data.leading, merge(data), data.checkpoint)
+        val entries = merge(data)
+        val rendered = buildPrefix(data.leading, entries, data.checkpoint)
         val trailing = trailingPrompt()?.takeIf { it.isNotBlank() }
         val messages = if (trailing == null) rendered else {
             rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)))
         }
-        return Snapshot(data.through + 1, data.startedAt, systemPrompt, messages,
-            TokenEstimator.estimateContext(systemPrompt, messages))
+        return Snapshot(
+            seq = data.through + 1,
+            startedAt = data.startedAt,
+            system = systemPrompt,
+            leading = data.leading,
+            checkpoint = data.checkpoint,
+            entries = entries,
+            trailingPrompt = trailing,
+            messages = messages,
+            estimatedTokens = TokenEstimator.estimateContext(systemPrompt, messages),
+        )
     }
 
     /**
