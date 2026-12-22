@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
 
 //region 触发原因
@@ -65,6 +66,14 @@ class ChatAgentScheduler(
     private var extendNextWait = false
     private var lastTypingAtMs = 0L
     private var timer: Job? = null
+
+    /** 当前这一次等待的起止时间。输入信号续期后会更新，结束时间最多到整批消息的上限。 */
+    @Serializable
+    internal data class DebounceWindow(val startMs: Long, val endMs: Long)
+
+    @Volatile
+    internal var debounceWindow: DebounceWindow? = null
+        private set
 
     /**
      * 定时器代际。协程在 `delay` 结束后可能已经不再持有当前代际（被取消、或被新定时器取代），
@@ -246,6 +255,7 @@ class ChatAgentScheduler(
         setDebounceWaiting(true)
         extendNextWait = false
         cancelTimer()
+        debounceWindow = DebounceWindow(nowMs, nowMs + delayMs)
         val generation = ++timerGeneration
         timer = timerScope.launch {
             delay(delayMs.milliseconds)
@@ -256,6 +266,7 @@ class ChatAgentScheduler(
     private fun onTimer(generation: Long): Unit = updateState {
         if (isClosed || generation != timerGeneration) return@updateState
         timer = null
+        debounceWindow = null
         if (hasAnyHold || agent.state.value > AgentState.IDLE) return@updateState
         val nowMs = now()
         val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs)
@@ -299,6 +310,7 @@ class ChatAgentScheduler(
     private fun cancelTimer() {
         timer?.cancel()
         timer = null
+        debounceWindow = null
         // 让已经在途、正准备进锁的旧协程看到自己已经作废。
         timerGeneration++
     }
@@ -308,6 +320,8 @@ class ChatAgentScheduler(
     internal data class ChatSnapshot(
         val scheduler: Snapshot,
         val debounceWaiting: Boolean,
+        val debounceWindow: DebounceWindow?,
+        val runTriggers: List<RunTrigger>,
         val batchDeadlineMs: Long?,
         val pendingDebounceSeq: Long?,
         val interruptedAfterStep: Boolean,
@@ -321,7 +335,10 @@ class ChatAgentScheduler(
     }
 
     internal fun chatSnapshot(): ChatSnapshot = withLock {
-        ChatSnapshot(snapshot(), debounceWaiting, batchDeadlineMs, pendingDebounceSeq, isInterruptedAfterStep())
+        ChatSnapshot(
+            snapshot(), debounceWaiting, debounceWindow, runTriggers, batchDeadlineMs,
+            pendingDebounceSeq, isInterruptedAfterStep(),
+        )
     }
 
     /** 进入离线：之后任何输入都不再拉起运行，已经在跑的那一轮不打断。 */

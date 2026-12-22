@@ -75,6 +75,8 @@ internal fun ChatAgentScheduler.ChatSnapshot.toJson() = buildJsonObject {
     put("active", JsonArray(scheduler.active.map { it.toJson() }))
     put("carriedOver", JsonArray(scheduler.carriedOver.map { it.toJson() }))
     put("debounceWaiting", debounceWaiting)
+    put("debounceWindow", json(debounceWindow))
+    put("runTriggers", JsonArray(runTriggers.map { it.toJson() }))
     put("batchDeadlineMs", batchDeadlineMs)
     put("pendingDebounceSeq", pendingDebounceSeq)
     put("interruptedAfterStep", interruptedAfterStep)

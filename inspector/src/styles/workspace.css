@@ -1,0 +1,242 @@
+.app header,
+.brand,
+.toolbar,
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.app header {
+  position: relative;
+  height: 52px;
+  padding: 0 18px 0 21px;
+  gap: 20px;
+  flex: none;
+  justify-content: space-between;
+}
+.brand {
+  font-size: 17px;
+  letter-spacing: -0.35px;
+  gap: 5px;
+  white-space: nowrap;
+}
+.brand img {
+  width: 29px;
+  height: 29px;
+  margin-right: 6px;
+}
+.brand strong,
+.brand span {
+  margin-bottom: 3px;
+}
+.brand span {
+  color: var(--muted);
+}
+.header-right {
+  gap: 5px;
+}
+.header-right .rule {
+  margin-inline: 12px 7px;
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+}
+.header-right .status {
+  color: inherit;
+  font-size: 13px;
+  gap: 8px;
+}
+.app .fui-Button[aria-pressed='true'] {
+  color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.search {
+  width: min(36vw, 460px);
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+}
+.search .fui-Input {
+  width: 100%;
+  min-height: 34px;
+  border-radius: 6px;
+}
+.search .fui-Input__contentAfter {
+  gap: 8px;
+}
+.search button {
+  display: flex;
+  align-items: center;
+}
+.results {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  padding: 4px;
+  max-height: min(420px, 70vh);
+  overflow: auto;
+  box-shadow: 0 10px 36px #10203326;
+}
+.app .results .navrow {
+  padding: 8px 11px;
+  border-radius: 5px;
+  border: 0;
+}
+.app .results .navrow > .clip {
+  display: block;
+}
+.app .results .navrow.current {
+  background: var(--hover);
+}
+
+.app main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.toolbar {
+  flex: none;
+  align-items: end;
+  justify-content: space-between;
+  padding-inline: 12px 16px;
+  background: linear-gradient(var(--winui-card-stroke-default), var(--winui-card-stroke-default)) bottom / 100% 1px
+    no-repeat;
+}
+.toolbar .workspace-tabs {
+  padding-top: 0;
+  --winui-solid-background-fill-tertiary: var(--canvas);
+}
+.workspace-tabs::after {
+  display: none;
+}
+.workspace-tabs [role='tablist'] {
+  padding-inline: 5px;
+}
+.workspace-tabs [data-tab-value] {
+  width: clamp(100px, 15vw, 184px);
+  min-height: 36px;
+}
+.workspace-tabs [data-tab-value]:has([data-tab-close]) {
+  min-width: 160px;
+}
+.workspace-tabs [role='tab']:has(+ [data-tab-close]) {
+  scroll-margin-inline-end: 40px;
+}
+.workspace-tabs [role='tab'] {
+  font-size: 14px;
+  line-height: 20px;
+}
+.workspace-tabs [aria-selected='true'] {
+  font-weight: 600;
+}
+.workspace-tabs [role='tab'] > span[aria-hidden='true'] {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+.toolbar .workspace-tabs [data-selected]::before,
+.toolbar .workspace-tabs [data-selected]::after {
+  content: '';
+  display: block;
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  bottom: 0;
+  top: auto;
+  pointer-events: none;
+  opacity: 1;
+  background: radial-gradient(
+    circle at 0 0,
+    transparent 3px,
+    var(--winui-card-stroke-default) 3.5px 4px,
+    var(--canvas) 4.5px
+  );
+}
+.toolbar .workspace-tabs [data-selected]::before {
+  left: -5px;
+}
+.toolbar .workspace-tabs [data-selected]::after {
+  right: -5px;
+  transform: scaleX(-1);
+}
+.map-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding-bottom: 4px;
+}
+.workspace-content {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+
+.tab-icon {
+  position: relative;
+  display: flex;
+}
+.tab-icon .glyph {
+  height: 18px;
+  width: 18px;
+}
+.tab-icon i {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--head);
+}
+
+@media (max-width: 1000px) {
+  .wide {
+    display: none;
+  }
+  .toolbar {
+    padding-inline: 8px;
+  }
+  .app header {
+    gap: 7px;
+    padding: 0 10px;
+  }
+  .brand {
+    font-size: 15px;
+  }
+  .search {
+    width: 33vw;
+  }
+}
+
+@media (max-width: 760px) {
+  .brand span,
+  .brand strong,
+  .header-right .rule,
+  .header-right .status {
+    display: none;
+  }
+  .search {
+    position: relative;
+    left: auto;
+    transform: none;
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+  .results {
+    width: calc(100vw - 24px);
+    left: -44px;
+  }
+}

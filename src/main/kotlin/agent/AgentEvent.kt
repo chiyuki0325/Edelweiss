@@ -24,6 +24,7 @@ sealed interface AgentEvent {
     data class RequestDelta(val seq: Long, val attempt: Int, val delta: LlmEvent) : AgentEvent
     data class RequestCompleted(
         val seq: Long, val attempt: Int, val result: LlmResult, val durationMs: Long,
+        val cacheUsage: AgentCacheUsage,
     ) : AgentEvent
     data class RequestFailed(
         val seq: Long, val attempt: Int, val error: String, val durationMs: Long, val cancelled: Boolean,

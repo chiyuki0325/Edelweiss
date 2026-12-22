@@ -13,7 +13,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
     when (val event = this@toJson) {
         is AgentEvent.RunStarted -> {
             put("type", "runStarted")
-            if (detailed) put("reasons", JsonArray(event.reasons.map { it.toJson() }))
+            put("reasons", JsonArray(event.reasons.map { it.toJson() }))
         }
         is AgentEvent.RunEnded -> {
             put("type", "runEnded")
@@ -35,7 +35,10 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
             put("durationMs", event.durationMs)
             put("usage", json(event.result.usage))
             put("finishReason", event.result.finishReason)
-            if (detailed) put("content", json(event.result.content))
+            if (detailed) {
+                put("content", json(event.result.content))
+                put("cacheUsage", json(event.cacheUsage))
+            }
         }
         is AgentEvent.RequestFailed -> {
             request("requestFailed", event.seq, event.attempt)

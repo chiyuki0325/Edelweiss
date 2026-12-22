@@ -1,0 +1,145 @@
+.panel-title,
+.identifier,
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inspector,
+.missing-node {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.missing-node {
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+.overview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.inspector .panel-body.overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 24px;
+}
+.inspector .overview > .raw {
+  grid-area: 2 / 1 / auto / -1;
+}
+.inspector .overview > .notice {
+  grid-column: 1/-1;
+}
+.inspector .overview.task {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 1100px) {
+  .inspector .panel-body.overview.agent {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.26fr) minmax(0, 1fr);
+  }
+  .inspector .panel-body {
+    padding: 24px 32px 40px;
+  }
+  .inspector .panel-head {
+    padding: 24px 28px 10px 32px;
+  }
+  .inspector .panel-tabs {
+    padding-inline: 22px;
+  }
+  .inspector .panel-title h2 {
+    font-size: 21px;
+  }
+  .inspector .field,
+  .inspector .fold > summary {
+    font-size: 14px;
+    min-height: 46px;
+  }
+  .inspector .section-title {
+    font-size: 15px;
+    margin-bottom: 10px;
+  }
+}
+.panel-head {
+  padding: 21px 16px 15px 20px;
+  background: var(--canvas);
+  gap: 12px;
+}
+.panel-head > .glyph {
+  width: 44px;
+  height: 44px;
+}
+.panel-title {
+  gap: 10px;
+}
+.identifier {
+  gap: 3px;
+  height: 23px;
+}
+.identifier .fui-Button {
+  transform: scale(0.76);
+  flex-shrink: 0;
+  margin: 0 -4px;
+}
+.identifier small {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.panel-tabs {
+  flex-shrink: 0;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--line);
+  padding: 0 12px 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 18px 19px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.panel-body > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.capability {
+  display: inline-block;
+  max-width: 100%;
+}
+
+@media (max-width: 1000px) {
+  .panel-body {
+    padding-inline: 14px;
+  }
+  .panel-head {
+    padding-inline: 14px 8px;
+  }
+}
+
+@media (max-width: 760px) {
+  .inspector .panel-body.overview {
+    display: flex;
+    align-items: stretch;
+  }
+  .panel-body {
+    padding-inline: 12px;
+  }
+  .panel-tabs {
+    padding-inline: 5px;
+  }
+  .inspector .panel-tabs .fui-Tab {
+    padding: 10px 7px;
+    font-size: 13px;
+  }
+}

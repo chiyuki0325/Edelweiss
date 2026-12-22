@@ -5,11 +5,13 @@ import ink.chyk.edelweiss.agent.Agent
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.cio.CIO
+import io.ktor.server.http.content.staticResources
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.websocket.*
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
 
@@ -20,7 +22,6 @@ internal class InspectorServer(
 ) : AutoCloseable {
     private val queries = InspectorQueries(app)
     private val engine = embeddedServer(CIO, host = "127.0.0.1", port = port) {
-        val page = requireNotNull(javaClass.getResource("/inspector/index.html")).readText()
         val hosts = buildSet {
             add("localhost:$port")
             add("127.0.0.1:$port")
@@ -34,7 +35,7 @@ internal class InspectorServer(
                 call.response.header("X-Content-Type-Options", "nosniff")
                 call.response.header(
                     "Content-Security-Policy",
-                    "default-src 'self'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+                    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
                 )
                 if (host !in hosts || (origin != null && origin != "http://$host")) {
                     call.respond(HttpStatusCode.Forbidden)
@@ -47,10 +48,25 @@ internal class InspectorServer(
             maxFrameSize = 4096
         }
         events.observeTopology(this, queries::topology)
-        app.chatSessionRegistry.all.forEach { events.observe(it, this) }
+        events.observeActivity(this)
+        app.chatSessionRegistry.all.forEach { session ->
+            events.observe(session, this)
+            launch {
+                queries.resolveTitle(session)
+                events.refreshTopology()
+            }
+        }
         routing {
-            get("/") { call.respondText(page, ContentType.Text.Html) }
+            staticResources("/", "inspector")
             route("/api") {
+                get("/models") {
+                    val hours = (call.request.queryParameters["hours"] ?: "24").toIntOrNull()
+                    if (hours == null || hours !in 1..720) {
+                        call.respondText("Expected hours in 1..720", status = HttpStatusCode.BadRequest)
+                        return@get
+                    }
+                    call.reply(queries.models(hours))
+                }
                 get("/topology") { call.reply(json(queries.topology())) }
                 get("/clients/{id}") { call.reply(queries.client(call.id)) }
                 get("/adapters/{id}") { call.reply(queries.adapter(call.id)) }

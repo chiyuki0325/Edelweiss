@@ -303,6 +303,7 @@ class Agent internal constructor(
 
     /** 最近一次推理的结构化上下文和实际请求，首次请求前及关闭后为 null。 */
     val lastRequest: AgentRequest? get() = loop.lastRequest
+    val cacheUsage: AgentCacheUsage get() = loop.cacheUsage
     val isCompacting: Boolean get() = compactor?.isCompacting == true
 
     internal suspend fun recentSteps() = context.recentSteps()

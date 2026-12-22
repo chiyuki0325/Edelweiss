@@ -71,6 +71,11 @@ open class AgentScheduler(
     /** 本次运行启动时交割下来的原因；被打断时只有它们进入 [carriedOverReasons]，不与运行中到达的 [pendingReasons] 重复。 */
     private var startedRunReasons: List<RunTrigger> = emptyList()
 
+    /** 启动本轮的全部原因。后续 step 消费触发消息时，仍可查看本轮的起因。 */
+    @Volatile
+    internal var runTriggers: List<RunTrigger> = emptyList()
+        private set
+
     /** 本轮已完成 step 读到的最大外部序号；后续 step 拼尾部提示词时据此裁掉已看过的触发原因。 */
     private var stepConsumedUpToSeq: Long? = null
 
@@ -300,6 +305,7 @@ open class AgentScheduler(
         logger.info("Run started: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
         pendingReasons = emptyList()
         carriedOverReasons = emptyList()
+        runTriggers = reasons
         runInFlight = true
         onRunStarted()
     }
@@ -363,6 +369,7 @@ open class AgentScheduler(
         updateState {
             if (closed || !runInFlight) return
             runInFlight = false
+            runTriggers = emptyList()
             val bySelf = interruptedBySelf
             interruptedBySelf = false
             carriedOverReasons = if (bySelf) startedRunReasons else emptyList()

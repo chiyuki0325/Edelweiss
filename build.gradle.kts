@@ -49,7 +49,27 @@ distributions.main {
     distributionClassifier.set(targetPlatform)
 }
 
+val installInspector by tasks.registering(Exec::class) {
+    workingDir("inspector")
+    inputs.files("inspector/package.json", "inspector/pnpm-lock.yaml")
+    outputs.file("inspector/node_modules/.modules.yaml")
+    commandLine("pnpm", "install", "--frozen-lockfile")
+}
+
+val buildInspector by tasks.registering(Exec::class) {
+    dependsOn(installInspector)
+    workingDir("inspector")
+    inputs.files("inspector/package.json", "inspector/pnpm-lock.yaml", "inspector/tsconfig.json",
+        "inspector/vite.config.ts", "inspector/index.html")
+    inputs.dir("inspector/src")
+    inputs.dir("inspector/public")
+    outputs.dir("inspector/dist")
+    commandLine("pnpm", "run", "build")
+}
+
 tasks.processResources {
+    from(buildInspector) { into("inspector") }
+
     for ((platform, dir) in sqliteExtensionDirs) {
         if (platform == targetPlatform) {
             inputs.file("src/main/resources/native/$dir/libedelweiss_sqlite_ext.so")

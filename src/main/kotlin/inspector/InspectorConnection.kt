@@ -29,6 +29,19 @@ internal class InspectorConnection(private val detach: (InspectorConnection) -> 
         enqueue { update.toJson(detailed) }
     }
 
+    private var previousActivity = emptyMap<String, ActivityPreview>()
+
+    fun activity(previews: Map<String, ActivityPreview>) {
+        if (previousActivity == previews) return
+        previousActivity = previews
+        enqueue {
+            buildJsonObject {
+                put("type", "activity")
+                put("activities", json(previews))
+            }
+        }
+    }
+
     private var previousGraph: Topology? = null
 
     fun topology(graph: Topology) {

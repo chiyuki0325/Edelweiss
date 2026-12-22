@@ -17,6 +17,7 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
+import ink.chyk.edelweiss.llm.LlmUsage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -121,6 +123,10 @@ class AgentLoop(
 
     @Volatile
     var lastRequest: AgentRequest? = null
+        private set
+
+    @Volatile
+    var cacheUsage = AgentCacheUsage()
         private set
 
     //endregion
@@ -511,7 +517,10 @@ class AgentLoop(
                 ))
                 throw error
             }
-            emitEvent(AgentEvent.RequestCompleted(snapshot.seq, attempt, result, started.elapsedNow().inWholeMilliseconds))
+            cacheUsage = cacheUsage.record(result.usage)
+            emitEvent(AgentEvent.RequestCompleted(
+                snapshot.seq, attempt, result, started.elapsedNow().inWholeMilliseconds, cacheUsage,
+            ))
             // 默认接受：没有 hook 或 hook 全部 Accept 时直接收尾，只有显式 Retry 才回到循环顶部。
             var accepted: LlmResult = result
             var retry: LlmCall? = null
@@ -890,6 +899,20 @@ class AgentLoop(
 }
 
 //region 对外公开类型
+
+/** 当前实例完成的推理请求。只有提供方上报了缓存读取量，这次输入才计入累计命中率的分母。 */
+@Serializable
+data class AgentCacheUsage(
+    val latest: LlmUsage? = null,
+    val cacheReadTokens: Long = 0,
+    val measuredInputTokens: Long = 0,
+) {
+    fun record(usage: LlmUsage): AgentCacheUsage {
+        val read = usage.cacheReadTokens ?: return copy(latest = usage)
+        return AgentCacheUsage(usage, cacheReadTokens + read, measuredInputTokens + usage.inputTokens)
+    }
+}
+
 
 /** 同一步内各次尝试共用 [snapshot]，每次交给模型的 [call] 都包含当次 hook 的改写。[attempt] 从 0 开始。 */
 data class AgentRequest(

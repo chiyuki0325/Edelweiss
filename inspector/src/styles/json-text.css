@@ -1,0 +1,26 @@
+.json-text {
+  color: #000;
+  --json-key: #a31515;
+  --json-value: #0451a5;
+  --json-number: #098658;
+  --json-comment: #008000;
+}
+.dark .json-text {
+  color: #dcdcdc;
+  --json-key: #9cdcfe;
+  --json-value: #ce9178;
+  --json-number: #b5cea8;
+  --json-comment: #608b4e;
+}
+.json-key {
+  color: var(--json-key);
+}
+.json-value {
+  color: var(--json-value);
+}
+.json-number {
+  color: var(--json-number);
+}
+.json-comment {
+  color: var(--json-comment);
+}

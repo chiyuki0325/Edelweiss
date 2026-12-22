@@ -1,0 +1,32 @@
+{
+  "name": "edelweiss-inspector",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fluentui/react-components": "9.74.4",
+    "@fluentui/react-icons": "2.0.334",
+    "@fluentui/react-toast": "9.8.1",
+    "@pstrikez/fluent-winui-theme": "0.3.0",
+    "@xyflow/react": "^12.10.0",
+    "d3-shape": "^3.2.1",
+    "jsonc-parser": "^3.3.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/d3-shape": "^3.2.0",
+    "@types/node": "^22.19.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "5.9.3",
+    "vite": "^8.0.0"
+  },
+  "packageManager": "pnpm@10.33.0"
+}

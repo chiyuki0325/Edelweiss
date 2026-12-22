@@ -122,12 +122,14 @@ class AgentSchedulerTest {
         val reply = mailbox.post(childId, AgentMessageType.RESULT, "subagent answer")
         assertTrue(mailbox.hasUnreadArrivals)
         scheduler.requestRun(AgentMessageArrived(reply.id, reply.seq))
+        assertEquals(listOf(SubagentStarted("holder")), scheduler.runTriggers)
 
         releaseTool.complete(Unit)
         withTimeout(5_000) { while (ends.isEmpty()) delay(10.milliseconds) }
         delay(200.milliseconds)
 
         // Step 2 已经读完并正常结算：不该再拉起第二轮，且信箱已读水位同步推进。
+        assertTrue(scheduler.runTriggers.isEmpty())
         assertEquals(1, ends.size)
         assertEquals(2, callCount.get())
         assertFalse(mailbox.hasUnreadArrivals)

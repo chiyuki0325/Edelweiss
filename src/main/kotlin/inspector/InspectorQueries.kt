@@ -4,9 +4,15 @@ import ink.chyk.edelweiss.EdelweissApp
 import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.tool.toLlmTool
+import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
 
 @Serializable
 internal data class Node(
@@ -17,15 +23,53 @@ internal data class Node(
     val state: String? = null,
     val instanceId: String? = null,
     val taskId: Long? = null,
+    val debounceWindow: ChatAgentScheduler.DebounceWindow? = null,
 )
 
 @Serializable
-internal data class Edge(val from: String, val to: String, val kind: String)
+internal data class Edge(
+    val from: String,
+    val to: String,
+    val kind: String,
+    val triggers: List<JsonObject> = emptyList(),
+)
 
 @Serializable
 internal data class Topology(val nodes: List<Node>, val edges: List<Edge>)
 
 internal class InspectorQueries(private val app: EdelweissApp) {
+    //region 聊天标题
+
+    private val titles = ConcurrentHashMap<String, String>()
+    private val logger = LoggerFactory.getLogger(javaClass)
+
+    private fun title(chat: ChatSession): String? = chat.title?.takeIf { it.isNotBlank() } ?: titles[chat.chatId]
+
+    suspend fun resolveTitle(chat: ChatSession) {
+        while (title(chat) == null) {
+            if (!chat.adapter.client.isConnected) {
+                delay(2_000)
+                continue
+            }
+            try {
+                val name = chat.adapter.getTitle()
+                if (name.isNotBlank() && name != chat.chatId) {
+                    titles[chat.chatId] = name
+                    return
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                logger.warn("Could not fetch chat title: chatId={}", chat.chatId, error)
+            }
+            delay(60_000)
+        }
+    }
+
+    //endregion
+
+    //region 拓扑和模型用量
+
     fun topology(): Topology {
         val nodes = mutableListOf<Node>()
         val edges = mutableListOf<Edge>()
@@ -45,7 +89,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         }
         for ((id, chat) in sessions) {
             val state = if (chat.scheduler?.isOffline == true) "OFFLINE" else "ONLINE"
-            nodes += Node("chat:$id", "chat", id, chat.title ?: id, state)
+            nodes += Node("chat:$id", "chat", id, title(chat) ?: id, state, debounceWindow = chat.scheduler?.debounceWindow)
             edges += Edge("adapter:$id", "chat:$id", "adapter")
         }
         for ((id, agent) in agents) {
@@ -55,8 +99,12 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             if (parent != null && parent in agents) {
                 edges += Edge("agent:$parent", "agent:$id", "child")
             } else if (chat != null) {
-                val relation = if (chat.agent === agent) "primary" else "associated"
-                edges += Edge("chat:${chat.chatId}", "agent:$id", relation)
+                val primary = chat.agent === agent
+                val triggers = if (primary) chat.scheduler?.runTriggers.orEmpty() else emptyList()
+                edges += Edge(
+                    "chat:${chat.chatId}", "agent:$id", if (primary) "primary" else "associated",
+                    triggers.map { it.toJson() },
+                )
             }
             for ((taskId, tool) in agent.activeTaskNames()) {
                 val nodeId = "task:$id:$taskId"
@@ -66,6 +114,44 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         }
         return Topology(nodes, edges)
     }
+
+    suspend fun models(hours: Int): JsonObject {
+        val end = (Clock.System.now().epochSeconds / 3600 + 1) * 3600
+        val start = end - hours * 3600L
+        val usage = app.modelUsage.load(fromHourNs = start * 1_000_000_000, untilHourNs = end * 1_000_000_000)
+        return buildJsonObject {
+            put("start", start)
+            put("end", end)
+            putJsonObject("models") {
+                for ((key, config) in app.config.models) {
+                    putJsonObject(key) {
+                        put("name", config.model)
+                        put("format", config.apiFormat.name)
+                        put("contextWindowTokens", config.contextWindowTokens)
+                    }
+                }
+            }
+            putJsonArray("buckets") {
+                for (bucket in usage) {
+                    addJsonObject {
+                        put("chatId", bucket.chatId)
+                        put("modelKey", bucket.modelKey)
+                        put("hour", bucket.hourStartNs / 1_000_000_000)
+                        put("calls", bucket.calls)
+                        put("inputTokens", bucket.inputTokens)
+                        put("outputTokens", bucket.outputTokens)
+                        put("cacheReadTokens", bucket.cacheReadTokens)
+                        put("cacheMeasuredInputTokens", bucket.cacheMeasuredInputTokens)
+                        put("cacheMeasuredCalls", bucket.cacheMeasuredCalls)
+                    }
+                }
+            }
+        }
+    }
+
+    //endregion
+
+    //region 节点详情
 
     fun client(id: String): JsonObject? {
         val client = app.platformClients.find { it.platform == id } ?: return null
@@ -96,7 +182,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
 
     fun chat(chat: ChatSession) = buildJsonObject {
         put("chatId", chat.chatId)
-        put("title", chat.title)
+        put("title", title(chat))
         put("agentId", chat.agent?.id)
         put("platform", chat.adapter.client.platform)
         put("scheduler", chat.scheduler?.chatSnapshot()?.toJson() ?: JsonNull)
@@ -111,6 +197,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         put("model", agent.model)
         put("modelName", app.config.models[agent.model]?.model)
         put("contextWindowTokens", agent.contextWindowTokens)
+        put("cacheUsage", json(agent.cacheUsage))
         put("persistJournal", agent.persistJournal)
         put("evictable", agent.evictable)
         put("pool", agent.pool)
@@ -153,4 +240,6 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         put("children", json(app.agentMessages.childIds(agent.id)))
         put("messages", json(app.agentMessages.load(agent.id, after = 0)))
     }
+
+    //endregion
 }

@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
 import ink.chyk.edelweiss.chat.timeline.ChatMutation
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -57,6 +58,22 @@ internal data class InspectorEvent(
 internal class InspectorEvents {
     private val connections = CopyOnWriteArrayList<InspectorConnection>()
 
+    private val activities = ConcurrentHashMap<String, AgentActivity>()
+    private val activityChanged = Channel<Unit>(Channel.CONFLATED)
+
+    fun observeActivity(scope: CoroutineScope) {
+        scope.launch {
+            for (ignored in activityChanged) {
+                if (connections.isEmpty()) continue
+                val previews = activities.mapNotNull { (id, activity) ->
+                    activity.preview?.let { id to it }
+                }.toMap()
+                for (connection in connections) connection.activity(previews)
+                delay(120)
+            }
+        }
+    }
+
     private val topologyChanged = Channel<Unit>(Channel.CONFLATED)
 
     /** 状态变化时合并相邻通知。平台连接独立于 agent 生命周期，空闲时也要检查连接状态。 */
@@ -72,15 +89,20 @@ internal class InspectorEvents {
         }
     }
 
+    fun refreshTopology() {
+        topologyChanged.trySend(Unit)
+    }
+
     fun connect() = InspectorConnection { connections.remove(it) }.also {
         connections += it
-        topologyChanged.trySend(Unit)
+        refreshTopology()
+        activityChanged.trySend(Unit)
     }
 
     private fun broadcast(event: InspectorEvent) {
         for (connection in connections) connection.publish(event)
         if (event.type != "agent" || event.event is AgentEvent.TaskStarted || event.event is AgentEvent.TaskCompleted) {
-            topologyChanged.trySend(Unit)
+            refreshTopology()
         }
     }
 
@@ -93,14 +115,21 @@ internal class InspectorEvents {
             ))
         }
 
+        val activity = AgentActivity()
+        activities[agent.instanceId] = activity
         publish("created")
-        val unsubscribe = agent.addEventListener { publish("agent", it) }
+        val unsubscribe = agent.addEventListener {
+            if (activity.update(it) && connections.isNotEmpty()) activityChanged.trySend(Unit)
+            publish("agent", it)
+        }
         val states = agent.backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             agent.state.collect { publish("state", state = it) }
         }
         agent.addCloseListener {
             unsubscribe()
             states.cancel()
+            activities.remove(agent.instanceId)
+            if (activity.preview != null) activityChanged.trySend(Unit)
             publish("removed")
         }
     }

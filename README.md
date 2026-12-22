@@ -14,6 +14,8 @@ Edelweiss 的核心设计理念是**尊重模型天性**——顺应大模型在
 
 ## 构建 Linux 发行包
 
+构建时需要 Node.js 和 pnpm。Gradle 会从 `inspector/` 构建 Inspector 前端，并将静态资源打进应用 JAR。运行发行包时无需单独启动前端。
+
 按部署机器的架构选择 `-Ptarget`。每个发行包包含启动脚本、应用 JAR 和运行时依赖，Skiko 和 [SQLite 扩展](docs/history-query.md#原生扩展构建)只打包目标架构的版本。
 
 ```bash
