@@ -6,6 +6,7 @@ import { Action, Empty, Field, Section, Spinner, Select } from './ui'
 import { num, percent, title, type Graph } from './protocol'
 
 import { total, type Counts, type Report } from './usage'
+import { ModelRequests } from './ModelRequests'
 import { ModelIcon } from './ModelIcon'
 import { UsageChart } from './UsageChart'
 
@@ -34,35 +35,40 @@ export function Models({ graph }: { graph: Graph }) {
   const connected = useFeed(() => feed.status === '已连接')
   useEffect(() => {
     let timer = 0
-    let controller: AbortController
-    const load = async () => {
-      controller?.abort()
-      const request = (controller = new AbortController())
-      try {
-        const res = await fetch('/api/models?hours=' + hours, { signal: request.signal })
-        if (request.signal.aborted) return
+    const controller = new AbortController()
+    fetch('/api/models?hours=' + hours, { signal: controller.signal })
+      .then(async (res) => {
         if (!res.ok) throw Error('读取模型用量失败 HTTP ' + res.status)
         const report = await res.json()
-        if (!request.signal.aborted) {
-          show(report)
-          fail('')
-        }
-      } catch (e) {
-        if (!request.signal.aborted) fail((e as Error).message)
-      }
-    }
-    load()
+        if (controller.signal.aborted) return
+        show(report)
+        fail('')
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e.message)
+      })
     const off = feed.listen((u) => {
-      if (timer || !['requestCompleted', 'compactionCompleted', 'compactionFailed'].includes(u.event?.type ?? ''))
+      if (
+        timer ||
+        ![
+          'requestStarted',
+          'requestCompleted',
+          'requestFailed',
+          'requestRetried',
+          'compactionStarted',
+          'compactionCompleted',
+          'compactionFailed',
+        ].includes(u.event?.type ?? '')
+      )
         return
       timer = window.setTimeout(() => {
         timer = 0
-        load()
+        reload((n) => n + 1)
       }, 500)
     })
     return () => {
       off()
-      controller?.abort()
+      controller.abort()
       clearTimeout(timer)
     }
   }, [hours, connected, refresh])
@@ -141,6 +147,9 @@ export function Models({ graph }: { graph: Graph }) {
                         <span className="model-meta">
                           {info && info.name !== key && <span className="ellipsis">{key}</span>}
                           <span>{num(stats.calls)} 次请求</span>
+                          {stats.failures > 0 && (
+                            <span className="failure-summary">{num(stats.failures)} 次失败</span>
+                          )}
                           {stats.calls > 0 && (
                             <span className="model-tokens">
                               输入 {num(stats.inputTokens)}　输出 {num(stats.outputTokens)}
@@ -164,6 +173,9 @@ export function Models({ graph }: { graph: Graph }) {
                           <Field label="上下文窗口">{num(info.contextWindowTokens)} tokens</Field>
                         </>
                       )}
+                      <Field label="失败 / 重试">
+                        {num(stats.failures)} / {num(stats.retries)}
+                      </Field>
                       <Field label="输入 tokens">{num(stats.inputTokens)}</Field>
                       <Field label="输出 tokens">{num(stats.outputTokens)}</Field>
                       <Field label="缓存命中 / 已上报输入">
@@ -191,6 +203,7 @@ export function Models({ graph }: { graph: Graph }) {
               </div>
             </Section>
             <small>含当前小时。缓存命中率只统计提供方上报了缓存读取量的请求，按输入 token 加权。</small>
+            <ModelRequests key={chat} chat={chat} hours={hours} refresh={refresh} />
           </>
         ) : (
           !error && <Spinner label="读取用量" />

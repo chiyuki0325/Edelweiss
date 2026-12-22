@@ -10,7 +10,8 @@ import {
 } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
 import { ModelIcon } from './ModelIcon'
-import { StepRow } from './Activity'
+import { RequestFailure } from './ModelRequests'
+import { ActivityRows } from './Activity'
 import { ToolIcon } from './tools'
 import { feed, useFeed, usePage } from './live'
 import {
@@ -43,15 +44,7 @@ function RecentActivity({ node, open }: { node: Item; open: () => void }) {
         </button>
       }
     >
-      <Load result={result}>
-        {({ steps }) =>
-          steps.length ? (
-            steps.slice(0, 8).map((step) => <StepRow key={step.seq} step={step} view="recent" />)
-          ) : (
-            <Empty>暂无活动记录</Empty>
-          )
-        }
-      </Load>
+      <Load result={result}>{(page) => <ActivityRows page={page} view="recent" />}</Load>
     </Block>
   )
 }
@@ -89,6 +82,7 @@ function Overview({
   const latest = info.cacheUsage.latest
   return (
     <>
+      {info.failure && <RequestFailure key={info.failure.id} row={info.failure} />}
       <div className="overview-col">
         <Block name="运行信息">
           <Field icon={<ModelIcon name={info.modelName ?? info.model} />} label="模型">

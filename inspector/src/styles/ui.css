@@ -234,3 +234,8 @@
   border-radius: 6px;
   background: var(--accent-soft);
 }
+
+.app .failure-summary,
+.app .failure-icon {
+  color: var(--danger);
+}

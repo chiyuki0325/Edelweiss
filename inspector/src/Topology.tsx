@@ -21,6 +21,7 @@ import {
   ChevronRightRegular,
   SubtractRegular,
   ZoomFitRegular,
+  WarningFilled,
   MapRegular,
 } from '@fluentui/react-icons'
 import { subtitle, title, triggerLabels, type ActivityPreview, type Graph, type Item } from './protocol'
@@ -77,11 +78,12 @@ function CardNode({ id, data, selected }: NodeProps<Card>) {
   const preview = useFeed(() =>
     item.kind === 'agent' && item.instanceId && item.state !== 'IDLE' ? feed.previews[item.instanceId] : undefined,
   )
+  const failure = item.failure === 'INTERRUPTED' ? '请求中断' : item.failure
   const active = useFeed(() => feed.active(item.id) || !!item.members?.some((id) => feed.active(id)))
   return (
     <div
       className={'card ' + tone(item) + (selected ? ' chosen' : '') + (active ? ' lit' : '')}
-      title={title(item) + '\n' + item.key}
+      title={[title(item), item.key, failure].filter(Boolean).join('\n')}
     >
       {incoming && <Handle type="target" position={horizontal || data.side ? Position.Left : Position.Top} />}
       {data.branch && <Handle id="side" type="source" position={Position.Right} />}
@@ -93,7 +95,7 @@ function CardNode({ id, data, selected }: NodeProps<Card>) {
         <div className="row">
           <strong className="ellipsis">
             {title(item)}
-            {item.label === 'SUBAGENT' && preview && <small> {item.key}</small>}
+            {item.label === 'SUBAGENT' && (preview || failure) && <small> {item.key}</small>}
           </strong>
           {item.kind === 'group' ? (
             item.expanded ? (
@@ -102,10 +104,19 @@ function CardNode({ id, data, selected }: NodeProps<Card>) {
               <ChevronRightRegular />
             )
           ) : (
-            <Status value={item.state} />
+            <span className="card-state">
+              {failure && <WarningFilled className="failure-icon" aria-label="上次模型请求异常" />}
+              <Status value={failure && item.state === 'IDLE' ? 'FAILED' : item.state} />
+            </span>
           )}
         </div>
-        {preview ? <AgentActivity preview={preview} /> : <small className="ellipsis">{subtitle(item)}</small>}
+        {preview ? (
+          <AgentActivity preview={preview} />
+        ) : failure ? (
+          <small className="ellipsis failure-summary">{failure}</small>
+        ) : (
+          <small className="ellipsis">{subtitle(item)}</small>
+        )}
       </div>
       {outgoing && <Handle id="main" type="source" position={horizontal ? Position.Right : Position.Bottom} />}
     </div>

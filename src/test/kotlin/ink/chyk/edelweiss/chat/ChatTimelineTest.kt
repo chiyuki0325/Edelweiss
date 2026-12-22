@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.EdelweissApp
+import ink.chyk.edelweiss.database.SchemaMigrator
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.compaction.CompactionCheckpoint
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
@@ -611,7 +612,7 @@ class ChatTimelineTest {
         DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
             db.createStatement().executeQuery("PRAGMA user_version").use {
                 assertTrue(it.next())
-                assertEquals(8, it.getInt(1))
+                assertEquals(SchemaMigrator.SCHEMA_VERSION, it.getInt(1))
             }
         }
     }

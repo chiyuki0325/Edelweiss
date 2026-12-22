@@ -27,6 +27,9 @@ export const {
   Spinner,
   Menu,
   MenuTrigger,
+  MessageBar,
+  MessageBarBody,
+  MessageBarTitle,
   MenuList,
   MenuItem,
   MenuPopover,
@@ -121,6 +124,20 @@ export function Status({ value }: { value?: string | null }) {
 //endregion
 
 //region 信息展示
+
+export function Pager({ page, previous, next }: { page: number; previous?: () => void; next?: () => void }) {
+  return (
+    <nav className="pager" aria-label="分页">
+      <Button disabled={!previous} onClick={previous}>
+        上一页
+      </Button>
+      <span aria-live="polite">第 {page} 页</span>
+      <Button disabled={!next} onClick={next}>
+        下一页
+      </Button>
+    </nav>
+  )
+}
 
 export function Empty({ children }: { children: ReactNode }) {
   return (

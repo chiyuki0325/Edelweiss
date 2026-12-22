@@ -13,7 +13,7 @@ import ink.chyk.edelweiss.database.tables.ChatUsersTable
 import ink.chyk.edelweiss.database.tables.ChatsTable
 import ink.chyk.edelweiss.database.tables.ClockTable
 import ink.chyk.edelweiss.database.tables.MediaDescriptionsTable
-import ink.chyk.edelweiss.database.tables.ModelUsageTable
+import ink.chyk.edelweiss.database.tables.ModelRequestsTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import ink.chyk.edelweiss.database.tables.RuntimeEventsTable
 import ink.chyk.edelweiss.database.tables.TelegramInstantViewImagesTable
@@ -57,7 +57,7 @@ fun openDatabase(
             OneBotInboxTable,
             AgentStepsTable,
             MediaDescriptionsTable,
-            ModelUsageTable,
+            ModelRequestsTable,
             AgentCompactionsTable,
             BackgroundTasksTable,
             AgentMessagesTable,

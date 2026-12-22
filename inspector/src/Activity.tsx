@@ -5,14 +5,16 @@ import {
   time,
   contentText,
   type Attachment,
+  type Pages,
   type Content,
   type Step,
   type Task,
   type RuntimeEvent,
 } from './protocol'
+import { RequestRow } from './ModelRequests'
 import { AttachmentLabel, MessageText } from './MessageContent'
 import { ToolIcon, describeCall } from './tools'
-import { Code, Raw, Status, Fold, ReasoningIcon } from './ui'
+import { Code, Empty, Raw, Status, Fold, ReasoningIcon } from './ui'
 
 type RecordEntry = Step['entries'][number]
 
@@ -121,6 +123,21 @@ function Preview({
         {notes.length > 0 && <small className="preview-note">{notes.join('　')}</small>}
       </div>
     </div>
+  )
+}
+
+export function ActivityRows({ page, view }: { page: Pages['steps']; view: 'history' | 'recent' }) {
+  const rows = [
+    ...page.steps.map((step) => ({ at: Date.parse(step.committedAt ?? step.stepStartedAt), step })),
+    ...(page.issues ?? []).map((request) => ({ at: Date.parse(request.endedAt ?? request.startedAt), request })),
+  ].sort((a, b) => b.at - a.at)
+  if (!rows.length) return <Empty>暂无活动记录</Empty>
+  return (view === 'recent' ? rows.slice(0, 8) : rows).map((row) =>
+    'request' in row ? (
+      <RequestRow key={'request-' + row.request.id} row={row.request} />
+    ) : (
+      <StepRow key={row.step.seq} step={row.step} view={view} />
+    ),
   )
 }
 

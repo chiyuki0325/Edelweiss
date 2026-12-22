@@ -2,11 +2,11 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { ChevronDownRegular, DocumentTextRegular, MailRegular, WrenchRegular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
 import { time, title, type Item, type RequestData, type Sender } from './protocol'
-import { StepRow, TaskRow } from './Activity'
+import { ActivityRows, TaskRow } from './Activity'
 import { MessageText } from './MessageContent'
 import { ContextEntry, RenderedMessage } from './Conversation'
 import { feed, useFeed, usePage } from './live'
-import { Block, Button, Code, Copy, Empty, Fold, Raw, Select, Spinner, Tab, TabList } from './ui'
+import { Block, Button, Code, Copy, Empty, Fold, Pager, Raw, Select, Spinner, Tab, TabList } from './ui'
 
 export function Load<T>({
   result,
@@ -37,7 +37,7 @@ function StepOutput({ node }: { node: Item }) {
     const off = feed.listen((u) => {
       const e = u.event
       if (u.agentId !== node.key || !e) return
-      if (e.type === 'stepCompleted' || e.type === 'runEnded') {
+      if (e.type === 'stepCompleted' || e.type === 'runEnded' || e.type === 'requestFailed') {
         buffer = ''
         set('')
         return
@@ -50,8 +50,7 @@ function StepOutput({ node }: { node: Item }) {
           d.type === 'toolCallDelta'
             ? '\n[' + d.index + '] ' + (d.name ?? '') + (d.argumentsDelta ?? '')
             : (d.text ?? '')
-      } else if (e.type === 'requestFailed') buffer += '\n' + e.error + '\n'
-      else if (e.type === 'toolCallStarted')
+      } else if (e.type === 'toolCallStarted')
         buffer += '\n→ ' + e.toolName + '  ' + e.callId + '\n' + JSON.stringify(e.arguments, null, 2) + '\n'
       else if (e.type === 'toolCallEnded')
         buffer +=
@@ -84,20 +83,6 @@ function StepOutput({ node }: { node: Item }) {
   ) : null
 }
 
-function Pager({ page, previous, next }: { page: number; previous?: () => void; next?: () => void }) {
-  return (
-    <nav className="pager" aria-label="分页">
-      <Button disabled={!previous} onClick={previous}>
-        上一页
-      </Button>
-      <span aria-live="polite">第 {page} 页</span>
-      <Button disabled={!next} onClick={next}>
-        下一页
-      </Button>
-    </nav>
-  )
-}
-
 export function Steps({ node }: { node: Item }) {
   const [pages, set] = useState<number[]>([])
   const result = usePage(node, 'steps', pages.at(-1))
@@ -105,19 +90,15 @@ export function Steps({ node }: { node: Item }) {
     <>
       {!pages.length && <StepOutput node={node} />}
       <Load result={result}>
-        {({ steps, nextBefore }) => (
+        {(page) => (
           <>
             <div className="block">
-              {steps.length ? (
-                steps.map((step) => <StepRow key={step.seq} step={step} view="history" />)
-              ) : (
-                <Empty>暂无活动记录</Empty>
-              )}
+              <ActivityRows page={page} view="history" />
             </div>
             <Pager
               page={pages.length + 1}
               previous={pages.length ? () => set(pages.slice(0, -1)) : undefined}
-              next={nextBefore ? () => set([...pages, nextBefore]) : undefined}
+              next={page.nextBefore ? () => set([...pages, page.nextBefore!]) : undefined}
             />
           </>
         )}

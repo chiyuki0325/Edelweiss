@@ -33,10 +33,10 @@ import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.integrations.mcp.mcpHttpClient
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmJson
-import ink.chyk.edelweiss.llm.LlmUsageSink
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.llmHttpClient
-import ink.chyk.edelweiss.llm.persistence.ModelUsageRepository
+import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
+import ink.chyk.edelweiss.llm.persistence.ModelRequestRepository
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
@@ -83,7 +83,7 @@ class EdelweissApp(
     val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
-    val modelUsage: ModelUsageRepository = ModelUsageRepository(database)
+    val modelRequests = ModelRequestRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
     val runtimeEvents: RuntimeEventRepository = RuntimeEventRepository(database, sequences)
@@ -130,9 +130,7 @@ class EdelweissApp(
                     model = model,
                     transport = SseHttpTransport(modelClient(model.proxy)),
                     json = LlmJson,
-                    usageSink = LlmUsageSink { chatId, usage ->
-                        modelUsage.record(modelKey, chatId, usage)
-                    },
+                    requestLog = ModelRequestLog(database, modelKey),
                 )
             }
             systemOneClient = config.systemOne?.let { SystemOneClient(it, modelClient(it.proxy), LlmJson) }
@@ -207,6 +205,7 @@ class EdelweissApp(
 
         // 1. 启动会话前先把上次进程遗留的未完成后台任务标为 INTERRUPTED，避免卡在 RUNNING 状态
         val interruptedTasks = runBlocking {
+            modelRequests.interruptPending()
             backgroundTaskRepository.markRunningAsInterrupted(
                 completedAt = Clock.System.now(),
                 summary = "Task interrupted: runtime restarted.",

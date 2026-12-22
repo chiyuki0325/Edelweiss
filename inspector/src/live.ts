@@ -180,6 +180,7 @@ const changes: Changes = {
       next.readUpToSeq = e.request.structured.readUpToSeq
     }
     if (e?.cacheUsage) next.cacheUsage = e.cacheUsage
+    if (e?.type === 'requestCompleted' || e?.type === 'compactionCompleted') next.failure = null
     if (e?.step) next.lastCompletedStepId = e.step.id
     if (e?.task) next.activeTasks = tasks(data.activeTasks, e.task, e.type === 'taskStarted')
     if (e?.type === 'compactionStarted') next.compacting = true
@@ -200,7 +201,9 @@ const changes: Changes = {
     const step = u.event?.step
     if (!step) return data
     const rows = [step, ...data.steps.filter((s) => s.seq !== step.seq)].sort((a, b) => b.seq - a.seq)
-    return rows.length > 25 ? { steps: rows.slice(0, 25), nextBefore: rows[24].seq } : { ...data, steps: rows }
+    return rows.length > 25
+      ? { ...data, steps: rows.slice(0, 25), nextBefore: rows[24].seq }
+      : { ...data, steps: rows }
   },
   tasks(data, u) {
     const task = u.event?.task
@@ -252,6 +255,14 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
     const off = feed.listen((u) => {
       if (!apply || before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
+      const type = u.event?.type
+      if (
+        (page === 'steps' || page === 'info') &&
+        (type === 'requestFailed' || type === 'requestRetried' || type === 'compactionFailed')
+      ) {
+        setRetry((i) => i + 1)
+        return
+      }
       if (!loaded) pending.push(u)
       else
         setResult((prev) => {

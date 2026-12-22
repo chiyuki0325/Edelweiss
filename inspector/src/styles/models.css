@@ -206,3 +206,26 @@
     border-left: 0;
   }
 }
+
+.request-failure {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.request-failure > .request-details {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  margin-top: 4px;
+}
+.request-details .field {
+  padding-inline: 0;
+}
+.request-details .code + .code,
+.request-details .raw {
+  margin-top: 8px;
+}
+.models .pager {
+  padding: 12px;
+}

@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
@@ -24,6 +25,7 @@ internal data class Node(
     val instanceId: String? = null,
     val taskId: Long? = null,
     val debounceWindow: ChatAgentScheduler.DebounceWindow? = null,
+    val failure: String? = null,
 )
 
 @Serializable
@@ -70,7 +72,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
 
     //region 拓扑和模型用量
 
-    fun topology(): Topology {
+    suspend fun topology(): Topology {
         val nodes = mutableListOf<Node>()
         val edges = mutableListOf<Edge>()
         val sessions = app.chatSessionRegistry.all.associateBy { it.chatId }
@@ -92,8 +94,16 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             nodes += Node("chat:$id", "chat", id, title(chat) ?: id, state, debounceWindow = chat.scheduler?.debounceWindow)
             edges += Edge("adapter:$id", "chat:$id", "adapter")
         }
+        val failures = app.modelRequests.lastFailures(agents.keys)
         for ((id, agent) in agents) {
-            nodes += Node("agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId)
+            val failure = failures[id]
+            nodes += Node(
+                "agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId,
+                failure = failure?.let { row ->
+                    row.error?.let { it.status?.let { code -> "HTTP $code" } ?: it.type.substringAfterLast('.') }
+                        ?: row.status
+                },
+            )
             val parent = agent.parentMailbox?.ownerId
             val chat = sessions[agent.chatId]
             if (parent != null && parent in agents) {
@@ -118,7 +128,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
     suspend fun models(hours: Int): JsonObject {
         val end = (Clock.System.now().epochSeconds / 3600 + 1) * 3600
         val start = end - hours * 3600L
-        val usage = app.modelUsage.load(fromHourNs = start * 1_000_000_000, untilHourNs = end * 1_000_000_000)
+        val usage = app.modelRequests.usage(fromHourNs = start * 1_000_000_000, untilHourNs = end * 1_000_000_000)
         return buildJsonObject {
             put("start", start)
             put("end", end)
@@ -138,6 +148,8 @@ internal class InspectorQueries(private val app: EdelweissApp) {
                         put("modelKey", bucket.modelKey)
                         put("hour", bucket.hourStartNs / 1_000_000_000)
                         put("calls", bucket.calls)
+                    put("failures", bucket.failures)
+                    put("retries", bucket.retries)
                         put("inputTokens", bucket.inputTokens)
                         put("outputTokens", bucket.outputTokens)
                         put("cacheReadTokens", bucket.cacheReadTokens)
@@ -188,7 +200,8 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         put("scheduler", chat.scheduler?.chatSnapshot()?.toJson() ?: JsonNull)
     }
 
-    fun agent(agent: Agent) = buildJsonObject {
+    suspend fun agent(agent: Agent) = buildJsonObject {
+        put("failure", json(app.modelRequests.lastFailures(listOf(agent.id))[agent.id]))
         put("id", agent.id)
         put("instanceId", agent.instanceId)
         put("chatId", agent.chatId)
@@ -220,14 +233,32 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         val agent = app.agentRegistry.find(id)
         val rows = if (agent != null && !agent.persistJournal) {
             agent.recentSteps().asReversed().asSequence()
-                .filter { before == null || it.seq < before }.take(limit + 1).toList()
+                .filter { before == null || it.seq <= before }.take(limit + 2).toList()
         } else {
-            app.agentSteps.latest(id, before, limit + 1)
+            app.agentSteps.latest(id, before?.takeIf { it < Long.MAX_VALUE }?.plus(1), limit + 2)
         }
-        if (agent == null && rows.isEmpty() && before == null) return null
+        val boundary = rows.firstOrNull { it.seq == before }
+        val page = if (boundary != null) rows.drop(1) else rows
+        val next = page.getOrNull(limit - 1)?.takeIf { page.size > limit }
+        val issues = app.modelRequests.latest(
+            agentId = id, from = next?.stepStartedAt, until = boundary?.stepStartedAt, issuesOnly = true, limit = limit,
+        )
+        if (agent == null && page.isEmpty() && issues.isEmpty() && before == null) return null
         return buildJsonObject {
-            put("steps", json(rows.take(limit)))
-            put("nextBefore", if (rows.size > limit) rows[limit - 1].seq else null)
+            put("steps", json(page.take(limit)))
+            put("issues", json(issues))
+            put("nextBefore", next?.seq)
+        }
+    }
+
+    suspend fun requests(agentId: String?, chatId: String?, before: Long?, hours: Int, issuesOnly: Boolean): JsonObject {
+        val from = Instant.fromEpochSeconds((Clock.System.now().epochSeconds / 3600 + 1 - hours) * 3600L)
+        val rows = app.modelRequests.latest(
+            agentId = agentId, chatId = chatId, before = before, from = from, limit = 26, issuesOnly = issuesOnly,
+        )
+        return buildJsonObject {
+            put("requests", json(rows.take(25)))
+            put("nextBefore", if (rows.size > 25) rows[24].id else null)
         }
     }
 

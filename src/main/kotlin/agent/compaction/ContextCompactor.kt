@@ -16,6 +16,8 @@ import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmTool
+import ink.chyk.edelweiss.llm.ModelRequest
+import ink.chyk.edelweiss.llm.RequestPurpose
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
@@ -226,7 +228,7 @@ class ContextCompactor(
 
         val call = LlmCall(messages = fullMessages, system = system, tools = tools)
         onEvent(AgentEvent.CompactionStarted(attempt, previous, cutoffSeq, call))
-        val assistant = execute(call)
+        val assistant = execute(call, attempt)
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
         val summary = extractPlainText(assistant)
 
@@ -250,9 +252,10 @@ class ContextCompactor(
         return text
     }
 
-    private suspend fun execute(call: LlmCall): LlmMessage.Assistant? {
+    private suspend fun execute(call: LlmCall, attempt: Int): LlmMessage.Assistant? {
         var completed: List<LlmOutputContent>? = null
-        compactionLlm.execute(call, chatId).collect { event ->
+        val request = ModelRequest(chatId, context.agentId, attempt = attempt, purpose = RequestPurpose.COMPACTION)
+        compactionLlm.execute(call, request).collect { event ->
             if (event is LlmEvent.Completed) completed = event.result.content
         }
         return completed?.let(LlmMessage::Assistant)

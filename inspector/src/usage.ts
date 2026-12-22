@@ -1,5 +1,7 @@
 export interface Counts {
   calls: number
+  failures: number
+  retries: number
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
@@ -17,6 +19,8 @@ export interface Report {
 export function total(rows: Counts[]) {
   const sum: Counts = {
     calls: 0,
+    failures: 0,
+    retries: 0,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,

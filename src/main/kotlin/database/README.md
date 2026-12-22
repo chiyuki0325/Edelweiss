@@ -20,7 +20,7 @@
 
 `media_descriptions`是媒体转文字描述的永久表，不随原文件缓存 TTL 过期。主键`id`按媒体类型加前缀（`img_<sha256>`、`sticker_<sha256>`、`animation_<sha256>`、`emoji_<customEmojiId>`），保存文字描述、可选的贴纸包名与更新时间。媒体原文件本身存储在独立的文件系统缓存目录（见[media](../media/README.md)），不存进 SQLite。
 
-`model_usage_hourly`按 `(chat_id, hour_start_ns, model_key)` 保存模型调用用量的 UTC 小时桶，只累加不保留明细：调用次数、总输入/输出 token、缓存命中量，以及参与缓存率计算的已上报输入量和调用数。每次 `LlmApi` 收到完整的 `Completed` 事件就向上层上报一次，仓库在单个事务里原子累加；中途取消或失败、没有 usage 的请求不产生记录。缓存率不落盘，读取时用命中量除以已上报输入量。
+`model_requests` 保存每次实际模型请求的状态、归属、用量和异常。一个 Step 的多次尝试共用快照序号，各有一条请求记录。请求失败时即使没有生成 Step，也可以查询失败原因。模型用量按聊天、模型配置项和 UTC 小时从请求明细聚合。升级到 v9 会删除旧的 `model_usage_hourly` 表。
 
 `text`从消息及编辑正文中提取，包含嵌套样式、提及和合并转发中的文本；它服务于文本查询，不能替代完整内容树。`chat_timeline_fts` 保存 36 进制编码后的 token，支持大小写不敏感的任意子串搜索，标点、空白和 Emoji 也会保留；索引只用于查询，展示仍取 `text` 原文。
 
@@ -79,4 +79,4 @@ ORDER BY seq;
 | [adapter.onebot.persistence](../adapter/onebot/persistence) | `OneBotInboxRepository` 保存待转换的原始事件。移除队头与提交投影共用一个事务，回滚后可以重试 |
 | [adapter.telegram.persistence](../adapter/telegram/persistence) | `TelegramInstantViewImageRepository` 登记 Instant View 图片引用并回填媒体 ID |
 | [media.persistence](../media/persistence) | `MediaDescriptionRepository` 按内容和详尽度读写媒体描述 |
-| [llm.persistence](../llm/persistence) | `ModelUsageRepository` 记录和查询模型用量 |
+| [llm.persistence](../llm/persistence) | `ModelRequestLog` 记录请求，`ModelRequestRepository` 查询请求与用量 |

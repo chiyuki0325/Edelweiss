@@ -68,6 +68,16 @@ internal class InspectorServer(
                     call.reply(queries.models(hours))
                 }
                 get("/topology") { call.reply(json(queries.topology())) }
+                get("/requests") {
+                    val params = call.request.queryParameters
+                    val before = params["before"]?.toLongOrNull()
+                    val hours = (params["hours"] ?: "24").toIntOrNull()
+                    if (hours == null || hours !in 1..720 || ("before" in params && (before == null || before < 1))) {
+                        call.respondText("Expected hours in 1..720 and before > 0", status = HttpStatusCode.BadRequest)
+                        return@get
+                    }
+                    call.reply(queries.requests(params["agentId"], params["chatId"], before, hours, params["issues"] == "true"))
+                }
                 get("/clients/{id}") { call.reply(queries.client(call.id)) }
                 get("/adapters/{id}") { call.reply(queries.adapter(call.id)) }
                 get("/chats/{id}") {

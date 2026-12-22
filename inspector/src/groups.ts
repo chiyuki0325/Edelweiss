@@ -8,7 +8,13 @@ export function groupIdle(graph: Graph, expanded: Set<string>): Graph {
   const edges: Link[] = []
   for (const edge of graph.edges) {
     const n = byId.get(edge.to)
-    if (edge.kind !== 'associated' || n?.label !== 'VISION' || n.state !== 'IDLE' || owners.has(n.id)) {
+    if (
+      edge.kind !== 'associated' ||
+      n?.label !== 'VISION' ||
+      n.state !== 'IDLE' ||
+      n.failure ||
+      owners.has(n.id)
+    ) {
       edges.push(edge)
       continue
     }

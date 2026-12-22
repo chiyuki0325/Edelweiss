@@ -77,7 +77,7 @@ internal class InspectorEvents {
     private val topologyChanged = Channel<Unit>(Channel.CONFLATED)
 
     /** 状态变化时合并相邻通知。平台连接独立于 agent 生命周期，空闲时也要检查连接状态。 */
-    fun observeTopology(scope: CoroutineScope, read: () -> Topology) {
+    fun observeTopology(scope: CoroutineScope, read: suspend () -> Topology) {
         scope.launch {
             while (isActive) {
                 withTimeoutOrNull(5_000) { topologyChanged.receive() }
@@ -101,8 +101,11 @@ internal class InspectorEvents {
 
     private fun broadcast(event: InspectorEvent) {
         for (connection in connections) connection.publish(event)
-        if (event.type != "agent" || event.event is AgentEvent.TaskStarted || event.event is AgentEvent.TaskCompleted) {
-            refreshTopology()
+        when (event.event) {
+            null, is AgentEvent.TaskStarted, is AgentEvent.TaskCompleted,
+            is AgentEvent.RequestFailed, is AgentEvent.RequestCompleted,
+            is AgentEvent.CompactionFailed, is AgentEvent.CompactionCompleted -> refreshTopology()
+            else -> Unit
         }
     }
 

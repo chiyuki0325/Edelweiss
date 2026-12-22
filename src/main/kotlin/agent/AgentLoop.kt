@@ -18,6 +18,10 @@ import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmUsage
+import ink.chyk.edelweiss.llm.ModelRequest
+import ink.chyk.edelweiss.llm.RequestPurpose
+import ink.chyk.edelweiss.llm.RetrySignal
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -344,6 +348,7 @@ class AgentLoop(
     }
 
     private suspend fun runLoop(): LoopResult {
+        val runId = UUID.randomUUID().toString()
         val toolsByName = tools.associateBy { it.name }
         var stepCount = 0
         var lastAssistant: List<LlmOutputContent> = emptyList()
@@ -371,7 +376,7 @@ class AgentLoop(
                     }
                 }
             }
-            val result = requestCompletion(snapshot)
+            val result = requestCompletion(snapshot, runId)
             val assistant = result.content
             lastAssistant = assistant
             val toolCalls = assistant.filterIsInstance<LlmOutputContent.ToolCall>()
@@ -462,7 +467,7 @@ class AgentLoop(
      * 同一 step 内的重试共用一个 attempt 计数（从 0 开始，即第几次尝试）。重试用掉的 output token
      * 也累进最终结果的 usage。
      */
-    private suspend fun requestCompletion(snapshot: AgentContext.Snapshot): LlmResult {
+    private suspend fun requestCompletion(snapshot: AgentContext.Snapshot, runId: String): LlmResult {
         var call = LlmCall(
             messages = snapshot.messages,
             system = snapshot.system,
@@ -476,6 +481,7 @@ class AgentLoop(
                 call = runHook(hook) { it.beforeLlmCall(call, attempt) } ?: continue
             }
 
+            val invocation = ModelRequest(chatId, id, runId, snapshot.seq, attempt, RequestPurpose.AGENT)
             val request = AgentRequest(snapshot, call, attempt)
             synchronized(lifecycleLock) {
                 if (!closed) lastRequest = request
@@ -484,7 +490,7 @@ class AgentLoop(
             val started = TimeSource.Monotonic.markNow()
             val result = try {
                 var completed: LlmResult? = null
-                llm.execute(call, chatId).collect { event ->
+                llm.execute(call, invocation).collect { event ->
                     if (event !is LlmEvent.Completed) emitEvent(AgentEvent.RequestDelta(snapshot.seq, attempt, event))
                     for (hook in hooks) {
                         val decision = runHook(hook) { it.onLlmEvent(call, event, attempt) } ?: continue
@@ -534,6 +540,7 @@ class AgentLoop(
                 }
             }
             if (retry != null) {
+                llm.markRetried(invocation)
                 emitEvent(AgentEvent.RequestRetried(snapshot.seq, attempt, aborted = false))
                 call = retry
                 attempt++
@@ -541,11 +548,6 @@ class AgentLoop(
             }
             return accepted.copy(usage = accepted.usage.copy(outputTokens = outputTokens))
         }
-    }
-
-    /** [AgentHook.onLlmEvent] 要求重试时用来跳出 `llm.execute(call).collect`，顺带取消这次流。 */
-    private class RetrySignal(val nextCall: LlmCall) : Exception() {
-        override fun fillInStackTrace(): Throwable = this
     }
 
     /**

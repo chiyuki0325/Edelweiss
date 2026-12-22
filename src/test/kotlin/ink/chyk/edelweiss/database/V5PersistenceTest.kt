@@ -27,7 +27,6 @@ import ink.chyk.edelweiss.database.tables.ChatTimelineTable
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmUsage
-import ink.chyk.edelweiss.llm.persistence.ModelUsageRepository
 import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import java.nio.file.Path
 import java.sql.DriverManager
@@ -222,9 +221,9 @@ class V5PersistenceTest {
     }
 
     @Test
-    fun `v1 database migrates continuously through v2, v3, v4, v5 to v6 preserving data and nanosecond precision`(): Unit =
+    fun `v1 upgrade preserves history and nanosecond precision and drops legacy usage`(): Unit =
         runBlocking {
-            val path = dbPath("v1_to_v6.db")
+            val path = dbPath("v1_upgrade.db")
             val mediaCacheDir = tempDir.resolve("media-cache")
             val preciseInstant = Instant.parse("2026-12-19T08:00:00.123456789Z")
             val alice = ChatUser("u1", "Alice", isBot = false, username = "alice")
@@ -316,9 +315,12 @@ class V5PersistenceTest {
 
             // 验证 agent_steps.text 回填以及各表版本号/索引。
             DriverManager.getConnection("jdbc:sqlite:$path").use { conn ->
+                val tables = conn.userTableNames()
+                assertTrue("model_requests" in tables)
+                assertTrue("model_usage_hourly" !in tables)
                 conn.createStatement().executeQuery("PRAGMA user_version").use {
                     assertTrue(it.next())
-                    assertEquals(8, it.getInt(1))
+                    assertEquals(SchemaMigrator.SCHEMA_VERSION, it.getInt(1))
                 }
                 conn.createStatement().executeQuery("SELECT text FROM agent_steps WHERE id = 7").use {
                     assertTrue(it.next())
@@ -369,9 +371,6 @@ class V5PersistenceTest {
             val mediaDesc = MediaDescriptionRepository(db).get("img_1")
             assertNotNull(mediaDesc)
             assertEquals(tsMs * NANOS_PER_MILLI, mediaDesc.updatedAtNs)
-
-            val usage = ModelUsageRepository(db).load("telegram:1").single()
-            assertEquals(hourStartMs * NANOS_PER_MILLI, usage.hourStartNs)
 
             // 确认新写入保留完整纳秒精度（不止毫秒）。
             val newStepId = stepRepo.insertPending(

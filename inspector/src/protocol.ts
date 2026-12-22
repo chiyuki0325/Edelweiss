@@ -9,6 +9,7 @@ export interface Item {
   state: string | null
   instanceId: string | null
   taskId: number | null
+  failure?: string | null
   debounceWindow?: { startMs: number; endMs: number } | null
   members?: string[]
   expanded?: boolean
@@ -186,7 +187,26 @@ export interface CacheUsage {
 }
 export const percent = (read: number | null | undefined, total: number | undefined) =>
   read == null || !total ? '未上报' : ((read / total) * 100).toFixed(1) + '%'
+export interface RequestRecord {
+  id: number
+  agentId: string | null
+  modelName: string
+  modelKey: string
+  attempt: number
+  purpose: 'AGENT' | 'COMPACTION' | 'DIRECT'
+  startedAt: string
+  endedAt: string | null
+  status: 'PENDING' | 'FAILED' | 'RETRIED' | 'COMPLETED' | 'CANCELLED' | 'INTERRUPTED'
+  finishReason: string | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheCreationTokens: number | null
+  error: { type: string; message: string; status?: number; responseBody?: string; stackTrace: string } | null
+}
+
 export interface AgentInfo {
+  failure: RequestRecord | null
   cacheUsage: CacheUsage
   state: string
   model: string
@@ -251,7 +271,7 @@ export interface Pages {
   chat: ChatInfo
   client: { platform: string; running: boolean; connected: boolean; chatIds: string[] }
   adapter: { platform: string; adapter: string; chatId: string; capabilities: string[] }
-  steps: { steps: Step[]; nextBefore: number | null }
+  steps: { steps: Step[]; issues: RequestRecord[]; nextBefore: number | null }
   context: RequestData | null
   tasks: { active: Task[]; completed: Task[] }
   mailbox: { children: string[]; messages: Mail[] }
