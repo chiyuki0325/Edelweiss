@@ -1,5 +1,8 @@
-import { Api } from 'telegram';
+import { Api } from 'teleproto';
 import type { Message, User, Chat } from 'grammy/types';
+import { renderBotRichMessage } from './bot-rich-message.js';
+import { renderPageBlocks } from './page-blocks.js';
+import { partialRichMessage } from './types.js';
 import type { TelegramAttachment, TelegramMessage, TelegramUser } from './types.js';
 
 export const botUser = (user: User): TelegramUser => ({
@@ -18,6 +21,7 @@ export const botChat = (chat: Chat): TelegramUser => ({
 
 export const fromBot = (message: Message): TelegramMessage => {
   const attachments: TelegramAttachment[] = [];
+  const rich = message.rich_message && renderBotRichMessage(message.rich_message);
   const photo = message.photo?.at(-1);
   if (photo) attachments.push({
     type: 'photo', fileId: photo.file_id, fileSize: photo.file_size, width: photo.width, height: photo.height,
@@ -57,9 +61,9 @@ export const fromBot = (message: Message): TelegramMessage => {
   return {
     chatId: String(message.chat.id), messageId: String(message.message_id),
     dateMs: message.date * 1000, editDateMs: message.edit_date ? message.edit_date * 1000 : undefined,
-    text: message.text ?? message.caption ?? '',
+    text: rich?.text ?? message.text ?? message.caption ?? '',
     sender,
-    entities: (message.entities ?? message.caption_entities ?? []).map(entity => ({
+    entities: rich?.entities ?? (message.entities ?? message.caption_entities ?? []).map(entity => ({
       type: entity.type, offset: entity.offset, length: entity.length,
       url: 'url' in entity ? entity.url : undefined,
       language: 'language' in entity ? entity.language : undefined,
@@ -127,6 +131,16 @@ export const gramLinkPreview = (page: Api.WebPage): TelegramMessage['linkPreview
 });
 
 export const fromGram = async (message: Api.Message): Promise<TelegramMessage> => {
+  if (message.richMessage?.part) {
+    try {
+      await message.fetchRichMessage();
+    } catch {
+      process.stderr.write(`Failed to fetch full rich message ${peerId(message.peerId)}/${message.id}\n`);
+    }
+  }
+  const rich = message.richMessage && renderPageBlocks(message.richMessage);
+  const partial = message.richMessage?.part;
+  const text = rich?.text || message.message || '';
   const sender = await gramSender(message);
   const attachments: TelegramAttachment[] = [];
   const media = message.media;
@@ -164,8 +178,10 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
   return {
     chatId: peerId(message.peerId), messageId: String(message.id),
     dateMs: message.date * 1000, editDateMs: message.editDate ? message.editDate * 1000 : undefined,
-    text: message.message ?? '', sender, attachments,
-    entities: (message.entities ?? []).map(entity => ({
+    text: partial ? `${text}\n\n[Incomplete rich message]` : text,
+    [partialRichMessage]: partial,
+    sender, attachments,
+    entities: rich?.entities ?? (message.entities ?? []).map(entity => ({
       type: entityTypes[entity.className] ?? 'unknown', offset: entity.offset, length: entity.length,
       url: entity instanceof Api.MessageEntityTextUrl ? entity.url : undefined,
       language: entity instanceof Api.MessageEntityPre ? entity.language : undefined,

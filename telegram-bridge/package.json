@@ -8,12 +8,13 @@
   "scripts": {
     "start": "tsx src/index.ts",
     "login": "tsx src/login.ts",
+    "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "busboy": "^1.6.0",
     "grammy": "^1.46.0",
-    "telegram": "^2.26.22",
+    "teleproto": "1.237.0",
     "ws": "^8.22.1"
   },
   "devDependencies": {

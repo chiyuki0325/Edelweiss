@@ -54,7 +54,7 @@
 {"file": "…", "url": "…", "messageId": "…", "fileSize": "…"}
 ```
 
-Telegram 的 `messageId` 服务端持久，事后按消息回取可靠，所以坐标就是消息本身；`fileSize` 是桥接端从 Bot API 的 `file_size` 或 GramJS 的 `size` 带过来的，只用来判断入站要不要归档。OneBot 的四个字段各有用处：`file` 是 NapCat 进程内的句柄，`url` 是入站解析消息时当场签的地址，两者都留着，句柄在 NapCat 没重启时能让 QQ 内核重新下载，url 在没过期时能直接下；`messageId` 用来在句柄失效后重新解析这条消息，`fileSize` 用来在重新解析出来的段里认出这个附件，也用来判断入站要不要归档。所有类型共用这一个形状。
+Telegram 的 `messageId` 服务端持久，事后按消息回取可靠，所以坐标就是消息本身；`fileSize` 是桥接端从 Bot API 的 `file_size` 或 Teleproto 的 `size` 带过来的，只用来判断入站要不要归档。OneBot 的四个字段各有用处：`file` 是 NapCat 进程内的句柄，`url` 是入站解析消息时当场签的地址，两者都留着，句柄在 NapCat 没重启时能让 QQ 内核重新下载，url 在没过期时能直接下；`messageId` 用来在句柄失效后重新解析这条消息，`fileSize` 用来在重新解析出来的段里认出这个附件，也用来判断入站要不要归档。所有类型共用这一个形状。
 
 群里发的文件除了 `group_upload` notice，还会作为普通 message 事件到达，所以照样有 `messageId:index` 句柄。
 

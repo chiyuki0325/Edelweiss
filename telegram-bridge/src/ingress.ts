@@ -1,3 +1,4 @@
+import { partialRichMessage } from './types.js';
 import type { BridgeEvent, TelegramMessage } from './types.js';
 
 export class TelegramIngress {
@@ -57,6 +58,11 @@ export class TelegramIngress {
         existing.attachments = message.attachments;
         existing.sender = message.sender;
       }
+      if (existing[partialRichMessage] && !message[partialRichMessage]
+        && (message.editDateMs ?? 0) >= (existing.editDateMs ?? 0)) {
+        this.edit(message);
+        return;
+      }
       if (message.linkPreview) this.completeLinkPreview(message);
       return;
     }
@@ -86,6 +92,8 @@ export class TelegramIngress {
     if (source) this.syncTag(message, source);
     const key = `${message.chatId}:${message.messageId}`;
     const previous = this.messages.get(key);
+    if (previous && !previous[partialRichMessage] && message[partialRichMessage]
+      && (message.editDateMs ?? 0) <= (previous.editDateMs ?? 0)) return;
     if (previous && previous.text === message.text
       && JSON.stringify(previous.entities) === JSON.stringify(message.entities)
       && JSON.stringify(previous.attachments) === JSON.stringify(message.attachments)

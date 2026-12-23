@@ -2,7 +2,7 @@
 
 ## 设计边界
 
-Node 端通过 grammY 接入 Bot API，通过 GramJS 接入 MTProto。它负责登录、实体解析、双入口去重和平台调用。Kotlin 主动连接 Node，将入站事件转换为统一的 `ChatEvent`，交给对应会话。
+Node 端通过 grammY 接入 Bot API，通过 Teleproto 接入 MTProto。它负责登录、实体解析、双入口去重和平台调用。Kotlin 主动连接 Node，将入站事件转换为统一的 `ChatEvent`，交给对应会话。
 
 会话提交投影、更新内存并释放历史锁后，只将新增的外部普通消息投到自己的队列。模型取快照时从同一份内存时间线读取聊天记录。详见[聊天时间线与已读回执](chat-timeline.md)。
 
@@ -77,6 +77,8 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 ### 富文本与附件
 
 Telegram DTO携带文本和entities，Kotlin转换为现有的`ChatContent`树，使用UTF-16偏移处理嵌套样式、链接、提及和自定义emoji。未知entity保留原文。
+
+Bot API 和 UserBot 收到的 Rich Message 在桥接端转换为 Markdown，行内和块级公式保留 LaTeX 源码。合并单元格的表格以 HTML 表达行列关系。内嵌媒体在正文中保留类型和说明，暂不提供下载。
 
 附件保留类型、尺寸、时长、文件名、MIME、贴纸包标识与标题及剧透标记。桥接端会复用贴纸标题缓存，把普通贴纸的 `set_name` 解析成显示标题随附件下发（解析失败回退 `set_name`）；Custom Emoji 继续走自身的标题查询。`fileRef`是`{"chatId": …, "messageId": …}`，通过Adapter按消息回取，不存带token的下载URL或Node本地路径。
 
@@ -168,8 +170,6 @@ RPC和HTTP发送没有自动重试。发送超时、取消或断线，都可能�
 ## 后续再做
 
 需要旧版完整功能时，沿当前边界补充媒体组。图片描述、动画抽帧、Driver调度不应放进Node桥接。
-
-当前按要求使用`telegram`（GramJS）；安装时该npm包已标记弃用。未自动迁移到其他实现，后续替换应单独评估。
 
 参考：
 

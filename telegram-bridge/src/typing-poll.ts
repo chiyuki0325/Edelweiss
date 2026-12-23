@@ -1,4 +1,4 @@
-import { Api, TelegramClient } from 'telegram';
+import { Api, TelegramClient } from 'teleproto';
 import { RpcError } from './bridge.js';
 import type { TelegramTyping } from './types.js';
 

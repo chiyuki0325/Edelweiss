@@ -34,7 +34,11 @@ export interface TelegramAttachment {
   hasSpoiler?: boolean;
 }
 
+// 只供 bridge 判断晚到的完整正文能否补齐首条事件，JSON 序列化时省略。
+export const partialRichMessage = Symbol('partialRichMessage');
+
 export interface TelegramMessage {
+  [partialRichMessage]?: boolean;
   chatId: string;
   messageId: string;
   dateMs: number;

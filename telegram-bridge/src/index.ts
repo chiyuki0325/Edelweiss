@@ -2,11 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Bot, GrammyError, InputFile } from 'grammy';
 import type { Message as BotMessage, ReactionType, ReactionTypeEmoji } from 'grammy/types';
-import { Api, TelegramClient } from 'telegram';
-import { NewMessage, Raw } from 'telegram/events/index.js';
-import { EditedMessage } from 'telegram/events/EditedMessage.js';
-import { DeletedMessage } from 'telegram/events/DeletedMessage.js';
-import { StringSession } from 'telegram/sessions/index.js';
+import { Api, TelegramClient } from 'teleproto';
+import { Raw, DeletedMessage } from 'teleproto/events';
+import { StringSession } from 'teleproto/sessions';
 import { createBridge, RpcError } from './bridge.js';
 import { chatIdsFromEnv, requiredEnv, userbotConfig } from './config.js';
 import { downloadInstantViewPhoto, fetchInstantView } from './instant-view.js';
@@ -187,6 +185,22 @@ const fromBot = async (message: BotMessage): Promise<TelegramMessage> =>
 
 const fromGram = async (message: Api.Message): Promise<TelegramMessage> =>
   await withStickerSetTitles(await mapFromGram(message));
+
+// 一页历史最多 100 条，逐批处理，限制长富消息补全请求的并发数。
+const mapHistory = async (messages: Api.Message[]): Promise<TelegramMessage[]> => {
+  const result: TelegramMessage[] = [];
+  let start = 0;
+  let partialCount = 0;
+  for (const [index, message] of messages.entries()) {
+    if (message.richMessage?.part) partialCount++;
+    if (partialCount < 5 && index + 1 < messages.length) continue;
+    result.push(...await Promise.all(messages.slice(start, index + 1).map(fromGram)));
+    start = index + 1;
+    partialCount = 0;
+  }
+  return result.map(message => ({ ...message, isMyself: message.sender?.id === String(bot.botInfo.id) }));
+};
+
 const downloadBotFile = async (fileId: string): Promise<Buffer> => {
   const file = await bot.api.getFile(fileId);
   if (!file.file_path) throw new RpcError('MEDIA_UNAVAILABLE', 'File has no download path');
@@ -344,16 +358,14 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
           limit: Number(limit),
           offsetId: params.beforeMessageId ? messageId(params.beforeMessageId) : undefined,
         });
-        return (await Promise.all(messages.filter(message => message instanceof Api.Message).map(fromGram)))
-          .map(message => ({ ...message, isMyself: message.sender?.id === String(bot.botInfo.id) }));
+        return mapHistory(messages.filter(message => message instanceof Api.Message));
       }
       case 'getMessages': {
         requireSharedChat(chatId);
         if (!Array.isArray(params.messageIds) || params.messageIds.length > 100)
           throw new RpcError('BAD_REQUEST', 'Expected up to 100 message IDs');
         const messages = await userbot.getMessages(chatId, { ids: params.messageIds.map(messageId) });
-        return (await Promise.all(messages.filter(message => message instanceof Api.Message).map(fromGram)))
-          .map(message => ({ ...message, isMyself: message.sender?.id === String(bot.botInfo.id) }));
+        return mapHistory(messages.filter(message => message instanceof Api.Message));
       }
       case 'downloadMedia': {
         const id = messageId(params.messageId);
@@ -593,26 +605,17 @@ const ingestGramMessage = async (message: Api.Message, edited: boolean) => {
   }
 };
 
-userbot.addEventHandler(event => {
-  // NewMessage 的类型只声明了 Api.Message，运行时也会投递 Api.MessageService。
-  const message = event.message as Api.Message | Api.MessageService;
-  if (message.peerId instanceof Api.PeerUser) return;
-  if (message instanceof Api.MessageService) {
-    void ingress.enqueue(peerId(message.peerId), async () => {
-      const service = await fromGramService(message);
-      if (service) ingress.message(service, 'userbot');
-    }).catch(() => {});
-    return;
-  }
-  if (!(message instanceof Api.Message)) return;
-  void ingress.enqueue(peerId(message.peerId), () => ingestGramMessage(message, false)).catch(() => {});
-}, new NewMessage({}));
-userbot.addEventHandler(event => {
-  if (!(event.message instanceof Api.Message)) return;
-  const message = event.message;
-  if (message.peerId instanceof Api.PeerUser) return;
-  void ingress.enqueue(peerId(message.peerId), () => ingestGramMessage(message, true)).catch(() => {});
-}, new EditedMessage({}));
+userbot.updates.on(['newMessage', 'newChannelMessage', 'editMessage', 'editChannelMessage'], update => {
+  const message = update.message;
+  if (message instanceof Api.MessageEmpty || message.peerId instanceof Api.PeerUser) return;
+  const edited = update instanceof Api.UpdateEditMessage || update instanceof Api.UpdateEditChannelMessage;
+  void ingress.enqueue(peerId(message.peerId), async () => {
+    if (message instanceof Api.Message) return ingestGramMessage(message, edited);
+    if (edited) return;
+    const service = await fromGramService(message);
+    if (service) ingress.message(service, 'userbot');
+  }).catch(() => {});
+});
 userbot.addEventHandler(event => {
   if (!(event.peer instanceof Api.PeerChannel)) {
     process.stderr.write('Skipped deletion without an unambiguous chat ID\n');
