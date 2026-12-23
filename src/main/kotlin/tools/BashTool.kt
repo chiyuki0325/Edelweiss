@@ -7,11 +7,11 @@ import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
+import ink.chyk.edelweiss.agent.tool.allocateToolOutputPath
 import ink.chyk.edelweiss.agent.tool.truncateHeadByUtf8Bytes
 import ink.chyk.edelweiss.agent.tool.typedTool
 import ink.chyk.edelweiss.agent.tool.workToolSchema
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
-import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +67,7 @@ fun bashTool(
         }
     },
     execute = { args ->
-        val outputPath = allocateOutputPath(workspaceRuntime)
+        val outputPath = allocateToolOutputPath(workspaceRuntime, BASH_TOOL_NAME)
         // 只有经由 BackgroundTaskManager 执行的调用才带这个上下文元素，前台直跑的调用取到 null
         currentCoroutineContext()[ToolTaskProgress]?.let { progress ->
             progress.setOutputPath { outputPath }
@@ -76,7 +76,7 @@ fun bashTool(
         }
 
         val process = workspaceRuntime.startProcess(
-            redirectedCommand(args.command, workspaceRuntime.config.scratchpad, outputPath),
+            redirectedCommand(args.command, outputPath),
         )
         val currentJob = currentCoroutineContext()[Job]
         // Process.inputStream.read() 是阻塞管道读，单靠线程中断不一定立即返回；
@@ -126,21 +126,15 @@ fun bashTool(
  * `exec >... 2>&1` 之后的 stdout/stderr 直接写入文件，多行脚本、heredoc、管道和 `exit` 仍由同一个 bash 原样执行，
  * 真实退出码也直接作为进程退出码返回。`mkdir` 失败时立刻退出，避免后续命令在未重定向的情况下运行。
  */
-private fun redirectedCommand(command: String, scratchpad: String, outputPath: String): String = buildString {
+private fun redirectedCommand(command: String, outputPath: String): String = buildString {
     append("mkdir -p -- ")
-    append(shellSingleQuote(scratchpad))
+    append(shellSingleQuote(outputPath.substringBeforeLast('/')))
     append(" || exit \$?\n")
     append("exec >")
     append(shellSingleQuote(outputPath))
     append(" 2>&1\n")
     append(command)
     if (!command.endsWith('\n')) append('\n')
-}
-
-private fun allocateOutputPath(workspaceRuntime: WorkspaceRuntime): String {
-    val directory = workspaceRuntime.config.scratchpad.trimEnd('/')
-    val fileName = "bash-${UUID.randomUUID().toString().take(8)}.txt"
-    return if (directory.isEmpty()) "/$fileName" else "$directory/$fileName"
 }
 
 /** POSIX shell 单引号转义：单引号本身写成 `'\''`，其余字符保持原样。 */

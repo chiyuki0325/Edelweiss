@@ -118,7 +118,7 @@ Completed tasks appear as:
 <runtime-event type="task_completed" task-id="3" tool="bash" status="completed" t="2025-03-13T14:41:00+08:00">
 <original-motivation>Check whether the project works on Java 21</original-motivation>
 <intention>compile and run tests</intention>
-<output-file>{{ scratchpad }}/bash-1a2b3c4d.txt</output-file>
+<output-file>{{ scratchpad }}/output-2026-12/23/bash-1a2b3c4d.txt</output-file>
 <final-summary>
 exit_code: 0
 BUILD SUCCESSFUL in 9s
@@ -132,7 +132,7 @@ If a background task stops producing output for a while or keeps running for a l
 <runtime-event type="task_still_running" task-id="3" tool="bash" elapsed="42s" no-output-for="30s" t="2025-03-13T14:41:30+08:00">
 <original-motivation>Find where the project reads its configuration</original-motivation>
 <intention>apt-get install ripgrep</intention>
-<output-file>{{ scratchpad }}/bash-1a2b3c4d.txt</output-file>
+<output-file>{{ scratchpad }}/output-2026-12/23/bash-1a2b3c4d.txt</output-file>
 <recent-output>
 Do you want to continue? [Y/n]
 </recent-output>

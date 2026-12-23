@@ -55,7 +55,7 @@ t = 0.0s  [AgentLoop.executePrepared]
             └─ [协程 A] 挂起等待: withTimeoutOrNull(10s) { execution.await() }
 
 t = 0.0s  [协程 B: BashTool.execute]
-          ├─ 预分配输出文件 scratchpad/bash-a1b2c3d4.txt
+          ├─ 预分配输出文件 scratchpad/output-2026-12/23/bash-a1b2c3d4.txt
           ├─ 通过 currentCoroutineContext()[ToolTaskProgress] 注册 outputPath 与 liveSummary
           └─ workspaceRuntime.startProcess(...) 启动子进程并阻塞等待退出
 

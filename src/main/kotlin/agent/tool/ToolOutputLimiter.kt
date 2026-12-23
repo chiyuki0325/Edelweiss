@@ -2,6 +2,8 @@ package ink.chyk.edelweiss.agent.tool
 
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /**
@@ -104,18 +106,25 @@ class ToolOutputLimiter(
         toolName: String,
         content: String,
     ): String {
-        val safeName = toolName.replace(SAFE_NAME_REGEX, "_").take(48).ifEmpty { "tool" }
-        val fileName = "$safeName-${UUID.randomUUID().toString().take(8)}.txt"
-        val baseDir = workspace.config.scratchpad.trimEnd('/')
-        val path = if (baseDir.isEmpty()) "/$fileName" else "$baseDir/$fileName"
+        val path = allocateToolOutputPath(workspace, toolName)
         workspace.writeFile(path, content.toByteArray(Charsets.UTF_8))
         return path
     }
 
     companion object {
         const val DEFAULT_MAX_BYTES = 10_240
-        private val SAFE_NAME_REGEX = Regex("[^A-Za-z0-9_-]")
     }
+}
+
+private val SAFE_NAME_REGEX = Regex("[^A-Za-z0-9_-]")
+private val OUTPUT_DATE_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM/dd")
+
+internal fun allocateToolOutputPath(workspace: WorkspaceRuntime, toolName: String): String {
+    val baseDir = workspace.config.scratchpad.trimEnd('/')
+    val date = LocalDate.now().format(OUTPUT_DATE_FORMAT)
+    val safeName = toolName.replace(SAFE_NAME_REGEX, "_").take(48).ifEmpty { "tool" }
+    val fileName = "$safeName-${UUID.randomUUID().toString().take(8)}.txt"
+    return "$baseDir/output-$date/$fileName"
 }
 
 private data class MiddleSplit(
