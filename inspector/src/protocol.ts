@@ -157,6 +157,7 @@ export interface ChatRecord {
   occurredAt: string
   deletedAt?: string | null
   user?: Sender
+  previousUser?: Sender
   currentUser?: Sender
   message?: ChatText & {
     messageId: string

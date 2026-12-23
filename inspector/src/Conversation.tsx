@@ -207,7 +207,28 @@ function Attachments({ files }: { files?: Attachment[] }) {
 
 //region 结构化上下文
 
+function userUpdateText({ previousUser: before, currentUser: after }: ChatRecord) {
+  const summary = (before?.displayName || after?.displayName || after?.id || '用户') + ' 更新了资料'
+  if (!before || !after) return summary
+
+  const changes: string[] = []
+  function change(label: string, from?: string | null, to?: string | null) {
+    if (from !== to) changes.push(`${label} ${from || '无'} → ${to || '无'}`)
+  }
+  const field = (value?: string | null) => value?.trim() || undefined
+  function role(value?: string | null) {
+    const name = field(value)
+    return name === 'owner' ? '群主' : name === 'admin' ? '管理员' : name
+  }
+  change('昵称', before.displayName, after.displayName)
+  change('用户名', field(before.username), field(after.username))
+  change('头衔', field(before.tag), field(after.tag))
+  change('角色', role(field(before.role)), role(field(after.role)))
+  return changes.length ? summary + '：' + changes.join('，') : summary
+}
+
 function ChatEntry({ record }: { record: ChatRecord }) {
+  if (record.type === 'user_updated') return <Notice data={record}>{userUpdateText(record)}</Notice>
   const { message, replyTarget, reaction } = record
   const deleted = record.type === 'message_deleted' || record.type === 'blocked_message' || record.deletedAt
   if (deleted) return <Notice data={record}>消息已删除</Notice>
@@ -256,12 +277,7 @@ function ChatEntry({ record }: { record: ChatRecord }) {
       </Bubble>
     )
   }
-  return (
-    <Notice data={record}>
-      {record.currentUser?.displayName ?? record.user?.displayName}{' '}
-      {record.type === 'user_updated' ? '更新了资料' : '用户资料'}
-    </Notice>
-  )
+  return <Notice data={record}>{record.user?.displayName} 用户资料</Notice>
 }
 
 function sentMessage(result?: Content[]): { messageId?: string } | undefined {
