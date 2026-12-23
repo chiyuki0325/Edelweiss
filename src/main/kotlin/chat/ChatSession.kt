@@ -164,7 +164,7 @@ class ChatSession(
             humanLikenessTracker.clear()
             // 读不到模式就不注册 agent，免得留下一个没人驱动的实例
             val offline = modeRepository.load(chatId)
-            val skillCatalog = scanSkills(workspaceRuntime, chatConfig.skills.root)
+            val skillCatalog = scanSkills(workspaceRuntime, chatConfig.skills.resolvedFolders)
             val scratchpad = workspaceRuntime.config.scratchpad.trimEnd('/').ifEmpty { "/" }
             val subagentSpec = chatConfig.subagents?.takeIf { it.enabled }?.let { config ->
                 SubagentSpec(

@@ -11,7 +11,7 @@ import ink.chyk.edelweiss.skills.SkillCatalog
  * 模板可用的变量：`identityName`、`modelName`、`currentChannel`、
  * `tools`（工具名到 `true` 的 map，模板里用 `{% if tools.react_message %}` 判断某个工具是否装配）、
  * `scratchpad`（工作区临时文件目录，已去掉末尾 `/`）、
- * `skillsRoot`、`skills`（`name` / `description` / `path`）。
+ * `skillsRoots`（按优先级排列的绝对路径列表）、`skills`（`name` / `description` / `path`）。
  *
  * 仅在装配 agent 时渲染一次：群 ID 与稳定群名走时间线头部 `<meta>`，系统提示词在整个会话生命周期内保持不变。
  */
@@ -32,7 +32,7 @@ internal fun renderPrimarySystemPrompt(
             "currentChannel" to currentChannel,
             "tools" to tools.associateWith { true },
             "scratchpad" to scratchpad.trimEnd('/').ifEmpty { "/" },
-            "skillsRoot" to skillCatalog.root,
+            "skillsRoots" to skillCatalog.folders,
             "skills" to skillCatalog.skills.map {
                 mapOf("name" to it.name, "description" to it.description, "path" to it.path)
             },

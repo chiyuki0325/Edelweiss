@@ -674,12 +674,27 @@ data class DatabaseConfig(
 /**
  * 单个聊天的 skill 目录配置。
  *
- * [root] 是 workspace 里的 skills 根目录，每个 skill 是其中的一个子目录，入口文件为 `SKILL.md`。
+ * [folders] 是 workspace 里的 skills 根目录列表，每个 skill 是其中的一个子目录，入口文件为 `SKILL.md`；
+ * 同名 skill 出现在多个文件夹时，靠后的文件夹优先。[root] 是旧配置的单一根目录写法，
+ * 仅在未配置 [folders] 时生效。
  * 会话启动时扫描一次，刷新需要重启。
  */
 data class SkillsConfig(
-    val root: String = "./skills",
-)
+    val root: String? = null,
+    val folders: List<String> = emptyList(),
+) {
+    /** 实际参与扫描的文件夹，按优先级从低到高排列。 */
+    val resolvedFolders: List<String>
+        get() = when {
+            folders.isNotEmpty() -> folders
+            root != null -> listOf(root)
+            else -> listOf("./skills")
+        }
+
+    init {
+        require(resolvedFolders.all { it.isNotBlank() }) { "skills 的根目录不能为空" }
+    }
+}
 
 /**
  * 全局媒体缓存配置。

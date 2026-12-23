@@ -11,7 +11,7 @@
 │   └─ chats                  每个 chat 的人设名、拟人化、工具、节奏、工作区与覆盖目录
 ├─ prompts/                   默认提示词覆盖目录（每个 chat 可用 promptOverrideDir 单独指定）
 └─ <workspace>                agent 执行命令和读写文件的工作区（本机或容器/远程环境）
-    └─ skills/                工作区内的 Skill 目录（位置由 chat.skills.root 指定）
+    └─ skills/                工作区内的 Skill 目录（位置由 chat.skills.folders 指定）
 ```
 
 大多数配置与文件都在启动时读取一次，修改后需要重启 Edelweiss 生效。
@@ -83,7 +83,7 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 | `currentChannel` | 字符串，平台前缀（如 `"telegram"`、`"onebot"`、`"qqbot"`） |
 | `tools` | `Map<String, Boolean>`，已装配的工具名映射到 `true`，可用 `{% if tools.react_message %}` 判断工具是否启用 |
 | `scratchpad` | 字符串，工作区临时目录路径（已去掉末尾 `/`） |
-| `skillsRoot` | 字符串，扫描到的 skills 根目录在工作区里的绝对路径 |
+| `skillsRoots` | 列表，按优先级从低到高排列的 skills 根目录在工作区里的绝对路径 |
 | `skills` | 列表，每项包含 `name`、`description`、`path` |
 
 #### 其他入口提示词
@@ -231,6 +231,15 @@ chats:
 当你想教 agent 记住某项固定流程、某个项目的内部约定，或者某个垂直领域的背景知识时，没必要把大段说明全塞进系统提示词。可以使用 **Skills**。
 
 Skill 是放在工作区磁盘上的目录：启动时 Edelweiss 只扫描每个 Skill 的标题和简介，放进系统提示词的 `Available skills` 清单里；只有聊到相关话题时，agent 才会自己去读对应的 `SKILL.md` 正文。
+
+一个 chat 可以配置多个 skills 根目录，`chat.skills.folders` 按顺序列出它们：
+
+```yaml
+skills:
+  folders: ["./skills", "/root/skills-next"]
+```
+
+同名 Skill（front matter 的 `name`，缺省为目录名）出现在多个文件夹时，靠后的文件夹优先。
 
 Skills 在会话启动时被扫描一次，增删或修改后需要重启生效。
 

@@ -20,10 +20,11 @@ data class Skill(
 /**
  * 启动时扫描出的 skill 目录。
  *
- * [root] 是 workspace 里的绝对路径（扫描失败时原样保留配置值）；[skills] 按目录名排序。
+ * [folders] 是 workspace 里的绝对路径，顺序同配置的优先级（扫描失败时原样保留配置值）；
+ * [skills] 按目录名排序，同名 skill 只保留靠后文件夹里的那一份。
  */
 data class SkillCatalog(
-    val root: String,
+    val folders: List<String>,
     val skills: List<Skill>,
 )
 
@@ -32,11 +33,28 @@ private val frontMatterYaml = Yaml()
 private val SCAN_TIMEOUT = 30.seconds
 
 /**
- * 扫描 workspace 里的 skills 根目录，读出每个 `<root>/<id>/SKILL.md` 的 front matter。
+ * 按顺序扫描 workspace 里的 skills 根目录，读出每个 `<root>/<id>/SKILL.md` 的 front matter。
  *
- * 只认目录式 skill：单 md 文件不是 skill。根目录不存在或没有任何 skill 时返回空目录，不算错误。
+ * 只认目录式 skill：单 md 文件不是 skill。根目录不存在或没有任何 skill 时跳过该根目录，不算错误。
+ * 同名（front matter 的 `name`，缺省为目录名）的 skill 由靠后的根目录覆盖。
  */
-suspend fun scanSkills(runtime: WorkspaceRuntime, root: String): SkillCatalog {
+suspend fun scanSkills(runtime: WorkspaceRuntime, folders: List<String>): SkillCatalog {
+    val resolvedFolders = mutableListOf<String>()
+    val skillsByName = LinkedHashMap<String, Skill>()
+    for (folder in folders) {
+        val (root, skills) = scanFolder(runtime, folder)
+        resolvedFolders += root
+        for (skill in skills) {
+            skillsByName[skill.name] = skill
+        }
+    }
+    val skills = skillsByName.values.sortedBy { it.id }
+    logger.info("Loaded {} skill(s) from {}", skills.size, resolvedFolders)
+    return SkillCatalog(resolvedFolders, skills)
+}
+
+/** 扫描单个根目录，返回解析出的绝对路径和其中的 skill。 */
+private suspend fun scanFolder(runtime: WorkspaceRuntime, root: String): Pair<String, List<Skill>> {
     val nonce = UUID.randomUUID().toString()
     val result = runtime.exec(scanCommand(root, nonce), SCAN_TIMEOUT)
     if (result.exitCode != 0 || result.outputCapped) {
@@ -44,14 +62,14 @@ suspend fun scanSkills(runtime: WorkspaceRuntime, root: String): SkillCatalog {
             "No skills loaded: scan of '{}' failed (exit={}, timedOut={}, capped={}, output={})",
             root, result.exitCode, result.timedOut, result.outputCapped, result.output.trim(),
         )
-        return SkillCatalog(root, emptyList())
+        return root to emptyList()
     }
 
     val lines = result.output.lines()
     val workspaceRoot = lines.firstOrNull()?.trim().orEmpty()
     if (workspaceRoot.isEmpty()) {
         logger.warn("No skills loaded: scan of '{}' printed no working directory", root)
-        return SkillCatalog(root, emptyList())
+        return root to emptyList()
     }
 
     // 每段以 `<nonce> <目录名>` 开头，后面跟着 SKILL.md 全文；nonce 让正文里的任何一行都不会被误认成段头。
@@ -68,8 +86,7 @@ suspend fun scanSkills(runtime: WorkspaceRuntime, root: String): SkillCatalog {
     val skills = segments
         .mapNotNull { (id, body) -> parseSkill(id, "$workspaceRoot/$id/SKILL.md", body.joinToString("\n")) }
         .sortedBy { it.id }
-    logger.info("Loaded {} skill(s) from {}", skills.size, workspaceRoot)
-    return SkillCatalog(workspaceRoot, skills)
+    return workspaceRoot to skills
 }
 
 /**

@@ -96,10 +96,12 @@ chats:
 
       identityName: "Edelweiss"  # 系统提示词里 You are {{identityName}}. 用的名字
 
-      # skills 根目录（workspace 里的路径）。每个 skill 是其中的一个子目录，入口文件为 SKILL.md，
-      # front matter 写 name 和 description。会话启动时扫描一次，增删改 skill 需要重启。
+      # skills 根目录列表（workspace 里的路径）。每个 skill 是其中的一个子目录，入口文件为 SKILL.md，
+      # front matter 写 name 和 description。同名 skill 以靠后的文件夹为准。
+      # 会话启动时扫描一次，增删改 skill 需要重启。
+      # 旧配置的 `skills.root: "./skills"` 仍然兼容，仅在未配置 folders 时生效。
       skills:
-        root: "./skills"
+        folders: ["./skills"]
 
       eventQueueCapacity: 256
 
