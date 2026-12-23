@@ -99,8 +99,11 @@ class SseHttpTransport(
                     data.clear()
                 }
 
+                var firstLine = true
                 while (true) {
-                    val line = channel.readLine() ?: break
+                    val raw = channel.readLine() ?: break
+                    val line = if (firstLine) raw.removePrefix("\uFEFF") else raw
+                    firstLine = false
                     if (line.isEmpty()) {
                         emitFrame()
                         continue

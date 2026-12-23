@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -125,6 +126,7 @@ class ChatCompletionsApiBehaviorTest {
         val calls = first.content.filterIsInstance<LlmOutputContent.ToolCall>()
 
         assertEquals("tool_calls", first.finishReason)
+        assertEquals(listOf("get_weather", "get_time"), calls.map { it.name })
         assertEquals(listOf("call_01", "call_02"), calls.map { it.callId })
         assertEquals(
             "Shanghai",
@@ -210,7 +212,7 @@ class ChatCompletionsApiBehaviorTest {
         response = chatSse(
             """{"choices":[{"index":0,"delta":{"reasoning_content":"ha","reasoning":"ha"}}]}""",
             """{"choices":[{"index":0,"delta":{"reasoning_content":"ha","reasoning":"ignored","reasoning_text":"ignored"}}]}""",
-            """{"choices":[{"index":0,"delta":{"reasoning_content":"","reasoning":"ignored"}}]}""",
+            """{"choices":[{"index":0,"delta":{"reasoning_content":"","reasoning":"!"}}]}""",
             """{"choices":[{"index":0,"delta":{"reasoning_content":null,"reasoning":"!","reasoning_text":"ignored"}}]}""",
             """{"choices":[{"index":0,"delta":{"reasoning":"!"}}]}""",
             """{"choices":[{"index":0,"delta":{"reasoning_text":"!"}}]}""",
@@ -221,15 +223,15 @@ class ChatCompletionsApiBehaviorTest {
         ),
     ) { api, requestBodies ->
         val events = api.execute(LlmCall(listOf(user("hi")))).toList()
-        assertEquals(listOf("ha", "ha", "!", "!", "!"), events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text })
+        assertEquals(listOf("ha", "ha", "!", "!", "!", "!"), events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text })
         val content = events.completed().content
         val reasoning = content.single() as LlmOutputContent.Reasoning
-        assertEquals("haha!!!", reasoning.text)
+        assertEquals("haha!!!!", reasoning.text)
         assertEquals("last", reasoning.opaque?.get("reasoning_opaque")?.jsonPrimitive?.content)
 
         api.execute(LlmCall(listOf(user("hi"), LlmMessage.Assistant(content), user("next")))).toList()
         val replay = requestBodies.last().messages().single { it.role() == "assistant" }
-        assertEquals("haha!!!", replay["reasoning_content"]?.jsonPrimitive?.content)
+        assertEquals("haha!!!!", replay["reasoning_content"]?.jsonPrimitive?.content)
         assertEquals("last", replay["reasoning_opaque"]?.jsonPrimitive?.content)
     }
 
@@ -244,7 +246,7 @@ class ChatCompletionsApiBehaviorTest {
         response = chatSse(
             """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_01","type":"function","function":{"name":"get_weather","arguments":""}}]}}]}""",
             """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_02","type":"function","function":{"name":"get_time","arguments":""}}]}}]}""",
-            """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":"{\"location\":\"Shanghai\"}"}}]}}]}""",
+            """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"get_weather","arguments":"{\"location\":\"Shanghai\"}"}}]}}]}""",
             """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"","function":{"arguments":""}}]}}]}""",
             """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"","function":{"arguments":"{\"timezone\":\"Asia/Shanghai\"}"}}]}}]}""",
             """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""",
@@ -259,6 +261,7 @@ class ChatCompletionsApiBehaviorTest {
         ).toList().completed()
         val calls = result.content.filterIsInstance<LlmOutputContent.ToolCall>()
 
+        assertEquals(listOf("get_weather", "get_time"), calls.map { it.name })
         assertEquals(listOf("call_01", "call_02"), calls.map { it.callId })
         assertEquals("Shanghai", calls[0].arguments.jsonObject["location"]?.jsonPrimitive?.content)
         assertEquals("Asia/Shanghai", calls[1].arguments.jsonObject["timezone"]?.jsonPrimitive?.content)
@@ -292,6 +295,48 @@ class ChatCompletionsApiBehaviorTest {
             listOf("call_01", "call_02"),
             messages.filter { it.role() == "tool" }.map { it["tool_call_id"]?.jsonPrimitive?.content },
         )
+    }
+
+    @Test
+    fun `interrupted streams cannot complete tool calls even with valid arguments`() {
+        val tool = """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"x","function":{"name":"ping","arguments":"{}"}}]}}]}"""
+        val unfinished = """{"choices":[{"index":0,"delta":{},"finish_reason":""}]}"""
+        val truncated = """{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"""
+        for (response in listOf("data: $tool\n\ndata: $unfinished\n\n", chatSse(tool, truncated))) {
+            withChatApi(response) { api, _ ->
+                assertFailsWith<ChatCompletionsStreamException> {
+                    api.execute(LlmCall(listOf(user("ping")))).toList()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `done ends the response before any trailing frames`() = withChatApi(
+        response = "\uFEFFdata: " + """{"error":null,"choices":[{"index":0,"delta":{"content":"ok"}}]}""" +
+            "\n\ndata:\n\ndata:  [DONE]  \n\ndata: {\"error\":\"late\"}\n\n",
+    ) { api, _ ->
+        val result = api.execute(LlmCall(listOf(user("hi")))).toList().completed()
+        assertEquals(listOf(LlmOutputContent.Text("ok")), result.content)
+    }
+
+    @Test
+    fun `refusal survives replay and a terminal choice permits EOF without done`() = withChatApi(
+        response = chatSse(
+            """{"choices":[{"index":0,"delta":{"refusal":"cannot "}}]}""",
+            """{"choices":[{"index":0,"delta":{"refusal":"answer"},"finish_reason":"stop"}]}""",
+            """{"error":"","choices":[{"index":0,"delta":{},"finish_reason":""}]}""",
+        ).removeSuffix("data: [DONE]\n\n"),
+    ) { api, bodies ->
+        val events = api.execute(LlmCall(listOf(user("hi")))).toList()
+        assertEquals(listOf("cannot ", "answer"), events.filterIsInstance<LlmEvent.TextDelta>().map { it.text })
+        val result = events.completed()
+        assertEquals("stop", result.finishReason)
+        assertEquals(listOf(LlmOutputContent.Refusal("cannot answer")), result.content)
+        api.execute(LlmCall(listOf(user("hi"), LlmMessage.Assistant(result.content), user("next")))).toList()
+        val replay = bodies.last().messages().single { it.role() == "assistant" }
+        assertEquals("cannot answer", replay["refusal"]?.jsonPrimitive?.content)
+        assertEquals("", replay["content"]?.jsonPrimitive?.content)
     }
 
     private fun withChatApi(

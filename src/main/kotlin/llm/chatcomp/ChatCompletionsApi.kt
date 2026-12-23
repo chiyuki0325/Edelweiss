@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import io.ktor.http.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.serialization.json.*
 
 class ChatCompletionsApi(
@@ -20,9 +21,11 @@ class ChatCompletionsApi(
     ): Flow<LlmEvent> = flow {
         val requestBody = buildRequest(config, call)
         val text = StringBuilder()
+        val refusal = StringBuilder()
         val reasoning = StringBuilder()
         var reasoningOpaque: String? = null
         val toolCalls = mutableMapOf<Int, ToolCallAccumulator>()
+        var done = false
         var finishReason: String? = null
         var usage = LlmUsage()
 
@@ -33,16 +36,18 @@ class ChatCompletionsApi(
                 append(HttpHeaders.Authorization, "Bearer ${config.apiKey}")
             },
             body = requestBody,
-        ).collect { frame ->
-            if (frame.data == "[DONE]") {
-                return@collect
-            }
-
+        ).takeWhile { frame ->
+            done = frame.data.trim() == "[DONE]"
+            !done
+        }.collect { frame ->
+            if (frame.data.isBlank()) return@collect
             val chunk = json.parseToJsonElement(frame.data).jsonObject
-            chunk["error"]?.let { error ->
-                val message = (error as? JsonObject)?.string("message")
-                    ?: error.toString()
-                throw ChatCompletionsStreamException(message)
+            when (val error = chunk["error"]) {
+                null, JsonNull -> Unit
+                is JsonPrimitive -> if (error.content.isNotBlank()) throw ChatCompletionsStreamException(error.content)
+                else -> throw ChatCompletionsStreamException(
+                    (error as? JsonObject)?.string("message") ?: error.toString(),
+                )
             }
             chunk["usage"]?.asObjectOrNull()?.let {
                 usage = parseUsage(it, usage)
@@ -50,10 +55,11 @@ class ChatCompletionsApi(
 
             val choice = chunk["choices"]
                 ?.asArrayOrNull()
-                ?.firstOrNull()
-                ?.asObjectOrNull()
+                ?.firstNotNullOfOrNull { element ->
+                    element.asObjectOrNull()?.takeIf { (it.int("index") ?: 0) == 0 }
+                }
                 ?: return@collect
-            choice.string("finish_reason")?.let {
+            choice.string("finish_reason")?.takeIf(String::isNotBlank)?.let {
                 finishReason = it
             }
             val delta = choice["delta"]?.asObjectOrNull() ?: return@collect
@@ -63,10 +69,15 @@ class ChatCompletionsApi(
                 emit(LlmEvent.TextDelta(it))
             }
 
-            val reasoningDelta = delta.string("reasoning_content")
-                ?: delta.string("reasoning")
-                ?: delta.string("reasoning_text")
-            if (!reasoningDelta.isNullOrEmpty()) {
+            delta.string("refusal")?.takeIf(String::isNotEmpty)?.let {
+                refusal.append(it)
+                emit(LlmEvent.TextDelta(it))
+            }
+
+            val reasoningDelta = delta.string("reasoning_content")?.takeIf(String::isNotEmpty)
+                ?: delta.string("reasoning")?.takeIf(String::isNotEmpty)
+                ?: delta.string("reasoning_text")?.takeIf(String::isNotEmpty)
+            if (reasoningDelta != null) {
                 reasoning.append(reasoningDelta)
                 emit(LlmEvent.ReasoningDelta(reasoningDelta))
             }
@@ -76,13 +87,11 @@ class ChatCompletionsApi(
                 val toolCall = element.asObjectOrNull() ?: return@forEach
                 val index = toolCall.int("index") ?: 0
                 val function = toolCall["function"]?.asObjectOrNull()
-                val callId = toolCall.string("id")
-                val name = function?.string("name")
+                val accumulator = toolCalls.getOrPut(index) { ToolCallAccumulator() }
+                val callId = toolCall.string("id")?.takeIf(String::isNotBlank)
+                val name = function?.string("name")?.takeIf { it.isNotBlank() && !it.contentEquals(accumulator.name) }
                 val argumentsDelta = function?.string("arguments").orEmpty()
-                val accumulator = toolCalls.getOrPut(index) {
-                    ToolCallAccumulator()
-                }
-                callId?.takeIf { it.isNotBlank() }?.let { accumulator.callId = it }
+                callId?.let { accumulator.callId = it }
                 name?.let(accumulator.name::append)
                 accumulator.arguments.append(argumentsDelta)
                 emit(
@@ -94,6 +103,13 @@ class ChatCompletionsApi(
                     ),
                 )
             }
+        }
+
+        if (!done && finishReason == null) {
+            throw ChatCompletionsStreamException("Chat Completions stream ended without [DONE] or finish_reason")
+        }
+        if (toolCalls.isNotEmpty() && (finishReason == "length" || finishReason == "content_filter")) {
+            throw ChatCompletionsStreamException("Chat Completions tool calls interrupted by finish_reason=$finishReason")
         }
 
         val content = buildList {
@@ -111,12 +127,15 @@ class ChatCompletionsApi(
             if (text.isNotEmpty()) {
                 add(LlmOutputContent.Text(text.toString()))
             }
+            if (refusal.isNotEmpty()) {
+                add(LlmOutputContent.Refusal(refusal.toString()))
+            }
             toolCalls.toSortedMap().values.forEach { toolCall ->
                 add(
                     LlmOutputContent.ToolCall(
                         callId = toolCall.callId,
                         name = toolCall.name.toString(),
-                        arguments = json.parseArguments(toolCall.arguments.toString()),
+                        arguments = json.parseArguments(toolCall.arguments.toString().ifBlank { "{}" }),
                     ),
                 )
             }
@@ -229,16 +248,9 @@ class ChatCompletionsApi(
 
         is LlmMessage.Assistant -> buildJsonObject {
             put("role", "assistant")
-            val text = message.content
-                .mapNotNull {
-                    when (it) {
-                        is LlmOutputContent.Text -> it.text
-                        is LlmOutputContent.Refusal -> it.refusal
-                        else -> null
-                    }
-                }
-                .joinToString("")
-            put("content", text)
+            put("content", message.content.filterIsInstance<LlmOutputContent.Text>().joinToString("") { it.text })
+            val refusal = message.content.filterIsInstance<LlmOutputContent.Refusal>().joinToString("") { it.refusal }
+            if (refusal.isNotEmpty()) put("refusal", refusal)
 
             val reasoning = message.content
                 .filterIsInstance<LlmOutputContent.Reasoning>()
