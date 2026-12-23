@@ -63,6 +63,12 @@ export interface Graph {
   edges: Link[]
 }
 
+export function primaryChat(node: Item, graph: Graph) {
+  if (node.kind !== 'agent' || node.label !== 'CHAT') return
+  const chatId = graph.edges.find((e) => e.kind === 'primary' && e.to === node.id)?.from
+  return graph.nodes.find((n) => n.id === chatId)
+}
+
 export function mergeAdapters(graph: Graph): Graph {
   const chats = new Map(graph.edges.filter((e) => e.kind === 'adapter').map((e) => [e.from, e.to]))
   return {

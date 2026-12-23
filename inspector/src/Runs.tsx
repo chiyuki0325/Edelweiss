@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ArrowFlowUpRightRegular, WarningRegular } from '@fluentui/react-icons'
+import { describeCall } from './tools'
 import { RequestRow } from './ModelRequests'
-import { time, triggerLabels, type AgentError, type RunRecord, type RunDetails } from './protocol'
+import { time, triggerLabels, type AgentError, type Content, type RunRecord, type RunDetails } from './protocol'
 import { Button, Code, Field, Fold, MessageBar, MessageBarBody, MessageBarTitle, Raw } from './ui'
 
 const reasons = {
@@ -55,21 +56,31 @@ const sources = {
   validation: '工具参数校验失败',
   compaction: '上下文压缩失败',
 }
-export function AgentErrorRow({ issue }: { issue: AgentError }) {
+export function AgentErrorRow({ issue, call }: { issue: AgentError; call?: Content }) {
+  const preview = call && describeCall(call).body
   const subject =
     issue.source === 'compaction' ? (issue.subject === 'commit' ? '写入检查点' : '校验摘要') : issue.subject
   return (
     <Fold
       title={
-        <span className="failure-summary">
-          {sources[issue.source]}　{subject}
-        </span>
+        <>
+          <span className="failure-summary">
+            {sources[issue.source]}　{subject}
+          </span>
+          {preview && preview !== subject && <span className="failure-preview">{preview}</span>}
+        </>
       }
       sub={issue.error.message || issue.error.type}
       tag={<small title={new Date(issue.at).toLocaleString()}>{time(issue.at)}</small>}
       icon={<WarningRegular className="failure-icon" />}
     >
       {issue.source === 'hook' && <Field label="Hook">{issue.subject}</Field>}
+      {call && (
+        <div>
+          <strong>调用参数</strong>
+          <Code value={call.arguments} />
+        </div>
+      )}
       {issue.callId && <Field label="调用 ID">{issue.callId}</Field>}
       <ErrorDetails error={issue.error} />
     </Fold>

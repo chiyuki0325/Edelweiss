@@ -240,3 +240,8 @@
 .app .fold > summary > .failure-icon {
   color: var(--danger);
 }
+.failure-preview {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

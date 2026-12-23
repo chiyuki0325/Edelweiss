@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CubeRegular, DesktopPulseRegular, FlowchartRegular, FolderRegular } from '@fluentui/react-icons'
 import { feed, useFeed } from './live'
-import { subtitle, title, type Graph, type Item } from './protocol'
+import { primaryChat, subtitle, title, type Graph, type Item } from './protocol'
 import type { Session } from './Session'
 import { Glyph } from './ui'
 
@@ -108,12 +108,8 @@ export function useWorkspaceTabs(graph: Graph, { admin, chatId }: Session) {
 
 function tabTitle(node: Item, graph: Graph) {
   if (node.kind !== 'agent') return title(node)
-  if (node.label === 'CHAT') {
-    const chatId = graph.edges.find((e) => e.kind === 'primary' && e.to === node.id)?.from
-    const chat = graph.nodes.find((n) => n.id === chatId)
-    if (chat) return title(chat)
-  }
-  return subtitle(node)
+  const chat = primaryChat(node, graph)
+  return chat ? title(chat) : subtitle(node)
 }
 
 function NodeIcon({ node, active }: { node: Item; active: boolean }) {

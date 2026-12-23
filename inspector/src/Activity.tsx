@@ -160,7 +160,17 @@ export function ActivityRows({ page, view }: { page: Pages['steps']; view: 'hist
   ].sort((a, b) => b.at - a.at)
   if (!rows.length) return <Empty>暂无活动记录</Empty>
   return (view === 'recent' ? rows.slice(0, 8) : rows).map((row) => {
-    if ('issue' in row) return <AgentErrorRow key={'error-' + row.issue.id} issue={row.issue} />
+    if ('issue' in row) {
+      const { issue, at } = row
+      const step = page.steps.find(
+        (s) => Date.parse(s.stepStartedAt) <= at && (!s.committedAt || at <= Date.parse(s.committedAt)),
+      )
+      const call = step?.entries
+        .filter((e) => e.type === 'assistant')
+        .flatMap((e) => e.content)
+        .find((c) => c.type === 'tool_call' && issue.callId && c.callId === issue.callId && c.name === issue.subject)
+      return <AgentErrorRow key={'error-' + issue.id} issue={issue} call={call} />
+    }
     if ('run' in row) return <RunRow key={row.run.runId} run={row.run} />
     if ('request' in row) return <RequestRow key={'request-' + row.request.id} row={row.request} />
     return <StepRow key={row.step.seq} step={row.step} view={view} />

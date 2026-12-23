@@ -20,6 +20,7 @@ import {
   capabilityNames,
   kindNames,
   platformNames,
+  primaryChat,
   num,
   time,
   title,
@@ -272,15 +273,18 @@ interface Props {
 }
 export function Inspector({ node, chart, pick }: Props) {
   const [tab, go] = useState('overview')
+  const heading = title(primaryChat(node, chart) ?? node)
   const tabs = node.kind === 'agent' ? ['overview', 'context', 'steps', 'tasks', 'mailbox'] : ['overview']
   const status = useFeed(() => feed.status)
   return (
-    <section className="inspector" aria-label={title(node) + ' 详情'}>
+    <section className="inspector" aria-label={heading + ' 详情'}>
       <div className="panel-head">
         <Glyph node={node} />
         <div className="clip">
           <div className="panel-title">
-            <h2 className="ellipsis">{title(node)}</h2>
+            <h2 className="ellipsis" title={heading}>
+              {heading}
+            </h2>
             <Status value={node.state} />
           </div>
           <div className="identifier">
