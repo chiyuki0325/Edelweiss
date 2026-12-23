@@ -13,6 +13,8 @@ import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.chat.MessageIdMapper
+import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.tools.FOCUS_MODE
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import kotlinx.coroutines.CancellationException
@@ -56,6 +58,8 @@ fun sendMessageTool(
     agent: Agent,
     adapter: Adapter,
     workspaceRuntime: WorkspaceRuntime,
+    messageIds: MessageIdMapper,
+    events: ChatEventRepository,
     hooks: List<SendMessageHook> = emptyList(),
 ): AgentTool = typedTool<SendMessageArgs>(
     name = SEND_MESSAGE_TOOL_NAME,
@@ -117,7 +121,10 @@ fun sendMessageTool(
         }
     },
 ) { args ->
-    val replyTo = args.replyTo?.takeIf { it.isNotBlank() }
+    val replyTo = args.replyTo?.takeIf { it.isNotBlank() }?.let { id ->
+        messageIds.platformId(id, events)
+            ?: return@typedTool ToolOutcome.error("Message $id is unavailable in this chat.")
+    }
     val hookContext = SendMessageContext(
         text = args.text,
         replyToMessageId = replyTo,
@@ -178,7 +185,7 @@ fun sendMessageTool(
     ToolOutcome.json(
         element = buildJsonObject {
             put("ok", true)
-            put("message_id", messageId)
+            put("message_id", messageIds.modelVisibleId(messageId))
         },
         stillWorking = args.stillWorking ?: false,
     )

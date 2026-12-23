@@ -7,6 +7,8 @@ import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.chat.MessageIdMapper
+import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -34,6 +36,8 @@ private data class ReactMessageArgs(
 fun reactMessageTool(
     adapter: ReactionAdapter,
     disabledReactions: List<String>,
+    messageIds: MessageIdMapper,
+    events: ChatEventRepository,
 ): AgentTool = typedTool<ReactMessageArgs>(
     name = REACT_MESSAGE_TOOL_NAME,
     description =
@@ -61,6 +65,8 @@ fun reactMessageTool(
         }
     },
 ) { args ->
+    val messageId = messageIds.platformId(args.messageId, events)
+        ?: return@typedTool ToolOutcome.error("Message ${args.messageId} is unavailable in this chat.")
     // 查询失败时不阻断发送，交给平台校验；查询成功时先本地过滤，避免把注定失败的调用发出去。
     val available = try {
         adapter.availableReactionEmojis()
@@ -82,7 +88,7 @@ fun reactMessageTool(
     }
 
     try {
-        adapter.sendReaction(args.messageId, args.emoji)
+        adapter.sendReaction(messageId, args.emoji)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {

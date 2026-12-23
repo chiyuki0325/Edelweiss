@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.tool.typedTool
 import ink.chyk.edelweiss.agent.tool.workToolSchema
+import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.media.MediaCache
@@ -42,7 +43,7 @@ private data class DownloadAttachmentArgs(
  * 平台一侧的失败细节会引着模型去试探平台所在的那台机器，而这件事没有路可绕。
  */
 fun downloadAttachmentTool(
-    chatId: String,
+    messageIds: MessageIdMapper,
     adapter: Adapter,
     events: ChatEventRepository,
     mediaCache: MediaCache,
@@ -74,12 +75,15 @@ fun downloadAttachmentTool(
         }
     },
 ) { args ->
-    val (messageId, index) = requireNotNull(parseFileId(args.fileId)) { "file_id must look like messageId:index" }
+    val chatId = messageIds.chatId
+    val (id, index) = requireNotNull(parseFileId(args.fileId)) { "file_id must look like messageId:index" }
+    val messageId = messageIds.platformId(id, events)
+        ?: return@typedTool ToolOutcome.error("Message $id is unavailable in this chat.")
     val attachments = events.loadMessageAttachments(chatId, messageId)
-        ?: return@typedTool ToolOutcome.error("Message $messageId is unavailable in this chat.")
+        ?: return@typedTool ToolOutcome.error("Message $id is unavailable in this chat.")
     val attachment = attachments.getOrNull(index)
         ?: return@typedTool ToolOutcome.error(
-            "Message $messageId has ${attachments.size} attachment(s); index $index is out of range.",
+            "Message $id has ${attachments.size} attachment(s); index $index is out of range.",
         )
 
     when (val bytes = fetchBytes(chatId, attachment, adapter, mediaCache)) {

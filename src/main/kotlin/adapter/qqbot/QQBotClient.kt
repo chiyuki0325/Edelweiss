@@ -62,7 +62,7 @@ class QQBotClient(
     @Volatile private var selfUser: ChatUser? = null
 
     private val titleCache = ConcurrentHashMap<String, TitleCache>()
-    private val anchors = ConcurrentHashMap<String, ReplyAnchor>()
+    private val anchors = ConcurrentHashMap<Pair<String, String>, ReplyAnchor>()
     private val latestMessageId = ConcurrentHashMap<String, String>()
     private val seenMessages = LinkedHashMap<String, LinkedHashSet<String>>()
 
@@ -227,7 +227,7 @@ class QQBotClient(
         if (message != null) {
             if (!remember(event.chatId, message.messageId)) return
             if (!message.isMyself && !message.isSelfSent) {
-                anchors[message.messageId] = ReplyAnchor(
+                anchors[event.chatId to message.messageId] = ReplyAnchor(
                     message.messageId,
                     event.receivedAt.toEpochMilliseconds(),
                     replyLimit(event.chatId),
@@ -304,8 +304,8 @@ class QQBotClient(
     }
 
     private fun resolveAnchor(chatId: String, explicitMessageId: String?): ReplyAnchor? {
-        explicitMessageId?.let { anchors[it] }?.let { return it }
-        return latestMessageId[chatId]?.let { anchors[it] }
+        explicitMessageId?.let { anchors[chatId to it] }?.let { return it }
+        return latestMessageId[chatId]?.let { anchors[chatId to it] }
     }
 
     private fun remember(chatId: String, messageId: String): Boolean = synchronized(seenMessages) {

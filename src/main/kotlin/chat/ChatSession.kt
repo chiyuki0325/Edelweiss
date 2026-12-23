@@ -145,6 +145,7 @@ class ChatSession(
     val scheduler: ChatAgentScheduler? get() = state?.scheduler
     val tools: List<AgentTool> get() = state?.agent?.tools.orEmpty()
     val events: ChatEventRepository get() = repository
+    internal val messageIds get() = timeline.messageIds
 
     internal suspend fun recentHistory(): List<ChatNode> =
         requireNotNull(agent).withHistoryLock { timeline.snapshot() }

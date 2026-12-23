@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat.timeline
 
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.llm.LlmMessage
@@ -11,6 +12,7 @@ class ChatTimeline(
     val chatId: String,
     private val renderer: ChatRenderer = ChatRenderer(),
 ) : Timeline {
+    val messageIds = MessageIdMapper(chatId)
     private val nodes = LinkedHashMap<Long, Entry>()
     private val users = HashMap<String, ChatUser>()
     private val originals = HashMap<String, Long>()
@@ -79,7 +81,17 @@ class ChatTimeline(
     }
 
     private fun put(node: ChatNode) {
-        nodes[node.seq] = Entry(node, renderer)
+        val targetId = when (node) {
+            is ChatNode.Message -> node.message.replyToMessageId
+            is ChatNode.MessageEdited -> node.messageId
+            is ChatNode.MessageDeleted -> node.messageId
+            is ChatNode.Reaction -> node.reaction.messageId
+            is ChatNode.Service -> (node.service.action as? ChatServiceAction.MessagePinned)?.messageId
+            else -> null
+        }
+        // 条目在历史锁外渲染，引用目标可能已经被压缩。
+        val targetSeq = targetId?.let(originals::get)
+        nodes[node.seq] = Entry(node, renderer, messageIds, targetSeq)
         when (node) {
             is ChatNode.Message -> originals[node.message.messageId] = node.seq
             is ChatNode.BlockedMessage -> originals[node.messageId] = node.seq
@@ -186,8 +198,13 @@ class ChatTimeline(
         override fun toMessages(): List<LlmMessage> = listOf(renderer.renderUserProfile(user))
     }
 
-    class Entry internal constructor(val node: ChatNode, private val renderer: ChatRenderer) : TimelineEntry {
+    class Entry internal constructor(
+        val node: ChatNode,
+        private val renderer: ChatRenderer,
+        private val messageIds: MessageIdMapper,
+        private val targetSeq: Long?,
+    ) : TimelineEntry {
         override val seq = node.seq
-        override fun toMessages(): List<LlmMessage> = listOfNotNull(renderer.render(node))
+        override fun toMessages(): List<LlmMessage> = listOfNotNull(renderer.render(node, messageIds, targetSeq))
     }
 }

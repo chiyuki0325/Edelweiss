@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.tool.typedTool
 import ink.chyk.edelweiss.agent.tool.workToolSchema
+import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
@@ -209,7 +210,7 @@ private val ImageDetail.jsonName: String
  * 失败均以 [ImageReadingException] 携带运行时事实抛出，原样交给模型。
  */
 class ChatImageLoader(
-    val chatId: String,
+    private val messageIds: MessageIdMapper,
     private val adapter: Adapter,
     private val events: ChatEventRepository,
     private val mediaCache: MediaCache,
@@ -217,6 +218,7 @@ class ChatImageLoader(
     private val instantView: InstantViewAdapter?,
     private val instantViewImages: TelegramInstantViewImageRepository,
 ) {
+    val chatId get() = messageIds.chatId
     private val logger = LoggerFactory.getLogger(javaClass)
 
     /** 解析 `file_id` / `image_id` / `path` 三选一，返回可读取字节与内容哈希的 [ImageSource]。 */
@@ -255,17 +257,17 @@ class ChatImageLoader(
     }
 
     private suspend fun loadAttachment(fileId: String): ChatAttachment {
-        val (messageId, index) = parseFileId(fileId)
+        val (id, index) = parseFileId(fileId)
             ?: throw ImageReadingException("file_id must look like messageId:index.")
-        val attachments = events.loadMessageAttachments(chatId, messageId)
-            ?: throw ImageReadingException("Message $messageId is unavailable in this chat.")
+        val attachments = messageIds.platformId(id, events)?.let { events.loadMessageAttachments(chatId, it) }
+            ?: throw ImageReadingException("Message $id is unavailable in this chat.")
         val attachment = attachments.getOrNull(index)
             ?: throw ImageReadingException(
-                "Message $messageId has ${attachments.size} attachment(s); index $index is out of range.",
+                "Message $id has ${attachments.size} attachment(s); index $index is out of range.",
             )
         if (attachment.type !in VISUAL_TYPES) {
             throw ImageReadingException(
-                "Attachment $index of message $messageId is a ${attachment.type.name.lowercase()}, " +
+                "Attachment $index of message $id is a ${attachment.type.name.lowercase()}, " +
                     "not an image.",
             )
         }

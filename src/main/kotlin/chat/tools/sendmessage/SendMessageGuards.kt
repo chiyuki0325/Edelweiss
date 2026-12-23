@@ -256,6 +256,8 @@ private fun acknowledgementOnlyHint(
     replyTo: String?,
     silentHint: String,
 ): String = if (canReact) {
+    // TODO：replyTo 已还原为平台原始 ID。接入同时使用短 ID 和表情回应的平台时，
+    // 这里的反馈应保留模型传入的短 ID，避免把长 ID 带回上下文。
     val target = if (replyTo != null) "消息 $replyTo" else "聊天上下文里对应的消息"
     "用 react_message 给${target}贴一个符合语气的表情（或者调用 stay_silent）。"
 } else {

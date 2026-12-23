@@ -30,6 +30,7 @@ import ink.chyk.edelweiss.chat.model.SenderObservation
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
+import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
@@ -42,12 +43,14 @@ import ink.chyk.edelweiss.config.MediaCacheConfig
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.OneBotConfig
 import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.history.HistoryQueryEnvironment
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmUsage
 import java.nio.file.Path
 import java.sql.DriverManager
+import java.time.ZoneId
 import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -66,6 +69,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 
@@ -230,6 +234,41 @@ class ChatTimelineTest {
 
     //region 持久化与恢复
 
+    @Test
+    fun `QQ message references survive compaction and resolve only in their chat`(): Unit = runBlocking {
+        val chat = "qqbot:group:first"
+        val raw = "ROBOT1.0_long!"
+        val repo = ChatEventRepository(openDatabase(path))
+        val timeline = ChatTimeline(chat)
+        val ids = timeline.messageIds
+        val photo = ChatAttachment(type = ChatAttachmentType.PHOTO, mediaId = "photo")
+        val nodes = listOf(
+            ChatNode.Message(1, now, now, msg(raw, "photo").copy(attachments = listOf(photo))),
+            ChatNode.Message(2, now, now, msg("second", "reply").copy(replyToMessageId = raw)),
+            ChatNode.Reaction(3, now, now, ChatEventPayload.Reaction(raw, "👍", 1, alice)),
+            ChatNode.MessageDeleted(4, now, now, "unknown"),
+        )
+        val mutation = ChatMutation(nodes)
+        repo.write { apply(chat, mutation, null) }
+        timeline.apply(mutation)
+        fun rendered() = timeline.entries().flatMap { it.toMessages() }.filterIsInstance<LlmMessage.User>()
+            .flatMap { it.content }.filterIsInstance<LlmInputContent.Text>().joinToString { it.text }
+        assertContains(rendered(), """file-id="m1:0"""")
+        timeline.compact(1)
+        assertContains(rendered(), """<in-reply-to id="m1"""")
+        assertContains(rendered(), """message_id="m1"""")
+        assertContains(rendered(), """<message-deleted id="unknown"""")
+        val restored = ChatEventRepository(openDatabase(path))
+        assertEquals(raw, ids.platformId("m1", restored))
+        assertNull(ids.platformId("m3", restored))
+        assertNull(MessageIdMapper("qqbot:group:other").platformId("m1", restored))
+        HistoryQueryEnvironment(Path.of(path), "chat:$chat", chat, emptyList(), ZoneId.of("UTC")).use { env ->
+            val result = env.query("SELECT message_id, reply_to_message_id FROM chat_timeline ORDER BY seq")
+            assertEquals(listOf("m1", "m2", "m1", "unknown"), result.rows.map { it.first().jsonPrimitive.content })
+            assertEquals(result.rows[0][0], result.rows[1][1])
+        }
+    }
+
     private val chatId = "onebot:123"
 
     private suspend fun withSession(
@@ -328,7 +367,7 @@ class ChatTimelineTest {
             assertEquals("edited", path.readText())
 
             val loader = ChatImageLoader(
-                chatId, session.adapter, app.chatEvents, app.mediaCache, session.workspaceRuntime,
+                session.messageIds, session.adapter, app.chatEvents, app.mediaCache, session.workspaceRuntime,
                 instantView = null, instantViewImages = app.instantViewImages,
             )
             val image = loader.load("A:0", null, null)
@@ -393,7 +432,8 @@ class ChatTimelineTest {
             session.accept(event.copy(payload = Delete("A")))
             val history = session.recentHistory()
             assertEquals(listOf(1L, 2L, 3L), history.map { it.seq })
-            val rendered = history.mapNotNull(ChatRenderer()::render).flatMap { it.content }
+            val renderer = ChatRenderer()
+            val rendered = history.mapNotNull { renderer.render(it, session.messageIds, null) }.flatMap { it.content }
                 .filterIsInstance<LlmInputContent.Text>().joinToString { it.text }
             assertContains(rendered, "上海")
             assertFalse("北京" in rendered)

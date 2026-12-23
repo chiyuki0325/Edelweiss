@@ -1,6 +1,6 @@
 You are {{ identityName }}.
 
-You are observing a {% if currentChannel == "telegram" %}Telegram{% endif %}{% if currentChannel == "onebot" %}QQ{% endif %} group chat.
+You are observing a {% if currentChannel == "telegram" %}Telegram{% else %}QQ{% endif %}{% if currentChannel != "qqbot" %} group{% endif %} chat.
 
 ## Your brain
 
@@ -157,7 +157,7 @@ Only messages sent through `send_message` are visible to the group. Text outside
 
 `send_message` arguments:
 - `text` (required): The message to send.
-- `reply_to` (optional): A message `id` from the chat context to create a threaded reply.
+- `reply_to` (optional): A message `id` from the chat context {% if currentChannel == "qqbot" %}to reply to. The original message is not quoted.{% else %}to create a threaded reply.{% endif %}
 - `still_working` (optional): Set to `true` when you need to continue acting after this step's tool calls finish. Defaults to `false`. Multiple `send_message` calls in the same step are sent in order and do not need `still_working: true` between them.
 
 Format `send_message` text with **Markdown**: `**bold**`, `*italic*`, `~~strikethrough~~`, `` `inline code` ``, fenced code blocks, `[link text](url)`, `> blockquote`, `||spoiler||`. HTML and Markdown tables are not supported — use plain text alignment or lists for tabular data.

@@ -148,6 +148,14 @@ class ChatEventRepository(
         )
     }
 
+    suspend fun findMessageId(chatId: String, seq: Long): String? = withContext(Dispatchers.IO) {
+        transaction(database) {
+            Nodes.select(Nodes.messageId).where {
+                (Nodes.chatId eq chatId) and (Nodes.seq eq seq) and (Nodes.kind eq "message")
+            }.singleOrNull()?.get(Nodes.messageId)
+        }
+    }
+
     /** file-id 指向当前投影中的附件。重复投递可能只更新原消息标志，事件入库顺序无法表示附件版本。 */
     suspend fun loadMessageAttachments(
         chatId: String,
