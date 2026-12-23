@@ -2,7 +2,6 @@ package ink.chyk.edelweiss.adapter.markdown
 
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
-import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableBody
 import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TableHead
@@ -43,8 +42,10 @@ fun renderTelegramHtml(
     markdown: String,
     foldLongMessage: Boolean = true,
 ): String {
-    if (markdown.isEmpty()) return ""
-    val document = MarkdownAst.parseAndSpace(markdown)
+    return renderStandardHtml(MarkdownAst.parseTelegram(markdown), foldLongMessage)
+}
+
+internal fun renderStandardHtml(document: Node, foldLongMessage: Boolean): String {
     val firstPass = TelegramHtmlVisitor(degradeBlockQuotes = false).also { document.accept(it) }
     val html = collapseBlankLines(firstPass.output)
     if (!foldLongMessage) return html
@@ -261,6 +262,11 @@ private class TelegramHtmlVisitor(
                 out.append("</tg-spoiler>")
             }
 
+            is MathExpression -> {
+                val tag = if (customNode.display) "pre" else "code"
+                out.append("<$tag>").append(escapeXmlAttr(customNode.source)).append("</$tag>")
+                plain.append(customNode.source)
+            }
             is TableRow -> renderTableRow(customNode)
             is TableHead, is TableBody -> visitChildren(customNode)
             else -> visitChildren(customNode)
@@ -269,7 +275,14 @@ private class TelegramHtmlVisitor(
 
     override fun visit(customBlock: CustomBlock) {
         when (customBlock) {
-            is TableBlock -> visitChildren(customBlock)
+            is DisplayMath -> {
+                val body = customBlock.literal()
+                if (customBlock.isFormula) out.append("<pre>")
+                out.append(escapeXmlAttr(body))
+                if (customBlock.isFormula) out.append("</pre>")
+                plain.append(body)
+                appendNewline()
+            }
             else -> visitChildren(customBlock)
         }
     }

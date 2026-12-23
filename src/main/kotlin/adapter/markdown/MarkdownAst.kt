@@ -57,7 +57,7 @@ private object SpoilerExtension : Parser.ParserExtension {
  * 插入空格，代码块、行内代码内部以及裸 URL 保持原样。
  */
 internal object MarkdownAst {
-    private val parser: Parser = Parser.builder()
+    private fun builder() = Parser.builder()
         .extensions(
             listOf(
                 TablesExtension.create(),
@@ -66,13 +66,16 @@ internal object MarkdownAst {
                 SpoilerExtension,
             ),
         )
+
+    private val parser = builder().build()
+    private val telegramParser = builder()
+        .customInlineContentParserFactory(DollarMathParser)
+        .customBlockParserFactory(DisplayMathParser.Factory)
         .build()
 
-    fun parseAndSpace(markdown: String): Node {
-        val document = parser.parse(markdown)
-        applyPanguSpacing(document)
-        return document
-    }
+    fun parseAndSpace(markdown: String): Node = parser.parse(markdown).also(::applyPanguSpacing)
+
+    fun parseTelegram(markdown: String): Node = telegramParser.parse(markdown).also(::applyPanguSpacing)
 
     private fun applyPanguSpacing(container: Node) {
         // 代码块与原始 HTML 块不做任何文本改写
@@ -157,6 +160,7 @@ internal fun collectPlainText(node: Node): String = buildString {
         when (current) {
             is Text -> append(current.literal)
             is Code -> append(current.literal)
+            is MathExpression -> append(current.source)
             is SoftLineBreak, is HardLineBreak -> append('\n')
             else -> {
                 var child = current.firstChild

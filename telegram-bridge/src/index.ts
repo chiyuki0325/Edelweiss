@@ -301,12 +301,17 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
       }
       case 'getAvailableReactions':
         return { emojis: await getAvailableReactionEmojis(chatId) };
+      case 'sendRichMessage':
       case 'sendMessage': {
-        const sent = await bot.api.sendMessage(chatId, stringParam(params, 'text'), {
-          link_preview_options: params.disableLinkPreview === true ? { is_disabled: true } : undefined,
-          reply_parameters: params.replyToMessageId ? { message_id: messageId(params.replyToMessageId) } : undefined,
-          parse_mode: params.html === true ? 'HTML' : undefined,
-        });
+        const text = stringParam(params, 'text');
+        const reply = params.replyToMessageId ? { message_id: messageId(params.replyToMessageId) } : undefined;
+        const sent = method === 'sendRichMessage'
+          ? await bot.api.sendRichMessage(chatId, { html: text }, { reply_parameters: reply })
+          : await bot.api.sendMessage(chatId, text, {
+            link_preview_options: params.disableLinkPreview === true ? { is_disabled: true } : undefined,
+            reply_parameters: reply,
+            parse_mode: params.html === true ? 'HTML' : undefined,
+          });
         const mapped = await fromBot(sent);
         await ingress.enqueue(chatId, async () => { ingress.message(mapped, 'send'); });
         return mapped;

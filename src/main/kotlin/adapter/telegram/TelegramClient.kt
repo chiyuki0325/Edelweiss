@@ -10,7 +10,9 @@ import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.PlatformApiException
 import ink.chyk.edelweiss.adapter.PlatformClient
+import ink.chyk.edelweiss.adapter.markdown.TelegramText
 import ink.chyk.edelweiss.adapter.markdown.renderTelegramHtml
+import ink.chyk.edelweiss.adapter.markdown.renderTelegramMessage
 import ink.chyk.edelweiss.adapter.redactPlatformApiResult
 import ink.chyk.edelweiss.adapter.redactSecrets
 import ink.chyk.edelweiss.adapter.rejectSensitivePlatformApiParams
@@ -125,8 +127,23 @@ class TelegramClient(
 
     suspend fun sendMessage(chatId: String, message: OutgoingMessage): TelegramMessage {
         if (message.attachments.isEmpty()) {
-            val htmlText = renderTelegramHtml(message.text, foldLongMessage = true)
-            return sendMessage(chatId, htmlText, message.replyToMessageId, html = true, disableLinkPreview = message.disableLinkPreview)
+            // sendRichMessage 没有 link_preview_options，要求禁用预览的通知走普通 HTML。
+            val text = if (message.disableLinkPreview) {
+                TelegramText.Standard(renderTelegramHtml(message.text))
+            } else {
+                renderTelegramMessage(message.text)
+            }
+            return when (text) {
+                is TelegramText.Standard -> sendMessage(
+                    chatId, text.html, message.replyToMessageId, html = true,
+                    disableLinkPreview = message.disableLinkPreview,
+                )
+                is TelegramText.Rich -> decode(call("sendRichMessage", buildJsonObject {
+                    put("chatId", rawChatId(chatId))
+                    put("text", text.html)
+                    message.replyToMessageId?.let { put("replyToMessageId", it) }
+                }))
+            }
         }
         val renderedCaption = message.text
             .takeIf { it.isNotEmpty() }

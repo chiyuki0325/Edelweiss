@@ -84,6 +84,8 @@ Bot API 和 UserBot 收到的 Rich Message 在桥接端转换为 Markdown，行�
 
 发送附件通过同一端口的HTTP multipart接口上传。Kotlin从附件来源按需读取文件流，Node将上传内容写入临时文件，再交给grammY上传；请求成功或失败后清理临时文件。两端无需共享文件系统，不设置统一的文件大小上限，平台自身的媒体限制仍然适用。
 
+出站正文使用 Markdown。Telegram 适配器根据解析结果选择发送方式。表格、标题、分隔线、行内公式 `$…$` 和块级公式 `$$…$$` 会触发富消息。单独的列表沿用普通消息排版，随富消息发送时使用原生列表。
+
 一次`sendMessage`可同时提交正文、回复目标和多个附件，正文作为第一个附件的caption。多附件目前按顺序发送，不支持媒体组；中途失败可能已有部分发送成功，不能自动重试整个请求。
 
 读取附件时显式调用`Adapter.downloadMedia`。远端下载使用WS JSON中的base64，公共接口返回内存中的`ByteArray`，不写入本地文件。桥接端优先用缓存中的Bot文件ID，否则通过UserBot重新获取消息并下载。缓存不持久化；Bot私聊附件在索引丢失后可能无法读取。
@@ -133,6 +135,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 | `getMe` | 查询Bot身份 |
 | `getChat` | 查询聊天名称 |
 | `sendMessage` | 文本发送；可选回复目标和显式HTML |
+| `sendRichMessage` | 发送富消息 HTML，可选回复目标 |
 | `sendReaction` | 设置普通emoji反应；空字符串表示移除 |
 | `getAvailableReactions` | 查询群／频道当前允许的普通emoji reaction |
 | `sendTyping` | Bot发送typing状态 |
