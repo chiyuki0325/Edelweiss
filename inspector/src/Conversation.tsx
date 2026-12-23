@@ -127,7 +127,11 @@ function serviceText(record: ChatRecord) {
   }
 }
 
-function TextBlocks({ items, raw = false }: { items: Content[]; raw?: boolean }) {
+function TextBlocks({ items, raw = false, files }: {
+  items: Content[]
+  raw?: boolean
+  files?: (Attachment | null)[]
+}) {
   if (!raw && items.every((part) => part.type === 'text')) return <MessageText text={contentText(items)} />
   return items.map((part, i) => {
     const nested = part.children?.length ? <TextBlocks items={part.children} raw /> : part.text
@@ -191,6 +195,10 @@ function TextBlocks({ items, raw = false }: { items: Content[]; raw?: boolean })
             <TextBlocks items={m.content} />
           </blockquote>
         ))
+      case 'attachment_ref': {
+        const file = part.index != null && files?.[part.index]
+        return file ? <AttachmentLabel key={i} file={file} /> : '[Attachment]'
+      }
       case 'image':
         return <AttachmentLabel key={i} file={{ type: 'photo' }} />
       default:
@@ -245,6 +253,9 @@ function ChatEntry({ record }: { record: ChatRecord }) {
     const role = sender?.role === 'owner' ? '群主' : sender?.role === 'admin' ? '管理员' : undefined
     const quote = message?.replyQuoteText || contentText(replyTarget?.content)
     const forward = message?.forwardInfo
+    const items = message?.content ?? record.content ?? []
+    const files = message?.attachments ?? record.attachments
+    const referenced = new Set(items.filter(part => part.type === 'attachment_ref').map(part => part.index))
     return (
       <Bubble
         name={sender?.displayName ?? '用户'}
@@ -271,8 +282,8 @@ function ChatEntry({ record }: { record: ChatRecord }) {
             {quote || '回复 #' + message?.replyToMessageId}
           </blockquote>
         )}
-        <TextBlocks items={message?.content ?? record.content ?? []} />
-        <Attachments files={message?.attachments ?? record.attachments} />
+        <TextBlocks items={items} files={files} />
+        <Attachments files={files?.filter((file, i): file is Attachment => file !== null && !referenced.has(i))} />
         {record.type === 'message_edited' && <small>　已编辑</small>}
       </Bubble>
     )

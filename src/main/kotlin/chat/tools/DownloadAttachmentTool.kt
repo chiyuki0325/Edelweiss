@@ -83,7 +83,7 @@ fun downloadAttachmentTool(
         ?: return@typedTool ToolOutcome.error("Message $id is unavailable in this chat.")
     val attachment = attachments.getOrNull(index)
         ?: return@typedTool ToolOutcome.error(
-            "Message $id has ${attachments.size} attachment(s); index $index is out of range.",
+            "Attachment $index is unavailable in message $id.",
         )
 
     when (val bytes = fetchBytes(chatId, attachment, adapter, mediaCache)) {

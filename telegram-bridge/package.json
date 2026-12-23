@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@mtcute/file-id": "0.32.9",
     "busboy": "^1.6.0",
     "grammy": "^1.46.0",
     "teleproto": "1.237.0",

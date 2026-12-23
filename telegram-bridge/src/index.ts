@@ -8,6 +8,7 @@ import { StringSession } from 'teleproto/sessions';
 import { createBridge, RpcError } from './bridge.js';
 import { chatIdsFromEnv, requiredEnv, userbotConfig } from './config.js';
 import { downloadInstantViewPhoto, fetchInstantView } from './instant-view.js';
+import { richMedia } from './media.js';
 import { TelegramIngress } from './ingress.js';
 import {
   botChat, botUser, fromBot as mapFromBot, fromGram as mapFromGram, fromGramService, gramLinkPreview, gramUser, peerId,
@@ -374,18 +375,25 @@ const bridge = createBridge(requiredEnv('TELEGRAM_BRIDGE_KEY'), async (method, p
       }
       case 'downloadMedia': {
         const id = messageId(params.messageId);
-        const fileId = ingress.fileId(chatId, String(id));
-        let data: Buffer;
+        const mediaKey = params.mediaKey === undefined ? undefined : stringParam(params, 'mediaKey');
+        const fileId = ingress.fileId(chatId, String(id), mediaKey);
         if (fileId) {
-          data = await downloadBotFile(fileId);
-        } else {
-          requireSharedChat(chatId);
-          const [message] = await userbot.getMessages(chatId, { ids: [id] });
-          if (!message?.media) throw new RpcError('MEDIA_UNAVAILABLE', 'Message has no media');
-          const result = await userbot.downloadMedia(message);
-          if (!Buffer.isBuffer(result)) throw new RpcError('MEDIA_UNAVAILABLE', 'Download failed');
-          data = result;
+          try {
+            return { base64: (await downloadBotFile(fileId)).toString('base64') };
+          } catch (error) {
+            if (!mediaKey || mediaKey.startsWith('bot:') || !chatId.startsWith('-')) throw error;
+          }
         }
+        if (mediaKey?.startsWith('bot:'))
+          throw new RpcError('MEDIA_UNAVAILABLE', 'Bot file ID is no longer cached and this media has no MTProto ID.');
+        requireSharedChat(chatId);
+        const [message] = await userbot.getMessages(chatId, { ids: [id] });
+        if (!(message instanceof Api.Message))
+          throw new RpcError('MEDIA_UNAVAILABLE', 'Message is unavailable');
+        if (!mediaKey && !message.media) throw new RpcError('MEDIA_UNAVAILABLE', 'Message has no media');
+        const target = mediaKey ? await richMedia(message, mediaKey) : message;
+        const data = await userbot.downloadMedia(target);
+        if (!Buffer.isBuffer(data) || !data.length) throw new RpcError('MEDIA_UNAVAILABLE', 'Download failed');
         return { base64: data.toString('base64') };
       }
       default:

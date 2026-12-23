@@ -40,7 +40,7 @@ sealed interface ChatNode {
         override val occurredAt: Instant,
         val messageId: String,
         val content: List<ChatContent>,
-        val attachments: List<ChatAttachment>,
+        val attachments: List<ChatAttachment?>,
         val sender: ChatUser?,
     ) : ChatNode
 

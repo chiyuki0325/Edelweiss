@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import type { TelegramEntity } from './types.js';
+import type { TelegramAttachment, TelegramEntity } from './types.js';
 
 // 列表缩进、表格转义都会改变字符位置。先标记实体边界，排版结束后再按 UTF-16 计算偏移。
 export class RichEntities {
+  private readonly attachments: TelegramAttachment[] = [];
   private prefix?: string;
   private readonly entities: TelegramEntity[] = [];
+
+  attachment(media: TelegramAttachment, mediaKey: string): string {
+    const attachmentIndex = this.attachments.push({ ...media, mediaKey }) - 1;
+    return this.mark('[Attachment]', { type: 'attachment', attachmentIndex });
+  }
 
   mark(text: string, entity: Omit<TelegramEntity, 'offset' | 'length'>): string {
     if (!text) return '';
@@ -15,7 +21,7 @@ export class RichEntities {
   }
 
   finish(markdown: string) {
-    if (!this.prefix) return { text: markdown, entities: [] };
+    if (!this.prefix) return { text: markdown, entities: [], attachments: [] };
     const markers = new RegExp(this.prefix + ':(\\d+):', 'g');
     let text = '';
     let start = 0;
@@ -28,7 +34,7 @@ export class RichEntities {
     }
     text += markdown.slice(start);
     const entities = this.entities.filter(e => e.length > 0).sort((a, b) => a.offset - b.offset);
-    return { text, entities };
+    return { text, entities, attachments: this.attachments };
   }
 }
 

@@ -28,11 +28,10 @@ open class TelegramAdapter(
     override suspend fun downloadMedia(attachment: ChatAttachment): ByteArray {
         val ref = requireNotNull(attachment.fileRef) { "Missing Telegram file reference" }
         val refChatId = ref["chatId"]?.jsonPrimitive?.content
-        val messageId = ref["messageId"]?.jsonPrimitive?.content
-        require(refChatId == chatId.removePrefix("telegram:") && messageId != null) {
+        require(refChatId == chatId.removePrefix("telegram:")) {
             "Telegram file reference belongs to another chat"
         }
-        return client.downloadMedia(refChatId, messageId)
+        return client.downloadMedia(ref)
     }
 
     override suspend fun sendReaction(messageId: String, emoji: String) =

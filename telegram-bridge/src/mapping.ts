@@ -1,5 +1,6 @@
 import { Api } from 'teleproto';
 import type { Message, User, Chat } from 'grammy/types';
+import { botPhoto, botDocument, gramPhoto, gramDocument } from './media.js';
 import { renderBotRichMessage } from './bot-rich-message.js';
 import { renderPageBlocks } from './page-blocks.js';
 import { partialRichMessage } from './types.js';
@@ -20,28 +21,14 @@ export const botChat = (chat: Chat): TelegramUser => ({
 });
 
 export const fromBot = (message: Message): TelegramMessage => {
-  const attachments: TelegramAttachment[] = [];
   const rich = message.rich_message && renderBotRichMessage(message.rich_message);
+  const attachments: TelegramAttachment[] = rich?.attachments ?? [];
   const photo = message.photo?.at(-1);
-  if (photo) attachments.push({
-    type: 'photo', fileId: photo.file_id, fileSize: photo.file_size, width: photo.width, height: photo.height,
-    hasSpoiler: message.has_media_spoiler,
-  });
+  if (photo) attachments.push(botPhoto(photo, message.has_media_spoiler));
   for (const type of ['sticker', 'animation', 'video', 'video_note', 'audio', 'voice', 'document'] as const) {
     const media = message[type];
     if (!media) continue;
-    attachments.push({
-      type, fileId: media.file_id,
-      fileSize: 'file_size' in media ? media.file_size : undefined,
-      fileName: 'file_name' in media ? media.file_name : undefined,
-      mimeType: 'mime_type' in media ? media.mime_type : undefined,
-      width: 'width' in media ? media.width : 'length' in media ? media.length : undefined,
-      height: 'height' in media ? media.height : 'length' in media ? media.length : undefined,
-      duration: 'duration' in media ? media.duration : undefined,
-      stickerSetId: 'set_name' in media ? media.set_name : undefined,
-      fallbackEmoji: 'emoji' in media ? media.emoji : undefined,
-      hasSpoiler: message.has_media_spoiler,
-    });
+    attachments.push(botDocument(type, media, message.has_media_spoiler));
     break;
   }
   const origin = message.forward_origin;
@@ -142,35 +129,12 @@ export const fromGram = async (message: Api.Message): Promise<TelegramMessage> =
   const partial = message.richMessage?.part;
   const text = rich?.text || message.message || '';
   const sender = await gramSender(message);
-  const attachments: TelegramAttachment[] = [];
+  const attachments: TelegramAttachment[] = rich?.attachments ?? [];
   const media = message.media;
-  if (media instanceof Api.MessageMediaPhoto && media.photo instanceof Api.Photo) {
-    const sizes = media.photo.sizes.filter((size): size is Api.PhotoSize => size instanceof Api.PhotoSize);
-    const largest = sizes.toSorted((left, right) => right.w * right.h - left.w * left.h)[0];
-    attachments.push({ type: 'photo', fileSize: largest?.size, width: largest?.w, height: largest?.h, hasSpoiler: media.spoiler });
-  }
-  if (media instanceof Api.MessageMediaDocument && media.document instanceof Api.Document) {
-    const document = media.document;
-    const video = document.attributes.find((attribute): attribute is Api.DocumentAttributeVideo =>
-      attribute instanceof Api.DocumentAttributeVideo);
-    const audio = document.attributes.find((attribute): attribute is Api.DocumentAttributeAudio =>
-      attribute instanceof Api.DocumentAttributeAudio);
-    const sticker = document.attributes.find((attribute): attribute is Api.DocumentAttributeSticker =>
-      attribute instanceof Api.DocumentAttributeSticker);
-    const filename = document.attributes.find((attribute): attribute is Api.DocumentAttributeFilename =>
-      attribute instanceof Api.DocumentAttributeFilename);
-    const animated = document.attributes.some(attribute => attribute instanceof Api.DocumentAttributeAnimated);
-    attachments.push({
-      type: sticker ? 'sticker' : video?.roundMessage ? 'video_note' : animated ? 'animation'
-        : video ? 'video' : audio?.voice ? 'voice' : audio ? 'audio' : 'document',
-      fileSize: Number(document.size),
-      mimeType: document.mimeType, fileName: filename?.fileName,
-      width: video?.w, height: video?.h, duration: video?.duration ?? audio?.duration,
-      stickerSetId: sticker?.stickerset instanceof Api.InputStickerSetShortName ? sticker.stickerset.shortName : undefined,
-      fallbackEmoji: sticker?.alt || undefined,
-      hasSpoiler: media.spoiler,
-    });
-  }
+  if (media instanceof Api.MessageMediaPhoto && media.photo instanceof Api.Photo)
+    attachments.push(gramPhoto(media.photo, media.spoiler));
+  if (media instanceof Api.MessageMediaDocument && media.document instanceof Api.Document)
+    attachments.push(gramDocument(media.document, media.spoiler));
   const forward = message.fwdFrom;
   const reply = message.replyTo instanceof Api.MessageReplyHeader ? message.replyTo : undefined;
   const webpage = media instanceof Api.MessageMediaWebPage && media.webpage instanceof Api.WebPage

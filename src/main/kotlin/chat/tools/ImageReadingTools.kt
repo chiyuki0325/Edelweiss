@@ -263,7 +263,7 @@ class ChatImageLoader(
             ?: throw ImageReadingException("Message $id is unavailable in this chat.")
         val attachment = attachments.getOrNull(index)
             ?: throw ImageReadingException(
-                "Message $id has ${attachments.size} attachment(s); index $index is out of range.",
+                "Attachment $index is unavailable in message $id.",
             )
         if (attachment.type !in VISUAL_TYPES) {
             throw ImageReadingException(

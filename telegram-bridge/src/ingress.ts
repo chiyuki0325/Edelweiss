@@ -1,5 +1,14 @@
 import { partialRichMessage } from './types.js';
-import type { BridgeEvent, TelegramMessage } from './types.js';
+import type { BridgeEvent, TelegramAttachment, TelegramMessage } from './types.js';
+
+// 两个入口给出的尺寸、下载凭据可能不同，富消息按正文中媒体的身份与顺序判重。
+const sameAttachments = (before: TelegramAttachment[], after: TelegramAttachment[]) =>
+  before.length === after.length && before.every((item, i) => {
+    const other = after[i]!;
+    return item.mediaKey
+      ? item.mediaKey === other.mediaKey && !!item.hasSpoiler === !!other.hasSpoiler
+      : JSON.stringify(item) === JSON.stringify(other);
+  });
 
 export class TelegramIngress {
   private readonly messages = new Map<string, TelegramMessage>();
@@ -54,7 +63,7 @@ export class TelegramIngress {
     const key = `${message.chatId}:${message.messageId}`;
     const existing = this.messages.get(key);
     if (existing) {
-      if (source === 'bot' || source === 'send') {
+      if ((source === 'bot' || source === 'send') && (message.editDateMs ?? 0) >= (existing.editDateMs ?? 0)) {
         existing.attachments = message.attachments;
         existing.sender = message.sender;
       }
@@ -92,12 +101,16 @@ export class TelegramIngress {
     if (source) this.syncTag(message, source);
     const key = `${message.chatId}:${message.messageId}`;
     const previous = this.messages.get(key);
+    if (previous?.editDateMs && message.editDateMs && message.editDateMs < previous.editDateMs) return;
     if (previous && !previous[partialRichMessage] && message[partialRichMessage]
       && (message.editDateMs ?? 0) <= (previous.editDateMs ?? 0)) return;
     if (previous && previous.text === message.text
       && JSON.stringify(previous.entities) === JSON.stringify(message.entities)
-      && JSON.stringify(previous.attachments) === JSON.stringify(message.attachments)
-      && (!previewKnown || JSON.stringify(previous.linkPreview) === JSON.stringify(message.linkPreview))) return;
+      && sameAttachments(previous.attachments, message.attachments)
+      && (!previewKnown || JSON.stringify(previous.linkPreview) === JSON.stringify(message.linkPreview))) {
+      if (source === 'bot') previous.attachments = message.attachments;
+      return;
+    }
     this.messages.set(key, message);
     if (this.messages.size > 10_000) this.messages.delete(this.messages.keys().next().value!);
     this.publish({ type: 'event', name: 'edit', data: message });
@@ -109,7 +122,8 @@ export class TelegramIngress {
     this.publish({ type: 'event', name: 'delete', data: { chatId, messageIds, dateMs: Date.now() } });
   }
 
-  fileId(chatId: string, messageId: string): string | undefined {
-    return this.messages.get(`${chatId}:${messageId}`)?.attachments[0]?.fileId;
+  fileId(chatId: string, messageId: string, mediaKey?: string): string | undefined {
+    const message = this.messages.get(`${chatId}:${messageId}`);
+    return message?.attachments.find(item => item.mediaKey === mediaKey)?.fileId;
   }
 }

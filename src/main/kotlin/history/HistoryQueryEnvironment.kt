@@ -282,8 +282,8 @@ class HistoryQueryEnvironment(
                        sender_id, sender_name, sender_username, sender_is_bot,
                        reply_to_message_id, text,
                        CASE
-                         WHEN kind = 'message' THEN COALESCE(json_array_length(ext, '$.message.attachments'), 0)
-                         WHEN kind = 'message_edited' THEN COALESCE(json_array_length(ext, '$.attachments'), 0)
+                         WHEN kind = 'message' THEN (SELECT count(*) FROM json_each(ext, '$.message.attachments') WHERE type <> 'null')
+                         WHEN kind = 'message_edited' THEN (SELECT count(*) FROM json_each(ext, '$.attachments') WHERE type <> 'null')
                          ELSE NULL
                        END AS attachment_count,
                        CASE WHEN kind = 'message' AND json_extract(ext, '$.deletedAt') IS NOT NULL THEN 1 ELSE 0 END AS is_deleted,

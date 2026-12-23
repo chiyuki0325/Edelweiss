@@ -93,6 +93,7 @@ export interface Step {
   entries: { type: string; content: Content[]; callId?: string; stillWorking?: boolean }[]
 }
 export interface Content {
+  index?: number
   type: string
   name?: string
   text?: string
@@ -168,7 +169,7 @@ export interface ChatRecord {
   message?: ChatText & {
     messageId: string
     isMyself: boolean
-    attachments: Attachment[]
+    attachments: (Attachment | null)[]
     replyToMessageId?: string
     replyQuoteText?: string
     forwardInfo?: { sender?: Sender; senderName?: string }
@@ -177,7 +178,7 @@ export interface ChatRecord {
   messageId?: string
   sender?: Sender
   content?: Content[]
-  attachments?: Attachment[]
+  attachments?: (Attachment | null)[]
   service?: { actor?: Sender; action: ServiceAction }
   pinnedMessage?: ChatText
   reaction?: { sender?: Sender; messageId: string; emoji: string; count: number }

@@ -160,7 +160,7 @@ class ChatEventRepository(
     suspend fun loadMessageAttachments(
         chatId: String,
         messageId: String,
-    ): List<ChatAttachment>? = withContext(Dispatchers.IO) {
+    ): List<ChatAttachment?>? = withContext(Dispatchers.IO) {
         val row = transaction(database) {
             Nodes.selectAll()
                 .where {

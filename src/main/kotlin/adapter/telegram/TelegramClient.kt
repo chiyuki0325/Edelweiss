@@ -277,10 +277,11 @@ class TelegramClient(
             .mapNotNull(blockedUsers::redact)
     }
 
-    suspend fun downloadMedia(rawChatId: String, messageId: String): ByteArray {
+    suspend fun downloadMedia(ref: JsonObject): ByteArray {
         val result = call("downloadMedia", buildJsonObject {
-            put("chatId", rawChatId)
-            put("messageId", messageId)
+            put("chatId", ref.getValue("chatId"))
+            put("messageId", ref.getValue("messageId"))
+            ref["mediaKey"]?.let { put("mediaKey", it) }
         })
         return Base64.getDecoder().decode(result.jsonObject.getValue("base64").jsonPrimitive.content)
     }
@@ -435,10 +436,7 @@ class TelegramClient(
             archive = ::archivesInboundMedia,
             download = { attachment ->
                 val ref = requireNotNull(attachment.fileRef) { "Missing Telegram file reference" }
-                downloadMedia(
-                    requireNotNull(ref["chatId"]?.jsonPrimitive?.content) { "Missing Telegram file reference" },
-                    requireNotNull(ref["messageId"]?.jsonPrimitive?.content) { "Missing Telegram file reference" },
-                )
+                downloadMedia(ref)
             },
             resolveCustomEmojis = { emojiFallbacks ->
                 resolveCustomEmojiSources(emojiFallbacks)

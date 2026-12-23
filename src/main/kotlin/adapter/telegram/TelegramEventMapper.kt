@@ -31,6 +31,7 @@ object TelegramEventMapper {
                 fileRef = buildJsonObject {
                     put("chatId", message.chatId)
                     put("messageId", message.messageId)
+                    attachment.mediaKey?.let { put("mediaKey", it) }
                     attachment.fileSize?.let { put("fileSize", it) }
                 },
             )
@@ -113,6 +114,7 @@ object TelegramEventMapper {
                 val inner = render(entity.offset, entityEnd, children)
                 val literal = text.substring(entity.offset, entityEnd)
                 val node = when (entity.type) {
+                    "attachment" -> entity.attachmentIndex?.let { ChatContent.AttachmentRef(it) }
                     "bold" -> ChatContent.Bold(inner)
                     "italic" -> ChatContent.Italic(inner)
                     "underline" -> ChatContent.Underline(inner)

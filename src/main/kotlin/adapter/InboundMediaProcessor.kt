@@ -116,15 +116,15 @@ class InboundMediaProcessor(
 
     private suspend fun archiveAll(
         chatId: String,
-        attachments: List<ChatAttachment>,
+        attachments: List<ChatAttachment?>,
         policy: (ChatAttachment) -> Boolean,
         download: suspend (ChatAttachment) -> ByteArray,
     ): List<Archived> = attachments.map { attachment ->
-        if (attachment.fileRef == null || !policy(attachment)) Archived(attachment, null)
+        if (attachment?.fileRef == null || !policy(attachment)) Archived(attachment, null)
         else archiveSingle(chatId, attachment, download)
     }
 
-    private class Archived(val attachment: ChatAttachment, val bytes: ByteArray?)
+    private class Archived(val attachment: ChatAttachment?, val bytes: ByteArray?)
 
     private suspend fun archiveSingle(
         chatId: String,
@@ -235,10 +235,10 @@ class InboundMediaProcessor(
     private suspend fun describeAttachments(
         chatId: String,
         chatConfig: ChatConfig,
-        attachments: List<ChatAttachment>,
+        attachments: List<ChatAttachment?>,
         archivedBytes: List<ByteArray?>,
-    ): List<ChatAttachment> = attachments.mapIndexed { index, attachment ->
-        describeSingle(chatId, chatConfig, attachment, archivedBytes.getOrNull(index))
+    ): List<ChatAttachment?> = attachments.mapIndexed { index, attachment ->
+        attachment?.let { describeSingle(chatId, chatConfig, it, archivedBytes.getOrNull(index)) }
     }
 
     private suspend fun describeSingle(

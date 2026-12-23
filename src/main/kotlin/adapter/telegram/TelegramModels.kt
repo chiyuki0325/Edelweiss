@@ -15,6 +15,7 @@ data class TelegramEntity(
     val language: String? = null,
     val userId: String? = null,
     val customEmojiId: String? = null,
+    val attachmentIndex: Int? = null,
 )
 
 @Serializable
@@ -30,6 +31,7 @@ data class TelegramAttachment(
     val stickerSetName: String? = null,
     val fallbackEmoji: String? = null,
     val hasSpoiler: Boolean = false,
+    val mediaKey: String? = null,
 )
 
 @Serializable

@@ -30,7 +30,7 @@ sealed interface ChatEventPayload {
         val messageId: String, // 平台原始ID，和chatId一起定位消息
         val content: List<ChatContent>,
         val sender: ChatUser? = null,
-        val attachments: List<ChatAttachment> = emptyList(),
+        val attachments: List<ChatAttachment?> = emptyList(),
         val replyToMessageId: String? = null,
         val replyQuoteText: String? = null,
         val forwardInfo: ChatForwardInfo? = null,
@@ -54,7 +54,7 @@ sealed interface ChatEventPayload {
     data class Edit(
         val messageId: String,
         val content: List<ChatContent>,
-        val attachments: List<ChatAttachment>,
+        val attachments: List<ChatAttachment?>,
         val sender: ChatUser? = null,
         @Transient
         val senderObservation: SenderObservation? = null,

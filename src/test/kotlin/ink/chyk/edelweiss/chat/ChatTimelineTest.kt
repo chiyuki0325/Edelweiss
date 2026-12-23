@@ -14,6 +14,7 @@ import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
+import ink.chyk.edelweiss.chat.model.ChatContent.AttachmentRef
 import ink.chyk.edelweiss.chat.model.ChatContent.Command
 import ink.chyk.edelweiss.chat.model.ChatContent.Text
 import ink.chyk.edelweiss.chat.model.ChatEvent
@@ -341,6 +342,45 @@ class ChatTimelineTest {
             app.chatSessionRegistry.stop()
             assertTrue(app.chatModes.load(chatId))
         }
+    }
+
+    @Test
+    fun `inline media keep file ids through insertion removal and reordering until the last version leaves context`(): Unit = runBlocking {
+        val s = Session()
+        fun photo(name: String) = ChatAttachment(
+            ChatAttachmentType.PHOTO, altText = name, fileRef = buildJsonObject { put("mediaKey", "photo:$name") },
+        )
+        fun update(vararg names: String) = edit("").copy(
+            content = names.indices.map(::AttachmentRef),
+            attachments = names.map(::photo),
+        )
+        s.post(msg("A", "").copy(
+            content = listOf(AttachmentRef(0), Text("between"), AttachmentRef(1)),
+            attachments = listOf(photo("a"), photo("b")),
+        ))
+        val initial = s.context.snapshot()
+        assertContains(initial.text(), """>a</image>between<image""")
+        assertEquals(2, initial.text().split("file-id=").size - 1)
+
+        s.post(update("x", "a", "b"))
+        val inserted = assertIs<ChatNode.MessageEdited>(s.nodes().last())
+        assertEquals(listOf(2, 0, 1).map(::AttachmentRef), inserted.content)
+        assertEquals(listOf("a", "b", "x").map(::photo), s.events.loadMessageAttachments("room", "A"))
+        s.context.snapshot()
+        s.context.applyCompaction(CompactionCheckpoint("chat:room", initial.readUpToSeq, "summary", now))
+        s.post(update("b", "x"))
+        assertEquals(listOf(null, photo("b"), photo("x")), s.events.loadMessageAttachments("room", "A"))
+        HistoryQueryEnvironment(Path.of(path), "chat:room", "room", emptyList(), ZoneId.of("UTC")).use { env ->
+            val result = env.query("SELECT attachment_count FROM chat_timeline ORDER BY seq DESC LIMIT 1")
+            assertEquals("2", result.rows.single().single().jsonPrimitive.content)
+        }
+        s.post(update("x", "b", "y"))
+        assertEquals(listOf(null, photo("b"), photo("x"), photo("y")), s.events.loadMessageAttachments("room", "A"))
+        val rendered = s.context.snapshot().text().substringAfterLast("<message-edited")
+        assertEquals(listOf("2", "1", "3"), Regex("file-id=\"A:(\\d+)").findAll(rendered).map { it.groupValues[1] }.toList())
+        s.context.applyCompaction(CompactionCheckpoint("chat:room", s.context.readUpToSeq, "summary", now))
+        s.post(update("y"))
+        assertEquals(listOf(photo("y")), s.events.loadMessageAttachments("room", "A"))
     }
 
     @Test

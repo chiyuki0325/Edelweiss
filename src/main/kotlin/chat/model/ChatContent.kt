@@ -9,6 +9,11 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 sealed interface ChatContent {
+    /** 正文顶层的媒体块，index 指向同一版本消息中的附件槽位。 */
+    @Serializable
+    @SerialName("attachment_ref")
+    data class AttachmentRef(val index: Int) : ChatContent
+
     @Serializable
     @SerialName("text")
     data class Text(
@@ -142,6 +147,7 @@ data class ChatForwardedMessage(
 
 internal fun List<ChatContent>.plainText(): String = joinToString("") { node ->
     when (node) {
+        is ChatContent.AttachmentRef -> "[Attachment]"
         is ChatContent.Text -> node.text
         is ChatContent.Code -> node.text
         is ChatContent.Pre -> node.text

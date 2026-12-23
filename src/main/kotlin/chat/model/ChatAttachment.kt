@@ -24,10 +24,12 @@ data class ChatAttachment(
     val altText: String? = null,
     // 归档后填入，为附件内容的sha256，即MediaCache的键；有值不代表字节仍在缓存里。
     val mediaId: String? = null,
-    // 平台下载引用；结构由各平台的映射与适配器定义，其它层只透传。
+    // 平台下载引用。若有 mediaKey，投影按该键匹配同一消息不同版本的媒体。
     val fileRef: JsonObject? = null,
     val hasSpoiler: Boolean = false,
-)
+) {
+    internal val mediaKey get() = fileRef?.get("mediaKey")
+}
 
 @Serializable
 enum class ChatAttachmentType {

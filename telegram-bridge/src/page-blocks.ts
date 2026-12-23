@@ -1,4 +1,5 @@
 import { Api, Rich } from 'teleproto';
+import { gramDocument, gramPhoto } from './media.js';
 import {
   code, escapeLinkDestination, escapeText, link, listItem, math, paragraphs, quote, RichEntities, table,
 } from './rich-markdown.js';
@@ -8,18 +9,22 @@ export const renderPageBlocks = (
   photo?: (id: string, caption: string) => string,
 ) => {
   const entities = new RichEntities();
-  const renderPhoto = photo ?? ((_, caption) => paragraphs('[Photo]', caption));
+  const photos = new Map(page.photos.map(p => [String(p.id), p]));
+  const documents = new Map(page.documents.map(d => [String(d.id), d]));
 
-  const documents = new Map(page.documents?.map(document => [String(document.id), document]));
+  const renderPhoto = (id: string, caption: string, spoiler?: boolean) => {
+    if (photo) return photo(id, caption);
+    const image = photos.get(id);
+    const label = image instanceof Api.Photo ? entities.attachment(gramPhoto(image, spoiler), `photo:${id}`) : '[Photo]';
+    return paragraphs(label, caption);
+  };
 
-  const media = (id: string, kind: string, caption: string) => {
+  const media = (id: string, kind: string, caption: string, spoiler?: boolean) => {
     if (page instanceof Api.Page) return [caption, `[${kind} ${id}]`].filter(Boolean).join('\n');
     const doc = documents.get(id);
-    if (doc instanceof Api.Document) {
-      if (doc.attributes.some(a => a instanceof Api.DocumentAttributeAnimated)) kind = 'Animation';
-      if (doc.attributes.some(a => a instanceof Api.DocumentAttributeAudio && a.voice)) kind = 'Voice note';
-    }
-    return paragraphs(`[${kind}]`, caption);
+    const label = doc instanceof Api.Document
+      ? entities.attachment(gramDocument(doc, spoiler), `document:${id}`) : `[${kind}]`;
+    return paragraphs(label, caption);
   };
 
   //region 行内内容
@@ -122,9 +127,9 @@ export const renderPageBlocks = (
     if (block instanceof Api.PageBlockBlockquote || block instanceof Api.PageBlockPullquote)
       return quote(renderRichText(block.text), renderRichText(block.caption));
     if (block instanceof Api.PageBlockPhoto)
-      return renderPhoto(block.photoId.toString(), captionText(block.caption));
+      return renderPhoto(block.photoId.toString(), captionText(block.caption), block.spoiler);
     if (block instanceof Api.PageBlockVideo)
-      return media(String(block.videoId), 'Video', captionText(block.caption));
+      return media(String(block.videoId), 'Video', captionText(block.caption), block.spoiler);
     if (block instanceof Api.PageBlockAudio)
       return media(String(block.audioId), 'Audio', captionText(block.caption));
     if (block instanceof Api.PageBlockCover) return renderBlock(block.cover);

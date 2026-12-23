@@ -78,9 +78,11 @@ Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读�
 
 Telegram DTO携带文本和entities，Kotlin转换为现有的`ChatContent`树，使用UTF-16偏移处理嵌套样式、链接、提及和自定义emoji。未知entity保留原文。
 
-Bot API 和 UserBot 收到的 Rich Message 在桥接端转换为 Markdown，行内和块级公式保留 LaTeX 源码。合并单元格的表格以 HTML 表达行列关系。内嵌媒体在正文中保留类型和说明，暂不提供下载。
+Bot API 和 UserBot 收到的 Rich Message 在桥接端转换为 Markdown，行内和块级公式保留 LaTeX 源码。合并单元格的表格以 HTML 表达行列关系。内嵌媒体进入附件列表，正文通过 `AttachmentRef(index)` 保留媒体的位置，图注紧随媒体。
 
-附件保留类型、尺寸、时长、文件名、MIME、贴纸包标识与标题及剧透标记。桥接端会复用贴纸标题缓存，把普通贴纸的 `set_name` 解析成显示标题随附件下发（解析失败回退 `set_name`）；Custom Emoji 继续走自身的标题查询。`fileRef`是`{"chatId": …, "messageId": …}`，通过Adapter按消息回取，不存带token的下载URL或Node本地路径。
+附件保留类型、尺寸、时长、文件名、MIME、贴纸包标识与标题及剧透标记。桥接端会复用贴纸标题缓存，把普通贴纸的 `set_name` 解析成显示标题随附件下发（解析失败回退 `set_name`）；Custom Emoji 继续走自身的标题查询。普通消息按聊天和消息 ID 回取附件。富消息中多个媒体共用同一条消息 ID，因此 `fileRef` 还保存 `mediaKey` 来区分它们。
+
+照片的键为 `photo:<photoId>`，视频、音频和文件等使用 `document:<documentId>`。UserBot 直接读取媒体对象 ID，Bot API 入口从 `file_unique_id` 提取对应 ID。无法解析时使用 `bot:<file_unique_id>`，仅能通过 Bot 侧缓存的下载凭据回取。
 
 发送附件通过同一端口的HTTP multipart接口上传。Kotlin从附件来源按需读取文件流，Node将上传内容写入临时文件，再交给grammY上传；请求成功或失败后清理临时文件。两端无需共享文件系统，不设置统一的文件大小上限，平台自身的媒体限制仍然适用。
 
@@ -143,7 +145,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 | `stopTypingPoll` | 停止主动轮询该聊天的typing |
 | `getHistory` | 最多100条；可用`beforeMessageId`分页 |
 | `getMessages` | 按最多100个消息ID查询 |
-| `downloadMedia` | 按chat ID和消息ID下载媒体 |
+| `downloadMedia` | 按聊天和消息 ID 下载媒体，富消息另传 `mediaKey` 指定媒体 |
 | `getInstantView` | 取指定 URL 的 Instant View 页面与图片引用 |
 | `downloadInstantViewPhoto` | 按页面 URL 和照片 ID 重新取 Instant View 并下载照片 |
 

@@ -12,7 +12,7 @@
 
 **FileId**
 
-模型看到的附件标识，也是 `download_attachment` 的 `file_id` 入参。形态是 `messageId:index`，指向事件库里某条消息的第 `index` 个附件。它不带 chatId，只在当前会话的 chat 内有意义。
+模型看到的附件标识，也是 `download_attachment` 的 `file_id` 入参。形态是 `messageId:index`，指向消息当前投影中下标为 `index` 的附件。它不带 chatId，只在当前会话的 chat 内有意义。
 
 **messageId**
 
@@ -20,7 +20,7 @@
 
 **fileRef**
 
-平台下载引用，随附件记录一起持久化。它是一个 `JsonObject`，结构由各平台的 adapter 自己定义和解析，其它层不读它，只在缓存捞不回时拿它向平台现取。为 null 表示没有可用的平台引用。
+平台下载引用，随附件记录一起持久化。它是一个 `JsonObject`，平台适配器负责解析下载坐标。投影器只比较可选的 `mediaKey`，用它识别编辑前后保留的媒体。为 null 表示没有可用的平台引用。
 
 **mediaId**
 
@@ -42,7 +42,7 @@
 |---|---|---|
 | `type` | `ChatAttachmentType` | 图片、贴纸、动图、视频、语音、文件 |
 | `fileName`、`mimeType` | `String?` | 平台给的元数据 |
-| `fileRef` | `JsonObject?` | 平台下载坐标；结构由各 adapter 自己定义和解析，其它层不读。为 null 表示这个附件没有可用的平台引用 |
+| `fileRef` | `JsonObject?` | 平台下载坐标；具体格式见下文。为 null 表示这个附件没有可用的平台引用 |
 | `mediaId` | `String?` | 归档后填入，附件内容的 sha256 |
 
 `fileRef` 由各平台的 mapper 构造：
@@ -50,15 +50,17 @@
 ```json
 // Telegram，chatId 是不带 telegram: 前缀的原始值
 {"chatId": "-100123", "messageId": "456", "fileSize": 12345}
+// Telegram 富消息中的照片
+{"chatId": "-100123", "messageId": "789", "mediaKey": "photo:123456", "fileSize": 12345}
 // OneBot
 {"file": "…", "url": "…", "messageId": "…", "fileSize": "…"}
 ```
 
-Telegram 的 `messageId` 服务端持久，事后按消息回取可靠，所以坐标就是消息本身；`fileSize` 是桥接端从 Bot API 的 `file_size` 或 Teleproto 的 `size` 带过来的，只用来判断入站要不要归档。OneBot 的四个字段各有用处：`file` 是 NapCat 进程内的句柄，`url` 是入站解析消息时当场签的地址，两者都留着，句柄在 NapCat 没重启时能让 QQ 内核重新下载，url 在没过期时能直接下；`messageId` 用来在句柄失效后重新解析这条消息，`fileSize` 用来在重新解析出来的段里认出这个附件，也用来判断入站要不要归档。所有类型共用这一个形状。
+Telegram 普通消息按聊天和消息 ID 回取。富消息中图片的位置可以变化，回取时还要匹配媒体本身的 ID。`fileSize` 是桥接端从 Bot API 的 `file_size` 或 Teleproto 的 `size` 带过来的，只用来判断入站要不要归档。OneBot 的四个字段各有用处：`file` 是 NapCat 进程内的句柄，`url` 是入站解析消息时当场签的地址，两者都留着，句柄在 NapCat 没重启时能让 QQ 内核重新下载，url 在没过期时能直接下；`messageId` 用来在句柄失效后重新解析这条消息，`fileSize` 用来在重新解析出来的段里认出这个附件，也用来判断入站要不要归档。所有类型共用这一个形状。
 
 群里发的文件除了 `group_upload` notice，还会作为普通 message 事件到达，所以照样有 `messageId:index` 句柄。
 
-`ChatAttachment` 因此不需要为每个平台加一列。代价是 `fileRef` 没有编译期结构，形状不对时到下载那一刻才报错；读写它的只有写它的那个 adapter。
+`ChatAttachment` 因此不需要为每个平台加一列。代价是 `fileRef` 没有编译期结构，形状不对时到下载那一刻才报错。
 
 ### 2. 归档
 
@@ -105,7 +107,7 @@ path      string  必填  "Destination file path in the workspace."
 
 ### 2. 解析
 
-`ChatEventRepository.loadMessageAttachments(chatId, messageId)`：取该消息最后一条 Message / Edit 事件的 `attachments`，返回第 `index` 个。消息不存在或 `index` 越界都如实报错。
+`ChatEventRepository.loadMessageAttachments(chatId, messageId)`：读取该消息最新投影的附件列表。工具按 `index` 取附件，消息已撤回、下标越界或该位置已清空时返回错误。
 
 查询带 chatId，因为 `messageId` 跨 chat 可能重复。
 
@@ -131,7 +133,7 @@ ChatAttachment
 
 缓存捞不回时按 `fileRef` 去平台现取：
 
-- **Telegram**：取 `chatId` 和 `messageId` 调桥接端。桥接端先试 Bot fileId，再回退 userbot 按消息回取。桥接端按消息取媒体，一条消息带多个附件时取到的是第一个。
+- **Telegram**：取 `chatId` 和 `messageId` 调桥接端。桥接端先试 Bot fileId，再回退 userbot 按消息回取。富消息的两条路径都按 `mediaKey` 匹配，找不到目标就报错。
 - **OneBot**，三步，按顺序试：
   1. **句柄**。用 `fileRef` 里的 `file` 调 `download_file_stream`；语音用 `download_file_record_stream` 并带 `out_format=mp3`，不在 Edelweiss 里解析 silk。流式 action（`download_file_stream` / `_record_stream` / `_image_stream`）的解析逻辑和 `get_file` 一样，只是把 NapCat 下到的文件按 base64 分块推回来。NapCat 和 Edelweiss 默认不在同一台机器，所以不走它返回的本机路径。传输层按 echo 收集分片：`data.type` 是 `stream` 时先攒着，是 `response` 时才结案，并核对分片总字节数。
   2. **重解析消息**。调 `get_msg(message_id)` 把消息捞回来重新解析，拿到新的句柄和 url，回到第 1 步。图片和文件按 `file` 认出是哪一段，语音和视频按段类型和 `file_size` 认，命中 0 段或多段都放弃这一步。句柄被挤掉或过期时它还能救；NapCat 重启后它和第 1 步一起断。

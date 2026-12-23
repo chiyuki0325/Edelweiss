@@ -1,4 +1,5 @@
 import type { RichBlock, RichBlockCaption, RichMessage, RichMessageButton, RichText } from 'grammy/types';
+import { botMediaKey, botDocument, botPhoto } from './media.js';
 import { code, escapeText, link, listItem, math, paragraphs, quote, RichEntities, table } from './rich-markdown.js';
 
 const plain = (value: RichText): string => {
@@ -93,14 +94,20 @@ export const renderBotRichMessage = (message: RichMessage) => {
         const url = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=${item.zoom}/${latitude}/${longitude}`;
         return [caption(item.caption), link(`Map: ${latitude}, ${longitude}`, url)].filter(Boolean).join('\n');
       }
+      case 'photo': {
+        const photo = item.photo.at(-1);
+        const label = photo ? entities.attachment(botPhoto(photo, item.has_spoiler), botMediaKey(photo.file_unique_id)) : '[Photo]';
+        return paragraphs(label, caption(item.caption));
+      }
       case 'animation':
       case 'audio':
       case 'document':
-      case 'photo':
       case 'video':
       case 'voice_note': {
-        const name = kind === 'voice_note' ? 'Voice note' : kind[0]!.toUpperCase() + kind.slice(1);
-        return paragraphs(`[${name}]`, caption(item.caption));
+        const media = kind === 'animation' ? item.animation : kind === 'audio' ? item.audio
+          : kind === 'document' ? item.document : kind === 'video' ? item.video : item.voice_note;
+        const attachment = botDocument(kind === 'voice_note' ? 'voice' : kind, media, 'has_spoiler' in item && item.has_spoiler);
+        return paragraphs(entities.attachment(attachment, botMediaKey(media.file_unique_id)), caption(item.caption));
       }
       default: return `[Unsupported block: ${kind}]`;
     }

@@ -87,8 +87,7 @@ class ChatRenderer(
 
         val parts = buildList {
             addReplyPreview(message, node.replyTarget, replyId)?.let { add(it) }
-            addBody(message.content)
-            addAttachments(id, message.attachments)
+            addBody(id, message.content, message.attachments)
         }
         val text = "<message ${attrs.joinToString(" ")}>\n${parts.joinToString("\n")}\n</message>"
         return listOf(LlmInputContent.Text(text))
@@ -113,8 +112,7 @@ class ChatRenderer(
             add("t=\"${formatTimestamp(node.occurredAt)}\"")
         }
         val parts = buildList {
-            addBody(node.content)
-            addAttachments(id, node.attachments)
+            addBody(id, node.content, node.attachments)
         }
         val text = if (parts.isEmpty()) {
             "<message-edited ${attrs.joinToString(" ")}/>"
@@ -145,8 +143,23 @@ class ChatRenderer(
         return "<in-reply-to ${attrs.joinToString(" ")}>$preview</in-reply-to>"
     }
 
-    private fun MutableList<String>.addBody(content: List<ChatContent>) {
-        val body = renderContent(content.filterNot { it is ChatContent.LinkPreview })
+    private fun MutableList<String>.addBody(
+        messageId: String,
+        content: List<ChatContent>,
+        attachments: List<ChatAttachment?>,
+    ) {
+        val referenced = mutableSetOf<Int>()
+        val body = content.joinToString("") { node ->
+            when (node) {
+                is ChatContent.LinkPreview -> ""
+                is ChatContent.AttachmentRef -> {
+                    referenced.add(node.index)
+                    attachments.getOrNull(node.index)?.let { renderAttachment(it, messageId, node.index) }
+                        ?: "[Attachment unavailable]"
+                }
+                else -> renderContentNode(node)
+            }
+        }
         if (body.isNotEmpty()) add(body)
         for (node in content) {
             if (node is ChatContent.LinkPreview) {
@@ -154,11 +167,8 @@ class ChatRenderer(
                 if (preview.isNotEmpty()) add(preview)
             }
         }
-    }
-
-    private fun MutableList<String>.addAttachments(messageId: String, attachments: List<ChatAttachment>) {
         for ((index, attachment) in attachments.withIndex()) {
-            add(renderAttachment(attachment, messageId, index))
+            if (attachment != null && index !in referenced) add(renderAttachment(attachment, messageId, index))
         }
     }
 
@@ -249,6 +259,7 @@ class ChatRenderer(
         if (inner.isEmpty()) "" else "$marker$inner$marker"
 
     private fun renderContentNode(node: ChatContent): String = when (node) {
+        is ChatContent.AttachmentRef -> "[Attachment]"
         is ChatContent.Text -> escapeXmlText(node.text)
         is ChatContent.Code -> inlineCode(node.text)
         is ChatContent.Pre -> fencedCode(node.text, node.language)

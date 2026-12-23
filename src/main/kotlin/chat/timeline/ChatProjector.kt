@@ -1,5 +1,7 @@
 package ink.chyk.edelweiss.chat.timeline
 
+import ink.chyk.edelweiss.chat.model.ChatAttachment
+import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
@@ -66,19 +68,51 @@ class ChatProjector(private val nextSeq: () -> Long) {
             isMyself = isMyself,
             isSelfSent = isSelfSent,
         )
+        val previous = when (val latest = timeline.latestChange(payload.messageId)) {
+            is ChatNode.MessageEdited -> latest.attachments
+            null -> (original as? ChatNode.Message)?.message?.attachments
+            else -> null
+        }
+        val edited = payload.keepAttachmentSlots(previous)
         val change = change(timeline, payload.messageId, readUpToSeq,
             replace = { node ->
-                node.copy(message = node.message.copy(content = payload.content, attachments = payload.attachments))
+                node.copy(message = node.message.copy(content = edited.content, attachments = edited.attachments))
             },
             append = {
                 ChatNode.MessageEdited(nextSeq(), event.receivedAt, event.occurredAt, payload.messageId,
-                    payload.content, payload.attachments, sender)
+                    edited.content, edited.attachments, sender)
             },
         )
         return change.copy(
             appended = listOfNotNull(profileNode) + change.appended,
             user = updatedUser,
         )
+    }
+
+    // 正文按新版本排版，已展示给模型的 file-id 仍指向原来的媒体。删除留下的空位不再分配。
+    private fun ChatEventPayload.Edit.keepAttachmentSlots(previous: List<ChatAttachment?>?): ChatEventPayload.Edit {
+        if (previous.isNullOrEmpty()) return this
+        if (previous.none { it == null || it.mediaKey != null } && attachments.none { it?.mediaKey != null }) return this
+
+        val slots = MutableList<ChatAttachment?>(previous.size) { null }
+        val indices = attachments.map { attachment ->
+            val key = attachment?.mediaKey
+            // 同一张图可能出现多次，每个旧位置只能匹配一次。
+            val old = if (key == null) null else previous.indices.firstOrNull { i ->
+                slots[i] == null && previous[i]?.mediaKey == key
+            }
+            if (old != null) {
+                slots[old] = attachment
+                old
+            } else {
+                slots.add(attachment)
+                slots.lastIndex
+            }
+        }
+        val rewritten = content.map { node ->
+            if (node is ChatContent.AttachmentRef) node.copy(index = indices[node.index]) else node
+        }
+        return copy(content = rewritten, attachments = slots)
     }
 
     private fun message(

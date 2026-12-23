@@ -17,11 +17,13 @@ export interface TelegramEntity {
   language?: string;
   userId?: string;
   customEmojiId?: string;
+  attachmentIndex?: number;
 }
 
 export interface TelegramAttachment {
   type: 'photo' | 'sticker' | 'animation' | 'video' | 'video_note' | 'audio' | 'voice' | 'document';
   fileId?: string;
+  mediaKey?: string;
   fileSize?: number;
   fileName?: string;
   mimeType?: string;
