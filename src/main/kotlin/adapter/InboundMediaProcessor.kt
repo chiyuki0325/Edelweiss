@@ -516,14 +516,14 @@ class InboundMediaProcessor(
     /**
      * 结合元数据与实际字节判断是否为动图/视频。
      *
-     * OneBot 会把 GIF 表情包也按 `image`（PHOTO/STICKER）上报且常缺失 mimeType，
-     * 因此需要检查 gzip（.tgs）魔数以及 Skiko Codec 帧数来准确分流。
+     * 元数据缺失时先识别 TGS 和 WebM 的文件头，再由 Skiko 判断 GIF 等图片的帧数。
      */
     private fun isAnimatedMedia(attachment: ChatAttachment, bytes: ByteArray): Boolean {
         if (attachment.type in ANIMATED_ATTACHMENT_TYPES) return true
         val mime = attachment.mimeType?.lowercase()
         if (mime != null && (mime.startsWith("video/") || mime == "application/x-tgsticker")) return true
         if (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()) return true
+        if (bytes.size >= EBML_HEADER.size && EBML_HEADER.indices.all { bytes[it] == EBML_HEADER[it] }) return true
         return runCatching {
             Data.makeFromBytes(bytes).use { data ->
                 Codec.makeFromData(data).use { codec -> codec.frameCount > 1 }
@@ -532,6 +532,7 @@ class InboundMediaProcessor(
     }
 
     private companion object {
+        val EBML_HEADER = byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte())
         val VISUAL_ATTACHMENT_TYPES = setOf(
             ChatAttachmentType.PHOTO,
             ChatAttachmentType.STICKER,

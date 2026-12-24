@@ -22,12 +22,22 @@ export const botPhoto = (photo: PhotoSize, hasSpoiler?: boolean): TelegramAttach
 });
 
 type DocumentKind = Exclude<TelegramAttachment['type'], 'photo'>;
+
+function botMimeType(media: NonNullable<Message[DocumentKind]>): string | undefined {
+  if ('is_video' in media) {
+    if (media.is_video) return 'video/webm';
+    if (media.is_animated) return 'application/x-tgsticker';
+    return 'image/webp';
+  }
+  return 'mime_type' in media ? media.mime_type : undefined;
+}
+
 export const botDocument = (
   type: DocumentKind, media: NonNullable<Message[DocumentKind]>, hasSpoiler?: boolean,
 ): TelegramAttachment => ({
   type, fileId: media.file_id, fileSize: media.file_size,
   fileName: 'file_name' in media ? media.file_name : undefined,
-  mimeType: 'mime_type' in media ? media.mime_type : undefined,
+  mimeType: botMimeType(media),
   width: 'width' in media ? media.width : 'length' in media ? media.length : undefined,
   height: 'height' in media ? media.height : 'length' in media ? media.length : undefined,
   duration: 'duration' in media ? media.duration : undefined,
