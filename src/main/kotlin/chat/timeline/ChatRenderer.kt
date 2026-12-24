@@ -129,15 +129,16 @@ class ChatRenderer(
     ): String? {
         if (replyToMessageId == null) return null
         if (target == null) return "<in-reply-to id=\"${escapeXmlAttr(replyToMessageId)}\"/>"
+        val quote = message.replyQuoteText?.takeIf { it.isNotEmpty() }
         val attrs = buildList {
             add("id=\"${escapeXmlAttr(replyToMessageId)}\"")
             target.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
-            message.replyQuoteText?.let { add("quote=\"${escapeXmlAttr(it)}\"") }
+            if (quote != null) add("quoted=\"true\"")
         }
-        val content = target.content.filterNot { it is ChatContent.LinkPreview }
-        val preview = if (content.isNullOrEmpty()) {
-            ""
+        val preview = if (quote != null) {
+            escapeXmlText(truncateRenderedContent(quote, REPLY_PREVIEW_MAX_CHARS))
         } else {
+            val content = target.content.filterNot { it is ChatContent.LinkPreview }
             truncateRenderedContent(renderContent(content), REPLY_PREVIEW_MAX_CHARS)
         }
         return "<in-reply-to ${attrs.joinToString(" ")}>$preview</in-reply-to>"
@@ -179,14 +180,13 @@ class ChatRenderer(
     private fun renderReaction(node: ChatNode.Reaction, id: String): String {
         val reaction = node.reaction
         val attrs = buildList {
-            add("type=\"reaction_added\"")
             add("t=\"${formatTimestamp(node.occurredAt)}\"")
             add("message_id=\"${escapeXmlAttr(id)}\"")
             add("emoji=\"${escapeXmlAttr(reaction.emoji)}\"")
             if (reaction.count > 1) add("count=\"${reaction.count}\"")
             reaction.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
         }
-        return "<event ${attrs.joinToString(" ")}/>"
+        return "<reaction-added ${attrs.joinToString(" ")}/>"
     }
 
     private fun renderService(node: ChatNode.Service, ids: MessageIdMapper, targetSeq: Long?): String {
@@ -198,28 +198,28 @@ class ChatRenderer(
 
         return when (action) {
             is ChatServiceAction.MembersJoined ->
-                "<event type=\"members_joined\" t=\"$t\"$actor " +
+                "<members-joined t=\"$t\"$actor " +
                         "members=\"${escapeXmlAttr(action.members.joinToString(", ") { formatSender(it) })}\"/>"
 
             is ChatServiceAction.MemberLeft ->
-                "<event type=\"member_left\" t=\"$t\"$actor " +
+                "<member-left t=\"$t\"$actor " +
                         "member=\"${escapeXmlAttr(formatSender(action.member))}\"/>"
 
             is ChatServiceAction.ChatRenamed ->
-                "<event type=\"chat_renamed\" t=\"$t\"$actor to=\"${escapeXmlAttr(action.newTitle)}\"/>"
+                "<chat-renamed t=\"$t\"$actor to=\"${escapeXmlAttr(action.newTitle)}\"/>"
 
             ChatServiceAction.ChatPhotoChanged ->
-                "<event type=\"chat_photo_changed\" t=\"$t\"$actor/>"
+                "<chat-photo-changed t=\"$t\"$actor/>"
 
             ChatServiceAction.ChatPhotoDeleted ->
-                "<event type=\"chat_photo_deleted\" t=\"$t\"$actor/>"
+                "<chat-photo-deleted t=\"$t\"$actor/>"
 
             is ChatServiceAction.MessagePinned -> {
-                val head = "<event type=\"message_pinned\" t=\"$t\"$actor " +
+                val head = "<message-pinned t=\"$t\"$actor " +
                         "message_id=\"${escapeXmlAttr(ids.modelVisibleId(action.messageId, targetSeq))}\""
                 val preview = node.pinnedMessage?.let { message ->
                     val rendered = renderContent(message.content.filterNot { it is ChatContent.LinkPreview })
-                    if (rendered.isEmpty()) null else ">$rendered</event>"
+                    if (rendered.isEmpty()) null else ">$rendered</message-pinned>"
                 }
                 preview?.let { "$head$it" } ?: "$head/>"
             }
@@ -394,7 +394,7 @@ class ChatRenderer(
     //endregion
 
     private companion object {
-        val TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
+        val TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
         const val REPLY_PREVIEW_MAX_CHARS = 100
     }
 }

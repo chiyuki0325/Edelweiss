@@ -38,7 +38,7 @@
 
 ### XML 模板
 
-正文按 Markdown 交给模型；普通文本只做 XML 转义，不额外转义 Markdown 语法（平台客户端已经把用户手打的格式解析成内容树）。消息包在`<message>`里，系统事件、反应和改名事件包在`<event>`里；回复引用渲染成`<in-reply-to>`，预览截断到 100 个字符。
+正文按 Markdown 交给模型；普通文本只做 XML 转义，不额外转义 Markdown 语法（平台客户端已经把用户手打的格式解析成内容树）。消息包在`<message>`里，服务事件和反应用各自的标签，如 `<members-joined>` 和 `<reaction-added>`。时间戳保留本地时间到秒，省略时区。回复的 `<in-reply-to>` 优先显示选中的引用片段并标记 `quoted="true"`，没有选中片段时显示原消息预览。两种预览都截断到 100 个字符。
 
 `BlockedMessage`渲染成带`id`和`t`、`deleted="true"`的空`<message/>`占位，不输出发送者、正文和附件。
 

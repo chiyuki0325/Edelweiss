@@ -488,6 +488,16 @@ class ChatTimelineTest {
     }
 
     @Test
+    fun `a selected quote replaces the full reply preview`(): Unit = runBlocking {
+        val s = Session()
+        s.post(msg("A", "before <a&b> after"))
+        s.post(msg("B", "reply").copy(replyToMessageId = "A", replyQuoteText = "<a&b>"))
+        val reply = s.context.snapshot().text().substringAfter("<in-reply-to ").substringBefore("</in-reply-to>")
+        assertContains(reply, """quoted="true">&lt;a&amp;b&gt;""")
+        assertFalse("before" in reply || "after" in reply)
+    }
+
+    @Test
     fun `a newly blocked sender disappears from restored messages and reply previews`(): Unit = runBlocking {
         withSession { _, session ->
             session.accept(ChatEvent(chatId, now, now, msg("A", "上海")))

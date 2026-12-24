@@ -128,7 +128,7 @@ internal object RuntimeEventCodec {
     }
 }
 
-private val RUNTIME_EVENT_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
+private val RUNTIME_EVENT_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
 private fun formatTimestamp(instant: Instant, zone: ZoneId): String {
     val javaInstant = java.time.Instant.ofEpochSecond(instant.epochSeconds, instant.nanosecondsOfSecond.toLong())

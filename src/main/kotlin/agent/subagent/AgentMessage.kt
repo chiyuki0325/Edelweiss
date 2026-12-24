@@ -72,7 +72,7 @@ data class AgentMessage(
 }
 
 private val AGENT_MESSAGE_TIME_FORMAT: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
+    DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
 private fun formatTimestamp(instant: Instant, zone: ZoneId): String {
     val javaInstant = java.time.Instant.ofEpochSecond(instant.epochSeconds, instant.nanosecondsOfSecond.toLong())

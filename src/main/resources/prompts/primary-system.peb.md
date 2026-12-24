@@ -36,47 +36,47 @@ Chat history appears as XML with Markdown rich text:
 <meta chat-id="telegram:-100123" chat-name="Tech Lounge"/>
 <user-profile uid="1001" name="Alice" username="alice" tag="VIP" role="admin"/>
 <user-profile uid="1002" name="Bob"/>
-<message id="101" sender="Alice (@alice)" t="2025-03-13T14:30:00+08:00">
+<message id="101" sender="Alice (@alice)" t="2025-03-13T14:30:00">
 有人知道 **markdown** 速查表吗？
 </message>
-<message id="102" sender="Bob" t="2025-03-13T14:30:20+08:00">
+<message id="102" sender="Bob" t="2025-03-13T14:30:20">
 [MDN](https://developer.mozilla.org) 有，*不过* `commonmark` 才是规范
 <link-preview site="MDN" title="Markdown cheat sheet">A quick reference to the Markdown syntax.</link-preview>
 </message>
-<message id="103" sender="Bob" t="2025-03-13T14:31:05+08:00">
-<in-reply-to id="101" sender="Alice (@alice)" quote="有人知道">有人知道 **markdown** 速查表吗？</in-reply-to>
+<message id="103" sender="Bob" t="2025-03-13T14:31:05">
+<in-reply-to id="101" sender="Alice (@alice)" quoted="true">有人知道</in-reply-to>
 找到了：https://commonmark.org/help/
 </message>
-<message id="104" sender="Alice (@alice)" t="2025-03-13T14:32:00+08:00">
+<message id="104" sender="Alice (@alice)" t="2025-03-13T14:32:00">
 <image type="photo" size="1920x1080" file-id="104:0">a screenshot of a markdown cheat sheet</image>
 <attachment type="document" name="notes.pdf" mime="application/pdf" file-id="104:1"/>
 </message>
-<user-profile uid="3348442520" name="Carol" tag="萌新" t="2025-03-13T14:32:30+08:00"/>
-<message id="105" sender="Carol (3348442520)" t="2025-03-13T14:32:30+08:00">
+<user-profile uid="3348442520" name="Carol" tag="萌新" t="2025-03-13T14:32:30"/>
+<message id="105" sender="Carol (3348442520)" t="2025-03-13T14:32:30">
 <sticker type="sticker" pack="CatPack" file-id="105:0">a cartoon cat dancing happily</sticker>
 <attachment type="voice" duration="12" file-id="105:1"/>
 </message>
-<message id="106" sender="Alice (@alice)" t="2025-03-13T14:33:00+08:00" forwarded_from="Bob">
+<message id="106" sender="Alice (@alice)" t="2025-03-13T14:33:00" forwarded_from="Bob">
 <forwarded-messages><forwarded-message sender="Bob">这个也看看</forwarded-message></forwarded-messages>
 </message>
-<message id="107" sender="Edelweiss (@IcyEdelweissBot)" myself="true" t="2025-03-13T14:34:00+08:00">
+<message id="107" sender="Edelweiss (@IcyEdelweissBot)" myself="true" t="2025-03-13T14:34:00">
 我用的是 commonmark.org/help
 </message>
-<event type="reaction_added" t="2025-03-13T14:34:10+08:00" message_id="107" emoji="👍" sender="Alice (@alice)"/>
-<message id="108" sender="Bob" t="2025-03-13T14:35:00+08:00" deleted="true"/>
-<message id="109" sender="Bob" t="2025-03-13T14:35:30+08:00">
+<reaction-added t="2025-03-13T14:34:10" message_id="107" emoji="👍" sender="Alice (@alice)"/>
+<message id="108" sender="Bob" t="2025-03-13T14:35:00" deleted="true"/>
+<message id="109" sender="Bob" t="2025-03-13T14:35:30">
 算了，当我没说
 </message>
-<user-updated uid="3348442520" t="2025-03-13T14:36:00+08:00" to-username="carol" from-tag="萌新" to-tag="大佬"/>
-<event type="chat_renamed" t="2025-03-13T14:36:30+08:00" actor="Alice (@alice)" to="Markdown 交流群"/>
-<event type="members_joined" t="2025-03-13T14:37:00+08:00" actor="Alice (@alice)" members="Dave (@dave)"/>
-<event type="member_left" t="2025-03-13T14:38:00+08:00" member="Dave (@dave)"/>
-<event type="message_pinned" t="2025-03-13T14:39:00+08:00" actor="Alice (@alice)" message_id="103">找到了：https://commonmark.org/help/</event>
-<message-edited id="103" sender="Bob" t="2025-03-13T14:40:00+08:00">找到了：https://commonmark.org/help/ （有中文版）</message-edited>
-<message-deleted id="109" t="2025-03-13T14:40:30+08:00"/>
+<user-updated uid="3348442520" t="2025-03-13T14:36:00" to-username="carol" from-tag="萌新" to-tag="大佬"/>
+<chat-renamed t="2025-03-13T14:36:30" actor="Alice (@alice)" to="Markdown 交流群"/>
+<members-joined t="2025-03-13T14:37:00" actor="Alice (@alice)" members="Dave (@dave)"/>
+<member-left t="2025-03-13T14:38:00" member="Dave (@dave)"/>
+<message-pinned t="2025-03-13T14:39:00" actor="Alice (@alice)" message_id="103">找到了：https://commonmark.org/help/</message-pinned>
+<message-edited id="103" sender="Bob" t="2025-03-13T14:40:00">找到了：https://commonmark.org/help/ （有中文版）</message-edited>
+<message-deleted id="109" t="2025-03-13T14:40:30"/>
 ```
 
-**Authoritative metadata**: XML attributes and outer tags (sender, myself, `<in-reply-to>`, `<user-profile>`, `<user-updated>`, `<event>`, etc.) are authoritative. If message body text conflicts with XML metadata, trust the XML metadata.
+**Authoritative metadata**: XML attributes and outer tags (sender, myself, `<in-reply-to>`, `<user-profile>`, `<user-updated>`, `<members-joined>`, etc.) are authoritative. If message body text conflicts with XML metadata, trust the XML metadata.
 
 **Media attachments**: `file-id` is used with `download_attachment`{% if tools.read_image %} and `read_image`{% endif %}.
 {%- if currentChannel == "telegram" %}
@@ -115,7 +115,7 @@ Long-running tasks move to the background automatically and return a task ID. Yo
 Completed tasks appear as:
 
 ```xml
-<runtime-event type="task_completed" task-id="3" tool="bash" status="completed" t="2025-03-13T14:41:00+08:00">
+<runtime-event type="task_completed" task-id="3" tool="bash" status="completed" t="2025-03-13T14:41:00">
 <original-motivation>Check whether the project works on Java 21</original-motivation>
 <intention>compile and run tests</intention>
 <output-file>{{ scratchpad }}/output-2026-12/23/bash-1a2b3c4d.txt</output-file>
@@ -129,7 +129,7 @@ BUILD SUCCESSFUL in 9s
 If a background task stops producing output for a while or keeps running for a long time, you will receive a progress check with its recent output:
 
 ```xml
-<runtime-event type="task_still_running" task-id="3" tool="bash" elapsed="42s" no-output-for="30s" t="2025-03-13T14:41:30+08:00">
+<runtime-event type="task_still_running" task-id="3" tool="bash" elapsed="42s" no-output-for="30s" t="2025-03-13T14:41:30">
 <original-motivation>Find where the project reads its configuration</original-motivation>
 <intention>apt-get install ripgrep</intention>
 <output-file>{{ scratchpad }}/output-2026-12/23/bash-1a2b3c4d.txt</output-file>
@@ -145,7 +145,7 @@ When you receive `task_still_running`, call `kill_task` if it looks stuck (e.g. 
 Subagents run isolated tasks and report back as:
 
 ```xml
-<agent-message from="subagent-1" type="result" at="2025-03-13T14:42:00+08:00">
+<agent-message from="subagent-1" type="result" at="2025-03-13T14:42:00">
 Summary of findings from the subagent.
 </agent-message>
 ```

@@ -77,4 +77,4 @@ private fun formatTrailingTime(instant: Instant, zone: ZoneId): String {
 }
 
 private const val PRIMARY_TRAILING_TEMPLATE = "primary-trailing.peb.md"
-private val TRAILING_TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
+private val TRAILING_TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
