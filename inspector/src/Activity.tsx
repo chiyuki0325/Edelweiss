@@ -11,6 +11,7 @@ import {
   num,
   time,
   contentText,
+  type AgentError,
   type Attachment,
   type Pages,
   type Content,
@@ -152,28 +153,52 @@ function Preview({
 }
 
 export function ActivityRows({ page, view }: { page: Pages['steps']; view: 'history' | 'recent' }) {
+  const errors = new Set(page.errors)
+  const steps = page.steps.flatMap((step) => {
+    const start = Date.parse(step.stepStartedAt)
+    const end = step.committedAt ? Date.parse(step.committedAt) : undefined
+    const calls = step.entries
+      .filter((e) => e.type === 'assistant')
+      .flatMap((e) => e.content)
+      .filter((c) => c.type === 'tool_call')
+    const rows: { at: number; step: Step; visibleCalls?: Content[]; failure?: AgentError }[] = []
+    const remaining = calls.filter((call) => {
+      if (!call.callId) return true
+      for (const issue of errors) {
+        if (issue.source !== 'tool' && issue.source !== 'validation') continue
+        if (issue.callId !== call.callId || issue.subject !== call.name) continue
+        const at = Date.parse(issue.at)
+        if (at < start || (end !== undefined && at > end)) continue
+        rows.push({ at, step, visibleCalls: [call], failure: issue })
+        errors.delete(issue)
+        return false
+      }
+      return true
+    })
+    if (!rows.length) rows.push({ at: end ?? start, step })
+    else if (remaining.length) rows.push({ at: end ?? start, step, visibleCalls: remaining })
+    return rows
+  })
   const rows = [
-    ...(page.errors ?? []).map((issue) => ({ at: Date.parse(issue.at), issue })),
+    ...Array.from(errors, (issue) => ({ at: Date.parse(issue.at), issue })),
     ...(page.runs ?? []).map((run) => ({ at: Date.parse(run.endedAt ?? run.startedAt), run })),
-    ...page.steps.map((step) => ({ at: Date.parse(step.committedAt ?? step.stepStartedAt), step })),
+    ...steps,
     ...(page.issues ?? []).map((request) => ({ at: Date.parse(request.endedAt ?? request.startedAt), request })),
   ].sort((a, b) => b.at - a.at)
   if (!rows.length) return <Empty>暂无活动记录</Empty>
   return (view === 'recent' ? rows.slice(0, 8) : rows).map((row) => {
-    if ('issue' in row) {
-      const { issue, at } = row
-      const step = page.steps.find(
-        (s) => Date.parse(s.stepStartedAt) <= at && (!s.committedAt || at <= Date.parse(s.committedAt)),
-      )
-      const call = step?.entries
-        .filter((e) => e.type === 'assistant')
-        .flatMap((e) => e.content)
-        .find((c) => c.type === 'tool_call' && issue.callId && c.callId === issue.callId && c.name === issue.subject)
-      return <AgentErrorRow key={'error-' + issue.id} issue={issue} call={call} />
-    }
+    if ('issue' in row) return <AgentErrorRow key={'error-' + row.issue.id} issue={row.issue} />
     if ('run' in row) return <RunRow key={row.run.runId} run={row.run} />
     if ('request' in row) return <RequestRow key={'request-' + row.request.id} row={row.request} />
-    return <StepRow key={row.step.seq} step={row.step} view={view} />
+    return (
+      <StepRow
+        key={row.failure ? 'error-' + row.failure.id : row.step.seq}
+        step={row.step}
+        view={view}
+        visibleCalls={row.visibleCalls}
+        failure={row.failure}
+      />
+    )
   })
 }
 
@@ -181,10 +206,12 @@ export function StepRow({
   step,
   view = 'context',
   visibleCalls,
+  failure,
 }: {
   step: Step
   view?: 'context' | 'recent' | 'history'
   visibleCalls?: Content[]
+  failure?: AgentError
 }) {
   const [expanded, set] = useState(false)
   const output = step.entries
@@ -230,10 +257,18 @@ export function StepRow({
             <Contents items={r.content} />
           </SettingsExpander>
         ))}
-      <Raw value={step} />
+      <Raw value={failure ? { step, failure } : step} />
     </>
   )
   const status = step.status !== 'COMPLETED' && <Status value={step.status} />
+  if (failure) {
+    return (
+      <AgentErrorRow issue={failure} call={calls[0]}>
+        {meta}
+        {body}
+      </AgentErrorRow>
+    )
+  }
   const silent = calls.length === 1 && calls[0].name === 'stay_silent'
   if (silent || view === 'recent') {
     return (

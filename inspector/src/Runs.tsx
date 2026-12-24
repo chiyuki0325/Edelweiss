@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowFlowUpRightRegular, WarningRegular } from '@fluentui/react-icons'
 import { describeCall } from './tools'
 import { RequestRow } from './ModelRequests'
@@ -56,7 +56,7 @@ const sources = {
   validation: '工具参数校验失败',
   compaction: '上下文压缩失败',
 }
-export function AgentErrorRow({ issue, call }: { issue: AgentError; call?: Content }) {
+export function AgentErrorRow({ issue, call, children }: { issue: AgentError; call?: Content; children?: ReactNode }) {
   const preview = call && describeCall(call).body
   const subject =
     issue.source === 'compaction' ? (issue.subject === 'commit' ? '写入检查点' : '校验摘要') : issue.subject
@@ -75,14 +75,13 @@ export function AgentErrorRow({ issue, call }: { issue: AgentError; call?: Conte
       icon={<WarningRegular className="failure-icon" />}
     >
       {issue.source === 'hook' && <Field label="Hook">{issue.subject}</Field>}
-      {call && (
-        <div>
-          <strong>调用参数</strong>
-          <Code value={call.arguments} />
-        </div>
+      {children ?? (
+        <>
+          {issue.callId && <Field label="调用 ID">{issue.callId}</Field>}
+          <ErrorDetails error={issue.error} />
+        </>
       )}
-      {issue.callId && <Field label="调用 ID">{issue.callId}</Field>}
-      <ErrorDetails error={issue.error} />
+      {children && (issue.error.stackTrace || issue.error.responseBody) && <ErrorDetails error={issue.error} />}
     </Fold>
   )
 }
