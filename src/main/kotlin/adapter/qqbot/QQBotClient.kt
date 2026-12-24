@@ -67,7 +67,7 @@ class QQBotClient(
     private val seenMessages = LinkedHashMap<String, LinkedHashSet<String>>()
 
     override val platform = "qqbot"
-    override val isConnected: Boolean get() = gateway?.isConnected == true
+    override val connectedAtMs: Long? get() = gateway?.connectedAtMs
     override val isRunning: Boolean get() = job?.isActive == true
 
     @Synchronized

@@ -124,6 +124,19 @@ class ChatTimelineTest {
         fun nodes() = timeline.snapshot()
     }
 
+    @Test
+    fun `pending messages exclude handled sent and withdrawn messages`(): Unit = runBlocking {
+        val s = Session()
+        s.post(msg("A", "handled"))
+        val through = s.context.snapshot().readUpToSeq
+        s.post(msg("B", "withdrawn"))
+        s.post(msg("C", "pending"))
+        s.post(msg("D", "sent").copy(isSelfSent = true))
+        s.post(Delete("B"))
+        assertEquals(1, s.timeline.messageActivity(through).pendingMessages)
+        assertEquals(0, s.timeline.messageActivity(s.context.snapshot().readUpToSeq).pendingMessages)
+    }
+
     //region 快照与并发写入
 
     @Test

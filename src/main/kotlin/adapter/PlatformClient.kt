@@ -3,7 +3,8 @@ package ink.chyk.edelweiss.adapter
 /** 账号／连接级资源，由应用统一启停，同一平台的 chat 共享一个实例。 */
 interface PlatformClient {
     val platform: String
-    val isConnected: Boolean
+    val connectedAtMs: Long?
+    val isConnected: Boolean get() = connectedAtMs != null
     val isRunning: Boolean
 
     fun start()

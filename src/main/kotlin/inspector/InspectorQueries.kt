@@ -29,6 +29,10 @@ internal data class Node(
     val failure: String? = null,
     val modelName: String? = null,
     val compacting: Boolean? = null,
+    val connectedAtMs: Long? = null,
+    val sessionCount: Int? = null,
+    val lastMessageAtMs: Long? = null,
+    val pendingMessages: Int? = null,
     @kotlinx.serialization.Transient val chatId: String? = null,
 )
 
@@ -88,13 +92,18 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         val edges = mutableListOf<Edge>()
         val sessions = app.chatSessionRegistry.all.associateBy { it.chatId }
         val agents = app.agentRegistry.all.filterNot { it.isClosing }.associateBy { it.id }
+        val sessionCounts = sessions.values.groupingBy { it.adapter.client }.eachCount()
         for (client in app.platformClients) {
+            val connectedAtMs = client.connectedAtMs
             val state = when {
-                client.isConnected -> "CONNECTED"
+                connectedAtMs != null -> "CONNECTED"
                 client.isRunning -> "DISCONNECTED"
                 else -> "STOPPED"
             }
-            nodes += Node("client:${client.platform}", "client", client.platform, client.platform, state)
+            nodes += Node(
+                "client:${client.platform}", "client", client.platform, client.platform, state,
+                connectedAtMs = connectedAtMs, sessionCount = sessionCounts[client] ?: 0,
+            )
         }
         for ((id, adapter) in app.adapters) {
             nodes += Node("adapter:$id", "adapter", id, adapter.javaClass.simpleName, chatId = id)
@@ -102,7 +111,12 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         }
         for ((id, chat) in sessions) {
             val state = if (chat.scheduler?.isOffline == true) "OFFLINE" else "ONLINE"
-            nodes += Node("chat:$id", "chat", id, title(chat) ?: id, state, debounceWindow = chat.scheduler?.debounceWindow, chatId = id)
+            val activity = chat.messageActivity()
+            nodes += Node(
+                "chat:$id", "chat", id, title(chat) ?: id, state,
+                debounceWindow = chat.scheduler?.debounceWindow, chatId = id,
+                lastMessageAtMs = activity?.lastMessageAtMs, pendingMessages = activity?.pendingMessages,
+            )
             edges += Edge("adapter:$id", "chat:$id", "adapter")
         }
         val failures = app.modelRequests.lastFailures(agents.keys)

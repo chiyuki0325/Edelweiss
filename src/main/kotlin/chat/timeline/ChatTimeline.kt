@@ -50,6 +50,22 @@ class ChatTimeline(
             .toList()
             .asReversed()
 
+    internal data class MessageActivity(val lastMessageAtMs: Long?, val pendingMessages: Int)
+
+    internal fun messageActivity(handledUpToSeq: Long): MessageActivity {
+        var latest: Long? = null
+        var pending = 0
+        for (entry in nodes.sequencedValues().reversed()) {
+            val node = entry.node as? ChatNode.Message ?: continue
+            if (node.message.isMyself || node.message.isSelfSent || node.deletedAt != null) continue
+            if (latestChange(node.message.messageId) is ChatNode.MessageDeleted) continue
+            if (latest == null) latest = node.receivedAt.toEpochMilliseconds()
+            if (node.seq <= handledUpToSeq) break
+            pending++
+        }
+        return MessageActivity(latest, pending)
+    }
+
     fun snapshot(): List<ChatNode> = nodes.values.map { it.node }
 
     fun restore(

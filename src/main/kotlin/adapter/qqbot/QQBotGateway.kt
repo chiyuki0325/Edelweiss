@@ -9,6 +9,7 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -46,7 +47,7 @@ internal class QQBotGateway(
     private val logger = LoggerFactory.getLogger(javaClass)
     @Volatile private var sessionId: String? = null
     @Volatile private var lastSeq: Long? = null
-    @Volatile var isConnected = false
+    @Volatile var connectedAtMs: Long? = null
         private set
 
     suspend fun run() {
@@ -60,7 +61,7 @@ internal class QQBotGateway(
                 logger.warn("QQ Bot gateway connection failed: {}", error.message ?: error::class.simpleName)
                 GatewayClose(null, false)
             } finally {
-                isConnected = false
+                connectedAtMs = null
             }
             if (!currentCoroutineContext().isActive) break
 
@@ -115,7 +116,7 @@ internal class QQBotGateway(
                                         requireNotNull(data) { "QQ Bot READY has no data" },
                                     )
                                     sessionId = ready.sessionId
-                                    isConnected = true
+                                    connectedAtMs = Clock.System.now().toEpochMilliseconds()
                                     ready.user?.let { user ->
                                         onReady(
                                             ChatUser(
@@ -130,7 +131,7 @@ internal class QQBotGateway(
                                 }
 
                                 "RESUMED" -> {
-                                    isConnected = true
+                                    connectedAtMs = Clock.System.now().toEpochMilliseconds()
                                     logger.info("QQ Bot gateway resumed")
                                 }
 
@@ -242,7 +243,7 @@ internal class QQBotGateway(
         } catch (error: Exception) {
             logger.warn("QQ Bot gateway connection ended: {}", error.message ?: error::class.simpleName)
         }
-        return GatewayClose(closeCode, isConnected)
+        return GatewayClose(closeCode, connectedAtMs != null)
     }
 
     private fun clearSession() {

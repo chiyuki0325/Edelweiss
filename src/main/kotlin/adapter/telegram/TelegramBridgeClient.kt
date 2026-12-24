@@ -37,6 +37,7 @@ class TelegramBridgeClient(private val config: TelegramConfig) : AutoCloseable {
         }
     }
     private class Connection(val socket: DefaultWebSocketSession) {
+        val connectedAtMs = Clock.System.now().toEpochMilliseconds()
         val active = AtomicBoolean(true)
         val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()
     }
@@ -44,7 +45,8 @@ class TelegramBridgeClient(private val config: TelegramConfig) : AutoCloseable {
     @Volatile
     private var connection: Connection? = null
 
-    val isConnected: Boolean get() = connection?.active?.get() == true
+    val connectedAtMs: Long? get() = connection?.takeIf { it.active.get() }?.connectedAtMs
+    val isConnected: Boolean get() = connectedAtMs != null
 
     suspend fun run(onEvent: suspend (JsonObject, Instant) -> Unit) {
         coroutineScope {

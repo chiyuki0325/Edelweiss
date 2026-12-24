@@ -147,6 +147,10 @@ class ChatSession(
     val events: ChatEventRepository get() = repository
     internal val messageIds get() = timeline.messageIds
 
+    internal suspend fun messageActivity() = agent?.let { owner ->
+        owner.withHistoryLock { timeline.messageActivity(owner.handledUpToSeq) }
+    }
+
     internal suspend fun recentHistory(): List<ChatNode> =
         requireNotNull(agent).withHistoryLock { timeline.snapshot() }
 

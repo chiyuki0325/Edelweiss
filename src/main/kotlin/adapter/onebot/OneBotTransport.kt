@@ -35,6 +35,7 @@ internal class OneBotTransport(
     }
 
     private class Connection(val socket: DefaultWebSocketServerSession, val selfId: String) {
+        val connectedAtMs = Clock.System.now().toEpochMilliseconds()
         val pending = ConcurrentHashMap<String, Exchange>()
     }
 
@@ -101,7 +102,8 @@ internal class OneBotTransport(
         }
     }
 
-    val isConnected: Boolean get() = connection.get() != null
+    val connectedAtMs: Long? get() = connection.get()?.connectedAtMs
+    val isConnected: Boolean get() = connectedAtMs != null
     val selfId: String? get() = connection.get()?.selfId
 
     fun start() {

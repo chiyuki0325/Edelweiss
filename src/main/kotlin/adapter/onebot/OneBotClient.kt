@@ -92,7 +92,7 @@ class OneBotClient(
     @Volatile private var client: OneBotTransport? = null
     private var contacts: OneBotContacts? = null
     override val platform = "onebot"
-    override val isConnected: Boolean get() = client?.isConnected == true
+    override val connectedAtMs: Long? get() = client?.connectedAtMs
 
     override val isRunning: Boolean get() = job?.isActive == true
 

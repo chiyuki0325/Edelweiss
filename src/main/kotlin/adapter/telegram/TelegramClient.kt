@@ -93,7 +93,7 @@ class TelegramClient(
     private val availableReactionCache = ConcurrentHashMap<String, AvailableReactionCache>()
 
     override val platform = "telegram"
-    override val isConnected: Boolean get() = client?.isConnected == true
+    override val connectedAtMs: Long? get() = client?.connectedAtMs
 
     override val isRunning: Boolean get() = job?.isActive == true
 
