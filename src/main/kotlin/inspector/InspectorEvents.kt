@@ -105,7 +105,8 @@ internal class InspectorEvents {
         when (event.event) {
             null, is AgentEvent.RunEnded, is AgentEvent.TaskStarted, is AgentEvent.TaskCompleted,
             is AgentEvent.RequestFailed, is AgentEvent.RequestCompleted,
-            is AgentEvent.CompactionFailed, is AgentEvent.CompactionCompleted -> refreshTopology()
+            is AgentEvent.CompactionStarted, is AgentEvent.CompactionFailed,
+            is AgentEvent.CompactionCompleted -> refreshTopology()
             else -> Unit
         }
     }

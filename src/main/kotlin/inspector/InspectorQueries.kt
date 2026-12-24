@@ -27,6 +27,8 @@ internal data class Node(
     val taskId: Long? = null,
     val debounceWindow: ChatAgentScheduler.DebounceWindow? = null,
     val failure: String? = null,
+    val modelName: String? = null,
+    val compacting: Boolean? = null,
     @kotlinx.serialization.Transient val chatId: String? = null,
 )
 
@@ -110,6 +112,8 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             nodes += Node(
                 "agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId,
                 chatId = agent.chatId,
+                modelName = app.config.models[agent.model]?.model ?: agent.model,
+                compacting = agent.isCompacting,
                 failure = runFailures[id] ?: failure?.let { row ->
                     row.error?.let { it.status?.let { code -> "HTTP $code" } ?: it.type.substringAfterLast('.') }
                         ?: row.status
