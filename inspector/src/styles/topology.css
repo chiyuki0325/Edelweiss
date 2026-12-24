@@ -92,8 +92,10 @@
 .card small {
   font-size: 12px;
 }
+.card-model,
+.card-compacting,
 .card-stream,
-.card-call > div {
+.card-call {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -107,8 +109,19 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.card-call > div {
+.card-model > svg {
+  font-size: 14px;
+}
+.card-compacting {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.card-call > span {
   font-weight: 600;
+}
+.card-call > small.ellipsis {
+  flex: 1;
 }
 .card-call svg,
 .card-stream svg {

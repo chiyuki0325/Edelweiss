@@ -9,6 +9,8 @@ export interface Item {
   state: string | null
   instanceId: string | null
   taskId: number | null
+  modelName?: string | null
+  compacting?: boolean | null
   failure?: string | null
   debounceWindow?: { startMs: number; endMs: number } | null
   members?: string[]

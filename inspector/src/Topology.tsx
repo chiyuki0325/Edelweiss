@@ -25,8 +25,9 @@ import {
   MapRegular,
 } from '@fluentui/react-icons'
 import { subtitle, title, triggerLabels, type ActivityPreview, type Graph, type Item } from './protocol'
-import { Action, Glyph, Status, tone } from './ui'
+import { Action, Glyph, Spinner, Status, tone } from './ui'
 import { feed, useFeed } from './live'
+import { ModelIcon } from './ModelIcon'
 import { ToolIcon } from './tools'
 
 type Card = Node<
@@ -52,11 +53,9 @@ function AgentActivity({ preview }: { preview: ActivityPreview }) {
   if (preview.toolName) {
     return (
       <div className="card-call" title={[preview.toolName, text].filter(Boolean).join('\n')}>
-        <div>
-          <ToolIcon name={preview.toolName} />
-          <span className="ellipsis">{preview.toolName}</span>
-          {preview.count > 1 && <small>+{preview.count - 1}</small>}
-        </div>
+        <ToolIcon name={preview.toolName} />
+        <span className="ellipsis">{preview.toolName}</span>
+        {preview.count > 1 && <small>+{preview.count - 1}</small>}
         {text && <small className="ellipsis">{text}</small>}
       </div>
     )
@@ -83,7 +82,7 @@ function CardNode({ id, data, selected }: NodeProps<Card>) {
   return (
     <div
       className={'card ' + tone(item) + (selected ? ' chosen' : '') + (active ? ' lit' : '')}
-      title={[title(item), item.key, failure].filter(Boolean).join('\n')}
+      title={[title(item), item.key, item.modelName, failure].filter(Boolean).join('\n')}
     >
       {incoming && <Handle type="target" position={horizontal || data.side ? Position.Left : Position.Top} />}
       {data.branch && <Handle id="side" type="source" position={Position.Right} />}
@@ -110,13 +109,25 @@ function CardNode({ id, data, selected }: NodeProps<Card>) {
             </span>
           )}
         </div>
+        {item.modelName && (
+          <small className="card-model">
+            <ModelIcon name={item.modelName} />
+            <span className="ellipsis">{item.modelName}</span>
+            {item.compacting && (
+              <span className="card-compacting">
+                <Spinner size="extra-tiny" aria-hidden />
+                压缩中
+              </span>
+            )}
+          </small>
+        )}
         {preview ? (
           <AgentActivity preview={preview} />
         ) : failure ? (
           <small className="ellipsis failure-summary">{failure}</small>
-        ) : (
+        ) : item.label !== 'CHAT' || !item.modelName ? (
           <small className="ellipsis">{subtitle(item)}</small>
-        )}
+        ) : null}
       </div>
       {outgoing && <Handle id="main" type="source" position={horizontal ? Position.Right : Position.Bottom} />}
     </div>

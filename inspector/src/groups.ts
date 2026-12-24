@@ -12,6 +12,7 @@ export function groupIdle(graph: Graph, expanded: Set<string>): Graph {
       edge.kind !== 'associated' ||
       n?.label !== 'VISION' ||
       n.state !== 'IDLE' ||
+      n.compacting ||
       n.failure ||
       owners.has(n.id)
     ) {
