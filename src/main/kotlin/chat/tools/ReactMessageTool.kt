@@ -81,14 +81,16 @@ fun reactMessageTool(
         )
         null
     }
-    val allowed = available?.filterNot { it in disabledReactions }
+    val emoji = adapter.normalizeReactionEmoji(args.emoji)
+    val disabled = disabledReactions.map(adapter::normalizeReactionEmoji)
+    val allowed = available?.filterNot { it in disabled }
 
-    if (allowed != null && args.emoji !in allowed) {
+    if (allowed != null && emoji !in allowed) {
         return@typedTool ToolOutcome.error(reactionNotAllowedMessage(args.emoji, allowed))
     }
 
     try {
-        adapter.sendReaction(messageId, args.emoji)
+        adapter.sendReaction(messageId, emoji)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -96,7 +98,7 @@ fun reactMessageTool(
             "react_message failed: chatId={} messageId={} emoji={}",
             adapter.chatId,
             args.messageId,
-            args.emoji,
+            emoji,
             error,
         )
         val allowedHint = allowed
@@ -112,13 +114,13 @@ fun reactMessageTool(
         "react_message called: chatId={} messageId={} emoji={}",
         adapter.chatId,
         args.messageId,
-        args.emoji,
+        emoji,
     )
     ToolOutcome.json(
         element = buildJsonObject {
             put("ok", true)
             put("message_id", args.messageId)
-            put("emoji", args.emoji)
+            put("emoji", emoji)
         },
         stillWorking = false,
     )

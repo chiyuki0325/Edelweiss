@@ -34,6 +34,9 @@ open class TelegramAdapter(
         return client.downloadMedia(ref)
     }
 
+    override fun normalizeReactionEmoji(emoji: String): String =
+        if (emoji == "❤\uFE0F") "❤" else emoji
+
     override suspend fun sendReaction(messageId: String, emoji: String) =
         client.sendReaction(chatId, messageId, emoji)
 

@@ -69,6 +69,8 @@ interface HistoryAdapter : Adapter {
 }
 
 interface ReactionAdapter : Adapter {
+    fun normalizeReactionEmoji(emoji: String): String = emoji
+
     suspend fun sendReaction(messageId: String, emoji: String)
 
     /** 当前 chat 允许的普通 emoji reaction；由平台侧查询，不含自定义或付费 reaction。 */
