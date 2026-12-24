@@ -66,6 +66,9 @@ mcpServers:
       # STREAMABLE_HTTP：单个 HTTP 端点；SSE：旧版 HTTP+SSE 传输。headers 附在每个请求上
       type: STREAMABLE_HTTP
       url: "https://example.com/mcp"
+      # 默认逐个暴露工具。开启折叠后，模型通过 list_mcp_tools 和 call_mcp_tool 发现和调用工具。
+      # folded: true
+      # description: "Search and read project documents."
       headers:
         Authorization: "Bearer ${MCP_TOKEN}"
 

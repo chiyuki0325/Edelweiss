@@ -50,6 +50,10 @@ data class McpServerConfig(
     /** 单次请求的超时秒数；不写时用 SDK 默认值。 */
     val timeoutSec: Long? = null,
     val tools: JsonObject = JsonObject(emptyMap()),
+    /** 折叠后，模型通过 list_mcp_tools 和 call_mcp_tool 发现和调用该条目的工具。 */
+    val folded: Boolean = false,
+    /** 在 list_mcp_tools 中展示的条目能力简介。 */
+    val description: String? = null,
 ) {
     init {
         when (type) {
@@ -86,7 +90,7 @@ data class McpServerConfig(
     /**
      * 连接身份：连接参数完全相同的条目共用同一条连接。
      *
-     * [tools] 与 [timeoutSec] 属于装配策略，不参与身份。
+     * 工具暴露方式、条目简介和请求超时均由各条目独立配置。
      */
     val connectionKey: String = listOf(
         type.name,

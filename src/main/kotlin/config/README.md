@@ -10,6 +10,8 @@
 
 `mcpServers`定义MCP server（`STDIO` / `STREAMABLE_HTTP` / `SSE`三种传输，连接字段按`type`平铺），`chats`通过`mcp_servers`按名引用；只有被引用的条目才会连接。条目的`tools`是工具映射：写了就是白名单，值是暴露给模型的名字、`true`（原名）或`false`（不暴露），不写则全部工具按原名暴露。
 
+条目默认直接暴露工具。设置 `folded: true` 后，模型通过 `list_mcp_tools` 查看工具定义，通过 `call_mcp_tool` 调用工具。可选的 `description` 向模型介绍该条目的能力。详见 [MCP 工具暴露方式](../integrations/mcp/README.md#工具暴露方式)。
+
 ## 应用装配
 
 `Main.kt`通过`AppConfig.load()`加载`AppConfig`，交给`EdelweissApp`自底向上构造全部单例。`chats`的key是完整chat ID，同时决定启用哪些平台、创建哪些chat级Adapter。仅填写平台连接参数不会自动创建chat。每个chat通过`model`引用`models`里的配置项，默认是`primary`；引用不存在的模型会在`AppConfig`初始化时失败。

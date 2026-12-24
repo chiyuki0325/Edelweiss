@@ -61,6 +61,8 @@ class McpServer internal constructor(
     val name: String,
     val connection: McpConnection,
     val toolMapping: Map<String, McpToolExposure>,
+    val folded: Boolean,
+    val description: String?,
     val requestOptions: RequestOptions?,
 )
 
@@ -97,6 +99,8 @@ class McpClientManager(
                 name = name,
                 connection = connection,
                 toolMapping = config.toolMapping,
+                folded = config.folded,
+                description = config.description,
                 // 没写 timeoutSec 时用 SDK 默认的 60 秒
                 requestOptions = config.timeoutSec?.let { RequestOptions().copy(timeout = it.seconds) },
             )

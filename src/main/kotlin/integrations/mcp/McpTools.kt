@@ -27,6 +27,7 @@ fun mcpTools(
     manager: McpClientManager,
     workspaceRuntime: WorkspaceRuntime,
 ): List<AgentTool> = buildList {
+    val folded = mutableListOf<McpToolBinding>()
     val resourceServers = mutableListOf<McpServer>()
     for (serverName in serverNames) {
         val server = manager.server(serverName) ?: continue
@@ -38,11 +39,15 @@ fun mcpTools(
                 McpToolExposure.Original -> remote.name
                 is McpToolExposure.Renamed -> exposure.name
             }
-            add(mcpTool(exposedName, remote, server, workspaceRuntime))
+            val binding = McpToolBinding(server, exposedName, remote)
+            if (server.folded) folded += binding else add(binding.asAgentTool(workspaceRuntime))
         }
         if (server.connection.supportsResources) {
             resourceServers += server
         }
+    }
+    if (folded.isNotEmpty()) {
+        addAll(foldedMcpTools(folded, workspaceRuntime))
     }
     if (resourceServers.isNotEmpty()) {
         add(listMcpResourcesTool(resourceServers))
@@ -50,13 +55,15 @@ fun mcpTools(
     }
 }
 
-private fun mcpTool(
-    exposedName: String,
-    remote: Tool,
-    server: McpServer,
-    workspaceRuntime: WorkspaceRuntime,
-): AgentTool = agentTool(
-    name = exposedName,
+/** [name] 是当前 chat 可见的工具名，向 server 发请求时使用 [remote] 的原名。 */
+internal data class McpToolBinding(
+    val server: McpServer,
+    val name: String,
+    val remote: Tool,
+)
+
+private fun McpToolBinding.asAgentTool(workspaceRuntime: WorkspaceRuntime): AgentTool = agentTool(
+    name = name,
     description = remote.description,
     parameters = remote.inputSchema.toJsonObject(),
     lane = ToolExecutionLane.PARALLEL,
@@ -67,7 +74,14 @@ private fun mcpTool(
 ) { arguments ->
     val params = arguments as? JsonObject
         ?: return@agentTool ToolOutcome.error("Tool arguments must be a JSON object.")
-    try {
+    call(params, workspaceRuntime)
+}
+
+internal suspend fun McpToolBinding.call(
+    params: JsonObject,
+    workspaceRuntime: WorkspaceRuntime,
+): ToolOutcome {
+    return try {
         val result = server.connection.client.callTool(
             CallToolRequest(CallToolRequestParams(name = remote.name, arguments = params)),
             server.requestOptions,
@@ -81,7 +95,7 @@ private fun mcpTool(
 }
 
 /** 远端工具的入参 schema 原样交给模型；没有 `properties` 时补一个空的，与内置工具的 schema 形状一致。 */
-private fun ToolSchema.toJsonObject(): JsonObject {
+internal fun ToolSchema.toJsonObject(): JsonObject {
     val encoded = McpJson.encodeToJsonElement(ToolSchema.serializer(), this) as JsonObject
     return if ("properties" in encoded) encoded else JsonObject(encoded + ("properties" to JsonObject(emptyMap())))
 }
