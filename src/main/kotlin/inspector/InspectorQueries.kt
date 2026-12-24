@@ -227,6 +227,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         put("model", agent.model)
         put("modelName", app.config.models[agent.model]?.model)
         put("contextWindowTokens", agent.contextWindowTokens)
+        put("maxContextTokens", agent.maxContextTokens)
         put("cacheUsage", json(agent.cacheUsage))
         put("persistJournal", agent.persistJournal)
         put("evictable", agent.evictable)
