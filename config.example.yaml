@@ -69,6 +69,8 @@ mcpServers:
       # 默认逐个暴露工具。开启折叠后，模型通过 list_mcp_tools 和 call_mcp_tool 发现和调用工具。
       # folded: true
       # description: "Search and read project documents."
+      # 服务拒绝 SDK 自动添加的 Mcp-Method 和 Mcp-Name 请求头时可开启。
+      # omitMethodHeaders: true
       headers:
         Authorization: "Bearer ${MCP_TOKEN}"
 

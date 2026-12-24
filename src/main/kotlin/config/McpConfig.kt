@@ -54,6 +54,8 @@ data class McpServerConfig(
     val folded: Boolean = false,
     /** 在 list_mcp_tools 中展示的条目能力简介。 */
     val description: String? = null,
+    /** 部分 Streamable HTTP 服务会拒绝 SDK 自动添加的 Mcp-Method 和 Mcp-Name 请求头。 */
+    val omitMethodHeaders: Boolean = false,
 ) {
     init {
         when (type) {
@@ -98,6 +100,7 @@ data class McpServerConfig(
         args.joinToString(" "),
         environment.entries.joinToString(" ") { "${it.key}=${it.value}" },
         url.orEmpty(),
+        omitMethodHeaders.toString(),
         requestHeaders.entries.joinToString(" ") { "${it.key}=${it.value}" },
     ).joinToString(" ")
 }

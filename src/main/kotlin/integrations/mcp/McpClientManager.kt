@@ -163,7 +163,13 @@ class McpClientManager(
         McpTransportType.STREAMABLE_HTTP -> StreamableHttpClientTransport(
             client = httpClient,
             url = requireNotNull(url),
-            requestBuilder = { requestHeaders.forEach { (name, value) -> header(name, value) } },
+            requestBuilder = {
+                if (omitMethodHeaders) {
+                    headers.remove("Mcp-Method")
+                    headers.remove("Mcp-Name")
+                }
+                requestHeaders.forEach { (name, value) -> header(name, value) }
+            },
         )
 
         McpTransportType.SSE -> SseClientTransport(

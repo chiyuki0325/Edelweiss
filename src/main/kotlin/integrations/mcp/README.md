@@ -29,6 +29,8 @@ chat 引用的条目 → 各条目的 tools 映射 → 直接暴露 → 每个�
 - `STDIO`：自己拉起子进程，stdin / stdout 收发 JSON-RPC，stderr 交给 SDK 记日志。关闭时先关 stdin 等它退出，超时 SIGTERM，再不行连同子进程树强杀。
 - `STREAMABLE_HTTP`与`SSE`：共用一个装了 SSE 插件的 Ktor 客户端，条目里的`headers`附在每个请求上。
 
+部分 Streamable HTTP 服务会拒绝 SDK 自动添加的 `Mcp-Method` 和 `Mcp-Name` 请求头。这类条目可设置 `omitMethodHeaders: true` 移除这两个请求头。默认保留，两种设置各自建立连接。
+
 ## 工具结果
 
 文本原样保留；图片、音频和二进制资源解码后写进工作区的`scratchpad`，结果里只留一行文件路径。内嵌的文本资源带 uri 内联，resource link 只给 uri。
