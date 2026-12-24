@@ -248,6 +248,7 @@ export interface AgentInfo {
   model: string
   modelName: string
   contextWindowTokens: number
+  maxContextTokens: number | null
   lastActiveAt: string
   pool: string
   chatId: string

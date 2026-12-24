@@ -107,6 +107,29 @@
 .settings-list p + .code {
   margin-top: 10px;
 }
+.usage-bar {
+  width: 100%;
+  display: block;
+  margin: 0;
+  height: 5px;
+  border-radius: 4px;
+  border: 0;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--accent);
+}
+.usage-bar::-webkit-progress-bar {
+  background: var(--line);
+}
+.usage-bar::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 4px;
+}
+.usage-bar::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 4px;
+}
+
 .block {
   border-radius: 8px;
   background: var(--surface);

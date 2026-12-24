@@ -82,6 +82,8 @@ function Overview({
   related: ReactNode
 }) {
   const latest = info.cacheUsage.latest
+  const input = latest?.inputTokens ?? 0
+  const threshold = info.maxContextTokens
   return (
     <>
       {info.lastRun && (info.lastRun.error || info.lastRun.endReason === 'MAX_STEPS') ? (
@@ -90,23 +92,44 @@ function Overview({
         info.failure && <RequestFailure key={info.failure.id} row={info.failure} />
       )}
       <div className="overview-col">
-        <Block name="运行信息">
-          <Field icon={<ModelIcon name={info.modelName ?? info.model} />} label="模型">
-            {info.modelName ?? info.model}
-          </Field>
-          <Field icon={<Memory16Regular />} label="上下文窗口">
-            {num(info.contextWindowTokens)} tokens
-          </Field>
-          <Field icon={<CalendarClockRegular />} label="最近活跃">
-            <span title={new Date(info.lastActiveAt).toLocaleString()}>{time(info.lastActiveAt)}</span>
-          </Field>
-          <Field icon={<DatabaseRegular />} label="历史记录">
-            {info.persistJournal ? '持久化' : '仅内存'}
-          </Field>
-          <Field icon={<LayerRegular />} label="运行池">
-            {info.pool}
-          </Field>
-        </Block>
+        <Section name="运行信息">
+          <div className="settings-list">
+            <div className="block">
+              <Field icon={<ModelIcon name={info.modelName ?? info.model} />} label="模型">
+                {info.modelName ?? info.model}
+              </Field>
+              <Field icon={<CalendarClockRegular />} label="最近活跃">
+                <span title={new Date(info.lastActiveAt).toLocaleString()}>{time(info.lastActiveAt)}</span>
+              </Field>
+              <Field icon={<DatabaseRegular />} label="历史记录">
+                {info.persistJournal ? '持久化' : '仅内存'}
+              </Field>
+              <Field icon={<LayerRegular />} label="运行池">
+                {info.pool}
+              </Field>
+            </div>
+            {node.label === 'CHAT' && threshold != null && (
+              <div className="block">
+                <div className="context-usage">
+                  <Field icon={<Memory16Regular />} label="上下文占用">
+                    {input > 0 ? percent(input, threshold) : '暂无数据'}
+                  </Field>
+                  {input > 0 && (
+                    <progress
+                      className="usage-bar"
+                      aria-label="最近一次请求输入占自动压缩阈值的比例"
+                      value={input}
+                      max={threshold}
+                    />
+                  )}
+                  <small title="最近一次请求的输入量 / 自动压缩阈值">
+                    {input > 0 ? num(input) : '—'} / {num(threshold)} tokens
+                  </small>
+                </div>
+              </div>
+            )}
+          </div>
+        </Section>
         <Block name="缓存命中率">
           <Field label="最近一次请求">
             <b>{latest ? percent(latest.cacheReadTokens, latest.inputTokens) : '暂无数据'}</b>

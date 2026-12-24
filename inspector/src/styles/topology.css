@@ -110,6 +110,7 @@
   white-space: nowrap;
 }
 .card-model > svg {
+  transform: translateY(1px);
   font-size: 14px;
 }
 .card-compacting {

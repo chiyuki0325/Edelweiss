@@ -18,6 +18,16 @@
   justify-content: center;
   overflow-wrap: anywhere;
 }
+.context-usage {
+  padding: 0 14px 10px;
+}
+.context-usage .field {
+  padding-inline: 0;
+}
+.context-usage small {
+  display: block;
+  margin-top: 6px;
+}
 .overview-col {
   display: flex;
   flex-direction: column;

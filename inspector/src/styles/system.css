@@ -47,27 +47,8 @@
 .memory .row span:last-child {
   color: var(--muted);
 }
-.memory progress {
-  width: 100%;
-  display: block;
+.memory .usage-bar {
   margin-top: 9px;
-  height: 5px;
-  border-radius: 4px;
-  border: 0;
-  overflow: hidden;
-  background: var(--line);
-  accent-color: var(--accent);
-}
-.memory progress::-webkit-progress-bar {
-  background: var(--line);
-}
-.memory progress::-webkit-progress-value {
-  background: var(--accent);
-  border-radius: 4px;
-}
-.memory progress::-moz-progress-bar {
-  background: var(--accent);
-  border-radius: 4px;
 }
 .machine-info {
   padding: 4px 22px 4px 76px;

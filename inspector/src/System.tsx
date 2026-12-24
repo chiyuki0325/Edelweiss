@@ -41,7 +41,7 @@ function Memory({ label, used, total }: { label: string; used: number; total: nu
           {bytes(used)} / {bytes(total)}　{percent}%
         </span>
       </div>
-      <progress aria-label={label} max="100" value={percent} />
+      <progress className="usage-bar" aria-label={label} max="100" value={percent} />
     </div>
   )
 }
