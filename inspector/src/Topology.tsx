@@ -70,6 +70,50 @@ function AgentActivity({ preview }: { preview: ActivityPreview }) {
   )
 }
 
+function CardTime({ since, connection }: { since: number; connection: boolean }) {
+  const [now, setNow] = useState(Date.now)
+  const seconds = Math.max(0, Math.floor((now - since) / 1000))
+  const interval = seconds < 60 ? 1000 : 60000
+  useEffect(() => {
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), interval)
+    return () => window.clearInterval(timer)
+  }, [since, interval])
+  const elapsed =
+    seconds < 60 ? seconds + ' 秒' :
+    seconds < 3600 ? Math.floor(seconds / 60) + ' 分钟' :
+    seconds < 86400 ? Math.floor(seconds / 3600) + ' 小时' :
+    Math.floor(seconds / 86400) + ' 天'
+  const label = connection ? '连接时间' : '最近收到消息'
+  return (
+    <time title={label + ' ' + new Date(since).toLocaleString()}>
+      {connection ? elapsed : seconds < 5 ? '刚刚' : elapsed + '前'}
+    </time>
+  )
+}
+
+function CardSubtitle({ item }: { item: Item }) {
+  if (item.kind === 'client' && item.sessionCount != null) {
+    return (
+      <small className="card-summary">
+        <span className="ellipsis">{item.sessionCount} 个会话</span>
+        {item.connectedAtMs != null && <CardTime since={item.connectedAtMs} connection />}
+      </small>
+    )
+  }
+  if (item.kind === 'chat' && item.pendingMessages != null) {
+    if (item.lastMessageAtMs == null) return <small>暂无消息</small>
+    return (
+      <small className="card-summary">
+        <span className="ellipsis">{item.pendingMessages ? item.pendingMessages + ' 条待处理' : '最近消息'}</span>
+        <CardTime since={item.lastMessageAtMs} connection={false} />
+      </small>
+    )
+  }
+  if (item.label === 'CHAT' && item.modelName) return null
+  return <small className="ellipsis">{subtitle(item)}</small>
+}
+
 function CardNode({ id, data, selected }: NodeProps<Card>) {
   const { item, horizontal, incoming, outgoing } = data
   const updateNode = useUpdateNodeInternals()
@@ -125,9 +169,9 @@ function CardNode({ id, data, selected }: NodeProps<Card>) {
           <AgentActivity preview={preview} />
         ) : failure ? (
           <small className="ellipsis failure-summary">{failure}</small>
-        ) : item.label !== 'CHAT' || !item.modelName ? (
-          <small className="ellipsis">{subtitle(item)}</small>
-        ) : null}
+        ) : (
+          <CardSubtitle item={item} />
+        )}
       </div>
       {outgoing && <Handle id="main" type="source" position={horizontal ? Position.Right : Position.Bottom} />}
     </div>

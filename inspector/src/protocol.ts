@@ -11,6 +11,10 @@ export interface Item {
   taskId: number | null
   modelName?: string | null
   compacting?: boolean | null
+  connectedAtMs?: number | null
+  sessionCount?: number | null
+  lastMessageAtMs?: number | null
+  pendingMessages?: number | null
   failure?: string | null
   debounceWindow?: { startMs: number; endMs: number } | null
   members?: string[]

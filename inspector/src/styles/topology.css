@@ -92,6 +92,16 @@
 .card small {
   font-size: 12px;
 }
+.card-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.card-summary time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
 .card-model,
 .card-compacting,
 .card-stream,
