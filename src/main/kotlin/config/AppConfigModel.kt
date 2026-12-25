@@ -566,6 +566,7 @@ data class ModelConfig(
      */
     val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
     val proxy: Proxy? = null,
+    val trailingPromptAsDeveloper: Boolean = apiFormat == ModelApiFormat.RESPONSES,
 ) {
     init {
         require(maxConcurrency == null || maxConcurrency > 0) {
@@ -582,6 +583,7 @@ data class ModelConfig(
                 "apiKey=***, " +
                 "model=$model, " +
                 "apiFormat=$apiFormat, " +
+                "trailingPromptAsDeveloper=$trailingPromptAsDeveloper, " +
                 "maxImagesAllowed=$maxImagesAllowed, " +
                 "timeoutSec=$timeoutSec, " +
                 "maxConcurrency=$maxConcurrency, " +

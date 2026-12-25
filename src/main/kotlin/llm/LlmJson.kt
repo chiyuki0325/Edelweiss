@@ -23,6 +23,9 @@ internal fun buildRequestBody(
     block()
 }
 
+internal fun LlmMessage.User.openAiRole(model: ModelConfig): String =
+    if (isTrailingPrompt && model.trailingPromptAsDeveloper) "developer" else "user"
+
 internal fun toolsAsChatJson(tools: List<LlmTool>): JsonArray = buildJsonArray {
     tools.forEach { tool ->
         add(

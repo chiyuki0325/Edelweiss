@@ -215,7 +215,7 @@ class ResponsesApi(
                     when (message) {
                         is LlmMessage.User -> add(
                             buildJsonObject {
-                                put("role", "user")
+                                put("role", message.openAiRole(model))
                                 put("content", inputContentToResponsesJson(message.content))
                             },
                         )

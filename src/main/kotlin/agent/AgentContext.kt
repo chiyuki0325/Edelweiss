@@ -167,7 +167,7 @@ class AgentContext(
         val rendered = buildPrefix(data.leading, entries, data.checkpoint)
         val trailing = trailingPrompt()?.takeIf { it.isNotBlank() }
         val messages = if (trailing == null) rendered else {
-            rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)))
+            rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)), isTrailingPrompt = true)
         }
         return Snapshot(
             seq = data.through + 1,

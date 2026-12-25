@@ -148,6 +148,7 @@ sealed interface LlmMessage {
     @SerialName("user")
     data class User(
         val content: List<LlmInputContent>,
+        val isTrailingPrompt: Boolean = false,
     ) : LlmMessage
 
     @Serializable
