@@ -420,12 +420,8 @@ class ChatSession(
     suspend fun accept(event: ChatEvent, acknowledge: () -> Unit = {}) {
         val running = requireNotNull(state) { "Chat session stopped: $chatId" }
         val message = event.payload as? ChatEventPayload.Message
-        val command = when (val first = message?.content?.firstOrNull()) {
-            is ChatContent.Command -> first
-            is ChatContent.Text -> parseCommand(first.text)
-            else -> null
-        }
-        if (command?.name == "inspect" && message != null && isAddressedToMe(command)) {
+        val command = message?.leadingCommand()
+        if (command?.name == "inspect" && isAddressedToMe(command)) {
             repository.write { acknowledge() }
             if (!message.isMyself && !message.isSelfSent && chatConfig.inspector.allows(message.sender?.id)) {
                 inspectorLink?.let { running.notice("[$INSPECT_LABEL](${it(chatId)})", disableLinkPreview = true) }
@@ -475,6 +471,12 @@ class ChatSession(
         }
     }
 
+    private fun ChatEventPayload.Message.leadingCommand() = when (val first = content.firstOrNull()) {
+        is ChatContent.Command -> first
+        is ChatContent.Text -> parseCommand(first.text)
+        else -> null
+    }
+
     private suspend fun handleMessageSafely(running: RunningState, node: ChatNode.Message) {
         try {
             handleMessage(running, node)
@@ -500,7 +502,7 @@ class ChatSession(
                 Json.encodeToString(preview), text.length,
             )
         }
-        val command = payload.content.firstOrNull() as? ChatContent.Command
+        val command = payload.leadingCommand()
         if (command != null) {
             if (!isAddressedToMe(command)) {
                 logger.info(
@@ -581,10 +583,16 @@ class ChatSession(
         }
     }
 
-    /** 切换离线状态：先落盘再改内存，写失败时状态不变，调用方也不会发通知。 */
     private suspend fun setOffline(running: RunningState, offline: Boolean) {
-        modeRepository.save(chatId, offline)
-        if (offline) running.scheduler.goOffline() else running.scheduler.goOnline()
+        // 写库期间防抖也可能到期，离线先阻断，恢复在线则等写入成功。
+        if (offline) running.scheduler.goOffline()
+        try {
+            modeRepository.save(chatId, offline)
+        } catch (error: Exception) {
+            if (offline) running.scheduler.goOnline()
+            throw error
+        }
+        if (!offline) running.scheduler.goOnline()
     }
 
     private fun compactInBackground(running: RunningState) {

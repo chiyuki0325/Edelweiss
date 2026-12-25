@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.chat
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.GatedLlm
+import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.gatedTool
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.scriptedLlm
@@ -126,6 +127,24 @@ class ChatAgentSchedulerTest {
         // 回到在线，攒下的消息重新进入防抖，到期后正常拉起。
         scheduler.goOnline()
         withTimeout(5_000) { while (agent.state.value != AgentState.REASONING) delay(5.milliseconds) }
+    }
+
+    @Test
+    fun `offline stops a chat reply when the timer has already fired`() = runBlocking {
+        val agent = newTestAgent("chat-agent", GatedLlm()).also { agents += it }
+        val scheduler = ChatAgentScheduler(agent, debounce).also { schedulers += it }
+        val started = CompletableDeferred<Unit>()
+        val ended = CompletableDeferred<AgentEvent.RunEnded>()
+        agent.addEventListener {
+            if (it is AgentEvent.RunStarted) started.complete(Unit)
+            if (it is AgentEvent.RunEnded) ended.complete(it)
+        }
+
+        scheduler.onMessage()
+        withTimeout(5_000) { started.await() }
+        scheduler.goOffline()
+        assertEquals(RunEndReason.INTERRUPTED, withTimeout(5_000) { ended.await() }.reason)
+        assertEquals(null, scheduler.debounceWindow)
     }
 
     @Test

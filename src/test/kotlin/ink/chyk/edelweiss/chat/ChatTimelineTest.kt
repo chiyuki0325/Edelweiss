@@ -346,7 +346,7 @@ class ChatTimelineTest {
     fun `a message following a rename still delivers its command`(): Unit = runBlocking {
         withSession { app, session ->
             session.accept(ChatEvent(chatId, now, now, msg("A", "早")))
-            val renamed = Message("B", listOf(Command("offline")), alice.copy(displayName = "Alicia"))
+            val renamed = Message("B", listOf(Text("/offline")), alice.copy(displayName = "Alicia"))
             session.accept(ChatEvent(chatId, now, now, renamed))
             val history = session.recentHistory()
             assertIs<ChatNode.UserProfile>(history[0])

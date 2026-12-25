@@ -211,6 +211,9 @@ class ChatAgentScheduler(
         // 只要进入任一阻断就撤掉待命中的防抖定时器；批次状态留着，解除后再续上。
         cancelTimer()
         setDebounceWaiting(false)
+        if (reason == HoldReason.OFFLINE && runTriggers.any { it is ChatTrigger.Message }) {
+            agent.interrupt()
+        }
     }
 
     override fun onReleased(reason: HoldReason) {
@@ -340,7 +343,6 @@ class ChatAgentScheduler(
         )
     }
 
-    /** 进入离线：之后任何输入都不再拉起运行，已经在跑的那一轮不打断。 */
     fun goOffline() = hold(HoldReason.OFFLINE)
 
     /** 回到在线：解除离线阻断后立刻重新评估。 */
