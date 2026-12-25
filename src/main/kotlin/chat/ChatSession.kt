@@ -26,6 +26,7 @@ import ink.chyk.edelweiss.chat.model.parseCommand
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
+import ink.chyk.edelweiss.chat.prompt.renderActiveBackgroundTasksXml
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
 import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
 import ink.chyk.edelweiss.chat.timeline.ChatMutation
@@ -226,6 +227,7 @@ class ChatSession(
                     restoreSources = ::restoreHistory,
                     persistState = { cutoff -> repository.saveTitle(chatId, timeline.titleAt(cutoff)) },
                     trailingPrompt = { agent -> buildTrailingPrompt(agent) },
+                    trailingData = { agent -> renderActiveBackgroundTasksXml(agent.activeBackgroundTasks, zone) },
                     externalTimelines = listOf(timeline),
                     tools = { agent ->
                         chatTools(
@@ -401,7 +403,6 @@ class ChatSession(
             isAssociatedChannelPost = triggers.any { it.isAssociatedChannelPost },
             isReplyToOther = triggers.any { it.isReplyToOther },
             humanLikenessXml = humanLikenessTracker.renderXml(),
-            activeBackgroundTasks = agent.activeBackgroundTasks,
         )
     }
 

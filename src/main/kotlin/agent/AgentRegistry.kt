@@ -277,6 +277,7 @@ class AgentRegistry(
             },
             persistState = spec.persistState,
             trailingPrompt = { spec.trailingPrompt(agent) },
+            trailingData = { spec.trailingData(agent) },
             compactionRepository = if (spec.persistJournal) compactionRepository else null,
             trimStaleSteps = spec.trimStaleSteps,
             currentModelName = llm.config.model,

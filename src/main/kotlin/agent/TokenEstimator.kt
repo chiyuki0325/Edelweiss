@@ -46,6 +46,7 @@ object TokenEstimator {
     }
 
     fun estimateMessage(message: LlmMessage): Long = when (message) {
+        is LlmMessage.Developer -> MESSAGE_OVERHEAD_TOKENS + estimateText(message.content)
         is LlmMessage.User -> MESSAGE_OVERHEAD_TOKENS + message.content.sumOf(::estimateInput)
         is LlmMessage.Assistant -> MESSAGE_OVERHEAD_TOKENS + message.content.sumOf(::estimateOutput)
         is LlmMessage.ToolResult ->

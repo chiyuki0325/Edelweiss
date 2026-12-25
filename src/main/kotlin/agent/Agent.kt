@@ -63,9 +63,11 @@ data class AgentSpec(
     /**
      * 每次 step 取快照时动态拼在上下文末尾的尾部提示词（不落盘、不进入 journal）。
      *
-     * 返回 null 或空白时不追加；非空时以独立 `LlmMessage.User` 附在末尾，保持前方消息前缀缓存稳定。
+     * 返回 null 或空白时不追加；非空时以独立 `LlmMessage.Developer` 附在末尾，保持前方消息前缀缓存稳定。
      */
     val trailingPrompt: suspend (Agent) -> String? = { null },
+    /** 尾部指令附带的外部数据，单独以 user 身份发送。 */
+    val trailingData: (Agent) -> String? = { null },
 
     /** 外部世界提供的时间线来源；每条时间线需自行按 seq 升序排列。 */
     val externalTimelines: List<Timeline> = emptyList(),

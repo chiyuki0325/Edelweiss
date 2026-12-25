@@ -92,7 +92,7 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 
 | 文件名 | 渲染时机 | 可用变量 |
 |---|---|---|
-| `primary-trailing.peb.md` | 每次调用主模型前拼在消息列表末尾（不落盘，不影响前缀 KV 缓存） | `timeNow`（当前时间字符串）、`isInterrupted`、`isMentioned`、`isReplied`、`isAssociatedChannelPost`、`humanLikenessXml`、`backgroundTasksXml` |
+| `primary-trailing.peb.md` | 每次调用主模型前拼在消息列表末尾（不落盘，不影响前缀 KV 缓存） | `timeNow`（当前时间字符串）、`isInterrupted`、`isMentioned`、`isReplied`、`isReplyToOther`、`isAssociatedChannelPost`、`humanLikenessXml`。后台任务数据单独以 user 消息放在尾部指令之前，旧模板中的 `backgroundTasksXml` 为空。 |
 | `compaction-trailing.peb.md` | 自动上下文压缩时给模型的摘要指令 | 无 |
 | `subagent-system.peb.md` | 创建子代理时的系统提示词 | `scratchpad` |
 | `image-to-text-system.peb.md`<br>`static-sticker-to-text-system.peb.md`<br>`static-emoji-to-text-system.peb.md` | 静图、静态贴纸、静态自定义表情的描述提示词 | `detail`（`"low"` / `"high"`）、`stickerSetName`、`fallbackEmoji` |

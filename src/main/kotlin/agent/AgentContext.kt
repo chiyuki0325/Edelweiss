@@ -30,6 +30,7 @@ class AgentContext(
     private val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     private val leadingEntries: () -> List<TimelineEntry> = { emptyList() },
     private val trailingPrompt: suspend () -> String? = { null },
+    private val trailingData: () -> String? = { null },
     private val compactionRepository: AgentCompactionRepository? = null,
     private val restoreSources: suspend (Long) -> Unit = {},
     private val persistState: (Long) -> Unit = {},
@@ -117,6 +118,7 @@ class AgentContext(
         val leading: List<TimelineEntry>,
         val checkpoint: CompactionCheckpoint?,
         val entries: List<TimelineEntry>,
+        val trailingData: String?,
         val trailingPrompt: String?,
         val messages: List<LlmMessage>,
         val estimatedTokens: Long = 0,
@@ -166,8 +168,11 @@ class AgentContext(
         val entries = merge(data)
         val rendered = buildPrefix(data.leading, entries, data.checkpoint)
         val trailing = trailingPrompt()?.takeIf { it.isNotBlank() }
-        val messages = if (trailing == null) rendered else {
-            rendered + LlmMessage.User(listOf(LlmInputContent.Text(trailing)))
+        val dataText = trailingData()?.takeIf { it.isNotBlank() }
+        val messages = buildList {
+            addAll(rendered)
+            if (dataText != null) add(LlmMessage.User(listOf(LlmInputContent.Text(dataText))))
+            if (trailing != null) add(LlmMessage.Developer(trailing))
         }
         return Snapshot(
             seq = data.through + 1,
@@ -176,6 +181,7 @@ class AgentContext(
             leading = data.leading,
             checkpoint = data.checkpoint,
             entries = entries,
+            trailingData = dataText,
             trailingPrompt = trailing,
             messages = messages,
             estimatedTokens = TokenEstimator.estimateContext(systemPrompt, messages),
@@ -322,7 +328,7 @@ class AgentContext(
         override val seq: Long,
     ) : TimelineEntry {
         override fun toMessages(): List<LlmMessage> = listOf(
-            LlmMessage.User(listOf(LlmInputContent.Text(TRIMMED_HISTORY_NOTICE))),
+            LlmMessage.Developer(TRIMMED_HISTORY_NOTICE),
         )
     }
     //endregion

@@ -58,6 +58,7 @@ class PreStepCompactionTest {
 
     private fun LlmCall.flattenedText(): String = messages.joinToString("\n") { message ->
         when (message) {
+            is LlmMessage.Developer -> message.content
             is LlmMessage.User -> message.content.filterIsInstance<LlmInputContent.Text>().joinToString("\n") { it.text }
             is LlmMessage.Assistant -> message.content.filterIsInstance<LlmOutputContent.Text>().joinToString("\n") { it.text }
             is LlmMessage.ToolResult -> message.content.filterIsInstance<LlmInputContent.Text>().joinToString("\n") { it.text }

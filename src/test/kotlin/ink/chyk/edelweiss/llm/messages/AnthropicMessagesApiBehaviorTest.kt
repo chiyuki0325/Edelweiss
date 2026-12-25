@@ -1102,6 +1102,17 @@ class AnthropicMessagesApiBehaviorTest {
         assertEquals(LlmOutputContent.Text("known"), result.content.single())
     }
 
+    @Test
+    fun `developer instructions fall back to user and cannot be enabled`() = withMessagesApi(
+        response = completeText("ok"),
+    ) { api, bodies ->
+        assertFailsWith<IllegalArgumentException> { api.config.copy(useDeveloperRole = true) }
+        api.execute(LlmCall(listOf(user("question"), LlmMessage.Developer("instruction")))).toList()
+        val message = bodies.single().messages().single()
+        assertEquals("user", message.role())
+        assertEquals(listOf("question", "instruction"), message.content().map { it.text() })
+    }
+
     private fun withMessagesApi(
         response: String,
         block: suspend (AnthropicMessagesApi, List<JsonObject>) -> Unit,

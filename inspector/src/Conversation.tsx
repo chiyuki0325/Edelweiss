@@ -433,7 +433,7 @@ export function ContextEntry({ entry, node }: { entry: Entry; node: Item }) {
   if (entry.kind === 'vision')
     return (entry.data as Message[]).map((m, i) => (
       <Bubble key={i} name={m.type} outgoing={m.type === 'assistant'} details={<Code value={m} />}>
-        <TextBlocks items={m.content} />
+        <TextBlocks items={m.type === 'developer' ? [{ type: 'text', text: m.content }] : m.content} />
       </Bubble>
     ))
   const names: Record<string, string> = {
@@ -452,6 +452,12 @@ export function ContextEntry({ entry, node }: { entry: Entry; node: Item }) {
 
 export function RenderedMessage({ messages, index }: { messages: Message[]; index: number }) {
   const m = messages[index]
+  if (m.type === 'developer')
+    return (
+      <Bubble name={m.type} outgoing={false} details={<Raw value={m} />}>
+        <TextBlocks items={[{ type: 'text', text: m.content }]} raw />
+      </Bubble>
+    )
   if (m.type === 'tool_result')
     return (
       <div className="context-tool">

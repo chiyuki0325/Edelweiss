@@ -278,11 +278,16 @@ export interface RequestData {
     leading: Entry[]
     checkpoint: { summary: string; cutoffSeq: number } | null
     entries: Entry[]
+    trailingData: string | null
     trailingPrompt: string | null
   }
   rendered: {
     system: string
-    messages: { type: string; content: Content[]; callId?: string }[]
+    messages: (
+      | { type: 'developer'; content: string }
+      | { type: 'user' | 'assistant'; content: Content[] }
+      | { type: 'tool_result'; content: Content[]; callId: string }
+    )[]
     tools: AgentInfo['tools']
   }
 }

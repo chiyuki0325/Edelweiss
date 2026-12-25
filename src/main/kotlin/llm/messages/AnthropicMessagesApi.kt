@@ -404,7 +404,7 @@ class AnthropicMessagesApi(
                     .forEach { assign(it.callId) }
 
                 is LlmMessage.ToolResult -> assign(message.callId)
-                is LlmMessage.User -> Unit
+                is LlmMessage.User, is LlmMessage.Developer -> Unit
             }
         }
         return result
@@ -414,6 +414,10 @@ class AnthropicMessagesApi(
         message: LlmMessage,
         idRemap: Map<String, String>,
     ): JsonObject = when (message) {
+        is LlmMessage.Developer -> messageToJson(
+            LlmMessage.User(listOf(LlmInputContent.Text(message.content))), idRemap,
+        )
+
         is LlmMessage.User -> buildJsonObject {
             put("role", "user")
             put(

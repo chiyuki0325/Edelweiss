@@ -25,10 +25,8 @@ internal fun renderPrimaryTrailingPrompt(
     isReplyToOther: Boolean = false,
     isAssociatedChannelPost: Boolean = false,
     humanLikenessXml: String? = null,
-    activeBackgroundTasks: List<ActiveBackgroundTask> = emptyList(),
 ): String {
     val timeNow = formatTrailingTime(now, zone)
-    val backgroundTasksXml = renderActiveBackgroundTasksXml(activeBackgroundTasks, zone)
 
     return prompts.render(
         templateName = PRIMARY_TRAILING_TEMPLATE,
@@ -40,12 +38,12 @@ internal fun renderPrimaryTrailingPrompt(
             "isReplyToOther" to isReplyToOther,
             "isAssociatedChannelPost" to isAssociatedChannelPost,
             "humanLikenessXml" to humanLikenessXml.orEmpty(),
-            "backgroundTasksXml" to backgroundTasksXml,
+            "backgroundTasksXml" to "",
         ),
     )
 }
 
-private fun renderActiveBackgroundTasksXml(
+internal fun renderActiveBackgroundTasksXml(
     tasks: List<ActiveBackgroundTask>,
     zone: ZoneId,
 ): String {

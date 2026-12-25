@@ -339,8 +339,20 @@ class ChatCompletionsApiBehaviorTest {
         assertEquals("", replay["content"]?.jsonPrimitive?.content)
     }
 
+    @Test
+    fun `developer instructions respect the model setting without changing user roles`() {
+        for ((override, expected) in listOf(null to "user", true to "developer")) {
+            withChatApi(completeText("ok"), override) { api, bodies ->
+                api.execute(LlmCall(listOf(user("question"), LlmMessage.Developer("instruction")))).toList()
+                val messages = bodies.single().getValue("messages").jsonArray
+                assertEquals(listOf("user", expected), messages.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+            }
+        }
+    }
+
     private fun withChatApi(
         response: String,
+        developerRole: Boolean? = null,
         block: suspend (ChatCompletionsApi, List<JsonObject>) -> Unit,
     ) {
         val requestBodies = mutableListOf<JsonObject>()
@@ -364,7 +376,7 @@ class ChatCompletionsApiBehaviorTest {
                     apiKey = "test-key",
                     model = "test-model",
                     apiFormat = ModelApiFormat.CHAT_COMPLETIONS,
-                ),
+                ).let { if (developerRole == null) it else it.copy(useDeveloperRole = developerRole) },
                 transport = SseHttpTransport(client),
                 json = json,
             )

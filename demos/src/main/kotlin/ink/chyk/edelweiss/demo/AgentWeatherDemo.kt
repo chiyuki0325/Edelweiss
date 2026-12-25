@@ -124,6 +124,7 @@ private data class DemoUserMessage(
 }
 
 private fun render(message: LlmMessage): String = when (message) {
+    is LlmMessage.Developer -> "developer: ${message.content}"
     is LlmMessage.User -> "user: ${renderInput(message.content)}"
     is LlmMessage.Assistant -> "assistant: " + message.content.joinToString { content ->
         when (content) {

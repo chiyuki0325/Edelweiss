@@ -241,6 +241,11 @@ class ChatCompletionsApi(
     }
 
     private fun messageToJson(message: LlmMessage): JsonObject = when (message) {
+        is LlmMessage.Developer -> buildJsonObject {
+            put("role", if (config.useDeveloperRole) "developer" else "user")
+            put("content", message.content)
+        }
+
         is LlmMessage.User -> buildJsonObject {
             put("role", "user")
             put("content", inputContentToChatJson(message.content))

@@ -554,6 +554,7 @@ data class ModelConfig(
     val apiKey: String,
     val model: String,
     val apiFormat: ModelApiFormat = ModelApiFormat.CHAT_COMPLETIONS,
+    val useDeveloperRole: Boolean = apiFormat == ModelApiFormat.RESPONSES,
     val maxImagesAllowed: Int? = null,
     val timeoutSec: Long? = null,
     val maxConcurrency: Int? = null,
@@ -568,6 +569,9 @@ data class ModelConfig(
     val proxy: Proxy? = null,
 ) {
     init {
+        require(!useDeveloperRole || apiFormat != ModelApiFormat.ANTHROPIC_MESSAGES) {
+            "ANTHROPIC_MESSAGES 不支持 useDeveloperRole=true"
+        }
         require(maxConcurrency == null || maxConcurrency > 0) {
             "maxConcurrency 必须为正整数"
         }
@@ -582,6 +586,7 @@ data class ModelConfig(
                 "apiKey=***, " +
                 "model=$model, " +
                 "apiFormat=$apiFormat, " +
+                "useDeveloperRole=$useDeveloperRole, " +
                 "maxImagesAllowed=$maxImagesAllowed, " +
                 "timeoutSec=$timeoutSec, " +
                 "maxConcurrency=$maxConcurrency, " +

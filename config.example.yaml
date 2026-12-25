@@ -243,6 +243,7 @@ models:
       apiBaseUrl: "https://api.openai.com/v1"
       apiKey: "${OPENAI_API_KEY}"
       apiFormat: RESPONSES  # CHAT_COMPLETIONS / ANTHROPIC_MESSAGES / RESPONSES
+      # useDeveloperRole: true  # RESPONSES 默认开启，CHAT_COMPLETIONS 默认关闭，ANTHROPIC_MESSAGES 禁止开启。关闭时指令以 user 发送。
       timeoutSec: 120  # 不写则永不超时
       maxConcurrency: 3
 

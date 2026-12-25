@@ -213,6 +213,13 @@ class ResponsesApi(
                 var crossReasoningIndex = 0
                 call.messages.forEach { message ->
                     when (message) {
+                        is LlmMessage.Developer -> add(
+                            buildJsonObject {
+                                put("role", if (model.useDeveloperRole) "developer" else "user")
+                                put("content", inputContentToResponsesJson(listOf(LlmInputContent.Text(message.content))))
+                            },
+                        )
+
                         is LlmMessage.User -> add(
                             buildJsonObject {
                                 put("role", "user")

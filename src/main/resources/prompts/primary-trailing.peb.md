@@ -26,8 +26,3 @@ When responding, pass that post's message id to `reply_to`.
 
 {{ humanLikenessXml }}
 {%- endif %}
-{%- if backgroundTasksXml is not empty %}
-
-Active background tasks:
-{{ backgroundTasksXml }}
-{%- endif %}

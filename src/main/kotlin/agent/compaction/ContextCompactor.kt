@@ -14,7 +14,6 @@ import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
-import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmTool
@@ -206,7 +205,7 @@ class ContextCompactor(
         val cutoffSeq = entries[cut - 1].seq
 
         val instruction = instructionPrompt().trim()
-        val instructionMessage = LlmMessage.User(listOf(LlmInputContent.Text(instruction)))
+        val instructionMessage = LlmMessage.Developer(instruction)
 
         // 按模型物理窗口的安全上限核算本次压缩能装下的前缀预算；
         // 日常积压落在预算内时一字不丢，离线/重启积压超窗时从最旧处掐头跳过，保住最近一整个真实窗口。

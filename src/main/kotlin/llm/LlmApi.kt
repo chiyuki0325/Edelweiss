@@ -145,6 +145,10 @@ data class LlmCall(
 @Serializable
 sealed interface LlmMessage {
     @Serializable
+    @SerialName("developer")
+    data class Developer(val content: String) : LlmMessage
+
+    @Serializable
     @SerialName("user")
     data class User(
         val content: List<LlmInputContent>,

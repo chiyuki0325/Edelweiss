@@ -266,6 +266,7 @@ export function Context({ node }: { node: Item }) {
                 <div className="conversation" data-layout={layout} key="structured">
                   <Windowed items={s.entries} render={(e) => <ContextEntry node={node} key={e.seq} entry={e} />} />
                 </div>
+                {s.trailingData && <ContextPreview label="尾部数据" text={s.trailingData} />}
                 {s.trailingPrompt && <ContextPreview label="尾部提示词" text={s.trailingPrompt} />}
               </>
             ) : (

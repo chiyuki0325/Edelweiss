@@ -661,8 +661,20 @@ class ResponsesApiBehaviorTest {
         assertEquals(12L, usage.cacheReadTokens)
     }
 
+    @Test
+    fun `developer instructions respect the model setting without changing user roles`() {
+        for ((override, expected) in listOf(null to "developer", false to "user")) {
+            withResponsesApi(completeRefusal("ok"), override) { api, bodies ->
+                api.execute(LlmCall(listOf(user("question"), LlmMessage.Developer("instruction")))).toList()
+                val messages = bodies.single().getValue("input").jsonArray
+                assertEquals(listOf("user", expected), messages.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+            }
+        }
+    }
+
     private fun withResponsesApi(
         response: String,
+        developerRole: Boolean? = null,
         block: suspend (ResponsesApi, List<JsonObject>) -> Unit,
     ) {
         val requestBodies = mutableListOf<JsonObject>()
@@ -686,7 +698,7 @@ class ResponsesApiBehaviorTest {
                     apiKey = "test-key",
                     model = "test-model",
                     apiFormat = ModelApiFormat.RESPONSES,
-                ),
+                ).let { if (developerRole == null) it else it.copy(useDeveloperRole = developerRole) },
                 transport = SseHttpTransport(client),
                 json = json,
             )

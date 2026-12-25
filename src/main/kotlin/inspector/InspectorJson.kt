@@ -28,6 +28,7 @@ internal fun AgentRequest.toJson() = buildJsonObject {
         put("leading", JsonArray(snapshot.leading.map { it.toJson() }))
         put("checkpoint", json(snapshot.checkpoint))
         put("entries", JsonArray(snapshot.entries.map { it.toJson() }))
+        put("trailingData", snapshot.trailingData)
         put("trailingPrompt", snapshot.trailingPrompt)
     }
     put("rendered", json(call))
