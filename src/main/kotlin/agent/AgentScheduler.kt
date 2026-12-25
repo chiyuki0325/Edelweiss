@@ -11,6 +11,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 
 //region 触发原因
@@ -24,13 +27,21 @@ import org.slf4j.LoggerFactory
 interface RunTrigger {
     /** 对应条目的全局序号。无序号的显式请求始终保留。 */
     val seq: Long? get() = null
+
+    fun toTriggerJson(): JsonObject
 }
 
 /** 后台任务结束，结果已落库并进入上下文，需要 agent 醒来看一眼。 */
 data class BackgroundTaskCompleted(
     val taskId: Long,
     override val seq: Long? = null,
-) : RunTrigger
+) : RunTrigger {
+    override fun toTriggerJson() = buildJsonObject {
+        put("seq", seq)
+        put("kind", "taskCompleted")
+        put("taskId", taskId)
+    }
+}
 
 /**
  * 阻断调度器拉起新运行的原因。

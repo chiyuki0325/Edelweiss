@@ -21,6 +21,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 
 /**
@@ -323,13 +325,25 @@ internal class SubagentResultHook(
 }
 
 /** 子代理第一轮运行的触发原因。 */
-data class SubagentStarted(val childId: String) : RunTrigger
+data class SubagentStarted(val childId: String) : RunTrigger {
+    override fun toTriggerJson() = buildJsonObject {
+        put("seq", seq)
+        put("kind", "subagentStarted")
+        put("childId", childId)
+    }
+}
 
 /** 子代理收到新消息的触发原因。 */
 data class AgentMessageArrived(
     val messageId: Long,
     override val seq: Long? = null,
-) : RunTrigger
+) : RunTrigger {
+    override fun toTriggerJson() = buildJsonObject {
+        put("seq", seq)
+        put("kind", "mail")
+        put("messageId", messageId)
+    }
+}
 
 typealias Started = SubagentStarted
 typealias MessageArrived = AgentMessageArrived

@@ -3,7 +3,6 @@ package ink.chyk.edelweiss.inspector
 import ink.chyk.edelweiss.EdelweissApp
 import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.agent.Agent
-import ink.chyk.edelweiss.agent.toTriggerJson
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession

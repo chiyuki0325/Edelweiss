@@ -7,7 +7,6 @@ import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
 import ink.chyk.edelweiss.agent.subagent.AgentMessage
 import ink.chyk.edelweiss.agent.timeline.AgentStep
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
-import ink.chyk.edelweiss.agent.toTriggerJson
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.timeline.ChatTimeline
 import ink.chyk.edelweiss.media.VisionEntry

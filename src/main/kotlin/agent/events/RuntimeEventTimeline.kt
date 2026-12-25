@@ -11,6 +11,8 @@ import kotlin.time.Instant
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 
 /** 运行时事件到达，已落盘并进入时间线，需要唤醒调度器。 */
@@ -18,7 +20,14 @@ data class RuntimeEventArrived(
     val eventId: Long,
     val type: String,
     override val seq: Long? = null,
-) : RunTrigger
+) : RunTrigger {
+    override fun toTriggerJson() = buildJsonObject {
+        put("seq", seq)
+        put("kind", "runtime")
+        put("eventId", eventId)
+        put("type", type)
+    }
+}
 
 /** 运行时事件的存储抽象；持久化 agent 落库，纯内存 agent 只在内存发号。 */
 interface RuntimeEventStore {

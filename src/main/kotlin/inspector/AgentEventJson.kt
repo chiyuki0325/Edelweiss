@@ -1,7 +1,6 @@
 package ink.chyk.edelweiss.inspector
 
 import ink.chyk.edelweiss.agent.AgentEvent
-import ink.chyk.edelweiss.agent.toTriggerJson
 import kotlinx.serialization.json.*
 
 internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {

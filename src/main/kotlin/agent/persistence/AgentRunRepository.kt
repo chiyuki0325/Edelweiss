@@ -2,7 +2,6 @@ package ink.chyk.edelweiss.agent.persistence
 
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.RunTrigger
-import ink.chyk.edelweiss.agent.toTriggerJson
 import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.AgentErrorsTable as Errors
 import ink.chyk.edelweiss.database.tables.AgentRunsTable as Runs

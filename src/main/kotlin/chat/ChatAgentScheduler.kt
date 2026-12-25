@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 
 //region 触发原因
@@ -36,7 +38,16 @@ sealed interface ChatTrigger : RunTrigger {
         val isAssociatedChannelPost: Boolean = false,
         override val seq: Long? = null,
         val isReplyToOther: Boolean = false,
-    ) : ChatTrigger
+    ) : ChatTrigger {
+        override fun toTriggerJson() = buildJsonObject {
+            put("seq", seq)
+            put("kind", "message")
+            put("isMentioned", isMentioned)
+            put("isReplied", isReplied)
+            put("isReplyToOther", isReplyToOther)
+            put("isAssociatedChannelPost", isAssociatedChannelPost)
+        }
+    }
 }
 
 //endregion
