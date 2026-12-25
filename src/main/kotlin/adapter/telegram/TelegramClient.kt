@@ -73,7 +73,7 @@ class TelegramClient(
     private val config: TelegramConfig,
     private val allowedChats: Set<String>,
     private val accept: suspend (ChatEvent) -> Unit,
-    private val onTyping: (chatId: String, userId: String) -> Unit,
+    private val onTyping: suspend (chatId: String, userId: String) -> Unit,
     private val blockedUsers: BlockedUserPolicy,
     private val mediaProcessor: InboundMediaProcessor? = null,
 ) : PlatformClient {

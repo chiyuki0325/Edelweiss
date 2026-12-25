@@ -411,9 +411,11 @@ class ChatSession(
     //region 历史提交与通知
 
     /** 将平台侧的正在输入信号转发给调度器，延长防抖等待窗口；豁免列表中的用户由调度器忽略。 */
-    fun onTyping(userId: String? = null) {
+    suspend fun onTyping(userId: String? = null) {
         if (blockedUsers.isBlocked(chatId, userId)) return
-        state?.scheduler?.onTyping(userId)
+        val running = state ?: return
+        if (userId != null && running.agent.withHistoryLock { timeline.user(userId)?.isBot == true }) return
+        running.scheduler.onTyping(userId)
     }
 
     /** 平台按群串行提交已脱敏的事件。OneBot 在同一事务中确认原始收件箱记录。 */
