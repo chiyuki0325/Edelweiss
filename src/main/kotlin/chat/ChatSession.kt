@@ -511,6 +511,7 @@ class ChatSession(
                     "Ignoring command addressed to another bot: chatId={} messageId={} command=/{} target={}",
                     chatId, payload.messageId, command.name, command.target,
                 )
+                if (command.name == "compact") return
             } else if (handleCommand(running, command)) {
                 return
             }
