@@ -2,7 +2,14 @@ package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
 import ink.chyk.edelweiss.config.HumanLikenessConfig
+import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
 import ink.chyk.edelweiss.util.escapeXmlText
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
 
 /**
  * 可检测的「非人类聊天格式」启发式特征。
@@ -72,40 +79,67 @@ fun assessHumanLikeness(
 class HumanLikenessTracker(
     private val config: HumanLikenessConfig,
     private val windowSize: Int = DEFAULT_WINDOW_SIZE,
+    private val jsBridge: JsBridgeClient? = null,
 ) : SendMessageHook {
     init {
+        require(config.userScripts.isEmpty() || jsBridge != null) { "humanLikeness.userScripts 需要配置 jsBridge" }
         require(windowSize > 0) { "windowSize must be positive" }
     }
 
+    @Serializable
+    private data class ScriptMessage(
+        val text: String,
+        val hasAssignedWork: Boolean,
+        val hasAttachments: Boolean,
+        val replyToMessageId: String?,
+    )
+
     private data class MessageAssessment(
+        val message: ScriptMessage,
         val features: Set<HumanLikenessFeature>,
         val personaWordCounts: Map<String, Int>,
     )
 
     private val recent = ArrayDeque<MessageAssessment>(windowSize)
 
+    private var scriptFeedback = emptyList<String>()
+
     override suspend fun afterSend(context: SendMessageContext, messageId: MessageId) {
-        record(context.text)
+        val message = ScriptMessage(context.text, context.hasAssignedWork, context.hasAttachments, context.replyToMessageId)
+        val window = record(message) ?: return
+        val params = buildJsonObject {
+            put("scripts", Json.encodeToJsonElement(config.userScripts))
+            put("messages", Json.encodeToJsonElement(window))
+        }
+        val result = withTimeoutOrNull(2_000) {
+            requireNotNull(jsBridge).call("userscript", "assess", params)
+        } ?: error("UserScript assessment timed out")
+        val feedback = Json.decodeFromJsonElement<List<String>>(result)
+        synchronized(this) {
+            // 等待 RPC 时可能已经有新消息发出，或会话已清空窗口。
+            if (recent.lastOrNull()?.message === message) scriptFeedback = feedback
+        }
     }
 
     @Synchronized
     fun clear() {
         recent.clear()
+        scriptFeedback = emptyList()
     }
 
     @Synchronized
-    fun record(text: String) {
-        val assessment = MessageAssessment(
-            features = assessHumanLikeness(text, config).toSet(),
-            personaWordCounts = countPersonaWords(text, config.reducePersonaWords.keys),
-        )
-        if (recent.size >= windowSize) {
-            recent.removeFirst()
-        }
-        recent.addLast(assessment)
+    private fun record(message: ScriptMessage): List<ScriptMessage>? {
+        if (recent.size >= windowSize) recent.removeFirst()
+        recent.addLast(MessageAssessment(
+            message = message,
+            features = assessHumanLikeness(message.text, config).toSet(),
+            personaWordCounts = countPersonaWords(message.text, config.reducePersonaWords.keys),
+        ))
+        scriptFeedback = emptyList()
+        return if (config.userScripts.isEmpty()) null else recent.map { it.message }
     }
 
-    /** 汇总当前滑动窗口内命中的特征与超频人设词；全部未命中或窗口为空时返回 null。 */
+    /** 内置特征按窗口统计，脚本反馈只随下一次尾部提示词送出。 */
     @Synchronized
     fun renderXml(): String? {
         if (recent.isEmpty()) return null
@@ -120,7 +154,9 @@ class HumanLikenessTracker(
             val count = recent.sumOf { it.personaWordCounts[word] ?: 0 }
             if (count >= threshold) word to count else null
         }
-        if (featureCounts.isEmpty() && personaAlerts.isEmpty()) return null
+        val feedback = scriptFeedback
+        scriptFeedback = emptyList()
+        if (featureCounts.isEmpty() && personaAlerts.isEmpty() && feedback.isEmpty()) return null
 
         return buildString {
             append("<human-likeness checked-count=\"")
@@ -128,6 +164,9 @@ class HumanLikenessTracker(
             append("\" window-size=\"")
             append(windowSize)
             append("\">\n")
+            for (text in feedback.distinct()) {
+                append("<feature>").append(escapeXmlText(text)).append("</feature>\n")
+            }
             for ((feature, count) in featureCounts) {
                 append("<feature name=\"")
                 append(feature.xmlName)

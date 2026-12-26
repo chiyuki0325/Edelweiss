@@ -158,7 +158,7 @@ chats:
 
 ### 拟人化写作控制（`humanLikeness`）
 
-不同模型在群聊里往往带有明显的「AI 腔」或特定口癖。除了在 `primary-naturalness/` 里通过提示词引导，Edelweiss 还提供运行时的写作控制（配置在 `chat.humanLikeness` 下，默认全部开启）：
+不同模型在群聊里往往带有明显的「AI 腔」或特定口癖。除了在 `primary-naturalness/` 里通过提示词引导，Edelweiss 还提供运行时的写作控制（配置在 `chat.humanLikeness` 下，内置开关默认开启，用户脚本按需选用）：
 
 ```yaml
 chats:
@@ -198,6 +198,53 @@ systemOne:
 ```
 
 如果你的群聊偏技术讨论、经常需要发多行列表或严谨说明，可以把 `markdownList`、`newline`、`multipleMarkdownBold` 等软反馈按需关掉。
+
+### 用 JavaScript 给近期发言提供软反馈
+
+UserScript 是一个定义了 `assess(messages)` 的 JavaScript 文件。每个聊天可单独选择脚本，默认列表为空。启用后，主程序把这个聊天最近 5 条成功发送的文字及附带信息交给 JS Bridge，一次调用执行所选的全部脚本。脚本不触发额外的模型请求。
+
+```text
+send_message 成功 → 该聊天的最近发言 → JS Bridge 执行 assess
+                                             ↓
+下一次模型调用的尾部提示词 ← human-likeness 收集反馈
+```
+
+先配置顶层 `jsBridge` 并启动 [JS Bridge](telegram-adapter.md#运行)。仅使用脚本时无需 Telegram 凭据。以下示例将原有三项发送前硬拦截切换为发送后提醒。两类配置互相独立，单独启用脚本不会关闭硬拦截。
+
+```yaml
+humanLikeness:
+  rejectQueshi: false
+  rejectConcession: false
+  rejectRigidContrast: false
+  userScripts: [agreement, concession, rhetorical-contrast, repeated-opening, repeated-ending]
+```
+
+[预置脚本](../js-bridge/userscripts/)只在最新一条发言也命中时提醒，并跳过有受托工作的发言。
+
+| 脚本 | 最近发言中的触发条件 |
+|---|---|
+| `agreement` | 两次以附和开头的无附件短回复，句中确认事实的「确实」不计 |
+| `concession` | 两次独立成句的「我认」「认栽」等让步 |
+| `rhetorical-contrast` | 两次使用「这哪是……这是……」「哪里是……分明是……」等对比，跳过部分引号内的引用 |
+| `repeated-opening` | 两次相同的常见起手式，或三次相同的中文短开场 |
+| `repeated-ending` | 不同正文两次使用相同的常见收尾，或三次以相同的五个汉字结尾 |
+
+#### 编写自己的规则
+
+在桥接端的 `js-bridge/userscripts/` 下创建文件，例如 `example.js`。文件名只用英文字母、数字、下划线和连字符。在 `userScripts` 列表中写 `example`。修改脚本后重启桥接端，修改聊天配置后重启主程序。
+
+```js
+function assess(messages) {
+    const recent = messages.slice(-3);
+    if (recent.length === 3 && recent.every(m => !m.hasAssignedWork && m.text.startsWith("这么一看"))) {
+        return "你最近几次开场很相似。看到有趣的内容也可以只贴个表情。";
+    }
+}
+```
+
+`messages` 按从旧到新排列，包含刚发出的消息。每项有原文 `text`、是否有受托工作 `hasAssignedWork`、是否带附件 `hasAttachments` 和回复目标 `replyToMessageId`（没有时为 `null`）。脚本同步返回给模型看的反馈字符串，或返回 `undefined`。最新一次发送产生的脚本反馈只在下一次构建尾部提示词时使用一次。内置格式提醒仍按原窗口统计。
+
+脚本在同一 Worker 内逐个执行，每次都有新的 `node:vm` 上下文。只加载自己信任且审阅过的本地代码。脚本可以看到消息原文，返回文字会进入模型提示词。脚本超时或报错时查看桥接端日志，已发出的消息仍算发送成功。
 
 ### 昵称覆盖与屏蔽用户
 

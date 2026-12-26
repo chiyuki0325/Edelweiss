@@ -195,6 +195,7 @@ class EdelweissApp(
                 databasePath = Path(config.database.path),
                 agentRegistry = agentRegistry,
                 systemOneClient = systemOneClient,
+                jsBridge = jsBridge,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
                 instantViewImages = instantViewImages,

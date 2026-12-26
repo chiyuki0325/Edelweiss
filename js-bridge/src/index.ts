@@ -1,9 +1,10 @@
 import { createBridge } from './bridge.js';
 import { requiredEnv } from './config.js';
 import { telegramModule } from './telegram-module.js';
+import { userScriptModule } from './userscript-module.js';
 
 const key = requiredEnv('JS_BRIDGE_KEY', 'TELEGRAM_BRIDGE_KEY');
-const bridge = createBridge(key, { telegram: telegramModule });
+const bridge = createBridge(key, { telegram: telegramModule, userscript: userScriptModule });
 
 let finish!: () => void;
 const finished = new Promise<void>(resolve => { finish = resolve; });

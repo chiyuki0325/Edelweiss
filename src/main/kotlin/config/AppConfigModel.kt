@@ -384,8 +384,12 @@ data class HumanLikenessConfig(
     val newline: Boolean = true,
     /** 人设词 -> 近 5 条消息累计出现达到该次数后提醒减少使用，避免生硬「卖人设」。 */
     val reducePersonaWords: Map<String, Int> = emptyMap(),
+    val userScripts: List<String> = emptyList(),
 ) {
     init {
+        require(userScripts.all { it.matches(Regex("[a-zA-Z0-9_-]+")) }) {
+            "chat.humanLikeness.userScripts 需要不带路径和扩展名的脚本名"
+        }
         reducePersonaWords.forEach { (word, threshold) ->
             require(word.isNotBlank()) { "chat.humanLikeness.reducePersonaWords词条不能为空" }
             require(threshold > 0) { "chat.humanLikeness.reducePersonaWords['$word']阈值必须为正数" }

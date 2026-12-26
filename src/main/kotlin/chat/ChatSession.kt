@@ -43,6 +43,7 @@ import ink.chyk.edelweiss.chat.tools.sendmessage.HumanLikenessTracker
 import ink.chyk.edelweiss.chat.tools.sendmessage.SEND_MESSAGE_TOOL_NAME
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ToolChoice
+import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
@@ -93,6 +94,7 @@ class ChatSession(
     private val agentRegistry: AgentRegistry,
     renderer: ChatRenderer = ChatRenderer(nicknameOverride = chatConfig.nicknameOverride),
     private val systemOneClient: SystemOneClient? = null,
+    jsBridge: JsBridgeClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
     private val instantViewImages: TelegramInstantViewImageRepository,
@@ -129,7 +131,7 @@ class ChatSession(
     private val selfUserRefreshInFlight = AtomicBoolean(false)
 
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
-    val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness)
+    val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness, jsBridge = jsBridge)
 
     private val timeline = ChatTimeline(adapter.chatId, renderer)
 
