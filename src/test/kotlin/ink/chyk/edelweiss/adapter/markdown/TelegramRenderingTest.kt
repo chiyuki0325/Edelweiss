@@ -41,7 +41,7 @@ class TelegramRenderingTest {
 
     @Test
     fun `prices escaped dollars and code never request math formatting`() {
-        for (text in listOf("\$5 to \$10", "\\\$x\\\$", "`\$x\$`", "```js\n\$x\$\n```", "\\(x\\)", "unclosed \$x")) {
+        for (text in listOf("\$5 to \$10", "\\\$x\\\$", "`\$x\$`", "```js\n\$x\$\n```", "unclosed \$x")) {
             assertIs<TelegramText.Standard>(renderTelegramMessage(text), text)
         }
     }

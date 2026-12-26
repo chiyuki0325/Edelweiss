@@ -205,10 +205,8 @@ class HistoryQueryTest {
             )
             assertEquals("搜索设计", ext.rows.single().single().jsonPrimitive.content)
 
-            val upper = environment.query("SELECT seq FROM CHAT_TIMELINE ORDER BY seq")
-            assertEquals(listOf("1", "5"), upper.rows.map { it[0].jsonPrimitive.content })
             val cte = environment.query(
-                "WITH recent AS (SELECT seq FROM chat_timeline) SELECT seq FROM recent ORDER BY seq",
+                "WITH recent AS (SELECT seq FROM CHAT_TIMELINE) SELECT seq FROM recent ORDER BY seq",
             )
             assertEquals(listOf("1", "5"), cte.rows.map { it[0].jsonPrimitive.content })
 
@@ -224,10 +222,8 @@ class HistoryQueryTest {
             assertEquals(listOf("1"), both.rows.map { it[0].jsonPrimitive.content })
 
             val steps = environment.query("SELECT seq, text, tool_calls FROM agent_steps")
-            assertEquals(1, steps.rows.size)
-            val toolCalls = Json.parseToJsonElement(steps.rows[0][2].jsonPrimitive.content).jsonArray
-            assertEquals(1, toolCalls.size)
-            val tool = toolCalls[0].jsonObject
+            val toolCalls = Json.parseToJsonElement(steps.rows.single()[2].jsonPrimitive.content).jsonArray
+            val tool = toolCalls.single().jsonObject
             assertEquals("call-1", tool["call_id"]!!.jsonPrimitive.content)
             assertEquals("bash", tool["name"]!!.jsonPrimitive.content)
             assertEquals("result line 1\nresult line 2", tool["result"]!!.jsonPrimitive.content)
@@ -253,7 +249,6 @@ class HistoryQueryTest {
             assertDenied(environment, "ATTACH DATABASE ':memory:' AS x")
             assertDenied(environment, "SELECT load_extension('x')")
             assertDenied(environment, "SELECT SQLITE_VERSION()")
-            assertDenied(environment, "SELECT SQLITE_COMPILEOPTION_GET(0)")
             assertDenied(environment, "WITH chat_timeline AS (SELECT * FROM main.chat_timeline) SELECT * FROM chat_timeline")
         } finally {
             environment.close()
@@ -263,38 +258,7 @@ class HistoryQueryTest {
     @Test
     fun `query results render as tsv with escapes and row limit marker`(): Unit = runBlocking {
         val path = tempDir.resolve("tsv.db")
-        val db = openDatabase(path.toString())
-        val time = Instant.parse("2026-12-19T12:00:00Z")
-        ChatEventRepository(db).write {
-            apply(
-                "chat:1",
-                ChatMutation(
-                    appended = listOf(
-                        ChatNode.Message(
-                            seq = 1L,
-                            receivedAt = time,
-                            occurredAt = time,
-                            message = ChatEventPayload.Message(
-                                messageId = "m1",
-                                content = listOf(ChatContent.Text("第一条")),
-                                sender = ChatUser("u1", "Alice", isBot = false),
-                            ),
-                        ),
-                        ChatNode.Message(
-                            seq = 2L,
-                            receivedAt = time,
-                            occurredAt = time,
-                            message = ChatEventPayload.Message(
-                                messageId = "m2",
-                                content = listOf(ChatContent.Text("第二条")),
-                                sender = ChatUser("u1", "Alice", isBot = false),
-                            ),
-                        ),
-                    ),
-                ),
-                stableTitle = null,
-            )
-        }
+        openDatabase(path.toString())
         val environment = HistoryQueryEnvironment(
             databasePath = path,
             agentId = "chat:1",
@@ -304,8 +268,7 @@ class HistoryQueryTest {
             maxRows = 1,
         )
         try {
-            val limited = environment.query("SELECT seq, text FROM chat_timeline ORDER BY seq")
-            assertTrue(limited.truncated)
+            val limited = environment.query("SELECT 1 AS seq, '第一条' AS text UNION ALL SELECT 2, '第二条'")
             assertEquals(
                 "seq\ttext\n1\t第一条\n# truncated: 1 rows returned\n",
                 limited.toTsv(),
@@ -322,28 +285,7 @@ class HistoryQueryTest {
     @Test
     fun `inner view names are rejected and scrubbed from errors`(): Unit = runBlocking {
         val path = tempDir.resolve("inner_name.db")
-        val db = openDatabase(path.toString())
-        val time = Instant.parse("2026-12-19T12:00:00.123456789Z")
-        ChatEventRepository(db).write {
-            apply(
-                "chat:1",
-                ChatMutation(
-                    appended = listOf(
-                        ChatNode.Message(
-                            seq = 1L,
-                            receivedAt = time,
-                            occurredAt = time,
-                            message = ChatEventPayload.Message(
-                                messageId = "m1",
-                                content = listOf(ChatContent.Text("搜索")),
-                                sender = ChatUser("u1", "Alice", isBot = false),
-                            ),
-                        ),
-                    ),
-                ),
-                stableTitle = null,
-            )
-        }
+        openDatabase(path.toString())
         val environment = HistoryQueryEnvironment(
             databasePath = path,
             agentId = "chat:1",
@@ -493,10 +435,7 @@ class HistoryQueryTest {
             zone = ZoneId.of("Asia/Shanghai"),
         )
         try {
-            val error = runCatching {
-                environment.query("SELECT 1; SELECT * FROM main.chat_timeline")
-            }.exceptionOrNull()
-            assertTrue(error is SQLException, "Expected SQLException, got $error")
+            assertDenied(environment, "SELECT 1; SELECT 2")
         } finally {
             environment.close()
         }

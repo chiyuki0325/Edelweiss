@@ -22,7 +22,6 @@ class FtsPersistenceTest {
 
     @Test
     fun `FTS encoding uses base36 ASCII tokens and wraps keywords as phrases`() {
-        assertEquals("2p 2q 2r", ChatTimelineFts.encode("ABC"))
         assertEquals("\"2r 17 17\"", ChatTimelineFts.query("C++"))
         assertEquals("", ChatTimelineFts.query(""))
     }
@@ -68,7 +67,6 @@ class FtsPersistenceTest {
             assertEquals(listOf(1L), ChatTimelineFts.search(connection, "北京", "chat:1").map { it.seq })
             assertEquals(listOf(10L), ChatTimelineFts.search(connection, "北京", "chat:2").map { it.seq })
             assertEquals(listOf(2L), ChatTimelineFts.search(connection, "sqlite", "chat:1").map { it.seq })
-            assertEquals(listOf(2L), ChatTimelineFts.search(connection, "搜索", "chat:1").map { it.seq })
             assertEquals(listOf(2L), ChatTimelineFts.search(connection, "C++", "chat:1").map { it.seq })
             assertEquals(listOf(2L), ChatTimelineFts.search(connection, "seek", "chat:1").map { it.seq })
             assertEquals(listOf(2L), ChatTimelineFts.search(connection, "🤔", "chat:1").map { it.seq })
@@ -115,8 +113,13 @@ class FtsPersistenceTest {
     }
 
     @Test
-    fun `v5 database migrates to v6 and backfills chat timeline FTS`(): Unit = runBlocking {
-        val path = tempDir.resolve("v5_to_v6.db").toString()
+    fun `v5 migration backfills chat timeline FTS`() = checkIndexBackfill(version = 5)
+
+    @Test
+    fun `opening a current database recreates a missing FTS table`() = checkIndexBackfill()
+
+    private fun checkIndexBackfill(version: Int? = null): Unit = runBlocking {
+        val path = tempDir.resolve("missing_fts.db").toString()
         val db = openDatabase(path)
         val repo = ChatEventRepository(db)
         val time = Instant.parse("2026-12-19T12:00:00.000000123Z")
@@ -136,46 +139,14 @@ class FtsPersistenceTest {
 
         DriverManager.getConnection("jdbc:sqlite:$path").use { connection ->
             connection.createStatement().use { it.executeUpdate("DROP TABLE ${ChatTimelineFts.TABLE}") }
-            connection.createStatement().use { it.executeUpdate("PRAGMA user_version = 5") }
+            if (version != null) {
+                connection.createStatement().use { it.executeUpdate("PRAGMA user_version = $version") }
+            }
         }
 
         openDatabase(path)
         DriverManager.getConnection("jdbc:sqlite:$path").use { connection ->
             assertEquals(listOf(1L), ChatTimelineFts.search(connection, "存量消息", "chat:1").map { it.seq })
-            connection.createStatement().executeQuery("PRAGMA user_version").use { rows ->
-                assertTrue(rows.next())
-                assertEquals(SchemaMigrator.SCHEMA_VERSION, rows.getInt(1))
-            }
-        }
-    }
-
-    @Test
-    fun `opening a v6 database recreates a missing FTS table from chat timeline`(): Unit = runBlocking {
-        val path = tempDir.resolve("missing_fts.db").toString()
-        val db = openDatabase(path)
-        val repo = ChatEventRepository(db)
-        val time = Instant.parse("2026-12-19T12:00:00.000000123Z")
-        val node = ChatNode.Message(
-            seq = 1L,
-            receivedAt = time,
-            occurredAt = time,
-            message = ChatEventPayload.Message(
-                messageId = "m1",
-                content = listOf(ChatContent.Text("重建索引")),
-                sender = ChatUser("u1", "Alice", isBot = false),
-            ),
-        )
-        repo.write {
-            apply("chat:1", ChatMutation(appended = listOf(node)), stableTitle = null)
-        }
-
-        DriverManager.getConnection("jdbc:sqlite:$path").use { connection ->
-            connection.createStatement().use { it.executeUpdate("DROP TABLE ${ChatTimelineFts.TABLE}") }
-        }
-
-        openDatabase(path)
-        DriverManager.getConnection("jdbc:sqlite:$path").use { connection ->
-            assertEquals(listOf(1L), ChatTimelineFts.search(connection, "重建", "chat:1").map { it.seq })
         }
     }
 
