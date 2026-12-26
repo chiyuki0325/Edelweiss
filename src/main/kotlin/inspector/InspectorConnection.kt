@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.inspector
 import ink.chyk.edelweiss.agent.AgentEvent
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.websocket.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.map
@@ -13,7 +14,16 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 
 @Serializable
-private data class Subscription(val type: String, val agentId: String? = null, val chatId: String? = null)
+internal data class Subscription(
+    val type: String,
+    val agentId: String? = null,
+    val chatId: String? = null,
+    val report: String? = null,
+    val token: Long? = null,
+    val hours: Int = 24,
+    val before: Long? = null,
+    val issues: Boolean = false,
+)
 
 /** 每条连接独立订阅。确认帧与数据帧在同一队列排队，序列化和网络写入都在发送协程中进行。 */
 internal class InspectorConnection(
@@ -63,11 +73,20 @@ internal class InspectorConnection(
     }
 
     @Synchronized
-    fun command(text: String) {
+    fun command(text: String, reportCommand: (Subscription) -> Unit = {}) {
         val command = try {
             inspectorJson.decodeFromString<Subscription>(text)
         } catch (_: SerializationException) {
             return errorReply("Invalid subscription JSON")
+        }
+        if (command.report != null) {
+            if (chatId != null) return errorReply("Subscription not permitted")
+            if (command.type == "refresh" && command.report == "system") return reportCommand(command)
+            if (command.report !in setOf("system", "models", "requests") || command.token == null ||
+                command.hours !in 1..720 || (command.before != null && command.before < 1) ||
+                command.type !in setOf("subscribe", "unsubscribe")
+            ) return errorReply("Invalid report subscription")
+            return reportCommand(command)
         }
         val keys = when {
             command.agentId != null && command.chatId == null -> agents
@@ -91,7 +110,13 @@ internal class InspectorConnection(
             }
             else -> return errorReply("Expected subscribe or unsubscribe")
         }
-        enqueue { json(command.copy(type = reply)).jsonObject }
+        enqueue {
+            buildJsonObject {
+                put("type", reply)
+                put("chatId", command.chatId)
+                put("agentId", command.agentId)
+            }
+        }
     }
 
     private fun errorReply(message: String) = enqueue {
@@ -106,7 +131,8 @@ internal class InspectorConnection(
         if (outbox.trySend(frame).isFailure) outbox.close()
     }
 
-    suspend fun serve(socket: DefaultWebSocketServerSession) = coroutineScope {
+    suspend fun serve(socket: DefaultWebSocketServerSession, reports: InspectorReports) = coroutineScope {
+        val jobs = mutableMapOf<String, Job>()
         val sender = launch {
             frames.collect { socket.send(it.toString()) }
             socket.close(CloseReason(1013, "Event queue full, reconnect and reload"))
@@ -117,9 +143,28 @@ internal class InspectorConnection(
                     socket.close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Expected JSON text"))
                     break
                 }
-                command(frame.readText())
+                command(frame.readText()) { command ->
+                    val name = requireNotNull(command.report)
+                    if (command.type == "refresh") {
+                        if (name == "system" && name in jobs) reports.refreshSystem()
+                        return@command
+                    }
+                    jobs.remove(name)?.cancel()
+                    if (command.type == "subscribe") jobs[name] = launch {
+                        reports.watch(command).collect { data ->
+                            enqueue {
+                                buildJsonObject {
+                                    put("type", "report")
+                                    put("token", command.token)
+                                    put("data", data)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } finally {
+            jobs.values.forEach { it.cancel() }
             sender.cancel()
         }
     }

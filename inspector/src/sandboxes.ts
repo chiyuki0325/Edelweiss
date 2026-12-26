@@ -30,13 +30,12 @@ export function bytes(n: number) {
   return Number(n.toFixed(1)).toLocaleString() + ' ' + units[index]
 }
 
-export function useRead<T>(path?: string, interval?: number) {
+export function useRead<T>(path?: string) {
   const [state, setState] = useState<{ path: string; data?: T; error?: string; at: number }>()
   const [refresh, reload] = useState(0)
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
-    let timer = 0
     async function load(url: string) {
       try {
         const res = await fetch(url, { signal: controller.signal })
@@ -47,15 +46,10 @@ export function useRead<T>(path?: string, interval?: number) {
         if (!controller.signal.aborted) setState({ path: url, data, at: Date.now() })
       } catch (e) {
         if (!controller.signal.aborted) setState({ path: url, error: (e as Error).message, at: Date.now() })
-      } finally {
-        if (interval && !controller.signal.aborted) timer = window.setTimeout(() => load(url), interval)
       }
     }
     load(path)
-    return () => {
-      controller.abort()
-      window.clearTimeout(timer)
-    }
-  }, [path, refresh, interval])
+    return () => controller.abort()
+  }, [path, refresh])
   return { ...(state?.path === path ? state : undefined), reload: () => reload((i) => i + 1) }
 }

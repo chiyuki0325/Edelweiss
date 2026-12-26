@@ -23,6 +23,7 @@ class ModelRequestLog(
     private val database: Database,
     private val modelKey: String,
     private val clock: Clock = Clock.System,
+    private val onChange: (() -> Unit)? = null,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
@@ -80,7 +81,7 @@ class ModelRequestLog(
 
     private suspend fun <T> write(block: () -> T): T? = withContext(NonCancellable) {
         try {
-            withContext(Dispatchers.IO) { transaction(database) { block() } }
+            withContext(Dispatchers.IO) { transaction(database) { block() } }.also { onChange?.invoke() }
         } catch (error: Exception) {
             logger.warn("Cannot record model request: modelKey={}", modelKey, error)
             null

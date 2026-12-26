@@ -379,7 +379,13 @@ export interface ActivityPreview {
   toolName: string | null
   count: number
 }
-export type Frame = Update & { topology?: Graph; activities?: Record<string, ActivityPreview>; message?: string }
+export type Frame = Update & {
+  topology?: Graph
+  activities?: Record<string, ActivityPreview>
+  message?: string
+  token?: number
+  data?: unknown
+}
 
 //endregion
 

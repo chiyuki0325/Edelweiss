@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -56,6 +58,10 @@ internal data class InspectorEvent(
 }
 
 internal class InspectorEvents {
+    val modelChanges = MutableStateFlow(0L)
+
+    fun modelChanged() = modelChanges.update { it + 1 }
+
     private val connections = CopyOnWriteArrayList<InspectorConnection>()
 
     private val activities = ConcurrentHashMap<String, AgentActivity>()

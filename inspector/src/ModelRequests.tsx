@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { useReport } from './live'
 import { ArrowClockwiseRegular, WarningRegular } from '@fluentui/react-icons'
 import { ModelIcon } from './ModelIcon'
 import { num, time, type RequestRecord } from './protocol'
@@ -127,33 +128,14 @@ export function RequestRow({ row }: { row: RequestRecord }) {
 export function ModelRequests({ chat, hours, refresh }: { chat: string; hours: number; refresh: number }) {
   const [filter, setFilter] = useState('all')
   const [pages, setPages] = useState<number[]>([])
-  const [data, setData] = useState<{ requests: RequestRecord[]; nextBefore: number | null }>()
-  const [error, setError] = useState('')
   const before = pages.at(-1)
-  useEffect(() => {
-    const controller = new AbortController()
-    const params = new URLSearchParams({ hours: String(hours) })
-    if (chat) params.set('chatId', chat)
-    if (before) params.set('before', String(before))
-    if (filter === 'issues') params.set('issues', 'true')
-    fetch('api/requests?' + params, { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw Error('读取请求记录失败 HTTP ' + response.status)
-        const body = await response.json()
-        if (controller.signal.aborted) return
-        setData(body)
-        setError('')
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message)
-      })
-    return () => controller.abort()
-  }, [chat, hours, filter, before, refresh])
-  function go(next: number[]) {
-    setError('')
-    setData(undefined)
-    setPages(next)
-  }
+  const { data, error } = useReport<{ requests: RequestRecord[]; nextBefore: number | null }>('requests', {
+    hours,
+    chatId: chat || undefined,
+    before,
+    issues: filter === 'issues',
+    refresh,
+  })
   return (
     <Block
       name="请求记录"
@@ -164,7 +146,7 @@ export function ModelRequests({ chat, hours, refresh }: { chat: string; hours: n
           value={filter}
           onChange={(e) => {
             setFilter(e.target.value)
-            go([])
+            setPages([])
           }}
         >
           <option value="all">全部请求</option>
@@ -184,8 +166,8 @@ export function ModelRequests({ chat, hours, refresh }: { chat: string; hours: n
       {(before || data?.nextBefore) && (
         <Pager
           page={pages.length + 1}
-          previous={before ? () => go(pages.slice(0, -1)) : undefined}
-          next={data?.nextBefore ? () => go([...pages, data.nextBefore!]) : undefined}
+          previous={before ? () => setPages(pages.slice(0, -1)) : undefined}
+          next={data?.nextBefore ? () => setPages([...pages, data.nextBefore!]) : undefined}
         />
       )}
     </Block>

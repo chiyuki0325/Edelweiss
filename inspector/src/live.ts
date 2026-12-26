@@ -22,6 +22,28 @@ class Feed {
   private focus?: Item
   private observers = new Set<() => void>()
   private events = new Set<(update: Update) => void>()
+  private nextToken = 0
+  private reports = new Map<number, { subscribe: () => void; receive: (data: unknown) => void }>()
+
+  report(report: ReportName, params: ReportOptions, receive: (data: unknown) => void) {
+    const token = ++this.nextToken
+    const send = (type: string) => {
+      if (this.socket?.readyState === WebSocket.OPEN)
+        this.socket.send(JSON.stringify({ type, report, token, ...params }))
+    }
+    const subscribe = () => send('subscribe')
+    this.reports.set(token, { subscribe, receive })
+    subscribe()
+    return () => {
+      this.reports.delete(token)
+      send('unsubscribe')
+    }
+  }
+  refreshSystem() {
+    if (this.socket?.readyState === WebSocket.OPEN)
+      this.socket.send(JSON.stringify({ type: 'refresh', report: 'system' }))
+  }
+
   private change() {
     this.observers.forEach((f) => f())
   }
@@ -58,6 +80,7 @@ class Feed {
       this.socket = ws
       ws.onopen = () => {
         this.status = '已连接'
+        this.reports.forEach((r) => r.subscribe())
         this.send('subscribe', this.focus)
         this.change()
       }
@@ -111,6 +134,10 @@ class Feed {
     if (!timer) this.change()
   }
   private receive(u: Frame) {
+    if (u.type === 'report') {
+      if (u.token != null) this.reports.get(u.token)?.receive(u.data)
+      return
+    }
     if (u.activities) {
       this.previews = u.activities
       this.change()
@@ -156,6 +183,53 @@ class Feed {
 export const feed = new Feed()
 export function useFeed<T>(get: () => T) {
   return useSyncExternalStore(feed.watch, get)
+}
+
+//endregion
+
+//region 报表订阅
+
+type ReportName = 'system' | 'models' | 'requests'
+interface ReportOptions {
+  hours?: number
+  chatId?: string
+  before?: number
+  issues?: boolean
+  refresh?: number
+}
+
+export function useReport<T, Update = T>(
+  report: ReportName,
+  options: ReportOptions = {},
+  merge?: (previous: T | undefined, value: Update) => T,
+): Result<T> & { at?: number } {
+  const { hours, chatId, before, issues, refresh } = options
+  const key = JSON.stringify([report, hours, chatId, before, issues])
+  const [result, setResult] = useState<Result<T> & { key: string; at: number }>()
+  useEffect(() => {
+    let stop: (() => void) | undefined
+    const sync = () => {
+      stop?.()
+      stop = undefined
+      if (document.hidden) return
+      stop = feed.report(report, { hours, chatId, before, issues }, (value) => {
+        const data = value as Update & { error?: string }
+        const at = Date.now()
+        setResult((previous) =>
+          data.error
+            ? { key, at, error: data.error }
+            : { key, at, data: merge ? merge(previous?.data, data) : (value as T) },
+        )
+      })
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      stop?.()
+    }
+  }, [report, key, hours, chatId, before, issues, refresh, merge])
+  return result?.key === key ? result : {}
 }
 
 //endregion
@@ -251,6 +325,7 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
     const apply = changes[page]
     const pending: Update[] = []
     let loaded = false
+    let refreshTimer = 0
     const off = feed.listen((u) => {
       if (before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
@@ -260,12 +335,12 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
           (type === 'requestFailed' ||
             type === 'requestRetried' ||
             type === 'compactionFailed' ||
-            type === 'runEnded' ||
-            (type === 'toolCallEnded' && u.event?.isError))) ||
+            (type === 'runEnded' && (page !== 'steps' || u.event?.reason !== 'COMPLETED')) ||
+            (page !== 'info' && type === 'toolCallEnded' && u.event?.isError))) ||
         ((page === 'runs' || page === 'info') && type === 'runStarted') ||
         (page === 'runs' && (type === 'requestCompleted' || type === 'compactionCompleted'))
       ) {
-        setRetry((i) => i + 1)
+        if (!refreshTimer) refreshTimer = window.setTimeout(() => setRetry((i) => i + 1), 150)
         return
       }
       if (!apply) return
@@ -295,6 +370,7 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
       })
     return () => {
       off()
+      clearTimeout(refreshTimer)
       controller.abort()
     }
   }, [ready, id, key, instanceId, page, before, retry])

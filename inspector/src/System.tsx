@@ -1,7 +1,8 @@
 import { ArrowSyncRegular, CloudColor, CodeBlockColor, DatabaseColor, LaptopColor } from '@fluentui/react-icons'
 import { title, type Graph } from './protocol'
 import { Action, Empty, Field, Section, Spinner } from './ui'
-import { bytes, sandboxName, useRead, type Sandbox } from './sandboxes'
+import { bytes, sandboxName, type Sandbox } from './sandboxes'
+import { feed, useReport } from './live'
 
 interface SystemInfo {
   hostname: string
@@ -92,7 +93,7 @@ function Machine({ info, sandbox, chats }: { info: Probe; sandbox?: Sandbox; cha
 }
 
 export function System({ graph }: { graph: Graph }) {
-  const { data, error, at, reload } = useRead<Report>('api/system', 5000)
+  const { data, error, at } = useReport<Report>('system')
   const chats = new Map(graph.nodes.filter((n) => n.kind === 'chat').map((node) => [node.key, title(node)]))
   return (
     <div className="system-page">
@@ -101,7 +102,7 @@ export function System({ graph }: { graph: Graph }) {
           <h2>系统信息</h2>
           <div className="spacer" />
           {at && <small>{new Date(at).toLocaleTimeString('zh-CN', { hour12: false })} 更新</small>}
-          <Action icon={<ArrowSyncRegular />} label="刷新" onClick={reload} />
+          <Action icon={<ArrowSyncRegular />} label="刷新" onClick={() => feed.refreshSystem()} />
         </div>
         {error ? (
           <Empty>{error}</Empty>

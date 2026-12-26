@@ -41,12 +41,14 @@ internal class InspectorServer(
                 events.refreshTopology()
             }
         }
+        val sandboxes = SandboxQueries(app.chatSessionRegistry.workspaces)
+        val reports = InspectorReports(this, sandboxes, queries, events.modelChanges)
         routing {
             staticResources("/", "inspector")
             sessions(auth)
             route("/api") {
                 install(auth.protectedApi())
-                sandboxRoutes(app.chatSessionRegistry.workspaces)
+                sandboxRoutes(sandboxes)
                 get("/models") {
                     if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
                     val hours = (call.request.queryParameters["hours"] ?: "24").toIntOrNull()
@@ -54,7 +56,7 @@ internal class InspectorServer(
                         call.respondText("Expected hours in 1..720", status = HttpStatusCode.BadRequest)
                         return@get
                     }
-                    call.reply(queries.models(hours))
+                    call.reply(queries.models(queries.usage(hours)))
                 }
                 get("/topology") { call.reply(json(queries.topology().forChat(call.session.chatId))) }
                 get("/requests") {
@@ -123,7 +125,7 @@ internal class InspectorServer(
                         this@webSocket.close()
                     }
                     try {
-                        events.connect(session) { app.agentRegistry.find(it)?.chatId }.use { it.serve(this) }
+                        events.connect(session) { app.agentRegistry.find(it)?.chatId }.use { it.serve(this, reports) }
                     } finally {
                         expiry.cancel()
                     }

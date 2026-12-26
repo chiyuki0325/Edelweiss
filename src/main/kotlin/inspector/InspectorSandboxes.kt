@@ -154,8 +154,7 @@ internal class SandboxQueries(private val catalog: WorkspaceCatalog) {
     }
 }
 
-internal fun Route.sandboxRoutes(catalog: WorkspaceCatalog) {
-    val queries = SandboxQueries(catalog)
+internal fun Route.sandboxRoutes(queries: SandboxQueries) {
     get("/system") {
         if (!call.session.admin) return@get call.respond(HttpStatusCode.Forbidden)
         call.reply(queries.systems())

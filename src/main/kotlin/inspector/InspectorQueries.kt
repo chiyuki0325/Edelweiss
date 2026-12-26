@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
+import ink.chyk.edelweiss.llm.persistence.ModelUsageBucket
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -153,31 +154,33 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         return Topology(nodes, edges)
     }
 
-    suspend fun models(hours: Int): JsonObject {
+    data class Usage(val start: Long, val end: Long, val buckets: List<ModelUsageBucket>)
+
+    suspend fun usage(hours: Int): Usage {
         val end = (Clock.System.now().epochSeconds / 3600 + 1) * 3600
         val start = end - hours * 3600L
         val usage = app.modelRequests.usage(fromHourNs = start * 1_000_000_000, untilHourNs = end * 1_000_000_000)
+        return Usage(start, end, usage)
+    }
+
+    fun models(usage: Usage, previous: Usage? = null): JsonObject {
+        val known = previous?.takeIf { it.start == usage.start }?.buckets?.toHashSet()
         return buildJsonObject {
-            put("start", start)
-            put("end", end)
-            putJsonObject("models") {
-                for ((key, config) in app.config.models) {
-                    putJsonObject(key) {
-                        put("name", config.model)
-                        put("format", config.apiFormat.name)
-                        put("contextWindowTokens", config.contextWindowTokens)
-                    }
-                }
+            if (known == null) {
+                put("start", usage.start)
+                put("end", usage.end)
+                put("models", modelInfo)
             }
-            putJsonArray("buckets") {
-                for (bucket in usage) {
+            putJsonArray(if (known == null) "buckets" else "changedBuckets") {
+                for (bucket in usage.buckets) {
+                    if (known != null && bucket in known) continue
                     addJsonObject {
                         put("chatId", bucket.chatId)
                         put("modelKey", bucket.modelKey)
                         put("hour", bucket.hourStartNs / 1_000_000_000)
                         put("calls", bucket.calls)
-                    put("failures", bucket.failures)
-                    put("retries", bucket.retries)
+                        put("failures", bucket.failures)
+                        put("retries", bucket.retries)
                         put("inputTokens", bucket.inputTokens)
                         put("outputTokens", bucket.outputTokens)
                         put("cacheReadTokens", bucket.cacheReadTokens)
@@ -185,6 +188,16 @@ internal class InspectorQueries(private val app: EdelweissApp) {
                         put("cacheMeasuredCalls", bucket.cacheMeasuredCalls)
                     }
                 }
+            }
+        }
+    }
+
+    private val modelInfo = buildJsonObject {
+        for ((key, config) in app.config.models) {
+            putJsonObject(key) {
+                put("name", config.model)
+                put("format", config.apiFormat.name)
+                put("contextWindowTokens", config.contextWindowTokens)
             }
         }
     }

@@ -77,12 +77,14 @@ class InspectorAuthTest {
             }
             client.publish(InspectorEvent("state", "other", "b"))
             client.command("""{"type":"subscribe","agentId":"b"}""")
+            client.command("""{"type":"subscribe","report":"system","token":1}""")
             client.command("""{"type":"subscribe","agentId":"a"}""")
-            val frames = withTimeout(2000) { client.frames.take(4).toList() }
+            val frames = withTimeout(2000) { client.frames.take(5).toList() }
             assertFalse(frames.first().toString().contains("\"b\""))
             assertEquals(setOf("a"), frames[1].getValue("activities").jsonObject.keys)
             assertEquals("\"error\"", frames[2]["type"].toString())
-            assertEquals("\"subscribed\"", frames[3]["type"].toString())
+            assertEquals("\"error\"", frames[3]["type"].toString())
+            assertEquals("\"subscribed\"", frames[4]["type"].toString())
         }
     }
 }

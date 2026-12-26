@@ -130,12 +130,14 @@ class EdelweissApp(
         try {
             fun modelClient(proxy: Proxy?) = llmHttpClients.getOrPut(proxy) { llmHttpClient(proxy = proxy) }
 
+            val auth = config.inspector?.takeIf { it.enabled }?.let { InspectorAuth(it) }
+            val inspectorEvents = auth?.let { InspectorEvents() }
             llms = config.models.mapValues { (modelKey, model) ->
                 LlmApi.from(
                     model = model,
                     transport = SseHttpTransport(modelClient(model.proxy)),
                     json = LlmJson,
-                    requestLog = ModelRequestLog(database, modelKey),
+                    requestLog = ModelRequestLog(database, modelKey, onChange = inspectorEvents?.let { it::modelChanged }),
                 )
             }
             systemOneClient = config.systemOne?.let { SystemOneClient(it, modelClient(it.proxy), LlmJson) }
@@ -148,8 +150,6 @@ class EdelweissApp(
             )
 
             mediaCache = MediaCache(Path(config.mediaCache.dir), config.mediaCache.ttl)
-            val auth = config.inspector?.takeIf { it.enabled }?.let { InspectorAuth(it) }
-            val inspectorEvents = auth?.let { InspectorEvents() }
             agentRegistry = AgentRegistry(
                 llms = llms,
                 stepRepository = agentSteps,

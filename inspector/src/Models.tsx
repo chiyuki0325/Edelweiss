@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ArrowSyncRegular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
-import { feed, useFeed } from './live'
+import { useReport } from './live'
 import { Action, Empty, Field, Section, Spinner, Select } from './ui'
 import { num, percent, title, type Graph } from './protocol'
 
-import { total, type Counts, type Report } from './usage'
+import { mergeUsage, total, type Counts } from './usage'
 import { ModelRequests } from './ModelRequests'
 import { ModelIcon } from './ModelIcon'
 import { UsageChart } from './UsageChart'
@@ -29,49 +29,8 @@ function rate(t: Counts) {
 export function Models({ graph }: { graph: Graph }) {
   const [hours, range] = useState(24)
   const [chat, choose] = useState('')
-  const [data, show] = useState<Report>()
-  const [error, fail] = useState('')
   const [refresh, reload] = useState(0)
-  const connected = useFeed(() => feed.status === '已连接')
-  useEffect(() => {
-    let timer = 0
-    const controller = new AbortController()
-    fetch('api/models?hours=' + hours, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw Error('读取模型用量失败 HTTP ' + res.status)
-        const report = await res.json()
-        if (controller.signal.aborted) return
-        show(report)
-        fail('')
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) fail(e.message)
-      })
-    const off = feed.listen((u) => {
-      if (
-        timer ||
-        ![
-          'requestStarted',
-          'requestCompleted',
-          'requestFailed',
-          'requestRetried',
-          'compactionStarted',
-          'compactionCompleted',
-          'compactionFailed',
-        ].includes(u.event?.type ?? '')
-      )
-        return
-      timer = window.setTimeout(() => {
-        timer = 0
-        reload((n) => n + 1)
-      }, 500)
-    })
-    return () => {
-      off()
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [hours, connected, refresh])
+  const { data, error } = useReport('models', { hours, refresh }, mergeUsage)
 
   const chats = new Map(graph.nodes.filter((n) => n.kind === 'chat').map((n) => [n.key, title(n)]))
   const ids = new Set([...chats.keys(), ...(data?.buckets ?? []).map((b) => b.chatId)])
@@ -101,10 +60,7 @@ export function Models({ graph }: { graph: Graph }) {
           <Select
             aria-label="统计范围"
             value={hours}
-            onChange={(e) => {
-              show(undefined)
-              range(Number(e.target.value))
-            }}
+            onChange={(e) => range(Number(e.target.value))}
           >
             <option value="24">近 24 小时</option>
             <option value="168">近 7 天</option>
@@ -203,7 +159,7 @@ export function Models({ graph }: { graph: Graph }) {
               </div>
             </Section>
             <small>含当前小时。缓存命中率只统计提供方上报了缓存读取量的请求，按输入 token 加权。</small>
-            <ModelRequests key={chat} chat={chat} hours={hours} refresh={refresh} />
+            <ModelRequests key={JSON.stringify([chat, hours])} chat={chat} hours={hours} refresh={refresh} />
           </>
         ) : (
           !error && <Spinner label="读取用量" />
