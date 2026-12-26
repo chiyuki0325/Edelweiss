@@ -200,7 +200,6 @@ class PreStepCompactionTest {
         }
         assertTrue(error.message.orEmpty().contains("stay_silent.reason"))
     }
-    }
 
     @Test
     fun `pre-step sync compaction trims oldest prefix beyond 80 percent model window before main call`(): Unit = runBlocking {
