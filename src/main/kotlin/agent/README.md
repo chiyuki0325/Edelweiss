@@ -44,7 +44,7 @@
 
 `AgentHook` 在运行协程里执行，可改变请求、要求重取快照或终止一轮。`Agent.addEventListener` 注册只读事件监听器，调度器收到 `RunEnded` 后结算待跑请求。详见[静态切点与动态事件监听](../../../../docs/agent-hooks-and-events.md)。
 
-每轮从 `IDLE` 启动时，`AgentLoop` 清空 `Agent.tempStates`。这里保存本轮的受托工作标记和发送检查标记。
+每轮从 `IDLE` 启动时，`AgentLoop` 清空 `Agent.tempStates`。这里保存业务层的运行状态。一次工具调用另有独立的 `metadata`，随后台任务或子代理回信传递。
 
 ### step 是什么
 
@@ -52,7 +52,7 @@
 
 1. 在历史锁内取得结构化快照，预留本步序号，推进已读位置。锁外渲染并检查预算。若前置压缩成功，重新取快照。
 2. 请求模型。收到最终采纳的 assistant 内容后，先将本步保存为 `PENDING`。
-3. 校验工具参数并按 `ToolExecutionLane` 调度。并发启动 `SERIAL`（按写出顺序执行）与 `PARALLEL`（并发数受 `maxConcurrentToolCalls` 限制）。结果按原始调用顺序整理。
+3. `AgentTool.prepare` 校验并拆出执行参数和工作元数据。通过校验的调用整批交给 `beforeTools`，再按 `ToolExecutionLane` 调度。并发启动 `SERIAL`（按写出顺序执行）与 `PARALLEL`（并发数受 `maxConcurrentToolCalls` 限制）。结果按原始调用顺序整理。
 4. 补齐结果并标记 `COMPLETED`。纯文本回复也会完成这一步，工具结果列表为空。
 5. 进入 `AFTER_STEP`，运行钩子。若仍有工具要求跟进、钩子允许继续且还有步数预算，进入下一步。否则按结束原因收尾。
 
@@ -69,7 +69,7 @@ interface Timeline {
 }
 ```
 
-`entries()` 交出不会随后续修改变化的条目列表。`compact` 只释放内存中截至切点的记录。每条记录都提供 `seq` 和 `toMessages()`，归并时无需识别具体来源。
+`entries()` 交出不会随后续修改变化的条目列表。`compact` 只释放内存中截至切点的记录。每条记录都提供 `seq` 和 `toMessages(renderMetadata)`，归并时无需识别具体来源。
 
 ## 内部世界：step journal
 

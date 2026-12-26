@@ -5,8 +5,7 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.typedTool
-import ink.chyk.edelweiss.agent.tool.workToolSchema
+import ink.chyk.edelweiss.tools.workTool
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -52,11 +51,11 @@ private data class WebSearchArgs(
  * 位于 [ToolExecutionLane.PARALLEL]，同一 step 内的多次搜索并发执行。搜索没有外部副作用，
  * 因此声明 [ToolRecoveryPolicy.RETRYABLE]，并允许超过前台等待窗口后转后台。
  */
-fun webSearchTool(provider: WebSearchProvider): AgentTool = typedTool<WebSearchArgs>(
+fun webSearchTool(provider: WebSearchProvider): AgentTool = workTool<WebSearchArgs>(
     name = WEB_SEARCH_TOOL_NAME,
     description =
         "Search the web. Returns list of results with titles, URLs and snippets.",
-    parameters = workToolSchema {
+    parameters = {
         string(
             name = "query",
             description = "The search query.",
@@ -76,7 +75,7 @@ fun webSearchTool(provider: WebSearchProvider): AgentTool = typedTool<WebSearchA
     execute = { args ->
         currentCoroutineContext()[ToolTaskProgress]?.setLiveSummary { "Searching: ${args.query}" }
         val response = withTimeoutOrNull(SEARCH_TIMEOUT) { provider.search(args.query) }
-            ?: return@typedTool ToolOutcome.error("web_search timed out after $SEARCH_TIMEOUT: ${args.query}")
+            ?: return@workTool ToolOutcome.error("web_search timed out after $SEARCH_TIMEOUT: ${args.query}")
         ToolOutcome.json(
             element = buildJsonObject {
                 put("answer", response.answer)

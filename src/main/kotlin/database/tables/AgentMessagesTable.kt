@@ -10,7 +10,7 @@ import org.jetbrains.exposed.v1.core.Table
  * 归属由 `from_agent = 持有者 id 且 type = 'task'` 的 `to_agent` 表达。
  */
 object AgentMessagesTable : Table("agent_messages") {
-    val taskBasis = text("task_basis").nullable()
+    val metadata = text("metadata").default("{}")
     val id = long("id").autoIncrement()
     val seq = long("seq")
     val fromAgent = text("from_agent")

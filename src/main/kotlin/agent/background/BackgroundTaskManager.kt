@@ -4,13 +4,12 @@ import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentState
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
 import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.agent.timeline.StepJournal
 import ink.chyk.edelweiss.agent.tool.AgentTool
-import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
@@ -43,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
@@ -50,7 +50,7 @@ import org.slf4j.LoggerFactory
 /**
  * 归属单个 [Agent] 的后台任务管理器，与 [StepJournal] 平级，由一个 Agent 私有持有。
  *
- * 任意声明了 [ToolBackgroundPolicy.Enabled] 的工具都通过 [runOrBackground] 执行：
+ * 任意声明了 [AgentTool.backgroundable] 的工具都通过 [runOrBackground] 执行：
  * 先在独立作用域里跑满前台等待窗口，窗口内结束则直接返回结果、不落库；
  * 超时仍未结束时原地升级为受管后台任务，释放当前 step 让 agent 继续响应外部消息，
  * 任务结束后将结果写入所属 agent 的时间线，再通过 [taskCompletions] 通知调度器。
@@ -76,9 +76,7 @@ class BackgroundTaskManager(
     private class ManagedTask(
         val id: Long,
         val toolName: String,
-        val originalMotivation: String?,
-        val taskBasis: TaskBasis?,
-        val intention: String?,
+        val metadata: JsonObject,
         val startedAt: Instant,
         val outputMaxBytes: Int,
         val job: Job,
@@ -119,11 +117,9 @@ class BackgroundTaskManager(
      */
     suspend fun runOrBackground(
         toolName: String,
-        originalMotivation: String? = null,
-        intention: String?,
         foregroundWait: Duration,
         outputMaxBytes: Int,
-        taskBasis: TaskBasis? = null,
+        metadata: JsonObject = EMPTY_METADATA,
         onBackgrounded: (ActiveBackgroundTask) -> Unit = {},
         block: suspend () -> ToolOutcome,
     ): RunOrBackgroundResult {
@@ -169,13 +165,11 @@ class BackgroundTaskManager(
         // 3. 超时仍未完成：登记为受管后台任务
         val managed = try {
             if (closed.get()) throw CancellationException("BackgroundTaskManager is closed")
-            val taskId = store.recordStarted(toolName, originalMotivation, intention, startedAt, taskBasis)
+            val taskId = store.recordStarted(toolName, startedAt, metadata)
             ManagedTask(
                 id = taskId,
                 toolName = toolName,
-                originalMotivation = originalMotivation,
-                taskBasis = taskBasis,
-                intention = intention,
+                metadata = metadata,
                 startedAt = startedAt,
                 outputMaxBytes = outputMaxBytes,
                 job = execution,
@@ -247,8 +241,8 @@ class BackgroundTaskManager(
         }
 
         logger.info(
-            "Tool promoted to background task: id={} agentId={} tool={} intention={}",
-            managed.id, agentId, toolName, intention,
+            "Tool promoted to background task: id={} agentId={} tool={}",
+            managed.id, agentId, toolName,
         )
         return RunOrBackgroundResult.Backgrounded(
             taskId = managed.id,
@@ -311,9 +305,7 @@ class BackgroundTaskManager(
             val payload = RuntimeEventPayload.TaskStillRunning(
                 taskId = managed.id,
                 tool = managed.toolName,
-                originalMotivation = managed.originalMotivation,
-                taskBasis = managed.taskBasis,
-                intention = managed.intention,
+                metadata = managed.metadata,
                 outputFile = outputPath,
                 elapsedSec = (now - managed.startedAt).inWholeSeconds.coerceAtLeast(0L),
                 noOutputSec = if (isQuiet) quietFor.inWholeSeconds.coerceAtLeast(1L) else null,
@@ -399,9 +391,7 @@ class BackgroundTaskManager(
                     store.recordFinished(
                         taskId = managed.id,
                         toolName = managed.toolName,
-                        originalMotivation = managed.originalMotivation,
-                        taskBasis = managed.taskBasis,
-                        intention = managed.intention,
+                        metadata = managed.metadata,
                         startedAt = managed.startedAt,
                         status = status,
                         completedAt = completedAt,
@@ -453,9 +443,7 @@ class BackgroundTaskManager(
     private fun ManagedTask.snapshot() = ActiveBackgroundTask(
         id = id,
         toolName = toolName,
-        originalMotivation = originalMotivation,
-        taskBasis = taskBasis,
-        intention = intention,
+        metadata = metadata,
         startedAt = startedAt,
         liveSummary = runCatching { progress.currentLiveSummary() }.getOrDefault(""),
         outputPath = runCatching { progress.currentOutputPath() }.getOrNull(),

@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat.timeline
 
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
@@ -203,7 +204,7 @@ class ChatTimeline(
         private val renderer: ChatRenderer,
     ) : TimelineEntry {
         override val seq: Long = 0L
-        override fun toMessages(): List<LlmMessage> = listOf(renderer.renderMeta(chatId, chatName))
+        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(renderer.renderMeta(chatId, chatName))
     }
 
     class LeadingUserProfileEntry internal constructor(
@@ -211,7 +212,7 @@ class ChatTimeline(
         private val renderer: ChatRenderer,
     ) : TimelineEntry {
         override val seq: Long = 0L
-        override fun toMessages(): List<LlmMessage> = listOf(renderer.renderUserProfile(user))
+        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(renderer.renderUserProfile(user))
     }
 
     class Entry internal constructor(
@@ -221,6 +222,6 @@ class ChatTimeline(
         private val targetSeq: Long?,
     ) : TimelineEntry {
         override val seq = node.seq
-        override fun toMessages(): List<LlmMessage> = listOfNotNull(renderer.render(node, messageIds, targetSeq))
+        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOfNotNull(renderer.render(node, messageIds, targetSeq))
     }
 }

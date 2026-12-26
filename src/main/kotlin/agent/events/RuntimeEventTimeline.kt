@@ -2,16 +2,17 @@ package ink.chyk.edelweiss.agent.events
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.RunTrigger
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.timeline.Timeline
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
@@ -21,11 +22,11 @@ data class RuntimeEventArrived(
     val eventId: Long,
     val type: String,
     override val seq: Long? = null,
-    override val taskBasis: TaskBasis? = null,
+    override val metadata: JsonObject = EMPTY_METADATA,
 ) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
         put("seq", seq)
-        taskBasis?.let { put("task_basis", it.wireName) }
+        if (metadata.isNotEmpty()) put("metadata", metadata)
         put("kind", "runtime")
         put("eventId", eventId)
         put("type", type)

@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
@@ -170,7 +171,7 @@ class VisionEntry internal constructor(
     override val seq: Long,
     val messages: List<LlmMessage>,
 ) : TimelineEntry {
-    override fun toMessages(): List<LlmMessage> = messages
+    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = messages
 }
 
 /** 视觉会话的 agent id：按 chat 隔离，chat 内按描述缓存键（即内容）归一。 */

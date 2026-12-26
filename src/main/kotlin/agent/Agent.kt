@@ -23,6 +23,7 @@ import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
 import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
@@ -55,6 +56,8 @@ data class AgentSpec(
 
     /** 装配时渲染一次的系统提示词；整个 agent 生命周期内保持不变。 */
     val systemPrompt: (Agent) -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
+    /** 返回允许写进模型上下文的 XML 片段，默认不展示工作元数据。 */
+    val renderWorkMetadata: WorkMetadataRenderer = { "" },
     /** 锁内捕获、挂在窗口最前端的前置条目（如会话 `<meta>`），位于压缩摘要和正文时间线之前。 */
     val leadingEntries: (Agent) -> List<TimelineEntry> = { emptyList() },
     /** 冷启动时恢复业务时间线切点之后的原文。 */

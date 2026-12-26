@@ -32,7 +32,7 @@ data class AgentStep(
 ) : TimelineEntry {
 
     /** assistant 和工具结果按 journal 里的原始顺序进入模型上下文。 */
-    override fun toMessages(): List<LlmMessage> {
+    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> {
         val messages = ArrayList<LlmMessage>(entries.size)
         for (entry in entries) {
             when (entry) {

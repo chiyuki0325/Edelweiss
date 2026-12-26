@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.chat
 
-import ink.chyk.edelweiss.agent.ASSIGNED_WORK
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentScheduler
 import ink.chyk.edelweiss.agent.AgentState

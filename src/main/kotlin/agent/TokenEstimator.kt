@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
@@ -37,9 +38,9 @@ object TokenEstimator {
         return total
     }
 
-    fun estimateEntry(entry: TimelineEntry): Long {
+    fun estimateEntry(entry: TimelineEntry, renderMetadata: WorkMetadataRenderer = { "" }): Long {
         var total = 0L
-        for (message in entry.toMessages()) {
+        for (message in entry.toMessages(renderMetadata)) {
             total += estimateMessage(message)
         }
         return total

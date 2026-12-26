@@ -1,6 +1,6 @@
 # 后台任务
 
-慢工具（目前是 `bash`）在前台等不到结果时，会自动升级为后台任务，让 agent 回到空闲、先去处理别人的消息。本文记录这套机制的形状、生命周期和一次完整流转。
+允许转后台的工具在前台等不到结果时，会自动升级为后台任务，让 agent 回到空闲、先去处理别人的消息。本文记录这套机制的形状、生命周期和一次完整流转。
 
 ## 归属
 
@@ -29,7 +29,7 @@ Agent
 
 ## ToolTaskProgress 的传递方式
 
-工具不再接收运行时上下文对象，`AgentTool.execute` 就是 `suspend fun execute(arguments: JsonElement): ToolOutcome`。需要上报实时摘要和输出文件路径的长时工具，用协程上下文元素取：
+`AgentTool.execute` 接收经过校验的参数和这一次调用的元数据。需要上报实时摘要和输出文件路径的长时工具，用协程上下文元素取：
 
 ```kotlin
 currentCoroutineContext()[ToolTaskProgress]?.let { progress ->
@@ -48,7 +48,7 @@ currentCoroutineContext()[ToolTaskProgress]?.let { progress ->
 
 ```text
 t = 0.0s  [AgentLoop.executePrepared]
-          发现 bash 声明了 ToolBackgroundPolicy.Enabled 且本 Agent 启用了后台任务，
+          发现 bash 声明了 backgroundable = true 且本 Agent 启用了后台任务，
           于是调用 backgroundTasks.runOrBackground(foregroundWait = 10s) { item.tool.execute(item.arguments) }
             ├─ 创建 ToolTaskProgress（CoroutineContext.Element）
             ├─ 在 BackgroundTaskManager.scope 启动 [协程 B]: val execution = scope.async(progress) { ... }

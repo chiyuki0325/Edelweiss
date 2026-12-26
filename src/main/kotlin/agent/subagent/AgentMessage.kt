@@ -1,7 +1,8 @@
 package ink.chyk.edelweiss.agent.subagent
 
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.util.escapeXmlAttr
@@ -10,6 +11,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /** 子代理信箱里的消息类型。写入数据库时使用小写名称。 */
 enum class AgentMessageType {
@@ -44,7 +46,7 @@ data class AgentMessage(
     val content: String,
     val at: Instant,
     val parentId: String? = null,
-    val taskBasis: TaskBasis? = null,
+    val metadata: JsonObject = EMPTY_METADATA,
 ) : TimelineEntry {
     val fromAgent: String get() = from
     val toAgent: String get() = to
@@ -52,22 +54,22 @@ data class AgentMessage(
     /** 发送方是否就是收信人的父代理。 */
     fun isFromParent(parent: String?): Boolean = parent != null && from == parent
 
-    override fun toMessages(): List<LlmMessage> = listOf(
-        LlmMessage.User(listOf(LlmInputContent.Text(render()))),
+    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(
+        LlmMessage.User(listOf(LlmInputContent.Text(render(renderMetadata)))),
     )
 
     /** 渲染成模型上下文里的一条 `<agent-message>` user 消息。 */
-    fun render(zone: ZoneId = ZoneId.systemDefault()): String {
+    fun render(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {
         val displayedFrom = if (isFromParent(parentId)) "parent" else from
         return buildString {
             append("<agent-message from=\"")
             append(escapeXmlAttr(displayedFrom))
             append("\" type=\"")
             append(type.wireName)
-            if (taskBasis != null) append("\" task-basis=\"${taskBasis.wireName}")
             append("\" at=\"")
             append(formatTimestamp(at, zone))
             append("\">")
+            append(renderMetadata(metadata))
             append(escapeXmlText(content))
             append("</agent-message>")
         }

@@ -12,7 +12,7 @@ import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.RunResult
 import ink.chyk.edelweiss.agent.RunTrigger
-import ink.chyk.edelweiss.agent.TaskBasis
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.ConcurrentHashMap
@@ -22,6 +22,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
@@ -78,11 +79,11 @@ class SubagentManager internal constructor(
         task: String,
         context: String? = null,
         expectedOutput: String? = null,
-        taskBasis: TaskBasis? = null,
+        metadata: JsonObject = EMPTY_METADATA,
     ): String {
         require(task.isNotBlank()) { "task must not be blank" }
         checkOpen()
-        val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput), taskBasis)
+        val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput), metadata)
         val childId = message.to
         mailbox.addChild(childId)
         pin(childId)
@@ -190,6 +191,7 @@ class SubagentManager internal constructor(
             model = spec.model ?: holderModel,
             chatId = holderChatId,
             systemPrompt = spec.systemPrompt,
+            renderWorkMetadata = spec.renderWorkMetadata,
             trailingPrompt = { null },
             externalTimelines = emptyList(),
             compaction = spec.compaction,
@@ -339,11 +341,11 @@ data class SubagentStarted(val childId: String) : RunTrigger {
 data class AgentMessageArrived(
     val messageId: Long,
     override val seq: Long? = null,
-    override val taskBasis: TaskBasis? = null,
+    override val metadata: JsonObject = EMPTY_METADATA,
 ) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
         put("seq", seq)
-        taskBasis?.let { put("task_basis", it.wireName) }
+        if (metadata.isNotEmpty()) put("metadata", metadata)
         put("kind", "mail")
         put("messageId", messageId)
     }

@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.LlmApi
@@ -120,7 +121,7 @@ private data class DemoUserMessage(
     override val seq: Long,
     val content: List<LlmInputContent>,
 ) : TimelineEntry {
-    override fun toMessages(): List<LlmMessage> = listOf(LlmMessage.User(content))
+    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(LlmMessage.User(content))
 }
 
 private fun render(message: LlmMessage): String = when (message) {

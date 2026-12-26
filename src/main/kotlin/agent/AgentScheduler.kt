@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.agent.events.RuntimeEventArrived
 import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -25,7 +26,7 @@ import org.slf4j.LoggerFactory
  * [AgentScheduler] 只搬运，不解释它们的含义。
  */
 interface RunTrigger {
-    val taskBasis: TaskBasis? get() = null
+    val metadata: JsonObject get() = EMPTY_METADATA
 
     /** 对应条目的全局序号。无序号的显式请求始终保留。 */
     val seq: Long? get() = null
@@ -37,11 +38,11 @@ interface RunTrigger {
 data class BackgroundTaskCompleted(
     val taskId: Long,
     override val seq: Long? = null,
-    override val taskBasis: TaskBasis? = null,
+    override val metadata: JsonObject = EMPTY_METADATA,
 ) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
         put("seq", seq)
-        taskBasis?.let { put("task_basis", it.wireName) }
+        if (metadata.isNotEmpty()) put("metadata", metadata)
         put("kind", "taskCompleted")
         put("taskId", taskId)
     }
@@ -134,12 +135,12 @@ open class AgentScheduler(
     init {
         // 后台任务结束不需要掐断正在推理的那一轮，只要空闲下来后跑一次。
         wakeOn(agent.backgroundTaskCompletions) { record ->
-            BackgroundTaskCompleted(record.id, record.seq, record.taskBasis)
+            BackgroundTaskCompleted(record.id, record.seq, record.metadata)
         }
         // 运行时事件（如后台任务停滞检查、未来定时提醒）已落库并进入时间线，唤醒一次让模型查看。
-        wakeOn(agent.runtimeEvents) { event -> RuntimeEventArrived(event.id, event.type, event.seq, event.taskBasis) }
+        wakeOn(agent.runtimeEvents) { event -> RuntimeEventArrived(event.id, event.type, event.seq, event.metadata) }
         // 子代理寄来的信已经写进持有者的收件箱，唤醒一次让它进入下一份快照。
-        wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id, message.seq, message.taskBasis) }
+        wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id, message.seq, message.metadata) }
     }
 
     //region 对外入口

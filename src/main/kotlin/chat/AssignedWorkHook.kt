@@ -1,16 +1,24 @@
 package ink.chyk.edelweiss.chat
 
-import ink.chyk.edelweiss.agent.ASSIGNED_WORK
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.PreStepDecision
-import ink.chyk.edelweiss.agent.TaskBasis
+import ink.chyk.edelweiss.agent.RunTrigger
+import ink.chyk.edelweiss.agent.ValidatedToolCall
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.subagent.AgentMessage
 
 internal class AssignedWorkHook(private val agent: Agent) : AgentHook {
+    override fun onRunStart(reasons: List<RunTrigger>) {
+        if (reasons.any { it.metadata.taskBasis == TaskBasis.ASSIGNED }) agent.tempStates[ASSIGNED_WORK] = true
+    }
+
+    override suspend fun beforeTools(calls: List<ValidatedToolCall>) {
+        if (calls.any { it.metadata.taskBasis == TaskBasis.ASSIGNED }) agent.tempStates[ASSIGNED_WORK] = true
+    }
+
     override suspend fun beforeStep(snapshot: AgentContext.Snapshot): PreStepDecision {
         if (agent.tempStates[ASSIGNED_WORK] == true) return PreStepDecision.Proceed
 
@@ -19,9 +27,9 @@ internal class AssignedWorkHook(private val agent: Agent) : AgentHook {
         for (entry in snapshot.entries.asReversed()) {
             if (entry.seq <= handled) break
             val basis = when (entry) {
-                is BackgroundTaskRecord -> entry.taskBasis
-                is RuntimeEvent -> entry.taskBasis
-                is AgentMessage -> entry.taskBasis
+                is BackgroundTaskRecord -> entry.metadata.taskBasis
+                is RuntimeEvent -> entry.metadata.taskBasis
+                is AgentMessage -> entry.metadata.taskBasis
                 else -> continue
             }
             if (basis == TaskBasis.ASSIGNED) {

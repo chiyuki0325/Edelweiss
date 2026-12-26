@@ -50,6 +50,7 @@ import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.skills.scanSkills
+import ink.chyk.edelweiss.tools.renderWorkMotivation
 import io.ktor.client.HttpClient
 import java.nio.file.Path
 import java.time.ZoneId
@@ -180,6 +181,7 @@ class ChatSession(
             val scratchpad = workspaceRuntime.config.scratchpad.trimEnd('/').ifEmpty { "/" }
             val subagentSpec = chatConfig.subagents?.takeIf { it.enabled }?.let { config ->
                 SubagentSpec(
+                    renderWorkMetadata = ::renderWorkMotivation,
                     model = config.model,
                     systemPrompt = {
                         prompts.render(
@@ -217,6 +219,7 @@ class ChatSession(
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     kind = AgentKind.CHAT,
+                    renderWorkMetadata = ::renderChatWorkMetadata,
                     hooks = { listOf(AssignedWorkHook(it)) },
                     model = chatConfig.model,
                     chatId = chatId,
@@ -236,7 +239,9 @@ class ChatSession(
                     restoreSources = ::restoreHistory,
                     persistState = { cutoff -> repository.saveTitle(chatId, timeline.titleAt(cutoff)) },
                     trailingPrompt = { agent -> buildTrailingPrompt(agent) },
-                    trailingData = { agent -> renderActiveBackgroundTasksXml(agent.activeBackgroundTasks, zone) },
+                    trailingData = { agent ->
+                        renderActiveBackgroundTasksXml(agent.activeBackgroundTasks, ::renderChatWorkMetadata, zone)
+                    },
                     externalTimelines = listOf(timeline),
                     tools = { agent ->
                         chatTools(

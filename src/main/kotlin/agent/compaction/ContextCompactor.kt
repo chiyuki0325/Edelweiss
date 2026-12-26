@@ -213,9 +213,9 @@ class ContextCompactor(
         val entries = history.entries
         val system = history.system
         val systemTokens = TokenEstimator.estimateContext(system, emptyList())
-        val leadingTokens = leading.sumOf(TokenEstimator::estimateEntry)
+        val leadingTokens = leading.sumOf { TokenEstimator.estimateEntry(it, context.renderWorkMetadata) }
         val ceiling = (safeWindowTokens - systemTokens - leadingTokens - toolsTokens).coerceAtLeast(0L)
-        val sizes = entries.map(TokenEstimator::estimateEntry)
+        val sizes = entries.map { TokenEstimator.estimateEntry(it, context.renderWorkMetadata) }
         var cut = entries.size
         var retainedTokens = 0L
         while (cut > 0) {

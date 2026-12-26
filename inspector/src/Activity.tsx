@@ -369,7 +369,7 @@ export function TaskRow({ task, call, open }: { task: Task; call?: RuntimeEvent;
   const [expanded, set] = useState(open)
   const result = task.finalSummary || task.liveSummary
   const input = call && describeCall({ type: 'tool_call', name: task.toolName, arguments: call.arguments })
-  const notes = [...new Set([task.originalMotivation, task.intention].filter((v): v is string => !!v))]
+  const notes = [...new Set([task.metadata?.original_motivation, task.metadata?.intention].filter((v): v is string => !!v))]
   const duration = task.completedAt ? Math.max(0, Date.parse(task.completedAt) - Date.parse(task.startedAt)) : null
   return (
     <details className="activity" open={expanded} onToggle={(e) => set(e.currentTarget.open)}>
@@ -405,16 +405,16 @@ export function TaskRow({ task, call, open }: { task: Task; call?: RuntimeEvent;
                   <Code value={call.arguments} />
                 </>
               )}
-              {task.originalMotivation && (
+              {task.metadata?.original_motivation && (
                 <>
                   <strong>动机</strong>
-                  <div className="prose">{task.originalMotivation}</div>
+                  <div className="prose">{task.metadata?.original_motivation}</div>
                 </>
               )}
-              {task.intention && (
+              {task.metadata?.intention && (
                 <>
                   <strong>意图</strong>
-                  <div className="prose">{task.intention}</div>
+                  <div className="prose">{task.metadata?.intention}</div>
                 </>
               )}
               {task.outputPath && (

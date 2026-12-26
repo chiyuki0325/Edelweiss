@@ -5,7 +5,6 @@ import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.GatedLlm
 import ink.chyk.edelweiss.agent.RunEndReason
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
 import ink.chyk.edelweiss.agent.gatedTool
@@ -28,7 +27,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * 聊天调度器的防抖时序。
@@ -81,8 +83,8 @@ class ChatAgentSchedulerTest {
             timeline.append(
                 BackgroundTaskRecord(
                     id = 1, seq = seq.next(), agentId = agent.id, toolName = "web_search",
-                    originalMotivation = null, intention = null, status = BackgroundTaskStatus.COMPLETED,
-                    startedAt = Clock.System.now(), taskBasis = basis,
+                    status = BackgroundTaskStatus.COMPLETED,
+                    startedAt = Clock.System.now(), metadata = buildJsonObject { put("task_basis", basis.wireName) },
                 ),
             )
             release.complete(Unit)
@@ -373,7 +375,7 @@ class ChatAgentSchedulerTest {
             override val name = "continue_tool"
             override val description = "continues to next step"
             override val parameters = buildJsonObject {}
-            override suspend fun execute(arguments: kotlinx.serialization.json.JsonElement) =
+            override suspend fun execute(arguments: JsonElement, metadata: JsonObject) =
                 if (calls.getAndIncrement() == 0) {
                     firstToolStarted.complete(Unit)
                     releaseFirstTool.await()

@@ -1,8 +1,9 @@
 package ink.chyk.edelweiss.agent.background
 
 import ink.chyk.edelweiss.agent.AgentContext
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.util.escapeXmlAttr
@@ -16,14 +17,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
-
-internal fun StringBuilder.appendTaskMotivation(originalMotivation: String?, intention: String?, taskBasis: TaskBasis?) {
-    if (taskBasis != null) append("<task-basis>${taskBasis.wireName}</task-basis>\n")
-    if (!originalMotivation.isNullOrBlank()) {
-        append("<original-motivation>${escapeXmlText(originalMotivation)}</original-motivation>\n")
-    }
-    if (!intention.isNullOrBlank()) append("<intention>${escapeXmlText(intention)}</intention>\n")
-}
+import kotlinx.serialization.json.JsonObject
 
 enum class BackgroundTaskStatus {
     RUNNING,
@@ -45,21 +39,19 @@ data class BackgroundTaskRecord(
     override val seq: Long,
     val agentId: String,
     val toolName: String,
-    val originalMotivation: String?,
-    val intention: String?,
     val status: BackgroundTaskStatus,
     val startedAt: Instant,
     val completedAt: Instant? = null,
     val finalSummary: String? = null,
     val outputPath: String? = null,
-    val taskBasis: TaskBasis? = null,
+    val metadata: JsonObject = EMPTY_METADATA,
 ) : TimelineEntry {
 
-    override fun toMessages(): List<LlmMessage> = listOf(
-        LlmMessage.User(listOf(LlmInputContent.Text(renderCompletionXml()))),
+    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(
+        LlmMessage.User(listOf(LlmInputContent.Text(renderCompletionXml(renderMetadata)))),
     )
 
-    private fun renderCompletionXml(zone: ZoneId = ZoneId.systemDefault()): String {
+    private fun renderCompletionXml(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {
         val timestamp = formatTimestamp(completedAt ?: startedAt, zone)
         val eventType = when (status) {
             BackgroundTaskStatus.COMPLETED -> "task_completed"
@@ -73,7 +65,7 @@ data class BackgroundTaskRecord(
                 "<runtime-event type=\"$eventType\" task-id=\"$id\" tool=\"${escapeXmlAttr(toolName)}\" " +
                     "status=\"${status.name.lowercase()}\" t=\"$timestamp\">\n",
             )
-            appendTaskMotivation(originalMotivation, intention, taskBasis)
+            append(renderMetadata(metadata))
             if (!outputPath.isNullOrBlank()) {
                 append("<output-file>${escapeXmlText(outputPath)}</output-file>\n")
             }
@@ -96,12 +88,10 @@ data class BackgroundTaskRecord(
 data class ActiveBackgroundTask(
     val id: Long,
     val toolName: String,
-    val originalMotivation: String?,
-    val intention: String?,
     val startedAt: Instant,
     val liveSummary: String,
     val outputPath: String? = null,
-    val taskBasis: TaskBasis? = null,
+    val metadata: JsonObject = EMPTY_METADATA,
 )
 
 /**

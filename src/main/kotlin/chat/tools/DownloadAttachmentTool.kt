@@ -5,14 +5,13 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.typedTool
-import ink.chyk.edelweiss.agent.tool.workToolSchema
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaId
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.workTool
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
@@ -48,11 +47,11 @@ fun downloadAttachmentTool(
     events: ChatEventRepository,
     mediaCache: MediaCache,
     workspaceRuntime: WorkspaceRuntime,
-): AgentTool = typedTool<DownloadAttachmentArgs>(
+): AgentTool = workTool<DownloadAttachmentArgs>(
     name = DOWNLOAD_ATTACHMENT_TOOL_NAME,
     description = "Download the original file of an attachment in the current chat into the workspace. " +
         "file_id is taken from the attachment's file-id attribute in the chat context.",
-    parameters = workToolSchema {
+    parameters = {
         string(
             name = "file_id",
             description = "The file-id of an attachment in the chat.",
@@ -78,11 +77,11 @@ fun downloadAttachmentTool(
     val chatId = messageIds.chatId
     val (id, index) = requireNotNull(parseFileId(args.fileId)) { "file_id must look like messageId:index" }
     val messageId = messageIds.platformId(id, events)
-        ?: return@typedTool ToolOutcome.error("Message $id is unavailable in this chat.")
+        ?: return@workTool ToolOutcome.error("Message $id is unavailable in this chat.")
     val attachments = events.loadMessageAttachments(chatId, messageId)
-        ?: return@typedTool ToolOutcome.error("Message $id is unavailable in this chat.")
+        ?: return@workTool ToolOutcome.error("Message $id is unavailable in this chat.")
     val attachment = attachments.getOrNull(index)
-        ?: return@typedTool ToolOutcome.error(
+        ?: return@workTool ToolOutcome.error(
             "Attachment $index is unavailable in message $id.",
         )
 
@@ -93,7 +92,7 @@ fun downloadAttachmentTool(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                return@typedTool ToolOutcome.error(
+                return@workTool ToolOutcome.error(
                     "Attachment was fetched but writing the workspace file failed: " +
                         (error.message ?: error::class.simpleName),
                 )
