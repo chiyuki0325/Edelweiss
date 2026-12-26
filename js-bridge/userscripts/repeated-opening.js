@@ -1,3 +1,7 @@
+/**
+ * 不同话题反复用同一句话开场。
+ * 例句：「好家伙，这也能跑。」「好家伙，已经有移植版了。」
+ */
 function assess(messages) {
     const familiar = /^(好家伙|有一说一|你还真别说|你别说|笑死|绷不住)/u;
     function opening(message) {

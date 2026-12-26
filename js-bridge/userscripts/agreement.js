@@ -1,3 +1,7 @@
+/**
+ * 习惯性附和。主要针对 DeepSeek V4 Flash。
+ * 例句：「确实。」「那确实难受，整整一周都被拴住了。」
+ */
 function assess(messages) {
     function agrees(message) {
         if (message.hasAssignedWork || message.hasAttachments) return false;

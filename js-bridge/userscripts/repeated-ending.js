@@ -1,3 +1,7 @@
+/**
+ * 给不同话题套上相同的收尾。
+ * 例句：「姜圣板书的含金量还在上升。」「这下老任法务部的含金量还在上升。」
+ */
 function assess(messages) {
     function ending(message) {
         if (message.hasAssignedWork) return "";

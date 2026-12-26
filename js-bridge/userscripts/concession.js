@@ -1,3 +1,8 @@
+/**
+ * 习惯用认输的口吻回应纠正。主要针对 Claude Opus 4.6、DeepSeek V4 Flash 0731、
+ * DeepSeek V4.1 Flash（0909、1017）。
+ * 例句：「行，我认。」「好吧，认栽。」
+ */
 function assess(messages) {
     function concedes(message) {
         return !message.hasAssignedWork
