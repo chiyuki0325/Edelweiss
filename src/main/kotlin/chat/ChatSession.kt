@@ -221,6 +221,7 @@ class ChatSession(
                             currentChannel = chatPlatform(chatId),
                             tools = agent.tools.map { it.name },
                             scratchpad = scratchpad,
+                            lingoDir = chatConfig.sleep?.directoryFor(chatId)?.resolve("lingo")?.toString(),
                             skillCatalog = skillCatalog,
                         )
                     },
@@ -317,7 +318,7 @@ class ChatSession(
         val typingIndicator = (adapter as? TypingAdapter)?.let { WorkingTypingIndicator(it, scope) }
         val reviews = chatConfig.sleep?.let { config ->
             val organizer = SleepAgent(
-                agentRegistry, workspaceRuntime, Path.of(config.dir), databasePath, config.model ?: chatConfig.model, zone,
+                agentRegistry, workspaceRuntime, config.directoryFor(chatId), databasePath, config.model ?: chatConfig.model, zone,
             )
             val queue = Channel<AgentEvent.CompactionCompleted>(Channel.UNLIMITED)
             scope.launch {

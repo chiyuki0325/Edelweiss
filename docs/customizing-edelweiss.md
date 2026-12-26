@@ -83,6 +83,7 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 | `currentChannel` | 字符串，平台前缀（如 `"telegram"`、`"onebot"`、`"qqbot"`） |
 | `tools` | `Map<String, Boolean>`，已装配的工具名映射到 `true`，可用 `{% if tools.react_message %}` 判断工具是否启用 |
 | `scratchpad` | 字符串，工作区临时目录路径（已去掉末尾 `/`） |
+| `lingoDir` | 本群的用语词典目录，路径为 `<sleep.dir>/<chatId>/lingo`。未配置 `sleep` 时为空。 |
 | `skillsRoots` | 列表，按优先级从低到高排列的 skills 根目录在工作区里的绝对路径 |
 | `skills` | 列表，每项包含 `name`、`description`、`path` |
 

@@ -225,6 +225,11 @@ data class SleepConfig(
     init {
         require(dir.isNotBlank()) { "sleep.dir 不能为空" }
     }
+
+    internal fun directoryFor(chatId: String): Path {
+        require(chatId.isNotBlank() && chatId !in setOf(".", "..") && '/' !in chatId && '\\' !in chatId)
+        return Path(dir).resolve(chatId)
+    }
 }
 
 /**

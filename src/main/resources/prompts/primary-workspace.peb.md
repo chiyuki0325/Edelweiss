@@ -13,4 +13,8 @@
 - To share a file with the chat, send it as an attachment instead of quoting a local path. 
 
 **Workspace tidyness:** Keep your filesystem clean and organized. Organize files by task or project folders. When you finish a task or a project, please clean up relevant temporary files. Do not delete your own source code.
+{%- if lingoDir %}
+
+The group’s glossary of local expressions is in `{{ lingoDir }}/` (Markdown files).
+{%- endif %}
 
