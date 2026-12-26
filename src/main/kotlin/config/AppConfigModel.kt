@@ -77,10 +77,8 @@ data class AppConfig(
         /**
          * 从环境变量 `EDELWEISS_CONFIG`（必填）或工作目录 `config.yaml`（可选）加载应用配置。
          */
-        fun load(): AppConfig = loader().strict().build().loadConfigOrThrow()
-
         @OptIn(ExperimentalHoplite::class)
-        internal fun loader(): ConfigLoaderBuilder {
+        fun load(): AppConfig {
             val envPath = System.getenv(CONFIG_ENVIRONMENT_VARIABLE)?.takeIf { it.isNotBlank() }
             val (path: Path, optional: Boolean) = if (envPath != null) {
                 Path(envPath) to false
@@ -97,6 +95,9 @@ data class AppConfig(
                 // sealed 配置用 `type` 字段选具体子类，值是子类名，例如 chat.tools.webSearch 的 `type: Tavily`
                 .withExplicitSealedTypes("type")
                 .allowEmptyConfigFiles()
+                .strict()
+                .build()
+                .loadConfigOrThrow()
         }
     }
 }

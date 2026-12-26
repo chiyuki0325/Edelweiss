@@ -88,10 +88,10 @@ class HistoryQueryEnvironment(
     private val zone: ZoneId,
     private val queryTimeout: Duration = 5.seconds,
     private val maxRows: Int = 1000,
-    private val chatReplayThroughSeq: Long? = null,
+    private val chatThroughSeq: Long? = null,
 ) : AutoCloseable {
     init {
-        require(chatReplayThroughSeq == null || chatId != null)
+        require(chatThroughSeq == null || chatId != null)
         require(maxRows > 0) { "maxRows must be positive" }
     }
 
@@ -292,7 +292,7 @@ class HistoryQueryEnvironment(
                 FROM temp."$chatInner"
                 """.trimIndent(),
             )
-            if (chatReplayThroughSeq != null) return mappings
+            if (chatThroughSeq != null) return mappings
 
             val usersInner = randomName()
             mappings += ViewMapping("chat_users", usersInner, "chat_users")
@@ -387,7 +387,7 @@ class HistoryQueryEnvironment(
 
     private fun chatTimelineFilter(chatId: String): String {
         val base = "chat_id = ${sqlLiteral(chatId)}" +
-            (chatReplayThroughSeq?.let { " AND seq <= $it" } ?: "")
+            (chatThroughSeq?.let { " AND seq <= $it" } ?: "")
         if (blockedUserIds.isEmpty()) return base
         val blocked = blockedUserIds.joinToString(", ") { sqlLiteral(it) }
         val originalSender = "SELECT o.sender_id FROM main.chat_timeline o " +
