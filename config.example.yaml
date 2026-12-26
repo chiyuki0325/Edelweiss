@@ -212,6 +212,11 @@ chats:
         maxContextTokens: 128_000
         workingWindowTokens: 8_000
 
+      # 主聊天压缩时，整理者回顾这次压缩的上下文，写日记并维护 Lingo。
+      # sleep:
+      #   model: primary
+      #   dir: "./data/memory"
+
       # 自动裁剪历史 agent 活动轨迹。省 token，但会在历史中段改动前缀、拉低缓存命中率。
       trimStaleSteps: false
 

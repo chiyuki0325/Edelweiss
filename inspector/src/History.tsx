@@ -216,7 +216,7 @@ const chatLayout = () => localStorage.getItem('inspector.chatLayout') ?? 'auto'
 export function Context({ node }: { node: Item }) {
   const [layout, setLayout] = useState(chatLayout)
   useEffect(() => setLayout(chatLayout()), [])
-  const [mode, setMode] = useState('structured')
+  const [mode, setMode] = useState(node.label === 'MEMORY' ? 'rendered' : 'structured')
   const result = usePage(node, 'context')
   const options = useRef<HTMLDivElement>(null)
   const positioned = useRef<string>(null)

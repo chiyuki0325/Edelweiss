@@ -42,6 +42,7 @@ import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
+import ink.chyk.edelweiss.memory.SleepAgent
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.skills.scanSkills
@@ -314,10 +315,27 @@ class ChatSession(
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val typingIndicator = (adapter as? TypingAdapter)?.let { WorkingTypingIndicator(it, scope) }
-        val removeAgentEventListener = if (typingIndicator == null) {
-            {}
-        } else {
-            agent.addEventListener { event -> handleTypingEvent(typingIndicator, event) }
+        val reviews = chatConfig.sleep?.let { config ->
+            val organizer = SleepAgent(
+                agentRegistry, workspaceRuntime, Path.of(config.dir), databasePath, config.model ?: chatConfig.model, zone,
+            )
+            val queue = Channel<AgentEvent.CompactionCompleted>(Channel.UNLIMITED)
+            scope.launch {
+                for (event in queue) {
+                    try {
+                        organizer.reviewCompaction(chatId, chatConfig.blockedUserIds, event)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        logger.error("Memory review failed: chatId={} cutoffSeq={}", chatId, event.checkpoint.cutoffSeq, error)
+                    }
+                }
+            }.invokeOnCompletion { organizer.release() }
+            queue
+        }
+        val removeAgentEventListener = agent.addEventListener { event ->
+            if (event is AgentEvent.CompactionCompleted) reviews?.trySend(event)
+            if (typingIndicator != null) handleTypingEvent(typingIndicator, event)
         }
         val schedulingQueue = Channel<ChatNode.Message>(chatConfig.eventQueueCapacity)
         val notices = Channel<OutgoingMessage>(Channel.UNLIMITED)

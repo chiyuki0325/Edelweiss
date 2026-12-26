@@ -47,13 +47,18 @@ fun queryHistoryTool(
             maxRows = maxRows,
         ).also { env -> agent.addCloseListener { env.close() } }
     }
+    return historySelectTool(
+        historyToolDescription(chatId != null, maxRows, chatId?.startsWith("telegram:-100") == true),
+    ) { environment.value.query(it) }
+}
+
+internal fun historySelectTool(
+    description: String,
+    query: suspend (String) -> HistoryQueryResult,
+): AgentTool {
     return typedTool<QueryHistoryArgs>(
         name = QUERY_HISTORY_TOOL_NAME,
-        description = historyToolDescription(
-            includeChat = chatId != null,
-            maxRows = maxRows,
-            telegramSupergroup = chatId?.startsWith("telegram:-100") == true,
-        ),
+        description = description,
         parameters = workToolSchema {
             string(
                 name = "sql",
@@ -69,7 +74,7 @@ fun queryHistoryTool(
                 ToolOutcome.error("sql must not be empty")
             } else {
                 try {
-                    ToolOutcome.text(environment.value.query(sql).toTsv())
+                    ToolOutcome.text(query(sql).toTsv())
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: HistoryQueryTimeoutException) {

@@ -128,6 +128,21 @@ class HistoryQueryTest {
             )
         }
 
+        HistoryQueryEnvironment(
+            databasePath = path,
+            agentId = "sleep",
+            chatId = "chat:1",
+            blockedUserIds = emptyList(),
+            zone = ZoneId.of("Asia/Shanghai"),
+            chatReplayThroughSeq = 1L,
+        ).use { replay ->
+            assertEquals("seq\n1\n", replay.query("SELECT seq FROM chat_timeline").toTsv())
+            assertEquals("seq\n1\n", replay.query("SELECT seq FROM search_chat('搜索')").toTsv())
+            assertTrue(replay.query("SELECT seq FROM search_chat('被屏蔽')").rows.isEmpty())
+            assertDenied(replay, "SELECT * FROM chat_users")
+            assertDenied(replay, "SELECT * FROM agent_steps")
+        }
+
         val stepRepo = AgentStepRepository(db)
         stepRepo.insertPending(
             AgentStep(

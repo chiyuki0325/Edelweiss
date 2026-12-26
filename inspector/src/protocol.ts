@@ -417,6 +417,7 @@ export const capabilityNames: Record<string, string> = {
 const agentNames: Record<string, string> = {
   CHAT: '聊天 Agent',
   VISION: '视觉 Agent',
+  MEMORY: '记忆整理',
   SUBAGENT: '子代理',
   GENERIC: 'Agent',
 }
@@ -431,9 +432,10 @@ export const title = (n: Item) => {
   return n.label
 }
 export function subtitle(n: Item) {
-  if (n.kind === 'group') return n.members?.length + ' 个视觉 Agent'
+  if (n.kind === 'group') return n.members?.length + ' 个 Agent'
   if (n.kind === 'client') return '平台客户端'
   if (n.kind === 'adapter') return n.label.includes('Group') || n.key.startsWith('qqbot:group:') ? '群组适配器' : '私聊适配器'
+  if (n.kind === 'agent' && n.label === 'MEMORY') return '记忆整理 · ' + n.key.split(':').at(-1)?.slice(0, 8)
   if (n.kind === 'agent' && n.label === 'VISION') return 'media:' + n.key.split(':').at(-1)?.slice(-12)
   if (n.kind === 'task') return '后台任务'
   return n.key

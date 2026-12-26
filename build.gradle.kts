@@ -157,3 +157,10 @@ tasks.register<JavaExec>("clearContext") {
     standardInput = System.`in`
     workingDir = projectDir
 }
+
+tasks.register<JavaExec>("sleepReplay") {
+    group = "application"
+    description = "在指定的聊天历史区间运行独立睡眠 agent，日记与 Lingo 写入 Markdown 文件"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "ink.chyk.edelweiss.cli.SleepReplayCliKt"
+}
