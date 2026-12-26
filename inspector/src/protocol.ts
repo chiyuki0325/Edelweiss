@@ -122,8 +122,7 @@ export interface Task {
   status?: string
   liveSummary?: string
   finalSummary?: string
-  intention?: string | null
-  originalMotivation?: string | null
+  metadata?: { original_motivation?: string; intention?: string }
   completedAt?: string | null
   outputPath?: string | null
 }

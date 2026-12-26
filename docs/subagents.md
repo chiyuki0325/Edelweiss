@@ -236,7 +236,7 @@ object AgentMessagesTable : Table("agent_messages") {
 
 | 工具 | 装配给 | 入参 | 返回 | `stillWorking` |
 | --- | --- | --- | --- | --- |
-| `spawn_agent` | 持有者 | `task_basis`（必填）、`task`（必填）、`context`、`expected_output` | `{ agent_id }` | 恒为 `true`，持有者继续本回合 |
+| `spawn_agent` | 持有者 | `task_basis`（仅主聊天 agent 必填，子代理不含此参数）、`task`（必填）、`context`、`expected_output` | `{ agent_id }` | 恒为 `true`，持有者继续本回合 |
 | `message_agent` | 持有者与子代理 | `to`、`message`、`still_working` | `{ ok }` | 取模型的 `still_working`，默认 `false`：不需要对方回信 |
 
 - `to` 写 `parent`，或持有者某个子代理的 id。顶层 agent 写 `parent` 会报错。

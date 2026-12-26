@@ -28,11 +28,11 @@ import org.slf4j.LoggerFactory
  * - v7 -> v8：后台任务增加 `original_motivation`，记录发起工作的初衷。
  * - v8 -> v9：移除旧模型用量小时桶，由 model_requests 记录新请求。
  * - v9 -> v10：由 openDatabase 创建 agent_runs 和 agent_errors。
- * - v10 -> v11：后台任务和子代理消息增加 task_basis，旧记录留空。
+ * - v10 / v11 -> v12：后台任务、心跳和子代理消息改用工作元数据。
  */
 internal object SchemaMigrator {
     private val logger = LoggerFactory.getLogger(javaClass)
-    internal const val SCHEMA_VERSION = 11
+    internal const val SCHEMA_VERSION = 12
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(
@@ -143,14 +143,7 @@ internal object SchemaMigrator {
             connection.executeSql("DROP TABLE IF EXISTS model_usage_hourly")
             connection.executeSql("PRAGMA user_version = 9")
         }
-        if (version < 11) {
-            for (table in listOf("background_tasks", "agent_messages")) {
-                val columns = connection.columnNames(table)
-                if (columns.isNotEmpty() && "task_basis" !in columns) {
-                    connection.executeSql("ALTER TABLE $table ADD COLUMN task_basis TEXT")
-                }
-            }
-        }
+        if (version < 12) migrateToV12(connection)
         return shouldVacuum
     }
 

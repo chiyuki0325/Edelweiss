@@ -12,7 +12,7 @@ import kotlinx.serialization.json.put
  *
  * 工具不是 AgentLoop 的固定能力，而是创建时的参数：聊天 agent 装配发消息等工具，
  * 视觉识图等纯模型循环可以一个工具都不装。[name]、[description]、[parameters] 由 AgentLoop
- * 在发起模型请求时转换为协议层的 [LlmTool]；[validate] 在调度前校验入参，[execute] 执行调用。
+ * 在发起模型请求时转换为协议层的 [LlmTool]；[prepare] 在调度前校验并拆分入参，[execute] 执行调用。
  */
 interface AgentTool {
     val name: String
@@ -21,9 +21,6 @@ interface AgentTool {
         get() = null
 
     val parameters: JsonObject
-
-    val hasWorkMetadata: Boolean get() = false
-    val hasTaskBasis: Boolean get() = hasWorkMetadata
 
     /** 单 step 内的并发策略，默认落到 [ToolExecutionLane.SERIAL]。 */
     val lane: ToolExecutionLane
@@ -38,18 +35,12 @@ interface AgentTool {
      *
      * 默认关闭，避免 `send_message`、`react_message` 等有外部副作用或控制流工具在慢网络下意外转后台。
      */
-    val backgroundPolicy: ToolBackgroundPolicy
-        get() = ToolBackgroundPolicy.Disabled
+    val backgroundable: Boolean get() = false
 
-    /**
-     * 在真正调度执行前校验模型传入的参数。
-     *
-     * 返回空列表表示通过；非空列表表示错误明细，AgentLoop 会直接把错误作为工具结果返还模型，
-     * 不再进入 [execute]。
-     */
-    fun validate(arguments: JsonElement): List<String> = emptyList()
+    /** 准备阶段只拆分和校验参数。整批准备完成后才允许执行。 */
+    fun prepare(arguments: JsonElement): ToolPreparation = ToolPreparation.Ready(arguments)
 
-    suspend fun execute(arguments: JsonElement): ToolOutcome
+    suspend fun execute(arguments: JsonElement, metadata: JsonObject = EMPTY_METADATA): ToolOutcome
 }
 
 internal fun AgentTool.toLlmTool(): LlmTool = LlmTool(
@@ -86,18 +77,15 @@ enum class ToolRecoveryPolicy {
     RETRYABLE,
 }
 
-/**
- * 声明单个工具是否允许在前台等待超时后自动转入后台运行。
- *
- * 等待阈值由会话配置 `chat.tools.backgroundThresholdSec` 统一控制，不设总超时上限；
- * [Enabled.defaultIntention] 在模型未填写 `intention` 字段时提供兜底摘要。
- */
-sealed interface ToolBackgroundPolicy {
-    data object Disabled : ToolBackgroundPolicy
+internal val EMPTY_METADATA = JsonObject(emptyMap())
 
-    data class Enabled(
-        val defaultIntention: (JsonElement) -> String? = { null },
-    ) : ToolBackgroundPolicy
+sealed interface ToolPreparation {
+    data class Ready(
+        val arguments: JsonElement,
+        val metadata: JsonObject = EMPTY_METADATA,
+    ) : ToolPreparation
+
+    data class Rejected(val errors: List<String>) : ToolPreparation
 }
 
 data class ToolOutcome(

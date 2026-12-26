@@ -115,7 +115,7 @@ internal val weatherAgentTool: AgentTool = object : AgentTool {
     override val lane: ToolExecutionLane get() = ToolExecutionLane.PARALLEL
     override val recoveryPolicy: ToolRecoveryPolicy get() = ToolRecoveryPolicy.RETRYABLE
 
-    override suspend fun execute(arguments: JsonElement): ToolOutcome =
+    override suspend fun execute(arguments: JsonElement, metadata: JsonObject): ToolOutcome =
         ToolOutcome.text(executeMockWeather(arguments), stillWorking = true)
 }
 

@@ -29,7 +29,6 @@ inline fun <reified Args> typedTool(
     lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     backgroundable: Boolean = false,
-    noinline defaultIntention: (Args) -> String? = { null },
     json: Json = DefaultToolJson,
     noinline validate: (Args) -> List<String> = { emptyList() },
     noinline execute: suspend (args: Args) -> ToolOutcome,
@@ -41,10 +40,9 @@ inline fun <reified Args> typedTool(
     lane = lane,
     recoveryPolicy = recoveryPolicy,
     backgroundable = backgroundable,
-    defaultIntention = defaultIntention,
     json = json,
     validate = validate,
-    execute = execute,
+    execute = { args, _ -> execute(args) },
 )
 
 fun <Args> typedTool(
@@ -55,10 +53,9 @@ fun <Args> typedTool(
     lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
     backgroundable: Boolean = false,
-    defaultIntention: (Args) -> String? = { null },
     json: Json = DefaultToolJson,
     validate: (Args) -> List<String> = { emptyList() },
-    execute: suspend (args: Args) -> ToolOutcome,
+    execute: suspend (args: Args, metadata: JsonObject) -> ToolOutcome,
 ): AgentTool = TypedAgentTool(
     name = name,
     description = description,
@@ -67,7 +64,6 @@ fun <Args> typedTool(
     lane = lane,
     recoveryPolicy = recoveryPolicy,
     backgroundable = backgroundable,
-    defaultIntentionProvider = defaultIntention,
     json = json,
     validateArgs = validate,
     handler = execute,
@@ -80,7 +76,7 @@ fun agentTool(
     parameters: JsonObject = objectSchema(),
     lane: ToolExecutionLane = ToolExecutionLane.SERIAL,
     recoveryPolicy: ToolRecoveryPolicy = ToolRecoveryPolicy.FAIL_ON_RECOVERY,
-    backgroundPolicy: ToolBackgroundPolicy = ToolBackgroundPolicy.Disabled,
+    backgroundable: Boolean = false,
     validate: (JsonElement) -> List<String> = { emptyList() },
     execute: suspend (arguments: JsonElement) -> ToolOutcome,
 ): AgentTool = object : AgentTool {
@@ -89,11 +85,11 @@ fun agentTool(
     override val parameters: JsonObject = parameters
     override val lane: ToolExecutionLane = lane
     override val recoveryPolicy: ToolRecoveryPolicy = recoveryPolicy
-    override val backgroundPolicy: ToolBackgroundPolicy = backgroundPolicy
+    override val backgroundable: Boolean = backgroundable
 
-    override fun validate(arguments: JsonElement): List<String> = validate(arguments)
+    override fun prepare(arguments: JsonElement) = preparation(arguments, validate(arguments))
 
-    override suspend fun execute(arguments: JsonElement): ToolOutcome = execute(arguments)
+    override suspend fun execute(arguments: JsonElement, metadata: JsonObject): ToolOutcome = execute(arguments)
 }
 
 private class TypedAgentTool<Args>(
@@ -101,44 +97,25 @@ private class TypedAgentTool<Args>(
     override val description: String?,
     override val parameters: JsonObject,
     private val serializer: KSerializer<Args>,
-    lane: ToolExecutionLane,
+    override val lane: ToolExecutionLane,
     override val recoveryPolicy: ToolRecoveryPolicy,
-    backgroundable: Boolean,
-    private val defaultIntentionProvider: (Args) -> String?,
+    override val backgroundable: Boolean,
     private val json: Json,
     private val validateArgs: (Args) -> List<String>,
-    private val handler: suspend (args: Args) -> ToolOutcome,
+    private val handler: suspend (args: Args, metadata: JsonObject) -> ToolOutcome,
 ) : AgentTool {
-    private val properties = parameters["properties"] as? JsonObject
-    override val hasTaskBasis = properties?.containsKey("task_basis") == true
-    override val hasWorkMetadata = hasTaskBasis && properties?.containsKey("original_motivation") == true
-
-    override val backgroundPolicy: ToolBackgroundPolicy = if (backgroundable) {
-        ToolBackgroundPolicy.Enabled(
-            defaultIntention = { raw ->
-                when (val decoded = decodeOrError(raw)) {
-                    is DecodeResult.Success -> defaultIntentionProvider(decoded.value)
-                    is DecodeResult.Failure -> null
-                }
-            },
-        )
-    } else {
-        ToolBackgroundPolicy.Disabled
-    }
-    override val lane: ToolExecutionLane = lane
-
-    override fun validate(arguments: JsonElement): List<String> = when (val decoded = decodeOrError(arguments)) {
-        is DecodeResult.Failure -> listOf(decoded.message)
-        is DecodeResult.Success -> validateArgs(decoded.value)
+    override fun prepare(arguments: JsonElement): ToolPreparation = when (val decoded = decodeOrError(arguments)) {
+        is DecodeResult.Failure -> ToolPreparation.Rejected(listOf(decoded.message))
+        is DecodeResult.Success -> preparation(arguments, validateArgs(decoded.value))
     }
 
-    override suspend fun execute(arguments: JsonElement): ToolOutcome {
-        // 入参业务校验已由 AgentLoop 在调度前通过 validate 完成，这里只做解码后执行
+    override suspend fun execute(arguments: JsonElement, metadata: JsonObject): ToolOutcome {
+        // 入参业务校验已由 AgentLoop 在调度前通过 prepare 完成，这里只做解码后执行
         val args = when (val decoded = decodeOrError(arguments)) {
             is DecodeResult.Failure -> return ToolOutcome.error(decoded.message)
             is DecodeResult.Success -> decoded.value
         }
-        return handler(args)
+        return handler(args, metadata)
     }
 
     private fun decodeOrError(arguments: JsonElement): DecodeResult<Args> = try {
@@ -154,3 +131,6 @@ private class TypedAgentTool<Args>(
         data class Failure(val message: String) : DecodeResult<Nothing>
     }
 }
+
+private fun preparation(arguments: JsonElement, errors: List<String>): ToolPreparation =
+    if (errors.isEmpty()) ToolPreparation.Ready(arguments) else ToolPreparation.Rejected(errors)

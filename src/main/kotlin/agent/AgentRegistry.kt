@@ -268,6 +268,7 @@ class AgentRegistry(
             sequencer = agentSequencer,
             progress = if (spec.persistJournal) progressRepository else null,
             systemPrompt = spec.systemPrompt(agent),
+            renderWorkMetadata = spec.renderWorkMetadata,
             leadingEntries = { spec.leadingEntries(agent) },
             restoreSources = { cutoff ->
                 spec.restoreSources(cutoff)

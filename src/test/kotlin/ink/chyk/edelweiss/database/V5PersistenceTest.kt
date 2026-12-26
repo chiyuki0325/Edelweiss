@@ -45,6 +45,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -356,8 +357,8 @@ class V5PersistenceTest {
             assertEquals(Instant.fromEpochMilliseconds(tsMs), task.startedAt)
             assertEquals(Instant.fromEpochMilliseconds(tsMs + 1000), task.completedAt)
             assertEquals(BackgroundTaskStatus.COMPLETED, task.status)
-            assertNull(task.originalMotivation)
-            assertEquals("build", task.intention)
+            assertNull(task.metadata["original_motivation"])
+            assertEquals("build", task.metadata.getValue("intention").jsonPrimitive.content)
 
             val compaction = AgentCompactionRepository(db).load("chat:telegram:1")
             assertNotNull(compaction)

@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
@@ -34,14 +35,14 @@ class AgentRunTest {
             ) else listOf(LlmOutputContent.Text("ok"))
         }
         val hook = object : AgentHook {
-            override fun onRunStart() = error("start hook failed")
+            override fun onRunStart(reasons: List<RunTrigger>) = error("start hook failed")
             override suspend fun beforeStep(snapshot: AgentContext.Snapshot) = error("step hook failed")
         }
         val tool = object : AgentTool {
             override val name = "broken"
             override val description = "tool"
             override val parameters = args
-            override suspend fun execute(arguments: JsonElement) = error("tool failed")
+            override suspend fun execute(arguments: JsonElement, metadata: JsonObject) = error("tool failed")
         }
         newTestAgent("a", llm, tools = listOf(tool), hooks = listOf(hook), runRepository = runs).use { agent ->
             val done = CompletableDeferred<Unit>()

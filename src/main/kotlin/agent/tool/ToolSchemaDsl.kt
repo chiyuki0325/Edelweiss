@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.agent.tool
 
-import ink.chyk.edelweiss.agent.TaskBasis
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -20,24 +19,6 @@ fun objectSchema(
     additionalProperties: Boolean? = null,
     block: ObjectSchemaBuilder.() -> Unit = {},
 ): JsonObject = ObjectSchemaBuilder(description, additionalProperties).apply(block).build()
-
-internal fun ObjectSchemaBuilder.taskBasis() = string(
-    name = "task_basis",
-    description = "self for your own inquiries, casual conversation, or responding to a dispute about yourself. " +
-        "Checking accusations against you or defending your prior words or actions is self even if told to " +
-        "look it up. assigned only for a separate, specific deliverable a member explicitly requested from " +
-        "you or agreed to receive from you, including follow-up on that assignment. Tasks for others and " +
-        "unaccepted offers are self.",
-    enum = TaskBasis.entries.map { it.wireName },
-    required = true,
-)
-
-internal fun workToolSchema(block: ObjectSchemaBuilder.() -> Unit): JsonObject = objectSchema {
-    string("original_motivation", "The overall purpose that originally motivated this work.", required = true)
-    taskBasis()
-    string("intention", "The immediate purpose of this tool call.", required = true)
-    block()
-}
 
 @ToolSchemaDsl
 class ObjectSchemaBuilder internal constructor(

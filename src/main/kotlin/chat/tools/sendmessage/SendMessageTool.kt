@@ -6,7 +6,6 @@ import ink.chyk.edelweiss.adapter.OutgoingAttachment
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.ReactionAdapter
-import ink.chyk.edelweiss.agent.ASSIGNED_WORK
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
@@ -14,6 +13,7 @@ import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
+import ink.chyk.edelweiss.chat.ASSIGNED_WORK
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime

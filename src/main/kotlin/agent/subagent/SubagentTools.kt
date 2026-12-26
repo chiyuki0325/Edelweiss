@@ -1,11 +1,9 @@
 package ink.chyk.edelweiss.agent.subagent
 
 import ink.chyk.edelweiss.agent.Agent
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.objectSchema
-import ink.chyk.edelweiss.agent.tool.taskBasis
 import ink.chyk.edelweiss.agent.tool.typedTool
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
@@ -18,7 +16,6 @@ const val MESSAGE_AGENT_TOOL_NAME = "message_agent"
 
 @Serializable
 private data class SpawnAgentArgs(
-    @SerialName("task_basis") val taskBasis: TaskBasis,
     val task: String,
     val context: String? = null,
     @SerialName("expected_output")
@@ -34,11 +31,11 @@ private data class MessageAgentArgs(
 )
 
 /** 创建子代理的工具；只装配给持有者。 */
-fun spawnAgentTool(manager: SubagentManager): AgentTool = typedTool<SpawnAgentArgs>(
+fun spawnAgentTool(manager: SubagentManager): AgentTool = typedTool(
+    serializer = SpawnAgentArgs.serializer(),
     name = SPAWN_AGENT_TOOL_NAME,
     description = "Create a subagent to complete a task. Returns the new agent's id.",
     parameters = objectSchema {
-        taskBasis()
         string(
             name = "task",
             description = "The task for the subagent to complete.",
@@ -59,9 +56,9 @@ fun spawnAgentTool(manager: SubagentManager): AgentTool = typedTool<SpawnAgentAr
             if (args.task.isBlank()) add("task must not be blank")
         }
     },
-    execute = { args ->
+    execute = { args, metadata ->
         try {
-            val childId = manager.spawn(args.task, args.context, args.expectedOutput, args.taskBasis)
+            val childId = manager.spawn(args.task, args.context, args.expectedOutput, metadata)
             ToolOutcome.json(
                 element = buildJsonObject { put("agent_id", childId) },
                 stillWorking = true,

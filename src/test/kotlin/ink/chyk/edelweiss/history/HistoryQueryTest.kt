@@ -10,7 +10,8 @@ import ink.chyk.edelweiss.agent.subagent.AgentMessageType
 import ink.chyk.edelweiss.agent.timeline.AgentStep
 import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.timeline.StepStatus
-import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
+import ink.chyk.edelweiss.agent.tool.ToolPreparation
+import ink.chyk.edelweiss.chat.ChatWorkTool
 import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
@@ -28,6 +29,7 @@ import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -35,9 +37,11 @@ import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 
 class HistoryQueryTest {
@@ -48,9 +52,23 @@ class HistoryQueryTest {
     fun `history queries carry both motivations and stay in the foreground`() {
         newTestAgent("chat:1", GatedLlm()).use { agent ->
             val tool = queryHistoryTool(agent, tempDir.resolve("history.db"), "1", emptyList(), ZoneId.of("UTC"))
-            assertEquals(ToolBackgroundPolicy.Disabled, tool.backgroundPolicy)
+            assertFalse(tool.backgroundable)
             val required = tool.parameters.getValue("required").jsonArray.map { it.jsonPrimitive.content }
             assertTrue("original_motivation" in required && "intention" in required)
+            assertFalse("task_basis" in required)
+            val chatTool = ChatWorkTool(tool)
+            val args = buildJsonObject {
+                put("original_motivation", "Find the request")
+                put("intention", "Look up recent messages")
+                put("sql", "SELECT 1")
+            }
+            assertIs<ToolPreparation.Rejected>(chatTool.prepare(args))
+            val ready = assertIs<ToolPreparation.Ready>(chatTool.prepare(buildJsonObject {
+                args.forEach { (key, value) -> put(key, value) }
+                put("task_basis", "assigned")
+            }))
+            assertEquals(buildJsonObject { put("sql", "SELECT 1") }, ready.arguments)
+            assertEquals("assigned", ready.metadata.getValue("task_basis").jsonPrimitive.content)
         }
     }
 
@@ -159,7 +177,10 @@ class HistoryQueryTest {
         )
         AgentMessageRepository(db).insert("parent", "chat:1", AgentMessageType.MESSAGE, "hello from parent")
         val taskRepo = BackgroundTaskRepository(db)
-        val taskId = taskRepo.insertRunning("chat:1", "bash", "check compatibility", "build", time)
+        val taskId = taskRepo.insertRunning("chat:1", "bash", time, buildJsonObject {
+            put("original_motivation", "check compatibility")
+            put("intention", "build")
+        })
         taskRepo.markFinished(taskId, BackgroundTaskStatus.COMPLETED, time, "done", "/tmp/out.txt")
 
         val environment = HistoryQueryEnvironment(

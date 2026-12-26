@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.agent.persistence
 
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.subagent.AgentMailboxStore
 import ink.chyk.edelweiss.agent.subagent.AgentMessage
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
@@ -10,6 +9,9 @@ import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
@@ -44,13 +46,13 @@ class AgentMessageRepository(
         transaction(database) {
             val seq = sequences.nextInTransaction()
             val atNs = at.toEpochNanos()
-            val basis = AgentMessagesTable.select(AgentMessagesTable.taskBasis)
+            val metadata = AgentMessagesTable.select(AgentMessagesTable.metadata)
                 .where { AgentMessagesTable.toAgent eq from }
                 .andWhere { AgentMessagesTable.fromAgent eq to }
                 .andWhere { AgentMessagesTable.type eq AgentMessageType.TASK.wireName }
-                .firstOrNull()?.get(AgentMessagesTable.taskBasis)
+                .firstOrNull()?.get(AgentMessagesTable.metadata) ?: "{}"
             val id = AgentMessagesTable.insert {
-                it[taskBasis] = basis
+                it[AgentMessagesTable.metadata] = metadata
                 it[AgentMessagesTable.seq] = seq
                 it[fromAgent] = from
                 it[toAgent] = to
@@ -64,7 +66,7 @@ class AgentMessageRepository(
                 from = from,
                 to = to,
                 type = type,
-                taskBasis = TaskBasis.parse(basis),
+                metadata = Json.parseToJsonElement(metadata).jsonObject,
                 content = content,
                 at = instantFromEpochNanos(atNs),
             )
@@ -75,14 +77,14 @@ class AgentMessageRepository(
     override suspend fun insertTask(
         from: String,
         content: String,
-        taskBasis: TaskBasis?,
+        metadata: JsonObject,
     ): AgentMessage = withContext(Dispatchers.IO) {
         val at = clock.now()
         transaction(database) {
             val seq = sequences.nextInTransaction()
             val atNs = at.toEpochNanos()
             val rowId = AgentMessagesTable.insert {
-                it[AgentMessagesTable.taskBasis] = taskBasis?.wireName
+                it[AgentMessagesTable.metadata] = metadata.toString()
                 it[AgentMessagesTable.seq] = seq
                 it[fromAgent] = from
                 it[toAgent] = ""
@@ -97,7 +99,7 @@ class AgentMessageRepository(
             check(updated == 1) { "Cannot backfill task message: id=$rowId" }
             AgentMessage(
                 rowId, seq, from, childId, AgentMessageType.TASK, content, instantFromEpochNanos(atNs),
-                taskBasis = taskBasis,
+                metadata = metadata,
             )
         }
     }
@@ -130,7 +132,7 @@ class AgentMessageRepository(
 
     private fun toMessage(row: ResultRow): AgentMessage = AgentMessage(
         id = row[AgentMessagesTable.id],
-        taskBasis = TaskBasis.parse(row[AgentMessagesTable.taskBasis]),
+        metadata = Json.parseToJsonElement(row[AgentMessagesTable.metadata]).jsonObject,
         seq = row[AgentMessagesTable.seq],
         from = row[AgentMessagesTable.fromAgent],
         to = row[AgentMessagesTable.toAgent],

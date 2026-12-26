@@ -71,7 +71,7 @@ internal fun gatedTool(
     override val name: String = name
     override val description: String = "waits for test gate"
     override val parameters: JsonObject = buildJsonObject {}
-    override suspend fun execute(arguments: JsonElement): ToolOutcome {
+    override suspend fun execute(arguments: JsonElement, metadata: JsonObject): ToolOutcome {
         started.complete(Unit)
         release.await()
         return ToolOutcome.text("done", stillWorking = true)

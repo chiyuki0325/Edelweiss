@@ -51,7 +51,7 @@ interface Timeline {
 
 interface TimelineEntry {
     val seq: Long
-    fun toMessages(): List<LlmMessage>
+    fun toMessages(renderMetadata: WorkMetadataRenderer = { "" }): List<LlmMessage>
 }
 ```
 
@@ -64,7 +64,7 @@ interface TimelineEntry {
 
 `StepJournal` 只交出 `COMPLETED` 的 step。两种读取都先去掉其他模型留下的 reasoning，再按 `trimStaleSteps` 裁剪旧 step。聊天时间线过滤自己发送的回声。原始日志和聊天历史仍在数据库中。
 
-`mergeTimelines` 用小根堆按 `seq` 合并各来源的有序列表。共有 K 个来源、N 个条目时，归并开销为 O(N log K)。渲染时调用各条目的 `toMessages()`，将相邻的外部内容折叠成一条 `LlmMessage.User`。正常模型请求的尾部提示词单独追加，压缩请求则在末尾放压缩指令。
+`mergeTimelines` 用小根堆按 `seq` 合并各来源的有序列表。共有 K 个来源、N 个条目时，归并开销为 O(N log K)。`AgentSpec.renderWorkMetadata` 是装配方提供的函数，决定工作元数据中哪些内容可以展示给模型，默认返回空字符串。估算压缩切片大小和渲染模型输入时都调用各条目的 `toMessages(renderMetadata)`，将相邻的外部内容折叠成一条 `LlmMessage.User`。正常模型请求的尾部提示词单独追加，压缩请求则在末尾放压缩指令。
 
 ## 什么时候压缩
 

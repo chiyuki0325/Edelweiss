@@ -10,13 +10,11 @@ import org.jetbrains.exposed.v1.core.Table
  * 避免把内部任务事件混进聊天消息的 `chat_events` 表。
  */
 object BackgroundTasksTable : Table("background_tasks") {
-    val taskBasis = text("task_basis").nullable()
+    val metadata = text("metadata").default("{}")
     val id = long("id").autoIncrement()
     val completedSeq = long("completed_seq").nullable()
     val agentId = text("agent_id")
     val toolName = text("tool_name")
-    val originalMotivation = text("original_motivation").nullable()
-    val intention = text("intention").nullable()
     val status = text("status")
     val startedAtNs = long("started_at_ns")
     val completedAtNs = long("completed_at_ns").nullable()

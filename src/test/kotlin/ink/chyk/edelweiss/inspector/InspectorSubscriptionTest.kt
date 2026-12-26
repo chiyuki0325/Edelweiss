@@ -56,7 +56,7 @@ class InspectorSubscriptionTest {
         activity.update(AgentEvent.ToolCallStarted(7, call))
         activity.update(AgentEvent.ToolCallStarted(7, call.copy(callId = "b")))
         assertEquals(2, activity.preview?.count)
-        val task = ActiveBackgroundTask(1, "bash", null, null, Instant.fromEpochMilliseconds(0), "")
+        val task = ActiveBackgroundTask(1, "bash", Instant.fromEpochMilliseconds(0), "")
         activity.update(AgentEvent.TaskStarted(7, "b", task))
         assertEquals(ActivityPreview("tool", "检查输出", "bash"), activity.preview)
         activity.update(AgentEvent.ToolCallEnded(7, "a", "bash", null, 20))

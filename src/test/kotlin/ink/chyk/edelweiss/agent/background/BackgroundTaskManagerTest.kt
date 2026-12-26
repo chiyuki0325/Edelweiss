@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.agent.background
 
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
@@ -9,6 +8,7 @@ import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.scriptedLlm
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
+import ink.chyk.edelweiss.agent.tool.ToolPreparation
 import ink.chyk.edelweiss.llm.LlmInputContent
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,6 +45,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -73,7 +74,6 @@ class BackgroundTaskManagerTest {
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
-                intention = "echo hi",
                 foregroundWait = 2.seconds,
                 outputMaxBytes = 4096,
             ) {
@@ -100,7 +100,6 @@ class BackgroundTaskManagerTest {
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
-                intention = "boom",
                 foregroundWait = 2.seconds,
                 outputMaxBytes = 4096,
             ) {
@@ -127,7 +126,6 @@ class BackgroundTaskManagerTest {
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
-                intention = "fail later",
                 foregroundWait = 20.milliseconds,
                 outputMaxBytes = 4096,
             ) {
@@ -161,7 +159,6 @@ class BackgroundTaskManagerTest {
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
-                intention = "long sleep",
                 foregroundWait = 20.milliseconds,
                 outputMaxBytes = 4096,
             ) {
@@ -222,7 +219,6 @@ class BackgroundTaskManagerTest {
             val call = async {
                 manager.runOrBackground(
                     toolName = "bash",
-                    intention = "race at promotion",
                     foregroundWait = 20.milliseconds,
                     outputMaxBytes = 4096,
                 ) {
@@ -285,7 +281,6 @@ class BackgroundTaskManagerTest {
                 val call = async(Dispatchers.Default) {
                     manager.runOrBackground(
                         toolName = "bash",
-                        intention = "race kill round $round",
                         foregroundWait = 5.milliseconds,
                         outputMaxBytes = 4096,
                     ) {
@@ -337,7 +332,6 @@ class BackgroundTaskManagerTest {
             val caller = launch {
                 manager.runOrBackground(
                     toolName = "bash",
-                    intention = "cancelled foreground",
                     foregroundWait = 5.seconds,
                     outputMaxBytes = 4096,
                 ) {
@@ -375,7 +369,6 @@ class BackgroundTaskManagerTest {
             val callerJob = callerScope.launch {
                 val result = manager.runOrBackground(
                     toolName = "bash",
-                    intention = "survive caller cancel",
                     foregroundWait = 20.milliseconds,
                     outputMaxBytes = 4096,
                 ) {
@@ -415,7 +408,6 @@ class BackgroundTaskManagerTest {
             val error = assertFailsWith<IllegalStateException> {
                 manager.runOrBackground(
                     toolName = "bash",
-                    intention = "db fail",
                     foregroundWait = 20.milliseconds,
                     outputMaxBytes = 4096,
                 ) {
@@ -451,7 +443,6 @@ class BackgroundTaskManagerTest {
             val caller = launch {
                 manager.runOrBackground(
                     toolName = "bash",
-                    intention = "cancel during promote",
                     foregroundWait = 20.milliseconds,
                     outputMaxBytes = 4096,
                 ) {
@@ -489,7 +480,6 @@ class BackgroundTaskManagerTest {
         val call = async(Dispatchers.Default) {
             manager.runOrBackground(
                 toolName = "bash",
-                intention = "close during foreground",
                 foregroundWait = 5.seconds,
                 outputMaxBytes = 4096,
             ) {
@@ -533,7 +523,6 @@ class BackgroundTaskManagerTest {
         val call = async(Dispatchers.Default) {
             manager.runOrBackground(
                 toolName = "bash",
-                intention = "close during recordStarted",
                 foregroundWait = 20.milliseconds,
                 outputMaxBytes = 4096,
             ) {
@@ -567,7 +556,6 @@ class BackgroundTaskManagerTest {
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
-                intention = "drain on close",
                 foregroundWait = 20.milliseconds,
                 outputMaxBytes = 4096,
             ) {
@@ -604,7 +592,6 @@ class BackgroundTaskManagerTest {
         assertFailsWith<IllegalStateException> {
             manager.runOrBackground(
                 toolName = "bash",
-                intention = "after close",
                 foregroundWait = 1.seconds,
                 outputMaxBytes = 4096,
             ) {
@@ -636,7 +623,6 @@ class BackgroundTaskManagerTest {
                 val firstCall = async(Dispatchers.Default) {
                     manager.runOrBackground(
                         toolName = "bash",
-                        intention = "task A",
                         foregroundWait = 20.milliseconds,
                         outputMaxBytes = 4096,
                     ) {
@@ -648,7 +634,6 @@ class BackgroundTaskManagerTest {
                 val secondCall = async(Dispatchers.Default) {
                     manager.runOrBackground(
                         toolName = "web_fetch",
-                        intention = "task B",
                         foregroundWait = 20.milliseconds,
                         outputMaxBytes = 4096,
                     ) {
@@ -711,7 +696,6 @@ class BackgroundTaskManagerTest {
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
-                intention = "fail persist",
                 foregroundWait = 20.milliseconds,
                 outputMaxBytes = 4096,
             ) {
@@ -754,7 +738,6 @@ class BackgroundTaskManagerTest {
                 val ids = gates.mapIndexed { idx, gate ->
                     val res = manager.runOrBackground(
                         toolName = "bash",
-                        intention = "task ${idx + 1}",
                         foregroundWait = 15.milliseconds,
                         outputMaxBytes = 4096,
                     ) {
@@ -788,14 +771,13 @@ class BackgroundTaskManagerTest {
         val (completions, collector) = collectCompletions(manager)
         try {
             val tool = manager.killTaskTool
-            assertTrue(tool.validate(buildJsonObject { put("task_id", 0) }).isNotEmpty())
-            assertTrue(tool.validate(buildJsonObject { put("task_id", -3) }).isNotEmpty())
-            assertTrue(tool.validate(buildJsonObject { put("task_id", 1) }).isEmpty())
+            assertTrue(tool.prepare(buildJsonObject { put("task_id", 0) }) is ToolPreparation.Rejected)
+            assertTrue(tool.prepare(buildJsonObject { put("task_id", -3) }) is ToolPreparation.Rejected)
+            assertTrue(tool.prepare(buildJsonObject { put("task_id", 1) }) is ToolPreparation.Ready)
 
             val backgrounded = assertIs<RunOrBackgroundResult.Backgrounded>(
                 manager.runOrBackground(
                     toolName = "bash",
-                    intention = "kill via tool",
                     foregroundWait = 20.milliseconds,
                     outputMaxBytes = 4096,
                 ) {
@@ -834,7 +816,6 @@ class BackgroundTaskManagerTest {
                 val backgrounded = assertIs<RunOrBackgroundResult.Backgrounded>(
                     manager.runOrBackground(
                         toolName = "web_fetch",
-                        intention = "internal timeout",
                         foregroundWait = 20.milliseconds,
                         outputMaxBytes = 4096,
                     ) {
@@ -889,8 +870,7 @@ class BackgroundTaskManagerTest {
                 val backgrounded = assertIs<RunOrBackgroundResult.Backgrounded>(
                     manager.runOrBackground(
                         toolName = "bash",
-                        originalMotivation = "prepare the build environment",
-                        intention = "install pkg",
+                        metadata = buildJsonObject { put("work", "install pkg") },
                         foregroundWait = 20.milliseconds,
                         outputMaxBytes = 4096,
                     ) {
@@ -920,8 +900,7 @@ class BackgroundTaskManagerTest {
                     withTimeout(2.seconds) { arrivals.receive() }.payload,
                 )
                 assertEquals(backgrounded.taskId, first.taskId)
-                assertEquals("prepare the build environment", first.originalMotivation)
-                assertEquals("install pkg", first.intention)
+                assertEquals(buildJsonObject { put("work", "install pkg") }, first.metadata)
                 assertEquals(30L, first.noOutputSec)
                 assertEquals("Do you want to continue? [Y/n]", first.recentOutput)
 
@@ -982,23 +961,19 @@ class BackgroundTaskManagerTest {
 
         override suspend fun recordStarted(
             toolName: String,
-            originalMotivation: String?,
-            intention: String?,
             startedAt: Instant,
-            taskBasis: TaskBasis?,
+            metadata: JsonObject,
         ): Long {
             recordStartedCount.incrementAndGet()
             onRecordStarted()
-            return delegate.recordStarted(toolName, originalMotivation, intention, startedAt, taskBasis)
+            return delegate.recordStarted(toolName, startedAt, metadata)
         }
 
         override suspend fun recordFinished(
             taskId: Long,
             toolName: String,
-            originalMotivation: String?,
-            intention: String?,
             startedAt: Instant,
-            taskBasis: TaskBasis?,
+            metadata: JsonObject,
             status: BackgroundTaskStatus,
             completedAt: Instant,
             finalSummary: String,
@@ -1009,9 +984,7 @@ class BackgroundTaskManagerTest {
             return delegate.recordFinished(
                 taskId = taskId,
                 toolName = toolName,
-                originalMotivation = originalMotivation,
-                taskBasis = taskBasis,
-                intention = intention,
+                metadata = metadata,
                 startedAt = startedAt,
                 status = status,
                 completedAt = completedAt,

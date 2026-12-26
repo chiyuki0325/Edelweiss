@@ -5,8 +5,7 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.typedTool
-import ink.chyk.edelweiss.agent.tool.workToolSchema
+import ink.chyk.edelweiss.tools.workTool
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -63,11 +62,11 @@ private data class WebFetchArgs(
  */
 fun webFetchTool(links: List<WebFetchLink>): AgentTool {
     require(links.isNotEmpty()) { "web_fetch requires at least one link" }
-    return typedTool<WebFetchArgs>(
+    return workTool<WebFetchArgs>(
         name = WEB_FETCH_TOOL_NAME,
         description =
             "Fetch a web page by URL and return its content as clean, readable markdown.",
-        parameters = workToolSchema {
+        parameters = {
             string(
                 name = "url",
                 description = "The URL of the page to fetch.",
@@ -87,7 +86,7 @@ fun webFetchTool(links: List<WebFetchLink>): AgentTool {
         execute = { args ->
             currentCoroutineContext()[ToolTaskProgress]?.setLiveSummary { "Fetching: ${args.url}" }
             val result = withTimeoutOrNull(FETCH_TIMEOUT) { fetchThroughChain(links, args.url) }
-                ?: return@typedTool ToolOutcome.error("web_fetch timed out after $FETCH_TIMEOUT: ${args.url}")
+                ?: return@workTool ToolOutcome.error("web_fetch timed out after $FETCH_TIMEOUT: ${args.url}")
             ToolOutcome.text(renderResult(args.url, result))
         },
     )

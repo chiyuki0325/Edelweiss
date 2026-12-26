@@ -1,9 +1,10 @@
 package ink.chyk.edelweiss.agent.background
 
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.Sequencer
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Instant
+import kotlinx.serialization.json.JsonObject
 
 /** 单个 agent 的后台任务登记和结算。 */
 interface BackgroundTaskStore {
@@ -12,20 +13,16 @@ interface BackgroundTaskStore {
     /** 任务升级为后台时登记一条 RUNNING 记录，返回任务 ID。 */
     suspend fun recordStarted(
         toolName: String,
-        originalMotivation: String?,
-        intention: String?,
         startedAt: Instant,
-        taskBasis: TaskBasis? = null,
+        metadata: JsonObject = EMPTY_METADATA,
     ): Long
 
     /** 任务进入终态时写盘或记账，返回完整记录。 */
     suspend fun recordFinished(
         taskId: Long,
         toolName: String,
-        originalMotivation: String?,
-        intention: String?,
         startedAt: Instant,
-        taskBasis: TaskBasis? = null,
+        metadata: JsonObject = EMPTY_METADATA,
         status: BackgroundTaskStatus,
         completedAt: Instant,
         finalSummary: String,
@@ -44,19 +41,15 @@ class InMemoryBackgroundTaskStore(
 
     override suspend fun recordStarted(
         toolName: String,
-        originalMotivation: String?,
-        intention: String?,
         startedAt: Instant,
-        taskBasis: TaskBasis?,
+        metadata: JsonObject,
     ): Long = nextTaskId.incrementAndGet()
 
     override suspend fun recordFinished(
         taskId: Long,
         toolName: String,
-        originalMotivation: String?,
-        intention: String?,
         startedAt: Instant,
-        taskBasis: TaskBasis?,
+        metadata: JsonObject,
         status: BackgroundTaskStatus,
         completedAt: Instant,
         finalSummary: String,
@@ -66,9 +59,7 @@ class InMemoryBackgroundTaskStore(
         seq = sequencer.next(),
         agentId = agentId,
         toolName = toolName,
-        originalMotivation = originalMotivation,
-        taskBasis = taskBasis,
-        intention = intention,
+        metadata = metadata,
         status = status,
         startedAt = startedAt,
         completedAt = completedAt,

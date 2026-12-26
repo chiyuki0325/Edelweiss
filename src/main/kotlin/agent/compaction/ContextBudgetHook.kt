@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.agent.compaction
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.PreStepDecision
+import ink.chyk.edelweiss.agent.RunTrigger
 import ink.chyk.edelweiss.agent.StepCompletion
 import ink.chyk.edelweiss.agent.StepDecision
 import ink.chyk.edelweiss.agent.TokenEstimator
@@ -78,7 +79,7 @@ class ContextBudgetHook(
     @Volatile
     private var failedInThisRun = false
 
-    override fun onRunStart() {
+    override fun onRunStart(reasons: List<RunTrigger>) {
         failedInThisRun = false
     }
 

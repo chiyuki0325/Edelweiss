@@ -1,14 +1,17 @@
 package ink.chyk.edelweiss.agent.persistence
 
-import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
+import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
@@ -30,19 +33,15 @@ class BackgroundTaskRepository(
     suspend fun insertRunning(
         agentId: String,
         toolName: String,
-        originalMotivation: String?,
-        intention: String?,
         startedAt: Instant,
-        taskBasis: TaskBasis? = null,
+        metadata: JsonObject = EMPTY_METADATA,
     ): Long = withContext(Dispatchers.IO) {
         transaction(database) {
             BackgroundTasksTable.insert {
                 it[BackgroundTasksTable.agentId] = agentId
                 it[completedSeq] = null
                 it[BackgroundTasksTable.toolName] = toolName
-                it[BackgroundTasksTable.originalMotivation] = originalMotivation
-                it[BackgroundTasksTable.taskBasis] = taskBasis?.wireName
-                it[BackgroundTasksTable.intention] = intention
+                it[BackgroundTasksTable.metadata] = metadata.toString()
                 it[status] = BackgroundTaskStatus.RUNNING.name
                 it[startedAtNs] = startedAt.toEpochNanos()
                 it[completedAtNs] = null
@@ -129,9 +128,7 @@ class BackgroundTaskRepository(
         },
         agentId = row[BackgroundTasksTable.agentId],
         toolName = row[BackgroundTasksTable.toolName],
-        taskBasis = TaskBasis.parse(row[BackgroundTasksTable.taskBasis]),
-        originalMotivation = row[BackgroundTasksTable.originalMotivation],
-        intention = row[BackgroundTasksTable.intention],
+        metadata = Json.parseToJsonElement(row[BackgroundTasksTable.metadata]).jsonObject,
         status = BackgroundTaskStatus.valueOf(row[BackgroundTasksTable.status]),
         startedAt = instantFromEpochNanos(row[BackgroundTasksTable.startedAtNs]),
         completedAt = row[BackgroundTasksTable.completedAtNs]?.let(::instantFromEpochNanos),

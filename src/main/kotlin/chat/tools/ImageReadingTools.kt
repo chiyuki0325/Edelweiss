@@ -7,8 +7,6 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.typedTool
-import ink.chyk.edelweiss.agent.tool.workToolSchema
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
@@ -20,6 +18,7 @@ import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.media.MediaId
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.workTool
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -71,12 +70,12 @@ fun readImageTool(
     imageLoader: ChatImageLoader,
     model: String,
     pixelBudget: Int?,
-): AgentTool = typedTool<ReadImageArgs>(
+): AgentTool = workTool<ReadImageArgs>(
     name = READ_IMAGE_TOOL_NAME,
     description = "Look at an image and get a text description of it. " +
         "Give exactly one of file_id from the chat context, image_id from a web_fetch result, " +
         "or a path to an image file in the workspace.",
-    parameters = workToolSchema {
+    parameters = {
         string(
             name = "file_id",
             description = "The file-id of an image attachment in the chat.",
@@ -140,12 +139,12 @@ fun askAboutImageTool(
     imageLoader: ChatImageLoader,
     model: String,
     pixelBudget: Int?,
-): AgentTool = typedTool<AskAboutImageArgs>(
+): AgentTool = workTool<AskAboutImageArgs>(
     name = ASK_ABOUT_IMAGE_TOOL_NAME,
     description = "Ask a focused follow-up question about an image that has already been read once. " +
         "Give exactly one of file_id from the chat context, image_id from a web_fetch result, " +
         "or a path to an image file in the workspace.",
-    parameters = workToolSchema {
+    parameters = {
         string(
             name = "file_id",
             description = "The file-id of an image attachment in the chat.",

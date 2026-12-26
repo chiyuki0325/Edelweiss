@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.timeline.StepJournal
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.timeline.mergeTimelines
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
@@ -38,6 +39,7 @@ class AgentContext(
     private val trimStaleSteps: Boolean = false,
     private val currentModelName: String,
     private val clock: Clock = Clock.System,
+    internal val renderWorkMetadata: WorkMetadataRenderer = { "" },
 ) {
     private val historyLock = Mutex()
     private var restored = false
@@ -284,7 +286,7 @@ class AgentContext(
         }
 
         for (entry in entries) {
-            for (message in entry.toMessages()) {
+            for (message in entry.toMessages(renderWorkMetadata)) {
                 when (message) {
                     is LlmMessage.User -> userContent += message.content
                     else -> {
@@ -317,7 +319,7 @@ class AgentContext(
         override val seq: Long,
         private val summary: String,
     ) : TimelineEntry {
-        override fun toMessages(): List<LlmMessage> = listOf(
+        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(
             LlmMessage.User(
                 listOf(LlmInputContent.Text("<conversation-summary>\n$summary\n</conversation-summary>")),
             ),
@@ -327,7 +329,7 @@ class AgentContext(
     private class TrimmedHistoryTimelineEntry(
         override val seq: Long,
     ) : TimelineEntry {
-        override fun toMessages(): List<LlmMessage> = listOf(
+        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(
             LlmMessage.Developer(TRIMMED_HISTORY_NOTICE),
         )
     }

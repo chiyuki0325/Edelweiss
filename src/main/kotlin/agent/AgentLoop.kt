@@ -5,10 +5,10 @@ import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
-import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
+import ink.chyk.edelweiss.agent.tool.ToolPreparation
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
@@ -53,7 +53,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import org.slf4j.LoggerFactory
 
 /**
@@ -246,7 +245,6 @@ class AgentLoop(
         if (!_state.compareAndSet(AgentState.IDLE, AgentState.REASONING)) return null
         logger.info("Agent state: agentId={} {} -> {}", id, AgentState.IDLE, AgentState.REASONING)
         tempStates.clear()
-        if (reasons.any { it.taskBasis == TaskBasis.ASSIGNED }) tempStates[ASSIGNED_WORK] = true
         lastActiveAt = clock.now()
         val completion = CompletableDeferred<RunResult>()
         val lastResult = AtomicReference<RunResult?>(null) // 暂存本次运行的收尾结果
@@ -297,7 +295,7 @@ class AgentLoop(
             completion.complete(result)
         }
         run = job
-        notifyRunStart(startErrors)
+        notifyRunStart(reasons, startErrors)
         job.start()
         ActiveRun(job, completion)
     }
@@ -592,9 +590,9 @@ class AgentLoop(
         )
     }
 
-    private fun notifyRunStart(errors: MutableList<Pair<AgentHook, Throwable>>) {
+    private fun notifyRunStart(reasons: List<RunTrigger>, errors: MutableList<Pair<AgentHook, Throwable>>) {
         for (hook in hooks) {
-            runCatching { hook.onRunStart() }
+            runCatching { hook.onRunStart(reasons) }
                 .onFailure {
                     if (it !is CancellationException) errors.add(hook to it)
                     logger.warn("onRunStart failed: agentId={} hook={}", id, hook::class.java.simpleName, it)
@@ -631,14 +629,13 @@ class AgentLoop(
         val call: LlmOutputContent.ToolCall,
         val tool: AgentTool,
         val arguments: JsonElement,
-        val taskBasis: TaskBasis?,
+        val metadata: JsonObject,
     )
 
     /**
      * 先批量校验本 step 的所有工具调用，再按 [ToolExecutionLane] 调度执行。
      *
-     * 同时启动 [ToolExecutionLane.SERIAL]
-     * （按写出顺序逐个执行）与 [ToolExecutionLane.PARALLEL]（并发执行）。
+     * 同时启动 [ToolExecutionLane.SERIAL]（按写出顺序逐个执行）与 [ToolExecutionLane.PARALLEL]（并发执行）。
      * 两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
      * 最终结果仍按模型输出的原始顺序写回，保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
@@ -649,8 +646,7 @@ class AgentLoop(
         toolsByName: Map<String, AgentTool>,
     ): List<StepEntry.ToolResult> {
         val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
-        val serial = ArrayList<PreparedToolCall>()
-        val parallel = ArrayList<PreparedToolCall>()
+        val batch = ArrayList<PreparedToolCall>(calls.size)
 
         suspend fun reject(index: Int, call: LlmOutputContent.ToolCall, message: String, cause: Throwable? = null) {
             results.set(index, errorToolResult(call.callId, message))
@@ -662,7 +658,7 @@ class AgentLoop(
             )
         }
 
-        // 逐个校验参数并按泳道分桶
+        // 按模型写出顺序准备本步调用
         for ((index, call) in calls.withIndex()) {
             currentCoroutineContext().ensureActive()
             val tool = toolsByName[call.name]
@@ -671,28 +667,8 @@ class AgentLoop(
                 continue
             }
 
-            val args = call.arguments as? JsonObject
-            val basis = if (tool.hasTaskBasis) {
-                val raw = args?.get("task_basis") as? JsonPrimitive
-                val parsed = TaskBasis.parse(raw?.takeIf { it.isString }?.content)
-                if (parsed == null) {
-                    val actual = args?.get("task_basis") ?: "missing"
-                    reject(index, call, "Invalid task_basis: expected 'assigned' or 'self', got $actual")
-                    continue
-                }
-                parsed
-            } else null
-            val cleanArguments = when {
-                args == null -> call.arguments
-                tool.hasWorkMetadata ->
-                    JsonObject(args - "original_motivation" - "task_basis" - "intention")
-                tool.backgroundPolicy is ToolBackgroundPolicy.Enabled ->
-                    JsonObject(args - "original_motivation" - "intention")
-                else -> args
-            }
-
-            val validationErrors = try {
-                tool.validate(cleanArguments)
+            val preparation = try {
+                tool.prepare(call.arguments)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -707,34 +683,27 @@ class AgentLoop(
                 continue
             }
 
-            if (validationErrors.isNotEmpty()) {
-                logger.warn(
-                    "Tool arguments rejected: agentId={} tool={} callId={} errors={}",
-                    id,
-                    call.name,
-                    call.callId,
-                    validationErrors,
+            when (preparation) {
+                is ToolPreparation.Rejected -> {
+                    reject(index, call, "Arguments do not match schema: ${preparation.errors.joinToString("; ")}")
+                }
+                is ToolPreparation.Ready -> batch += PreparedToolCall(
+                    runId = runId,
+                    seq = seq,
+                    index = index,
+                    call = call,
+                    tool = tool,
+                    arguments = preparation.arguments,
+                    metadata = preparation.metadata,
                 )
-                reject(index, call, "Arguments do not match schema: ${validationErrors.joinToString("; ")}")
-                continue
-            }
-
-            if (basis == TaskBasis.ASSIGNED) tempStates[ASSIGNED_WORK] = true
-            val prepared = PreparedToolCall(
-                runId = runId,
-                seq = seq,
-                index = index,
-                call = call,
-                tool = tool,
-                arguments = cleanArguments,
-                taskBasis = basis,
-            )
-            when (tool.lane) {
-                ToolExecutionLane.SERIAL -> serial += prepared
-                ToolExecutionLane.PARALLEL -> parallel += prepared
             }
         }
 
+        if (batch.isNotEmpty()) {
+            val ready = batch.map { ValidatedToolCall(it.call, it.metadata) }
+            for (hook in hooks) runHook(hook, "beforeTools") { it.beforeTools(ready) }
+        }
+        val (serial, parallel) = batch.partition { it.tool.lane == ToolExecutionLane.SERIAL }
         coroutineScope {
             launch {
                 for (item in serial) {
@@ -774,7 +743,7 @@ class AgentLoop(
         val bgWait = backgroundThreshold
         val limited = item.tool.lane == ToolExecutionLane.PARALLEL
 
-        val rawOutcome = if (bgManager != null && bgWait != null && item.tool.backgroundPolicy is ToolBackgroundPolicy.Enabled) {
+        val rawOutcome = if (bgManager != null && bgWait != null && item.tool.backgroundable) {
             if (!limited) {
                 runOrBackground(item, bgManager, bgWait) { executeToolWithEvents(item) }
             } else {
@@ -828,21 +797,10 @@ class AgentLoop(
         foregroundWait: Duration,
         block: suspend () -> ToolOutcome,
     ): ToolOutcome {
-        val policy = item.tool.backgroundPolicy
-        val arguments = item.call.arguments as? JsonObject
-        fun motivation(name: String): String? = (arguments?.get(name) as? JsonPrimitive)
-            ?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
-
-        val resolvedIntention = motivation("intention")
-            ?: (policy as? ToolBackgroundPolicy.Enabled)?.let { enabled ->
-                runCatching { enabled.defaultIntention(item.arguments) }.getOrNull()
-            }
         return when (
             val runResult = manager.runOrBackground(
                 toolName = item.call.name,
-                originalMotivation = motivation("original_motivation"),
-                intention = resolvedIntention,
-                taskBasis = item.taskBasis,
+                metadata = item.metadata,
                 foregroundWait = foregroundWait,
                 outputMaxBytes = toolOutputMaxBytes,
                 onBackgrounded = { task ->
@@ -882,7 +840,7 @@ class AgentLoop(
         emitEvent(AgentEvent.ToolCallStarted(item.seq, call))
         val started = TimeSource.Monotonic.markNow()
         val outcome = try {
-            item.tool.execute(item.arguments)
+            item.tool.execute(item.arguments, item.metadata)
         } catch (error: Exception) {
             if (error !is CancellationException) {
                 runRepository?.issue(

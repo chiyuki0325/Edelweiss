@@ -16,6 +16,7 @@ import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.chat.tools.StaySilentTool
 import ink.chyk.edelweiss.chat.tools.StaySilentWithReasonTool
@@ -50,7 +51,7 @@ class PreStepCompactionTest {
         override val seq: Long,
         val text: String,
     ) : TimelineEntry {
-        override fun toMessages(): List<LlmMessage> =
+        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> =
             listOf(LlmMessage.User(listOf(LlmInputContent.Text(text))))
     }
 

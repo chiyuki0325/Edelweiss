@@ -15,13 +15,14 @@
 
 通过 `AgentSpec.hooks` 装配给 `AgentLoop`，在运行协程里按装配顺序同步执行；抛出的异常记日志后忽略，取消信号原样上抛。
 
-一次运行可经过以下七个切点。
+一次运行可经过以下八个切点。
 
-- `onRunStart()`：运行启动后、第一个 step 之前；
+- `onRunStart(reasons)`：运行启动后、第一个 step 之前；
 - `beforeStep(snapshot)`：每次取完快照、发起模型请求前（仍处于可打断的 `REASONING`），可返回 `RefreshSnapshot` 要求重新取快照，或返回 `Stop` 直接结束本次运行；
 - `beforeLlmCall(call, attempt)`：每次发起模型请求前，可以返回调整后的 `LlmCall`；
 - `onLlmEvent(call, event, attempt)`：流式接收每个事件时（早于状态切到 `ACTING`），可返回 `AbortAndRetry` 立即掐断流并重试；
 - `afterLlmCall(call, result, attempt)`：模型完整返回后、落 journal 和执行工具之前，可返回 `Retry` 丢弃本次输出并在当前 step 内重试；
+- `beforeTools(calls)` 在所有工具开始执行前，按模型写出顺序接收通过校验的调用和各自的元数据。
 - `onStepComplete(completion)`：每个 step 落盘后（处于不可打断的 `AFTER_STEP`），返回 `Stop` 时本次运行就此收尾。
 - `onRunEnd(result)` 在运行收尾时调用。子代理在这里投递结果。被取消的运行不会经过这一步。
 

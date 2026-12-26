@@ -9,8 +9,6 @@ import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.tool.allocateToolOutputPath
 import ink.chyk.edelweiss.agent.tool.truncateHeadByUtf8Bytes
-import ink.chyk.edelweiss.agent.tool.typedTool
-import ink.chyk.edelweiss.agent.tool.workToolSchema
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -43,13 +41,13 @@ fun bashTool(
     workspaceRuntime: WorkspaceRuntime,
     outputLimiter: ToolOutputLimiter,
     maxOutputBytes: Int,
-): AgentTool = typedTool<BashArgs>(
+): AgentTool = workTool<BashArgs>(
     name = BASH_TOOL_NAME,
     description =
         "Execute a shell command in the workspace (stdout and stderr combined). " +
             "Short commands return immediately; long-running commands automatically move to the background " +
             "and write output to a text file in the workspace. You will be notified when a background command finishes.",
-    parameters = workToolSchema {
+    parameters = {
         string(
             name = "command",
             description = "The shell command to execute.",

@@ -5,8 +5,7 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.agent.tool.typedTool
-import ink.chyk.edelweiss.agent.tool.workToolSchema
+import ink.chyk.edelweiss.tools.workTool
 import java.nio.file.Path
 import java.sql.SQLException
 import java.time.ZoneId
@@ -47,14 +46,14 @@ fun queryHistoryTool(
             maxRows = maxRows,
         ).also { env -> agent.addCloseListener { env.close() } }
     }
-    return typedTool<QueryHistoryArgs>(
+    return workTool<QueryHistoryArgs>(
         name = QUERY_HISTORY_TOOL_NAME,
         description = historyToolDescription(
             includeChat = chatId != null,
             maxRows = maxRows,
             telegramSupergroup = chatId?.startsWith("telegram:-100") == true,
         ),
-        parameters = workToolSchema {
+        parameters = {
             string(
                 name = "sql",
                 description = "One read-only SQLite SELECT statement.",
@@ -111,10 +110,11 @@ private fun historyToolDescription(
         )
         append("chat_users(user_id, display_name, username, is_bot, tag, role), ")
     }
+    val basisColumn = if (includeChat) "task_basis, " else ""
     append(
         "agent_steps(seq, started_at, started_at_sec, committed_at, model_name, text, tool_calls), " +
-            "agent_messages(seq, from_agent, type, task_basis, content, at, at_sec), " +
-            "background_tasks(id, seq, tool_name, original_motivation, task_basis, intention, status, started_at, completed_at, " +
+            "agent_messages(seq, from_agent, type, ${basisColumn}content, at, at_sec), " +
+            "background_tasks(id, seq, tool_name, original_motivation, ${basisColumn}intention, status, started_at, completed_at, " +
                 "completed_at_sec, final_summary, output_path).\n\n",
     )
     if (includeChat) {

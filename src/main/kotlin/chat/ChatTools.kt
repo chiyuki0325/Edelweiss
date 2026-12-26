@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.adapter.ReactionAdapter
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentSpec
+import ink.chyk.edelweiss.agent.subagent.spawnAgentTool
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.tools.ChatImageLoader
@@ -23,15 +24,16 @@ import ink.chyk.edelweiss.chat.tools.sendmessage.QueshiGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.RigidContrastGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.SendMessageHook
 import ink.chyk.edelweiss.chat.tools.sendmessage.sendMessageTool
-import ink.chyk.edelweiss.history.queryHistoryTool
 import ink.chyk.edelweiss.config.WebFetchBackendConfig
 import ink.chyk.edelweiss.config.WebSearchProviderConfig
+import ink.chyk.edelweiss.history.queryHistoryTool
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.integrations.mcp.mcpTools
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import ink.chyk.edelweiss.tools.WorkTool
 import ink.chyk.edelweiss.tools.bashTool
 import ink.chyk.edelweiss.tools.web.DeepSeekLink
 import ink.chyk.edelweiss.tools.web.DeepSeekSearchProvider
@@ -83,7 +85,7 @@ fun chatTools(
     mediaDescriber = mediaDescriber,
     systemOneClient = systemOneClient,
     mcpManager = mcpManager,
-).all()
+).all().map { if (it is WorkTool) ChatWorkTool(it) else it }
 
 /** 装配聊天工具并保留「共享 / 聊天专属」的分组，供聊天与子代理分别取用。 */
 fun chatToolGroups(
@@ -119,6 +121,7 @@ fun chatToolGroups(
         )
     }
     val chatOnly = buildList {
+        agent.subagents?.let { add(ChatWorkTool(spawnAgentTool(it))) }
         add(
             sendMessageTool(
                 agent, session.adapter, workspaceRuntime, session.messageIds, session.events,
@@ -159,7 +162,6 @@ fun chatToolGroups(
             add(readImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
             add(askAboutImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
         }
-
 
         add(
             if (toolsConfig.staySilent.recordReason) {

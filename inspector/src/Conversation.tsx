@@ -396,7 +396,7 @@ function AgentEntry({ step, node }: { step: Step; node: Item }) {
 
 function TaskReturn({ task }: { task: Task }) {
   const [open, setOpen] = useState(false)
-  const notes = [...new Set([task.originalMotivation, task.intention].filter(Boolean))]
+  const notes = [...new Set([task.metadata?.original_motivation, task.metadata?.intention].filter(Boolean))]
   return (
     <details className="task-return" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>

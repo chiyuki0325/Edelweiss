@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.agent.subagent
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
+import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import kotlin.time.Duration
@@ -18,6 +19,7 @@ data class SubagentSpec(
     val model: String? = null,
     /** 子代理的系统提示词。 */
     val systemPrompt: (Agent) -> String,
+    val renderWorkMetadata: WorkMetadataRenderer = { "" },
     /** 子代理的工具，不含通信工具。 */
     val tools: (Agent) -> List<AgentTool>,
     val maxSteps: Int = 32,

@@ -23,6 +23,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 
 /**
@@ -198,7 +200,7 @@ class AgentSchedulerTest {
             override val name = "wait_tool"
             override val description = "waits"
             override val parameters = buildJsonObject {}
-            override suspend fun execute(arguments: kotlinx.serialization.json.JsonElement): ToolOutcome {
+            override suspend fun execute(arguments: JsonElement, metadata: JsonObject): ToolOutcome {
                 if (calls.getAndIncrement() == 0) {
                     toolStarted.complete(Unit)
                     releaseFirst.await()

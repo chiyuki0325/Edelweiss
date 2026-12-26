@@ -2,6 +2,9 @@ package ink.chyk.edelweiss.agent.timeline
 
 import ink.chyk.edelweiss.llm.LlmMessage
 import java.util.PriorityQueue
+import kotlinx.serialization.json.JsonObject
+
+typealias WorkMetadataRenderer = (JsonObject) -> String
 
 /**
  * 时间线上的一条记录。
@@ -16,7 +19,7 @@ import java.util.PriorityQueue
 interface TimelineEntry {
     val seq: Long
 
-    fun toMessages(): List<LlmMessage>
+    fun toMessages(renderMetadata: WorkMetadataRenderer = { "" }): List<LlmMessage>
 }
 
 /** 内存中的有序历史。快照持有的列表和条目不会随后续写入改变。 */
