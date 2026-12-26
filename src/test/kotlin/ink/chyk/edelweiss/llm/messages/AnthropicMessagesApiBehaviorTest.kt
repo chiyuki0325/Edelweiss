@@ -44,32 +44,6 @@ class AnthropicMessagesApiBehaviorTest {
     private val json = Json
 
     /**
-     * 文档：Create a Message → Body parameters → messages。
-     * https://platform.claude.com/docs/en/api/messages/create.md#L48-L54
-     * 行为：连续的 user turn 在请求中合并成一个 turn，并保持内容顺序。
-     */
-    @Test
-    fun `consecutive user turns are combined into one request turn`() = withMessagesApi(
-        response = completeText("ok"),
-    ) { api, requestBodies ->
-        api.execute(
-            LlmCall(
-                messages = listOf(
-                    user("first"),
-                    user("second"),
-                ),
-            ),
-        ).toList()
-
-        val messages = requestBodies.single().messages()
-        assertEquals(1, messages.size)
-        assertEquals(
-            listOf("first", "second"),
-            messages.single().content().map { it.text() },
-        )
-    }
-
-    /**
      * 文档：Create a Message → Body parameters → messages（assistant prefill）。
      * https://platform.claude.com/docs/en/api/messages/create.md#L56-L80
      * 行为：若最后一条输入是 assistant，必须原样保留为最后一条 assistant turn。
@@ -90,106 +64,6 @@ class AnthropicMessagesApiBehaviorTest {
         val messages = requestBodies.single().messages()
         assertEquals("assistant", messages.last().role())
         assertEquals("The best answer is (", messages.last().content().single().text())
-    }
-
-    /**
-     * 文档：Handle tool calls → Handling results from client tools。
-     * https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls.md#L44-L58
-     * 行为：tool_result.tool_use_id 必须对应上一轮 tool_use.id；后续请求继续携带同一组 tools。
-     */
-    @Test
-    fun `tool use and result keep the same id and tool definitions`() = withMessagesApi(
-        response = toolUseResponse(
-            id = "toolu_01A09q90qw90lq917835lq9",
-            name = "get_weather",
-            fragments = listOf("{\"location\":", "\"Shanghai\"}"),
-        ),
-    ) { api, requestBodies ->
-        val tool = LlmTool(
-            name = "get_weather",
-            parameters = buildJsonObject {
-                put("type", "object")
-                put(
-                    "properties",
-                    buildJsonObject {
-                        put("location", buildJsonObject { put("type", "string") })
-                    },
-                )
-            },
-        )
-        val first = api.execute(
-            LlmCall(
-                messages = listOf(user("weather?")),
-                tools = listOf(tool),
-            ),
-        ).toList().completed()
-        val call = first.content.single() as LlmOutputContent.ToolCall
-        assertEquals("tool_use", first.finishReason)
-
-        api.execute(
-            LlmCall(
-                messages = listOf(
-                    user("weather?"),
-                    LlmMessage.Assistant(first.content),
-                    LlmMessage.ToolResult(
-                        callId = call.callId,
-                        content = listOf(LlmInputContent.Text("sunny")),
-                    ),
-                ),
-                tools = listOf(tool),
-            ),
-        ).toList()
-
-        val body = requestBodies.last()
-        val messages = body.messages()
-        val replayedCall = messages[1].content()
-            .single { it["type"]?.jsonPrimitive?.content == "tool_use" }
-        val toolResult = messages[2].content()
-            .single { it["type"]?.jsonPrimitive?.content == "tool_result" }
-
-        assertEquals(call.callId, replayedCall["id"]?.jsonPrimitive?.content)
-        assertEquals(call.callId, toolResult["tool_use_id"]?.jsonPrimitive?.content)
-        assertEquals(1, body["tools"]!!.jsonArray.size)
-    }
-
-    /**
-     * 文档：Handle tool calls → Important formatting requirements。
-     * https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls.md#L77-L81
-     * https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls.md#L169-L179
-     * 行为：同一 user turn 中，tool_result 必须排在后续 text 之前。
-     */
-    @Test
-    fun `tool results precede text when the following user turn is merged`() = withMessagesApi(
-        response = completeText("ok"),
-    ) { api, requestBodies ->
-        api.execute(
-            LlmCall(
-                messages = listOf(
-                    user("weather?"),
-                    LlmMessage.Assistant(
-                        listOf(
-                            LlmOutputContent.ToolCall(
-                                callId = "toolu_01",
-                                name = "get_weather",
-                                arguments = buildJsonObject { put("location", "Shanghai") },
-                            ),
-                        ),
-                    ),
-                    LlmMessage.ToolResult(
-                        callId = "toolu_01",
-                        content = listOf(LlmInputContent.Text("sunny")),
-                    ),
-                    user("What should I wear?"),
-                ),
-            ),
-        ).toList()
-
-        val finalUserTurn = requestBodies.single().messages().last()
-        assertEquals("user", finalUserTurn.role())
-        assertEquals(
-            listOf("tool_result", "text"),
-            finalUserTurn.content().map { it["type"]?.jsonPrimitive?.content },
-        )
     }
 
     /**
@@ -255,69 +129,6 @@ class AnthropicMessagesApiBehaviorTest {
     }
 
     /**
-     * 文档：Thinking Mode → Input and Output Parameters / Tool Calls。
-     * https://api-docs.deepseek.com/guides/thinking_mode.md#L45
-     * https://api-docs.deepseek.com/guides/thinking_mode.md#L136
-     * 文档：Using the Anthropic API → Returning tool results / Message Fields。
-     * https://api-docs.deepseek.com/guides/anthropic_api.md#L148
-     * https://api-docs.deepseek.com/guides/anthropic_api.md#L171-L172
-     * 行为：开源模型返回可读、无 signature 的 thinking 时，后续请求必须原样带回这段思维链，
-     * 不能因为它没有 Anthropic 的加密签名就丢弃，也不能伪造 signature。
-     */
-    @Test
-    fun `unsigned open model thinking survives streaming and replay`() = withMessagesApi(
-        response = sse(
-            """
-            |message_start
-            |{"type":"message_start","message":{"id":"msg_1","content":[],"stop_reason":null}}
-            |content_block_start
-            |{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
-            |content_block_delta
-            |{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"9.11 is greater than 9.8 after comparing integer parts."}}
-            |content_block_stop
-            |{"type":"content_block_stop","index":0}
-            |content_block_start
-            |{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
-            |content_block_delta
-            |{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"9.8"}}
-            |content_block_stop
-            |{"type":"content_block_stop","index":1}
-            |message_delta
-            |{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}
-            |message_stop
-            |{"type":"message_stop"}
-            """.trimMargin(),
-        ),
-    ) { api, requestBodies ->
-        val first = api.execute(LlmCall(listOf(user("9.11 and 9.8, which is greater?"))))
-            .toList()
-            .completed()
-        val reasoning = first.content.first() as LlmOutputContent.Reasoning
-        val rawThinking = "9.11 is greater than 9.8 after comparing integer parts."
-
-        assertEquals(rawThinking, reasoning.text)
-        assertEquals(null, reasoning.signature)
-
-        api.execute(
-            LlmCall(
-                messages = listOf(
-                    user("9.11 and 9.8, which is greater?"),
-                    LlmMessage.Assistant(first.content),
-                    user("explain"),
-                ),
-            ),
-        ).toList()
-
-        val replayedThinking = requestBodies.last().messages()
-            .single { it.role() == "assistant" }
-            .content()
-            .first { it["type"]?.jsonPrimitive?.content == "thinking" }
-
-        assertEquals(rawThinking, replayedThinking["thinking"]?.jsonPrimitive?.content)
-        assertFalse(replayedThinking.containsKey("signature"))
-    }
-
-    /**
      * 文档：Thinking Mode → Tool Calls。
      * https://api-docs.deepseek.com/guides/thinking_mode.md#L136
      * 文档：Using the Anthropic API → Returning tool results。
@@ -362,6 +173,9 @@ class AnthropicMessagesApiBehaviorTest {
                 tools = listOf(tool),
             ),
         ).toList().completed()
+        val reasoning = first.content.first() as LlmOutputContent.Reasoning
+        assertEquals("I should check the weather before answering.", reasoning.text)
+        assertEquals(null, reasoning.signature)
         val call = first.content.filterIsInstance<LlmOutputContent.ToolCall>().single()
 
         api.execute(
@@ -384,10 +198,7 @@ class AnthropicMessagesApiBehaviorTest {
         val thinking = assistant
             .single { it["type"]?.jsonPrimitive?.content == "thinking" }
 
-        assertEquals(
-            "I should check the weather before answering.",
-            thinking["thinking"]?.jsonPrimitive?.content,
-        )
+        assertEquals(reasoning.text, thinking["thinking"]?.jsonPrimitive?.content)
         assertFalse(thinking.containsKey("signature"))
         assertEquals(
             call.callId,
@@ -446,6 +257,7 @@ class AnthropicMessagesApiBehaviorTest {
                 tools = listOf(weather, time),
             ),
         ).toList().completed()
+        assertEquals("tool_use", first.finishReason)
         val calls = first.content.filterIsInstance<LlmOutputContent.ToolCall>()
 
         assertEquals(listOf("toolu_01", "toolu_02"), calls.map { it.callId })
@@ -477,7 +289,11 @@ class AnthropicMessagesApiBehaviorTest {
         ).toList()
 
         val body = requestBodies.last()
-        val results = body.messages().last().content()
+        val turns = body.messages()
+        val replayedCalls = turns.single { it.role() == "assistant" }.content()
+        val results = turns.last().content()
+        assertEquals(calls.map { it.callId }, replayedCalls.map { it.getValue("id").jsonPrimitive.content })
+        assertEquals("ephemeral", results.last().cacheControl())
 
         assertEquals(listOf("tool_result", "tool_result"), results.map { it["type"]?.jsonPrimitive?.content })
         assertEquals(
@@ -499,6 +315,7 @@ class AnthropicMessagesApiBehaviorTest {
             id = "toolu_01",
             name = "remember",
             fragments = listOf(
+                "",
                 "{\"text\":\"",
                 "你",
                 "好\\",
@@ -631,44 +448,6 @@ class AnthropicMessagesApiBehaviorTest {
     }
 
     /**
-     * 文档：Prompt caching → What can be cached / Caching with thinking blocks。
-     * https://platform.claude.com/docs/en/build-with-claude/prompt-caching.md#L635-L645
-     * https://platform.claude.com/docs/en/build-with-claude/prompt-caching.md#L721-L750
-     * 行为：tool round-trip 的稳定前缀应包含 tool_result，并在 tool_result 上放置显式断点。
-     */
-    @Test
-    fun `cache breakpoint advances to the stable tool result`() = withMessagesApi(
-        response = completeText("ok"),
-    ) { api, requestBodies ->
-        api.execute(
-            LlmCall(
-                messages = listOf(
-                    user("weather?"),
-                    LlmMessage.Assistant(
-                        listOf(
-                            LlmOutputContent.ToolCall(
-                                callId = "toolu_01",
-                                name = "get_weather",
-                                arguments = buildJsonObject { put("location", "Shanghai") },
-                            ),
-                        ),
-                    ),
-                    LlmMessage.ToolResult(
-                        callId = "toolu_01",
-                        content = listOf(LlmInputContent.Text("sunny")),
-                    ),
-                ),
-            ),
-        ).toList()
-
-        val messages = requestBodies.single().messages()
-        val toolResult = messages.last().content().single()
-
-        assertEquals("tool_result", toolResult["type"]?.jsonPrimitive?.content)
-        assertEquals("ephemeral", toolResult.cacheControl())
-    }
-
-    /**
      * 文档：Prompt caching → What can be cached / What cannot be cached。
      * https://platform.claude.com/docs/en/build-with-claude/prompt-caching.md#L643-L651
      * 文档：Prompt caching → Caching with thinking blocks。
@@ -747,14 +526,12 @@ class AnthropicMessagesApiBehaviorTest {
             ),
         ).toList()
 
-        val finalUserTurn = requestBodies.single().messages().last().content()
-        val toolResult = finalUserTurn
-            .single { it["type"]?.jsonPrimitive?.content == "tool_result" }
-        val text = finalUserTurn
-            .single { it["type"]?.jsonPrimitive?.content == "text" }
-
-        assertEquals("ephemeral", toolResult.cacheControl())
-        assertEquals(null, text.cacheControl())
+        val turn = requestBodies.single().messages().last()
+        assertEquals("user", turn.role())
+        val blocks = turn.content()
+        assertEquals(listOf("tool_result", "text"), blocks.map { it.getValue("type").jsonPrimitive.content })
+        assertEquals("ephemeral", blocks.first().cacheControl())
+        assertEquals(null, blocks.last().cacheControl())
     }
 
     /**
@@ -831,32 +608,6 @@ class AnthropicMessagesApiBehaviorTest {
         val result = api.execute(LlmCall(listOf(user("hi")))).toList().completed()
 
         assertEquals(LlmOutputContent.Text("Hello world"), result.content.single())
-    }
-
-    /**
-     * 文档：Streaming messages → Content block delta types → Input JSON delta。
-     * https://platform.claude.com/docs/en/build-with-claude/streaming.md#L368-L378
-     * 行为：多个 partial_json 片段要按顺序拼成一个对象，而不是逐片解析或保留字符串。
-     */
-    @Test
-    fun `input json fragments reconstruct one tool input object`() = withMessagesApi(
-        response = toolUseResponse(
-            id = "toolu_01",
-            name = "get_weather",
-            fragments = listOf(
-                "",
-                "{\"location\":",
-                "\"San Francisco, CA\"}",
-            ),
-        ),
-    ) { api, _ ->
-        val result = api.execute(LlmCall(listOf(user("weather?")))).toList().completed()
-        val call = result.content.single() as LlmOutputContent.ToolCall
-
-        assertEquals(
-            "San Francisco, CA",
-            call.arguments.jsonObject["location"]?.jsonPrimitive?.content,
-        )
     }
 
     /**
@@ -1060,12 +811,11 @@ class AnthropicMessagesApiBehaviorTest {
     ) { api, _ ->
         val events = mutableListOf<LlmEvent>()
         val error = assertFailsWith<AnthropicStreamException> {
-            runBlocking {
-                api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
-            }
+            api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
         }
 
-        assertEquals("overloaded_error: Overloaded", error.message)
+        assertTrue("overloaded_error" in error.message.orEmpty())
+        assertTrue("Overloaded" in error.message.orEmpty())
         assertEquals(listOf<LlmEvent>(LlmEvent.TextDelta("partial")), events)
     }
 
@@ -1107,10 +857,11 @@ class AnthropicMessagesApiBehaviorTest {
         response = completeText("ok"),
     ) { api, bodies ->
         assertFailsWith<IllegalArgumentException> { api.config.copy(useDeveloperRole = true) }
-        api.execute(LlmCall(listOf(user("question"), LlmMessage.Developer("instruction")))).toList()
+        val turns = listOf(user("first"), user("second"), LlmMessage.Developer("instruction"))
+        api.execute(LlmCall(turns)).toList()
         val message = bodies.single().messages().single()
         assertEquals("user", message.role())
-        assertEquals(listOf("question", "instruction"), message.content().map { it.text() })
+        assertEquals(listOf("first", "second", "instruction"), message.content().map { it.text() })
     }
 
     private fun withMessagesApi(

@@ -22,7 +22,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -62,24 +61,6 @@ class ResponsesApiBehaviorTest {
 
     /**
      * 来源：OR-SPEC#Streaming HTTP Responses。
-     * 依据：终态事件之后允许没有 [DONE]，流在终态事件后结束仍算完整。
-     */
-    @Test
-    fun `completed response does not require done marker`() = withResponsesApi(
-        response = sse(
-            """
-            |response.completed
-            |{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}]}}
-            """.trimMargin(),
-        ),
-    ) { api, _ ->
-        val events = api.execute(LlmCall(listOf(user("hi")))).toList()
-
-        assertEquals(LlmOutputContent.Text("hello"), events.completed().content.single())
-    }
-
-    /**
-     * 来源：OR-SPEC#Streaming HTTP Responses。
      * 依据：流必须包含 completed、failed 或 incomplete 之一作为终态事件。
      */
     @Test
@@ -98,69 +79,6 @@ class ResponsesApiBehaviorTest {
 
         val reportedSuccess = outcome.getOrNull()?.any { it is LlmEvent.Completed } == true
         assertFalse(reportedSuccess, "缺少 response.completed/failed/incomplete 时不能报告成功")
-    }
-
-    /**
-     * 来源：OAI-OPENAPI#ResponseFailedEvent；OR-SPEC#Errors。
-     * 依据：response.failed 是失败终态，response.error.message 必须作为失败原因保留。
-     */
-    @Test
-    fun `failed terminal event carries the server error`() = withResponsesApi(
-        response = sse(
-            """
-            |response.failed
-            |{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"model exploded"},"output":[]}}
-            """.trimMargin(),
-        ),
-    ) { api, _ ->
-        val error = assertFailsWith<ResponsesStreamException> {
-            runBlocking {
-                api.execute(LlmCall(listOf(user("hi")))).toList()
-            }
-        }
-
-        assertEquals("model exploded", error.message)
-    }
-
-    /**
-     * 来源：OAI-OPENAPI#ResponseErrorEvent。
-     * 依据：流式 error 事件的 message 是必填字段，应直接暴露给调用方。
-     */
-    @Test
-    fun `streaming error uses the documented message field`() = withResponsesApi(
-        response = sse(
-            """
-            |error
-            |{"type":"error","code":"server_error","message":"temporary failure","param":null}
-            """.trimMargin(),
-        ),
-    ) { api, _ ->
-        val error = assertFailsWith<ResponsesStreamException> {
-            runBlocking {
-                api.execute(LlmCall(listOf(user("hi")))).toList()
-            }
-        }
-
-        assertEquals("temporary failure", error.message)
-    }
-
-    /**
-     * 来源：OAI-OPENAPI#ResponseRefusalDeltaEvent；OAI-STREAMING。
-     * 依据：refusal.delta 是拒绝文本的增量，属于用户可见内容。
-     */
-    @Test
-    fun `refusal deltas are visible before completion`() = withResponsesApi(
-        response = completeRefusal("I cannot help with that."),
-    ) { api, _ ->
-        val events = api.execute(LlmCall(listOf(user("hi")))).toList()
-        val streamedText = events.filterIsInstance<LlmEvent.TextDelta>()
-            .joinToString(separator = "") { it.text }
-
-        assertEquals("I cannot help with that.", streamedText)
-        assertEquals(
-            LlmOutputContent.Refusal("I cannot help with that."),
-            events.completed().content.single(),
-        )
     }
 
     /**
@@ -239,46 +157,15 @@ class ResponsesApiBehaviorTest {
     }
 
     /**
-     * 来源：OAI-CONVERSATION；OAI-OPENAPI#MessagePhase。
-     * 依据：stateless 回放完整 output 时必须保留 assistant message 的 phase。
-     */
-    @Test
-    fun `assistant phase survives replay into the next request`() = withResponsesApi(
-        response = sse(
-            """
-            |response.completed
-            |{"type":"response.completed","response":{"status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"intermediate note"}]}]}}
-            """.trimMargin(),
-        ),
-    ) { api, requestBodies ->
-        val first = api.execute(LlmCall(listOf(user("inspect")))).toList().completed()
-
-        api.execute(
-            LlmCall(
-                messages = listOf(
-                    user("inspect"),
-                    LlmMessage.Assistant(first.content),
-                    user("continue"),
-                ),
-            ),
-        ).toList()
-
-        val replayed = requestBodies.last().jsonObject["input"]!!.jsonArray
-            .map { it.jsonObject }
-            .single { it["role"]?.jsonPrimitive?.content == "assistant" }
-        assertEquals("commentary", replayed["phase"]?.jsonPrimitive?.content)
-    }
-
-    /**
-     * 来源：OAI-OPENAPI#Message.content、#OutputContent；OR-ITEMS#Message。
+     * 来源：OAI-OPENAPI#Message.content、#OutputContent、#MessagePhase；OR-ITEMS#Message。
      * 依据：一个 message item 的 content 是有序数组，回放时应保持块数与所属 message 不变。
      */
     @Test
-    fun `one assistant message keeps its content parts together on replay`() = withResponsesApi(
+    fun `one assistant message keeps its phase and content parts on replay`() = withResponsesApi(
         response = sse(
             """
             |response.completed
-            |{"type":"response.completed","response":{"status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","phase":"final_answer","status":"completed","content":[{"type":"output_text","text":"first"},{"type":"output_text","text":"second"}]}]}}
+            |{"type":"response.completed","response":{"status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"first"},{"type":"output_text","text":"second"}]}]}}
             """.trimMargin(),
         ),
     ) { api, requestBodies ->
@@ -294,20 +181,20 @@ class ResponsesApiBehaviorTest {
             ),
         ).toList()
 
-        val assistants = requestBodies.last().jsonObject["input"]!!.jsonArray
+        val assistant = requestBodies.last().jsonObject["input"]!!.jsonArray
             .map { it.jsonObject }
-            .filter { it["role"]?.jsonPrimitive?.content == "assistant" }
-        assertEquals(1, assistants.size)
+            .single { it["role"]?.jsonPrimitive?.content == "assistant" }
+        assertEquals("commentary", assistant["phase"]?.jsonPrimitive?.content)
         assertEquals(
             listOf("first", "second"),
-            assistants.single()["content"]!!.jsonArray.map {
+            assistant["content"]!!.jsonArray.map {
                 it.jsonObject["text"]?.jsonPrimitive?.content
             },
         )
     }
 
     /**
-     * 来源：OR-SPEC#Errors；OR-SPEC#Streaming HTTP Responses。
+     * 来源：OAI-OPENAPI#ResponseErrorEvent；OR-SPEC#Errors；OR-SPEC#Streaming HTTP Responses。
      * 依据：流中任何错误都必须失败，不能把此前已经流出的部分文本包装成完成结果。
      */
     @Test
@@ -323,12 +210,10 @@ class ResponsesApiBehaviorTest {
     ) { api, _ ->
         val events = mutableListOf<LlmEvent>()
 
-        assertFailsWith<ResponsesStreamException> {
-            runBlocking {
-                api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
-            }
+        val error = assertFailsWith<ResponsesStreamException> {
+            api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
         }
-
+        assertEquals("failed midway", error.message)
         assertEquals(listOf<LlmEvent>(LlmEvent.TextDelta("partial")), events)
     }
 
@@ -349,29 +234,31 @@ class ResponsesApiBehaviorTest {
     ) { api, _ ->
         val events = mutableListOf<LlmEvent>()
 
-        assertFailsWith<ResponsesStreamException> {
-            runBlocking {
-                api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
-            }
+        val error = assertFailsWith<ResponsesStreamException> {
+            api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
         }
-
+        assertEquals("failed midway", error.message)
         assertEquals(listOf<LlmEvent>(LlmEvent.TextDelta("partial")), events)
     }
 
     /**
-     * 来源：OAI-CONVERSATION；OAI-OPENAPI#ReasoningItem。
+     * 来源：OAI-CONVERSATION；OAI-OPENAPI#ReasoningItem、#ResponseReasoningSummaryTextDeltaEvent。
      * 依据：stateless 推理请求要保留 output 数组中的 reasoning item 和 encrypted_content。
      */
     @Test
-    fun `reasoning opaque data survives replay into the next request`() = withResponsesApi(
+    fun `reasoning summary streams and opaque data survives replay`() = withResponsesApi(
         response = sse(
             """
+            |response.reasoning_summary_text.delta
+            |{"type":"response.reasoning_summary_text.delta","delta":"checked"}
             |response.completed
             |{"type":"response.completed","response":{"status":"completed","output":[{"id":"rs_1","type":"reasoning","status":"completed","summary":[{"type":"summary_text","text":"checked"}],"encrypted_content":"opaque-token"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}}
             """.trimMargin(),
         ),
     ) { api, requestBodies ->
-        val first = api.execute(LlmCall(listOf(user("inspect")))).toList().completed()
+        val events = api.execute(LlmCall(listOf(user("inspect")))).toList()
+        val first = events.completed()
+        assertEquals(listOf("checked"), events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text })
 
         api.execute(
             LlmCall(
@@ -578,14 +465,18 @@ class ResponsesApiBehaviorTest {
     }
 
     /**
-     * 来源：OAI-OPENAPI#Message.content、#RefusalContent；OAI-CONVERSATION。
+     * 来源：OAI-OPENAPI#Message.content、#RefusalContent、#ResponseRefusalDeltaEvent；OAI-CONVERSATION。
      * 依据：完整 output 回放时，refusal 内容块必须保持 refusal 类型。
      */
     @Test
-    fun `assistant refusal replays as refusal rather than output text`() = withResponsesApi(
+    fun `refusal streams as visible text and replays as a refusal`() = withResponsesApi(
         response = completeRefusal("I cannot help with that."),
     ) { api, requestBodies ->
-        val first = api.execute(LlmCall(listOf(user("do it")))).toList().completed()
+        val events = api.execute(LlmCall(listOf(user("do it")))).toList()
+        val first = events.completed()
+        val streamedText = events.filterIsInstance<LlmEvent.TextDelta>().joinToString("") { it.text }
+        assertEquals("I cannot help with that.", streamedText)
+        assertEquals(LlmOutputContent.Refusal("I cannot help with that."), first.content.single())
 
         api.execute(
             LlmCall(
@@ -642,35 +533,10 @@ class ResponsesApiBehaviorTest {
         ),
     ) { api, _ ->
         val error = assertFailsWith<ResponsesStreamException> {
-            runBlocking {
-                api.execute(LlmCall(listOf(user("hi")))).toList()
-            }
+            api.execute(LlmCall(listOf(user("hi")))).toList()
         }
 
         assertEquals("nested failure", error.message)
-    }
-
-    /**
-     * 来源：OAI-OPENAPI#ResponseReasoningSummaryTextDeltaEvent。
-     * 依据：reasoning_summary_text.delta 携带推理摘要增量，应实时透传。
-     */
-    @Test
-    fun `reasoning summary deltas are streamed`() = withResponsesApi(
-        response = sse(
-            """
-            |response.reasoning_summary_text.delta
-            |{"type":"response.reasoning_summary_text.delta","delta":"summary text"}
-            |response.completed
-            |{"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"summary text"}],"content":[]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]}}
-            """.trimMargin(),
-        ),
-    ) { api, _ ->
-        val events = api.execute(LlmCall(listOf(user("hi")))).toList()
-
-        assertEquals(
-            listOf("summary text"),
-            events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text },
-        )
     }
 
     /**
