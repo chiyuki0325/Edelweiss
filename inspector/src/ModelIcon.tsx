@@ -68,6 +68,52 @@ const marks = [
     match: /glm/i,
     drawing: <path d="M3 5.5h7m4 0h7l-10.9 13h-7ZM14 18.5h7" />,
   },
+  {
+    name: 'Inkling',
+    match: /inkling/i,
+    drawing: (
+      <>
+        <path d="M3.6 10.2c3.6-2 4.6-3 6.6-6.6a4.5 4.5 0 1 1 6.1 6.1c-3.6 2-4.6 3-6.6 6.6a4.5 4.5 0 1 1-6.1-6.1Z" />
+        <circle cx="17.5" cy="17.5" r="4.5" />
+      </>
+    ),
+  },
+  {
+    name: 'Mistral',
+    match: /mistral|mixtral|codestral|devstral|pixtral|magistral|voxtral/i,
+    drawing: (
+      <path strokeLinejoin="miter" d="M2 20v-3h2V4h4v4h3v3h2V8h3V4h4v13h2v3h-6v-7h-2v3h-4v-3H8v7Z" />
+    ),
+  },
+  {
+    name: 'Hunyuan',
+    match: /hunyuan|混元|(?:^|[^a-z0-9])hy[-_ ]?\d/i,
+    drawing: (
+      <>
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 2a5 5 0 0 1 0 10 5 5 0 0 0 0 10M5 5a3 3 0 0 1 2 5 8 8 0 0 0 0 10.65M19 19a3 3 0 0 1-2-5 8 8 0 0 0 0-10.65" />
+      </>
+    ),
+  },
+  {
+    name: 'Qwen',
+    match: /qwen|qwq|千问/i,
+    drawing: [0, 120, 240].map((angle) => (
+      <path key={angle} transform={`rotate(${angle} 12 12)`} d="M12 2l3 5.2h6L18 12h-6l3-4.8M12 2 9 7.2l3 4.8" />
+    )),
+  },
+  {
+    name: 'Grok',
+    match: /grok/i,
+    drawing: <path d="M19.5 9A8 8 0 0 1 6 17.3L2 22l9-12 11-8-9 12-7 3.3M4.5 15A8 8 0 0 1 16 5" />,
+  },
+  {
+    name: 'Llama',
+    match: /llama/i,
+    drawing: (
+      <path strokeWidth="2.2" d="M12 11C9.7 7.3 8.4 5.5 6.7 5.5 3.8 5.5 2 11.3 2 15c0 4 3.7 4.9 6.1 1.6L12 11c2.3-3.7 3.6-5.5 5.3-5.5C20.2 5.5 22 11.3 22 15c0 4-3.7 4.9-6.1 1.6Z" />
+    ),
+  },
 ]
 
 export function ModelIcon({ name }: { name: string }) {
