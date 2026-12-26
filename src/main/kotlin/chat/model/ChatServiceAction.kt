@@ -18,6 +18,21 @@ sealed interface ChatServiceAction {
     ) : ChatServiceAction
 
     @Serializable
+    @SerialName("mute_changed")
+    data class MuteChanged(
+        val member: ChatUser?,
+        val muted: Boolean,
+        val durationSeconds: Long? = null,
+    ) : ChatServiceAction
+
+    @Serializable
+    @SerialName("member_role_changed")
+    data class MemberRoleChanged(
+        val member: ChatUser,
+        val role: String,
+    ) : ChatServiceAction
+
+    @Serializable
     @SerialName("chat_renamed")
     data class ChatRenamed(
         val newTitle: String,

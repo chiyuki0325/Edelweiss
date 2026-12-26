@@ -34,7 +34,7 @@ class QQBotFatalException(message: String) : Exception(message)
 /**
  * QQ 官方 Bot 的 WebSocket 网关连接。
  *
- * 只订阅 GROUP_AND_C2C_EVENT；频道（guild）不在此适配器范围内。
+ * 频道（guild）不在此适配器范围内。
  * 连接维护 token 鉴权、心跳、断线重连和 session 恢复；READY 后缓存 session_id 与最新 s，
  * 重连时优先 RESUME，服务端判定 session 不可恢复时再重新 IDENTIFY。
  */
@@ -45,6 +45,7 @@ internal class QQBotGateway(
     private val onReady: (ChatUser) -> Unit,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
+    private var intents = GROUP_AND_C2C_INTENTS or GROUP_MEMBER_EVENT
     @Volatile private var sessionId: String? = null
     @Volatile private var lastSeq: Long? = null
     @Volatile var connectedAtMs: Long? = null
@@ -76,9 +77,14 @@ internal class QQBotGateway(
                     clearSession()
                 }
 
-                4914, 4915 -> throw QQBotFatalException(
-                    "QQ Bot intents are not allowed by the current application (close code ${result.code})",
-                )
+                4914, 4915 -> {
+                    if (intents == GROUP_AND_C2C_INTENTS) throw QQBotFatalException(
+                        "QQ Bot intents are not allowed by the current application (close code ${result.code})",
+                    )
+                    logger.warn("QQ Bot intents rejected ({}), retrying without GROUP_MEMBER_EVENT", result.code)
+                    intents = GROUP_AND_C2C_INTENTS
+                    clearSession()
+                }
             }
 
             if (result.established) attempt = 0 else attempt++
@@ -198,7 +204,7 @@ internal class QQBotGateway(
                                             put("op", 2)
                                             put("d", buildJsonObject {
                                                 put("token", "QQBot $token")
-                                                put("intents", GROUP_AND_C2C_INTENTS)
+                                                put("intents", intents)
                                                 put("shard", buildJsonArray { add(JsonPrimitive(0)); add(JsonPrimitive(1)) })
                                                 put("properties", buildJsonObject {
                                                     put("\$os", System.getProperty("os.name").lowercase())
@@ -254,6 +260,7 @@ internal class QQBotGateway(
     private data class GatewayClose(val code: Int?, val established: Boolean)
 
     private companion object {
+        const val GROUP_MEMBER_EVENT = 1L shl 24
         const val GROUP_AND_C2C_INTENTS = 1L shl 25
         val RECONNECT_DELAYS = longArrayOf(1_000, 2_000, 5_000, 10_000, 30_000, 60_000)
     }

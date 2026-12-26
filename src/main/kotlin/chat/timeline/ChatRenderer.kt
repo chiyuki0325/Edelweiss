@@ -205,6 +205,18 @@ class ChatRenderer(
                 "<member-left t=\"$t\"$actor " +
                         "member=\"${escapeXmlAttr(formatSender(action.member))}\"/>"
 
+            is ChatServiceAction.MuteChanged -> {
+                val target = action.member?.let { " member=\"${escapeXmlAttr(formatSender(it))}\"" }.orEmpty()
+                val duration = action.durationSeconds?.let { " duration_seconds=\"$it\"" }.orEmpty()
+                val scope = if (action.member == null) "chat" else "member"
+                val change = if (action.muted) "muted" else "unmuted"
+                "<$scope-$change t=\"$t\"$actor$target$duration/>"
+            }
+
+            is ChatServiceAction.MemberRoleChanged ->
+                "<member-role-changed t=\"$t\"$actor member=\"${escapeXmlAttr(formatSender(action.member))}\" " +
+                        "role=\"${escapeXmlAttr(action.role)}\"/>"
+
             is ChatServiceAction.ChatRenamed ->
                 "<chat-renamed t=\"$t\"$actor to=\"${escapeXmlAttr(action.newTitle)}\"/>"
 
@@ -375,7 +387,7 @@ class ChatRenderer(
             return "$displayName (@${user.username})"
         }
         // 短数字 ID 一般是 QQ 号，补在名字后面帮助模型区分同名用户。
-        if (user.id.length < 12) return "$displayName (${user.id})"
+        if (user.id.length < 12 && displayName != user.id) return "$displayName (${user.id})"
         return displayName
     }
 

@@ -4,7 +4,7 @@
 
 ## 范围
 
-只覆盖当前 API v2 的事件与消息协议：
+当前接收的 API v2 消息包括：
 
 - 单聊：`C2C_MESSAGE_CREATE`
 - 群聊：`GROUP_AT_MESSAGE_CREATE`（只接收 @机器人 的消息）
@@ -46,7 +46,7 @@ chats:
 
 `QQBotApi` 用 AppID 和 AppSecret 请求 `POST /app/getAppAccessToken`，缓存 `access_token` 和过期时间，并在到期前 60 秒刷新。所有 OpenAPI 调用带 `Authorization: QQBot <access_token>`。token 不会写日志或拼进错误信息。
 
-网关只订阅 `GROUP_AND_C2C_EVENT`（`1 << 25`）。连接顺序是：
+网关按以下顺序建立连接：
 
 1. 用当前 token 请求 `GET /gateway` 取得 WSS 地址。
 2. 建立 WebSocket，等待 `op=10` 的 HELLO，按 `heartbeat_interval` 发送 `op=1` 心跳。
@@ -54,7 +54,7 @@ chats:
 4. 重连时如果 `session_id` 和 `s` 都在，发送 `op=6` RESUME；服务端返回 `op=9` 且 `d=false`、或关闭码为 4006 / 4007 时清空 session 并重新 IDENTIFY。
 5. 心跳一个周期内没有收到 ACK 时主动断开，按 4009 处理，保留 session 以便恢复。
 
-关闭码 4004 会先刷新 token 再重连；4008 等待 60 秒；4914 / 4915 表示当前应用没有这些 intents 的权限，直接停止并记录为 fatal 错误。其他断开按 1s、2s、5s、10s、30s、60s 退避重连。session 只保存在内存里，进程重启后从 IDENTIFY 开始。
+关闭码 4004 会先刷新 token 再重连；4008 等待 60 秒；4914 / 4915 表示网关拒绝了请求的 intents。其他断开按 1s、2s、5s、10s、30s、60s 退避重连。session 只保存在内存里，进程重启后从 IDENTIFY 开始。
 
 ## 入站
 

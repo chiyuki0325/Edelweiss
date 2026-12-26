@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.Observed
 import ink.chyk.edelweiss.chat.model.SenderObservation
@@ -33,10 +34,16 @@ object QQBotEventMapper {
     private val FACE_ID = Regex("""faceId="([^"]*)"""")
     private val FACE_EXT = Regex("""ext="([^"]*)"""")
 
+    private val GROUP_SERVICE_EVENTS = setOf(
+        "GROUP_MEMBER_ADD", "GROUP_MEMBER_REMOVE", "GROUP_MEMBER_ROLE_CHANGE",
+        "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT",
+    )
+
     internal fun chatId(eventType: String, data: JsonObject): String? = when (eventType) {
         "C2C_MESSAGE_CREATE" -> (data["author"] as? JsonObject)?.let { author ->
             (author.text("user_openid") ?: author.text("id"))?.let { "qqbot:c2c:$it" }
         }
+        in GROUP_SERVICE_EVENTS,
         "GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE" -> data.text("group_openid")?.let { "qqbot:group:$it" }
         else -> null
     }
@@ -52,6 +59,23 @@ object QQBotEventMapper {
         selfUser: ChatUser?,
     ): ChatEvent? {
         val chatId = chatId(eventType, data) ?: return null
+        if (eventType in GROUP_SERVICE_EVENTS) {
+            fun participant(id: String) = selfUser?.takeIf { it.id == id } ?: ChatUser(id, id, false)
+            val member = when (eventType) {
+                "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT" -> selfUser
+                else -> data.text("member_openid")?.takeIf { it.isNotBlank() }?.let(::participant)
+            } ?: return null
+            val action = when (eventType) {
+                "GROUP_MEMBER_ADD", "GROUP_ADD_ROBOT" -> ChatServiceAction.MembersJoined(listOf(member))
+                "GROUP_MEMBER_REMOVE", "GROUP_DEL_ROBOT" -> ChatServiceAction.MemberLeft(member)
+                "GROUP_MEMBER_ROLE_CHANGE" ->
+                    ChatServiceAction.MemberRoleChanged(member, data.text("member_role") ?: return null)
+                else -> return null
+            }
+            val actor = data.text("op_member_openid")?.takeIf { it.isNotBlank() }?.let(::participant)
+            val time = data.text("timestamp")?.toLongOrNull()?.let { Instant.fromEpochSeconds(it) } ?: receivedAt
+            return ChatEvent(chatId, receivedAt, time, ChatEventPayload.Service(action, actor))
+        }
         val event = try {
             qqBotJson.decodeFromJsonElement<QQBotMessageEvent>(data)
         } catch (error: Exception) {

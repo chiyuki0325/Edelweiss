@@ -159,6 +159,8 @@ interface ChatText {
 type ServiceAction =
   | { type: 'members_joined'; members: Sender[] }
   | { type: 'member_left'; member: Sender }
+  | { type: 'mute_changed'; member?: Sender | null; muted: boolean; durationSeconds?: number | null }
+  | { type: 'member_role_changed'; member: Sender; role: string }
   | { type: 'chat_renamed'; newTitle: string }
   | { type: 'chat_photo_changed' | 'chat_photo_deleted' }
   | { type: 'message_pinned'; messageId: string }

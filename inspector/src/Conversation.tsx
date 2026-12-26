@@ -116,6 +116,17 @@ function serviceText(record: ChatRecord) {
       return actor && actor.id !== action.member.id
         ? who + '移除了 ' + action.member.displayName
         : action.member.displayName + ' 离开了群聊'
+    case 'mute_changed': {
+      if (!action.member) return who + (action.muted ? '开启了全员禁言' : '关闭了全员禁言')
+      const duration = action.durationSeconds ? ' ' + action.durationSeconds + ' 秒' : ''
+      return action.muted
+        ? who + '禁言了 ' + action.member.displayName + duration
+        : who + '解除了 ' + action.member.displayName + ' 的禁言'
+    }
+    case 'member_role_changed': {
+      const role = action.role === 'admin' ? '管理员' : action.role === 'member' ? '普通成员' : action.role === 'owner' ? '群主' : action.role
+      return who + '将 ' + action.member.displayName + ' 设为' + role
+    }
     case 'chat_renamed':
       return who + '将群名改为「' + action.newTitle + '」'
     case 'chat_photo_changed':

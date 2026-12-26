@@ -221,6 +221,27 @@ object OneBotEventMapper {
         return when (event.text("notice_type")) {
             "group_recall", "friend_recall", "recall" ->
                 ChatEventPayload.Delete(event.requiredText("message_id"))
+            "group_ban" -> {
+                val muted = when (event.text("sub_type")) {
+                    "ban" -> true
+                    "lift_ban" -> false
+                    else -> return null
+                }
+                val member = participant("user_id").takeUnless { it.id == "0" }
+                val duration = event.text("duration")?.toLongOrNull()?.takeIf { muted && member != null && it > 0 }
+                ChatEventPayload.Service(
+                    ChatServiceAction.MuteChanged(member, muted, duration),
+                    event.text("operator_id")?.takeUnless { it == "0" }?.let { participant("operator_id") },
+                )
+            }
+            "group_admin" -> {
+                val role = when (event.text("sub_type")) {
+                    "set" -> "admin"
+                    "unset" -> "member"
+                    else -> return null
+                }
+                ChatEventPayload.Service(ChatServiceAction.MemberRoleChanged(participant("user_id"), role))
+            }
             "group_increase" -> ChatEventPayload.Service(
                 ChatServiceAction.MembersJoined(listOf(participant("user_id"))),
                 event.text("operator_id")?.let { participant("operator_id") },
