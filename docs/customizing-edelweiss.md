@@ -216,7 +216,7 @@ humanLikeness:
   rejectQueshi: false
   rejectConcession: false
   rejectRigidContrast: false
-  userScripts: [agreement, concession, rhetorical-contrast, repeated-opening, repeated-ending]
+  userScripts: [agreement, concession, rhetorical-contrast, repeated-opening, repeated-ending, defensive-writing]
 ```
 
 [预置脚本](../js-bridge/userscripts/)只在最新一条发言也命中时提醒，并跳过有受托工作的发言。
@@ -228,6 +228,9 @@ humanLikeness:
 | `rhetorical-contrast` | 两次使用「这哪是……这是……」「哪里是……分明是……」等对比，跳过部分引号内的引用 |
 | `repeated-opening` | 两次相同的常见起手式，或三次相同的中文短开场 |
 | `repeated-ending` | 不同正文两次使用相同的常见收尾，或三次以相同的五个汉字结尾 |
+| `defensive-writing` | 两条发言在末句追加「但这不代表」「单凭……还分不清」等限定，不同句式可累计 |
+
+`defensive-writing` 只做本地软反馈。若只想用它提醒反复叠甲，可将 `rejectDefensiveWriting` 设为 `false`。这也会关闭 System One 对无人要求的纠正的审查。
 
 #### 编写自己的规则
 

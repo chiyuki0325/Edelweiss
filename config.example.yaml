@@ -192,7 +192,7 @@ chats:
         # --- 发送后软反馈 ---
         # 可选。配置 jsBridge 后，从 js-bridge/userscripts/ 按文件名选用（省略 .js）。
         # 若改用软反馈，可关闭对应的 rejectQueshi、rejectConcession、rejectRigidContrast。
-        # userScripts: [repeated-opening, repeated-ending, rhetorical-contrast, agreement, concession]
+        # userScripts: [repeated-opening, repeated-ending, rhetorical-contrast, agreement, concession, defensive-writing]
         # 检测句尾句号（。或单个 .，排除省略号）
         trailingPeriod: true
         # 检测短句（≤32 字符）内密集分句标点
