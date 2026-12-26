@@ -165,10 +165,7 @@ chats:
   profiles:
     default:
       humanLikeness:
-        # 发送前硬拦截（不合适会退回草稿让模型改写；本轮有受托工作时跳过，单次运行内每种最多拦截一次）
-        rejectQueshi: true             # 拦截含「确实」的草稿
-        rejectConcession: true         # 拦截独立成句的「我认 / 认栽」消极让步
-        rejectRigidContrast: true      # 拦截「不是…而是…」「是…不是…」「不是…是…」对比模板
+        # 发送前硬拦截（不合适会退回草稿让模型改写；本轮有受托工作时跳过，单次运行最多拦截一次）
         rejectDefensiveWriting: true   # 命中关键字时调用顶层 systemOne 审查防御性写作
 
         # 发送后软反馈（记录最近发言，在下次尾部提示词的 <human-likeness> 中提醒）
@@ -209,14 +206,13 @@ send_message 成功 → 该聊天的最近发言 → JS Bridge 执行 assess
 下一次模型调用的尾部提示词 ← human-likeness 收集反馈
 ```
 
-先配置顶层 `jsBridge` 并启动 [JS Bridge](telegram-adapter.md#运行)。仅使用脚本时无需 Telegram 凭据。以下示例将原有三项发送前硬拦截切换为发送后提醒。两类配置互相独立，单独启用脚本不会关闭硬拦截。
+先配置顶层 `jsBridge` 并启动 [JS Bridge](telegram-adapter.md#运行)。仅使用脚本时无需 Telegram 凭据。启用脚本不会关闭 System One 审查。
+
+从旧版升级时，请从聊天和配置模板的 `humanLikeness` 中删除 `rejectQueshi`、`rejectConcession` 和 `rejectRigidContrast`，即使设为 `false` 也要删除，否则配置校验会失败。若希望继续收到相关提醒，可分别选用以下三个脚本。
 
 ```yaml
 humanLikeness:
-  rejectQueshi: false
-  rejectConcession: false
-  rejectRigidContrast: false
-  userScripts: [agreement, concession, rhetorical-contrast, repeated-opening, repeated-ending, defensive-writing]
+  userScripts: [agreement, concession, rhetorical-contrast]
 ```
 
 [预置脚本](../js-bridge/userscripts/)只在最新一条发言也命中时提醒，并跳过有受托工作的发言。

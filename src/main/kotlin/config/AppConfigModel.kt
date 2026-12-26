@@ -359,16 +359,10 @@ data class SendMessageToolConfig(
  *
  * 发送后滑动窗口启发式与 `<human-likeness>` 尾部提示词反馈出自
  * https://github.com/Menci/Cahciua （旧 Edelweiss 的上游）；
- * 发送前硬拦截守卫在本轮有受托工作时自动跳过，且单次运行内每种最多拦截一次。
+ * 防御性写作审查在本轮有受托工作时跳过，单次运行最多拦截一次。
  */
 data class HumanLikenessConfig(
-    /** 拦截含「确实」的草稿（主要针对 DeepSeek V4 系列高频口癖）。 */
-    val rejectQueshi: Boolean = true,
-    /** 拦截独立成句的「我认 / 认栽」消极让步（主要针对 Opus 4.6 / DeepSeek 0731 口头禅）。 */
-    val rejectConcession: Boolean = true,
-    /** 拦截「不是…而是… / 是…不是… / 不是…是…」固定对比模板（各 LLM 常见通病）。 */
-    val rejectRigidContrast: Boolean = true,
-    /** 命中关键字时调用全局 `systemOne` 审查防御性写作（主要针对 GPT 系列「东坡语法」，需配置顶层 `systemOne`）。 */
+    /** 命中关键字时调用顶层 `systemOne` 审查防御性写作和无人要求的纠正。 */
     val rejectDefensiveWriting: Boolean = true,
     /** 检测句尾句号（`。` 或单个 `.`，排除省略号）。 */
     val trailingPeriod: Boolean = true,

@@ -33,7 +33,7 @@ sealed interface SendMessageDecision {
 /**
  * `send_message` 的可插拔扩展钩子。
  *
- * 长度限制、口癖审查、System One 防御性写作审稿以及后续的 `<human-likeness>` 滑动窗口
+ * 长度限制、System One 防御性写作审稿以及后续的 `<human-likeness>` 滑动窗口
  * 均通过实现本接口接入，避免把具体规则写死在工具主体中。
  */
 interface SendMessageHook {

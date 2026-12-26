@@ -17,11 +17,8 @@ import ink.chyk.edelweiss.chat.tools.downloadAttachmentTool
 import ink.chyk.edelweiss.chat.tools.platformApiTool
 import ink.chyk.edelweiss.chat.tools.reactMessageTool
 import ink.chyk.edelweiss.chat.tools.readImageTool
-import ink.chyk.edelweiss.chat.tools.sendmessage.ConcessionGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.DefensiveWritingGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.MessageLengthGuard
-import ink.chyk.edelweiss.chat.tools.sendmessage.QueshiGuard
-import ink.chyk.edelweiss.chat.tools.sendmessage.RigidContrastGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.SendMessageHook
 import ink.chyk.edelweiss.chat.tools.sendmessage.sendMessageTool
 import ink.chyk.edelweiss.config.WebFetchBackendConfig
@@ -208,12 +205,8 @@ private fun buildSendMessageHooks(
     systemOneClient: SystemOneClient?,
 ): List<SendMessageHook> = buildList {
     val sendCfg = session.chatConfig.tools.sendMessage
-    val humanCfg = session.chatConfig.humanLikeness
     sendCfg.maxBytes?.let { add(MessageLengthGuard(it)) }
-    if (humanCfg.rejectQueshi) add(QueshiGuard())
-    if (humanCfg.rejectConcession) add(ConcessionGuard())
-    if (humanCfg.rejectRigidContrast) add(RigidContrastGuard())
-    if (humanCfg.rejectDefensiveWriting && systemOneClient != null) {
+    if (session.chatConfig.humanLikeness.rejectDefensiveWriting && systemOneClient != null) {
         add(DefensiveWritingGuard(systemOneClient, session::reviewMessages))
     }
     add(session.humanLikenessTracker)

@@ -51,7 +51,7 @@ private data class SendMessageArgs(
 /**
  * 向当前聊天发送消息（支持回复与工作区媒体附件）。
  *
- * 发送前依次运行 [hooks]（如长度限制、口癖与防御性写作审查）；Markdown 解析、盘古化以及
+ * 发送前依次运行 [hooks]（如长度限制与防御性写作审查）；Markdown 解析、盘古化以及
  * 平台格式转换（Telegram HTML / OneBot 降级纯文本）统一交给对应平台的 `Adapter.sendMessage` 完成。
  */
 fun sendMessageTool(

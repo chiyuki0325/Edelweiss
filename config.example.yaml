@@ -181,17 +181,10 @@ chats:
       # 拟人化写作控制（滑动窗口软反馈出自 https://github.com/Menci/Cahciua，即旧 Edelweiss 上游）
       humanLikeness:
         # --- 发送前硬拦截 ---
-        # 拦截包含「确实」的草稿并提示改写（针对 DeepSeek V4 系列高频口癖）
-        rejectQueshi: true
-        # 拦截「我认/认栽」消极摊牌让步（针对 Opus 4.6 / DeepSeek 0731 口头禅）
-        rejectConcession: true
-        # 拦截「不是…而是…」「是…不是…」「不是…是…」固定对比模板（各 LLM 通病）
-        rejectRigidContrast: true
         # 命中关键字时调用 SystemOne 决策模型审稿防御性写作（针对 GPT 系列「不代表不等于」，需同时配置顶层 systemOne）
         rejectDefensiveWriting: true
         # --- 发送后软反馈 ---
         # 可选。配置 jsBridge 后，从 js-bridge/userscripts/ 按文件名选用（省略 .js）。
-        # 若改用软反馈，可关闭对应的 rejectQueshi、rejectConcession、rejectRigidContrast。
         # userScripts: [repeated-opening, repeated-ending, rhetorical-contrast, agreement, concession, defensive-writing]
         # 检测句尾句号（。或单个 .，排除省略号）
         trailingPeriod: true
