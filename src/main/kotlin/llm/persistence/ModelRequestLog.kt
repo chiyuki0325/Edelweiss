@@ -23,14 +23,14 @@ class ModelRequestLog(
     private val database: Database,
     private val modelKey: String,
     private val clock: Clock = Clock.System,
-    private val onChange: (() -> Unit)? = null,
+    private val onChange: ((RequestRecord?) -> Unit)? = null,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    internal suspend fun begin(request: ModelRequest, model: String): Long? {
-        val start = clock.now().toEpochNanos()
+    internal suspend fun begin(request: ModelRequest, model: String): RequestRecord? {
+        val start = clock.now()
         return write {
-            Requests.insert {
+            val id = Requests.insert {
                 it[chatId] = request.chatId
                 it[agentId] = request.agentId
                 it[runId] = request.runId
@@ -39,31 +39,41 @@ class ModelRequestLog(
                 it[purpose] = request.purpose.name
                 it[Requests.modelKey] = this@ModelRequestLog.modelKey
                 it[modelName] = model
-                it[startedAtNs] = start
+                it[startedAtNs] = start.toEpochNanos()
                 it[status] = RequestStatus.PENDING.name
             }[Requests.id]
-        }
+            RequestRecord(
+                id, request.chatId, request.agentId, request.runId, request.seq, request.attempt,
+                request.purpose.name, modelKey, model, start, status = RequestStatus.PENDING.name,
+            )
+        }?.also { onChange?.invoke(it) }
     }
 
     internal suspend fun finish(
-        recordId: Long,
+        record: RequestRecord,
         outcome: RequestStatus,
         result: LlmResult?,
         failure: ExecutionError?,
     ) {
-        val end = clock.now().toEpochNanos()
+        val end = clock.now()
+        val row = record.copy(
+            endedAt = end, status = outcome.name, finishReason = result?.finishReason,
+            inputTokens = result?.usage?.inputTokens, outputTokens = result?.usage?.outputTokens,
+            cacheReadTokens = result?.usage?.cacheReadTokens, cacheCreationTokens = result?.usage?.cacheCreationTokens,
+            error = failure,
+        )
         write {
-            Requests.update({ Requests.id eq recordId }) {
-                it[endedAtNs] = end
-                it[status] = outcome.name
-                it[finishReason] = result?.finishReason
-                it[inputTokens] = result?.usage?.inputTokens
-                it[outputTokens] = result?.usage?.outputTokens
-                it[cacheReadTokens] = result?.usage?.cacheReadTokens
-                it[cacheCreationTokens] = result?.usage?.cacheCreationTokens
-                it[error] = failure?.let { detail -> Json.encodeToString(detail) }
+            Requests.update({ Requests.id eq row.id }) {
+                it[endedAtNs] = end.toEpochNanos()
+                it[status] = row.status
+                it[finishReason] = row.finishReason
+                it[inputTokens] = row.inputTokens
+                it[outputTokens] = row.outputTokens
+                it[cacheReadTokens] = row.cacheReadTokens
+                it[cacheCreationTokens] = row.cacheCreationTokens
+                it[error] = row.error?.let { detail -> Json.encodeToString(detail) }
             }
-        }
+        }?.takeIf { it > 0 }?.let { onChange?.invoke(row) }
     }
 
     internal suspend fun retried(request: ModelRequest) {
@@ -76,12 +86,12 @@ class ModelRequestLog(
             }) {
                 it[status] = RequestStatus.RETRIED.name
             }
-        }
+        }?.let { onChange?.invoke(null) }
     }
 
     private suspend fun <T> write(block: () -> T): T? = withContext(NonCancellable) {
         try {
-            withContext(Dispatchers.IO) { transaction(database) { block() } }.also { onChange?.invoke() }
+            withContext(Dispatchers.IO) { transaction(database) { block() } }
         } catch (error: Exception) {
             logger.warn("Cannot record model request: modelKey={}", modelKey, error)
             null

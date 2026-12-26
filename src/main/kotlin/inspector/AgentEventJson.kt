@@ -107,6 +107,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
                 put("call", json(event.call))
             }
         }
+        AgentEvent.CompactionCancelled -> put("type", "compactionCancelled")
         is AgentEvent.CompactionCompleted -> {
             put("type", "compactionCompleted")
             put("cutoffSeq", event.checkpoint.cutoffSeq)

@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
 import ink.chyk.edelweiss.llm.persistence.ModelRequestRepository
+import ink.chyk.edelweiss.llm.persistence.RequestRecord
 import ink.chyk.edelweiss.llm.transport.LlmHttpException
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import io.ktor.client.HttpClient
@@ -45,9 +46,9 @@ class ModelRequestsTest {
         client.close()
     }
 
-    private fun model(stream: () -> Flow<LlmEvent>) = object : LlmApi(
+    private fun model(onChange: ((RequestRecord?) -> Unit)? = null, stream: () -> Flow<LlmEvent>) = object : LlmApi(
         ModelConfig(apiBaseUrl = "http://localhost", apiKey = "test", model = "demo"),
-        SseHttpTransport(client), LlmJson, ModelRequestLog(db, "primary"),
+        SseHttpTransport(client), LlmJson, ModelRequestLog(db, "primary", onChange = onChange),
     ) {
         override fun stream(call: LlmCall) = stream()
     }
@@ -125,15 +126,19 @@ class ModelRequestsTest {
     @Test
     fun `cancellation finalizes pending compaction without inventing usage`() = runBlocking {
         val started = CompletableDeferred<Unit>()
-        val llm = model { flow { started.complete(Unit); awaitCancellation() } }
+        val changes = mutableListOf<RequestRecord?>()
+        val llm = model({ changes.add(it) }) { flow { started.complete(Unit); awaitCancellation() } }
         val job = launch {
             llm.execute(LlmCall(emptyList()), ModelRequest("chat", "agent", purpose = RequestPurpose.COMPACTION)).toList()
         }
         withTimeout(5000) { started.await() }
-        assertEquals("PENDING", records.latest().single().status)
+        val pending = records.latest().single()
+        assertEquals("PENDING", pending.status)
+        assertEquals(pending, changes.single())
         job.cancelAndJoin()
         val row = records.latest().single()
         assertEquals("CANCELLED", row.status)
+        assertEquals(listOf(pending, row), changes.toList())
         assertEquals("COMPACTION", row.purpose)
         assertNull(row.seq)
         assertNull(row.error)
@@ -144,7 +149,7 @@ class ModelRequestsTest {
     fun `only unfinished requests are marked interrupted on restart and success clears the warning`() = runBlocking {
         val log = ModelRequestLog(db, "primary")
         val request = ModelRequest("chat", "agent")
-        val abandoned = log.begin(request, "demo")
+        val abandoned = log.begin(request, "demo")?.id
         val reopened = ModelRequestRepository(openDatabase(file))
         assertEquals(1, reopened.interruptPending())
         assertEquals(0, reopened.interruptPending())

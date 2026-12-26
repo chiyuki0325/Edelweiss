@@ -87,7 +87,8 @@ class EdelweissApp(
     val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
-    val agentRuns = AgentRunRepository(database)
+    private val inspectorEvents = config.inspector?.takeIf { it.enabled }?.let { InspectorEvents(this) }
+    val agentRuns = AgentRunRepository(database, inspectorEvents?.let { it::issueRecorded })
     val modelRequests = ModelRequestRepository(database)
     val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
     val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
@@ -131,7 +132,6 @@ class EdelweissApp(
             fun modelClient(proxy: Proxy?) = llmHttpClients.getOrPut(proxy) { llmHttpClient(proxy = proxy) }
 
             val auth = config.inspector?.takeIf { it.enabled }?.let { InspectorAuth(it) }
-            val inspectorEvents = auth?.let { InspectorEvents() }
             llms = config.models.mapValues { (modelKey, model) ->
                 LlmApi.from(
                     model = model,

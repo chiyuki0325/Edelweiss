@@ -378,6 +378,8 @@ export interface Update {
   records?: {
     run?: RunRecord
     abortedStep?: Step
+    discardPending?: boolean
+    unavailable?: boolean
     failure?: RequestRecord | null
     requests?: RequestRecord[]
     errors?: AgentError[]

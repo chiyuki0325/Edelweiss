@@ -64,6 +64,7 @@ sealed interface AgentEvent {
     data class CompactionStarted(
         val attempt: Int, val previous: CompactionCheckpoint?, val cutoffSeq: Long, val call: LlmCall,
     ) : AgentEvent
+    data object CompactionCancelled : AgentEvent
     data class CompactionCompleted(val checkpoint: CompactionCheckpoint) : AgentEvent
     data class CompactionFailed(val error: String, val willRetry: Boolean) : AgentEvent
 }

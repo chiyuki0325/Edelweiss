@@ -57,7 +57,10 @@ data class AgentError(
     val error: ExecutionError,
 )
 
-class AgentRunRepository(private val database: Database) {
+class AgentRunRepository(
+    private val database: Database,
+    private val onIssue: ((String, AgentError) -> Unit)? = null,
+) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
     //region 运行与异常写入
@@ -92,26 +95,28 @@ class AgentRunRepository(private val database: Database) {
     internal suspend fun issue(
         agentId: String, runId: String?, source: String, subject: String, detail: ExecutionError, callId: String? = null,
     ) = write {
-        Errors.insert {
+        val at = Clock.System.now()
+        val id = Errors.insert {
             it[Errors.agentId] = agentId
             it[Errors.runId] = runId
-            it[atNs] = Clock.System.now().toEpochNanos()
+            it[atNs] = at.toEpochNanos()
             it[Errors.errorSource] = source
             it[Errors.subject] = subject
             it[Errors.callId] = callId
             it[error] = Json.encodeToString(detail)
-        }
-    }
+        }[Errors.id]
+        AgentError(id, runId, at, source, subject, callId, detail)
+    }?.let { onIssue?.invoke(agentId, it) }
 
-    private suspend fun write(block: () -> Unit) {
+    private suspend fun <T> write(block: () -> T): T? =
         withContext(NonCancellable) {
             try {
                 withContext(Dispatchers.IO) { transaction(database) { block() } }
             } catch (error: Exception) {
                 logger.warn("Cannot persist agent run", error)
+                null
             }
         }
-    }
 
     suspend fun interruptPending() = withContext(Dispatchers.IO) {
         transaction(database) {
@@ -160,11 +165,9 @@ class AgentRunRepository(private val database: Database) {
 
     suspend fun errors(
         agentId: String, runIds: List<String>? = null, from: Instant? = null, until: Instant? = null, limit: Int? = null,
-        callId: String? = null,
     ): List<AgentError> = withContext(Dispatchers.IO) {
         transaction(database) {
             val query = Errors.selectAll().where { Errors.agentId eq agentId }
-            if (callId != null) query.andWhere { Errors.callId eq callId }
             if (runIds != null) query.andWhere { Errors.runId inList runIds }
             if (from != null) query.andWhere { Errors.atNs greaterEq from.toEpochNanos() }
             if (until != null) query.andWhere { Errors.atNs less until.toEpochNanos() }

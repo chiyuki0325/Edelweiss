@@ -143,6 +143,9 @@ class ContextCompactor(
     private suspend fun compact(onOutcome: (CompactionOutcome) -> Unit): CompactionOutcome {
         try {
             return compactIfNeeded().also(onOutcome)
+        } catch (e: CancellationException) {
+            onEvent(AgentEvent.CompactionCancelled)
+            throw e
         } finally {
             // 任务被取消时也要把位置让出来，否则这个 agent 之后再也起不了压缩。
             withContext(NonCancellable) { stateLock.withLock { inFlight = null } }

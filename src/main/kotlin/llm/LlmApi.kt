@@ -63,7 +63,7 @@ abstract class LlmApi(
         var result: LlmResult? = null
         var status = RequestStatus.FAILED
         var failure: Throwable? = null
-        val recordId = request?.let { requestLog?.begin(it, config.model) }
+        val record = request?.let { requestLog?.begin(it, config.model) }
         try {
             val logged = stream(call).onEach { event ->
                 if (event is LlmEvent.Completed) {
@@ -93,8 +93,8 @@ abstract class LlmApi(
             logger.warn("LLM request failed: model={} elapsedMs={}", config.model, elapsedMs(), error)
             throw error
         } finally {
-            if (recordId != null) {
-                requestLog?.finish(recordId, status, result, failure?.let { ExecutionError.from(it, config.apiKey) })
+            if (record != null) {
+                requestLog?.finish(record, status, result, failure?.let { ExecutionError.from(it, config.apiKey) })
             }
         }
     }

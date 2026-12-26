@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.inspector
 import ink.chyk.edelweiss.agent.AgentEvent
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.websocket.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
+import org.slf4j.LoggerFactory
 
 @Serializable
 internal data class Subscription(
@@ -41,9 +43,16 @@ internal class InspectorConnection(
     fun publish(update: InspectorEvent) {
         if (chatId != null && update.chatId != chatId) return
         val detailed = if (update.agentId != null) update.agentId in agents else update.chatId in chats
-        if (!detailed && (update.event is AgentEvent.RequestDelta || update.scheduler != null)) return
+        if (!detailed && (update.type == "records" || update.event is AgentEvent.RequestDelta || update.scheduler != null)) return
         enqueue {
-            val records = if (detailed && update.event != null) history(update) else null
+            val records = try {
+                if (detailed && update.event != null) history(update) else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LoggerFactory.getLogger(javaClass).warn("Cannot load Inspector history for {}", update.agentId, e)
+                buildJsonObject { put("unavailable", true) }
+            }
             update.toJson(detailed, records)
         }
     }
@@ -136,7 +145,8 @@ internal class InspectorConnection(
     }
 
     suspend fun serve(socket: DefaultWebSocketServerSession, reports: InspectorReports) = coroutineScope {
-        val jobs = mutableMapOf<String, Job>()
+        data class ActiveReport(val token: Long, val job: Job)
+        val jobs = mutableMapOf<String, ActiveReport>()
         val sender = launch {
             frames.collect { socket.send(it.toString()) }
             socket.close(CloseReason(1013, "Event queue full, reconnect and reload"))
@@ -153,22 +163,26 @@ internal class InspectorConnection(
                         if (name == "system" && name in jobs) reports.refreshSystem()
                         return@command
                     }
-                    jobs.remove(name)?.cancel()
-                    if (command.type == "subscribe") jobs[name] = launch {
+                    val token = requireNotNull(command.token)
+                    if (command.type == "unsubscribe" && jobs[name]?.token != token) return@command
+                    jobs.remove(name)?.job?.cancel()
+                    if (command.type == "unsubscribe") return@command
+                    val job = launch {
                         reports.watch(command).collect { data ->
                             enqueue {
                                 buildJsonObject {
                                     put("type", "report")
-                                    put("token", command.token)
+                                    put("token", token)
                                     put("data", data)
                                 }
                             }
                         }
                     }
+                    jobs[name] = ActiveReport(token, job)
                 }
             }
         } finally {
-            jobs.values.forEach { it.cancel() }
+            jobs.values.forEach { it.job.cancel() }
             sender.cancel()
         }
     }

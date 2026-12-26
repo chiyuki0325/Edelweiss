@@ -269,7 +269,11 @@ const changes: Changes = {
     }
     if (e?.task) next.activeTasks = tasks(data.activeTasks, e.task, e.type === 'taskStarted')
     if (e?.type === 'compactionStarted') next.compacting = true
-    if (e?.type === 'compactionCompleted' || (e?.type === 'compactionFailed' && !e.willRetry))
+    if (
+      e?.type === 'compactionCompleted' ||
+      e?.type === 'compactionCancelled' ||
+      (e?.type === 'compactionFailed' && !e.willRetry)
+    )
       next.compacting = false
     if (e?.type === 'runStarted' || e?.type === 'runEnded') next.lastActiveAt = u.at
     if (e?.handledUpToSeq != null) next.handledUpToSeq = e.handledUpToSeq
@@ -289,12 +293,22 @@ const changes: Changes = {
     const run = records?.run
     const abnormal = run?.endReason && run.endReason !== 'COMPLETED' && run.failedRequestId == null
     const issues = records?.requests?.filter((r) => ['FAILED', 'RETRIED', 'INTERRUPTED'].includes(r.status)) ?? []
+    if (records?.discardPending && run?.endedAt) {
+      const start = Date.parse(run.startedAt)
+      const end = Date.parse(run.endedAt)
+      const steps = data.steps.filter((s) => {
+        const at = Date.parse(s.stepStartedAt)
+        return s.status !== 'PENDING' || at < start || at > end
+      })
+      data = { ...data, steps }
+    }
     if (!step && !abnormal && !issues.length && !records?.errors?.length) return data
     const rows = step
       ? [step, ...data.steps.filter((s) => s.seq !== step.seq)].sort((a, b) => b.seq - a.seq)
       : data.steps
     const nextBefore = rows.length > 25 ? rows[24].seq : data.nextBefore
-    const from = nextBefore == null ? -Infinity : Date.parse(rows[24].stepStartedAt)
+    const boundary = nextBefore == null ? undefined : rows.find((s) => s.seq === nextBefore)
+    const from = boundary ? Date.parse(boundary.stepStartedAt) : -Infinity
     return {
       steps: rows.slice(0, 25),
       nextBefore,
@@ -377,6 +391,10 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number, en
     const off = feed.listen((u) => {
       if (before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
+      if (u.records?.unavailable && (page === 'info' || page === 'steps' || page === 'runs')) {
+        setRetry((i) => i + 1)
+        return
+      }
       if (!apply) return
       if (!loaded) pending.push(u)
       else
