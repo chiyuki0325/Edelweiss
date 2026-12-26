@@ -126,7 +126,7 @@ class AgentContext(
         val readUpToSeq get() = seq - 1
     }
 
-    internal data class History(
+    data class History(
         val checkpoint: CompactionCheckpoint?,
         val readUpToSeq: Long,
         val leading: List<TimelineEntry>,

@@ -88,8 +88,10 @@ class HistoryQueryEnvironment(
     private val zone: ZoneId,
     private val queryTimeout: Duration = 5.seconds,
     private val maxRows: Int = 1000,
+    private val chatThroughSeq: Long? = null,
 ) : AutoCloseable {
     init {
+        require(chatThroughSeq == null || chatId != null)
         require(maxRows > 0) { "maxRows must be positive" }
     }
 
@@ -143,6 +145,8 @@ class HistoryQueryEnvironment(
             applyLimits(sqlite)
             registerFunctions(created)
             val mappings = createViews(created)
+            innerViewToOuter = mappings.associate { it.inner to it.outer }
+            innerViewNames = innerViewToOuter.keys
             created.createStatement().use { it.execute("PRAGMA query_only = ON") }
             loadExtension(created, sqlite)
             configureExtension(created, mappings)
@@ -268,11 +272,8 @@ class HistoryQueryEnvironment(
         val currentChatId = chatId
         if (currentChatId != null) {
             val chatInner = randomName()
-            val usersInner = randomName()
             mappings += ViewMapping("chat_timeline", chatInner, "chat_timeline")
-            mappings += ViewMapping("chat_users", usersInner, "chat_users")
             executeDdl(connection, "CREATE TEMP VIEW \"$chatInner\" AS ${chatTimelineInnerSql(currentChatId)}")
-            executeDdl(connection, "CREATE TEMP VIEW \"$usersInner\" AS ${chatUsersInnerSql(currentChatId)}")
             executeDdl(
                 connection,
                 """
@@ -291,6 +292,11 @@ class HistoryQueryEnvironment(
                 FROM temp."$chatInner"
                 """.trimIndent(),
             )
+            if (chatThroughSeq != null) return mappings
+
+            val usersInner = randomName()
+            mappings += ViewMapping("chat_users", usersInner, "chat_users")
+            executeDdl(connection, "CREATE TEMP VIEW \"$usersInner\" AS ${chatUsersInnerSql(currentChatId)}")
             executeDdl(
                 connection,
                 """
@@ -355,8 +361,6 @@ class HistoryQueryEnvironment(
             FROM temp."$tasksInner"
             """.trimIndent(),
         )
-        innerViewToOuter = mappings.associate { it.inner to it.outer }
-        innerViewNames = innerViewToOuter.keys
         return mappings
     }
 
@@ -382,7 +386,8 @@ class HistoryQueryEnvironment(
     }
 
     private fun chatTimelineFilter(chatId: String): String {
-        val base = "chat_id = ${sqlLiteral(chatId)}"
+        val base = "chat_id = ${sqlLiteral(chatId)}" +
+            (chatThroughSeq?.let { " AND seq <= $it" } ?: "")
         if (blockedUserIds.isEmpty()) return base
         val blocked = blockedUserIds.joinToString(", ") { sqlLiteral(it) }
         val originalSender = "SELECT o.sender_id FROM main.chat_timeline o " +

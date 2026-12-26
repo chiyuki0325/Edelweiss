@@ -54,6 +54,9 @@ data class AppConfig(
                     "chat '$chatId' customEmojiToText references unknown model '${customEmojiToText.model}'"
                 }
             }
+            chat.sleep?.model?.let { model ->
+                require(model in models) { "chat '$chatId' sleep references unknown model '$model'" }
+            }
             chat.subagents?.model?.let { model ->
                 require(model in models) {
                     "chat '$chatId' subagents references unknown model '$model'"
@@ -195,6 +198,8 @@ data class ChatConfig(
      */
     val compaction: CompactionConfig = CompactionConfig(),
 
+    val sleep: SleepConfig? = null,
+
     /**
      * 为 true 时裁剪进上下文的历史 step：只留最近 5 个没有工具调用的 step，并把最旧的超长工具结果收短。
      *
@@ -210,6 +215,15 @@ data class ChatConfig(
         require(promptOverrideDir == null || promptOverrideDir.isNotBlank()) {
             "chat.promptOverrideDir不能为空"
         }
+    }
+}
+
+data class SleepConfig(
+    val model: String? = null,
+    val dir: String = "./data/memory",
+) {
+    init {
+        require(dir.isNotBlank()) { "sleep.dir 不能为空" }
     }
 }
 

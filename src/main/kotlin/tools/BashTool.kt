@@ -43,12 +43,10 @@ fun bashTool(
     workspaceRuntime: WorkspaceRuntime,
     outputLimiter: ToolOutputLimiter,
     maxOutputBytes: Int,
+    workingDirectory: String? = null,
 ): AgentTool = typedTool<BashArgs>(
     name = BASH_TOOL_NAME,
-    description =
-        "Execute a shell command in the workspace (stdout and stderr combined). " +
-            "Short commands return immediately; long-running commands automatically move to the background " +
-            "and write output to a text file in the workspace. You will be notified when a background command finishes.",
+    description = "Execute a shell command in the workspace. Returns the exit code and combined stdout and stderr.",
     parameters = workToolSchema {
         string(
             name = "command",
@@ -76,7 +74,7 @@ fun bashTool(
         }
 
         val process = workspaceRuntime.startProcess(
-            redirectedCommand(args.command, outputPath),
+            redirectedCommand(args.command, outputPath, workingDirectory),
         )
         val currentJob = currentCoroutineContext()[Job]
         // Process.inputStream.read() 是阻塞管道读，单靠线程中断不一定立即返回；
@@ -126,19 +124,22 @@ fun bashTool(
  * `exec >... 2>&1` 之后的 stdout/stderr 直接写入文件，多行脚本、heredoc、管道和 `exit` 仍由同一个 bash 原样执行，
  * 真实退出码也直接作为进程退出码返回。`mkdir` 失败时立刻退出，避免后续命令在未重定向的情况下运行。
  */
-private fun redirectedCommand(command: String, outputPath: String): String = buildString {
+private fun redirectedCommand(command: String, outputPath: String, workingDirectory: String?): String = buildString {
     append("mkdir -p -- ")
     append(shellSingleQuote(outputPath.substringBeforeLast('/')))
     append(" || exit \$?\n")
     append("exec >")
     append(shellSingleQuote(outputPath))
     append(" 2>&1\n")
+    if (workingDirectory != null) {
+        append("cd -- ").append(shellSingleQuote(workingDirectory)).append(" || exit \$?\n")
+    }
     append(command)
     if (!command.endsWith('\n')) append('\n')
 }
 
 /** POSIX shell 单引号转义：单引号本身写成 `'\''`，其余字符保持原样。 */
-private fun shellSingleQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+internal fun shellSingleQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
 private suspend fun readOutputPreview(workspaceRuntime: WorkspaceRuntime, outputPath: String): ByteArray =
     runInterruptible(Dispatchers.IO) {

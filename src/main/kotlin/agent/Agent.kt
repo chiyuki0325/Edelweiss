@@ -185,7 +185,7 @@ data class AgentSpec(
     }
 }
 
-enum class AgentKind { GENERIC, CHAT, SUBAGENT, VISION }
+enum class AgentKind { GENERIC, CHAT, SUBAGENT, VISION, MEMORY }
 
 /**
  * 一个 agent 的运行期实体，持有执行循环与上下文，对外提供启动、打断和状态查询。

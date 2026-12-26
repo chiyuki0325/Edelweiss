@@ -157,8 +157,10 @@ class ContextCompactor(
     private suspend fun compactIfNeeded(): CompactionOutcome {
         var lastError: Exception? = null
         for (attempt in 1..spec.maxAttempts) {
+            val history: AgentContext.History
             val checkpoint = try {
-                buildCheckpoint(attempt - 1)
+                history = context.readForCompaction()
+                buildCheckpoint(history, attempt - 1)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: NothingToCompactException) {
@@ -183,7 +185,7 @@ class ContextCompactor(
             return withContext(NonCancellable) {
                 try {
                     context.applyCompaction(checkpoint)
-                    onEvent(AgentEvent.CompactionCompleted(checkpoint))
+                    onEvent(AgentEvent.CompactionCompleted(checkpoint, history))
                     CompactionOutcome.Compacted
                 } catch (error: Exception) {
                     recordFailure("commit", error)
@@ -206,8 +208,7 @@ class ContextCompactor(
     //region 切片与请求组装
 
     /** 未读区计入保留预算，但切点不能越过读取压缩材料时的已读位置。 */
-    private suspend fun buildCheckpoint(attempt: Int): CompactionCheckpoint {
-        val history = context.readForCompaction()
+    private suspend fun buildCheckpoint(history: AgentContext.History, attempt: Int): CompactionCheckpoint {
         val previous = history.checkpoint
         val leading = history.leading
         val entries = history.entries
