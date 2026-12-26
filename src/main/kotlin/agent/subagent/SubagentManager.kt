@@ -2,8 +2,8 @@ package ink.chyk.edelweiss.agent.subagent
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
-import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentHook
+import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentScheduler
@@ -12,6 +12,7 @@ import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.RunResult
 import ink.chyk.edelweiss.agent.RunTrigger
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.ConcurrentHashMap
@@ -77,10 +78,11 @@ class SubagentManager internal constructor(
         task: String,
         context: String? = null,
         expectedOutput: String? = null,
+        taskBasis: TaskBasis? = null,
     ): String {
         require(task.isNotBlank()) { "task must not be blank" }
         checkOpen()
-        val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput))
+        val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput), taskBasis)
         val childId = message.to
         mailbox.addChild(childId)
         pin(childId)
@@ -337,9 +339,11 @@ data class SubagentStarted(val childId: String) : RunTrigger {
 data class AgentMessageArrived(
     val messageId: Long,
     override val seq: Long? = null,
+    override val taskBasis: TaskBasis? = null,
 ) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
         put("seq", seq)
+        taskBasis?.let { put("task_basis", it.wireName) }
         put("kind", "mail")
         put("messageId", messageId)
     }

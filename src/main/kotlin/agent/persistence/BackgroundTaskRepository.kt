@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.persistence
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
 import ink.chyk.edelweiss.database.instantFromEpochNanos
@@ -32,6 +33,7 @@ class BackgroundTaskRepository(
         originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
+        taskBasis: TaskBasis? = null,
     ): Long = withContext(Dispatchers.IO) {
         transaction(database) {
             BackgroundTasksTable.insert {
@@ -39,6 +41,7 @@ class BackgroundTaskRepository(
                 it[completedSeq] = null
                 it[BackgroundTasksTable.toolName] = toolName
                 it[BackgroundTasksTable.originalMotivation] = originalMotivation
+                it[BackgroundTasksTable.taskBasis] = taskBasis?.wireName
                 it[BackgroundTasksTable.intention] = intention
                 it[status] = BackgroundTaskStatus.RUNNING.name
                 it[startedAtNs] = startedAt.toEpochNanos()
@@ -126,6 +129,7 @@ class BackgroundTaskRepository(
         },
         agentId = row[BackgroundTasksTable.agentId],
         toolName = row[BackgroundTasksTable.toolName],
+        taskBasis = TaskBasis.parse(row[BackgroundTasksTable.taskBasis]),
         originalMotivation = row[BackgroundTasksTable.originalMotivation],
         intention = row[BackgroundTasksTable.intention],
         status = BackgroundTaskStatus.valueOf(row[BackgroundTasksTable.status]),

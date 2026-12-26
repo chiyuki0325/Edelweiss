@@ -28,7 +28,7 @@
 
 <rect class="b" x="36" y="78" width="468" height="58"/>
 <text class="m" x="50" y="102">tools / tempStates</text>
-<text class="s" x="50" y="122">tempStates 每次 start() 清空（例如 focus_mode）</text>
+<text class="s" x="50" y="122">tempStates 每次 start() 清空（例如 assigned_work）</text>
 
 <rect class="b" x="36" y="148" width="468" height="168"/>
 <text class="m" x="50" y="172">AgentLoop</text>
@@ -93,7 +93,7 @@
 <text class="k" x="786" y="536">extends AgentScheduler</text>
 <text class="s" x="596" y="562">防抖：DebounceConfig / batchDeadlineMs / lastTypingAtMs / timer</text>
 <text class="s" x="596" y="584">入口：onMessage() / onTyping() / goOffline() / goOnline()</text>
-<text class="s" x="596" y="608">覆写 canInterrupt()：读 agent.tempStates["focus_mode"]</text>
+<text class="s" x="596" y="608">覆写 canInterrupt()：读 agent.tempStates["assigned_work"]</text>
 <text class="s" x="596" y="632">覆写 onRunStarted()：同锁内取消过时防抖定时器</text>
 <text class="s" x="596" y="656">覆写 onRunSettled()：被打断保留 deadline，正常结束清空</text>
 

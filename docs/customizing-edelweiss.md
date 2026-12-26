@@ -165,7 +165,7 @@ chats:
   profiles:
     default:
       humanLikeness:
-        # 发送前硬拦截（不合适会退回草稿让模型改写；focus 模式下跳过，单次运行内每种最多拦截一次）
+        # 发送前硬拦截（不合适会退回草稿让模型改写；本轮有受托工作时跳过，单次运行内每种最多拦截一次）
         rejectQueshi: true             # 拦截含「确实」的草稿
         rejectConcession: true         # 拦截独立成句的「我认 / 认栽」消极让步
         rejectRigidContrast: true      # 拦截「不是…而是…」「是…不是…」「不是…是…」对比模板
@@ -263,7 +263,7 @@ chats:
 
         # 发言与互动策略
         sendMessage:
-          maxBytes: 512              # 非 focus 模式下单条普通消息的字节上限（含代码块/引用块豁免）；设为 null 关闭限制
+          maxBytes: 512              # 本轮无受托工作时单条普通消息的字节上限（含代码块/引用块豁免）；设为 null 关闭限制
         reactMessage:
           disabledReactions: ["😁", "🖕"]  # 在平台允许的表态之外额外禁用的 emoji（默认为空）
         staySilent:

@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent.background
 
 import ink.chyk.edelweiss.agent.AgentContext
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
@@ -16,7 +17,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
 
-internal fun StringBuilder.appendTaskMotivation(originalMotivation: String?, intention: String?) {
+internal fun StringBuilder.appendTaskMotivation(originalMotivation: String?, intention: String?, taskBasis: TaskBasis?) {
+    if (taskBasis != null) append("<task-basis>${taskBasis.wireName}</task-basis>\n")
     if (!originalMotivation.isNullOrBlank()) {
         append("<original-motivation>${escapeXmlText(originalMotivation)}</original-motivation>\n")
     }
@@ -50,6 +52,7 @@ data class BackgroundTaskRecord(
     val completedAt: Instant? = null,
     val finalSummary: String? = null,
     val outputPath: String? = null,
+    val taskBasis: TaskBasis? = null,
 ) : TimelineEntry {
 
     override fun toMessages(): List<LlmMessage> = listOf(
@@ -70,7 +73,7 @@ data class BackgroundTaskRecord(
                 "<runtime-event type=\"$eventType\" task-id=\"$id\" tool=\"${escapeXmlAttr(toolName)}\" " +
                     "status=\"${status.name.lowercase()}\" t=\"$timestamp\">\n",
             )
-            appendTaskMotivation(originalMotivation, intention)
+            appendTaskMotivation(originalMotivation, intention, taskBasis)
             if (!outputPath.isNullOrBlank()) {
                 append("<output-file>${escapeXmlText(outputPath)}</output-file>\n")
             }
@@ -98,6 +101,7 @@ data class ActiveBackgroundTask(
     val startedAt: Instant,
     val liveSummary: String,
     val outputPath: String? = null,
+    val taskBasis: TaskBasis? = null,
 )
 
 /**

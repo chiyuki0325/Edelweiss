@@ -236,7 +236,7 @@ object AgentMessagesTable : Table("agent_messages") {
 
 | 工具 | 装配给 | 入参 | 返回 | `stillWorking` |
 | --- | --- | --- | --- | --- |
-| `spawn_agent` | 持有者 | `task`（必填）、`context`、`expected_output` | `{ agent_id }` | 恒为 `true`，持有者继续本回合 |
+| `spawn_agent` | 持有者 | `task_basis`（必填）、`task`（必填）、`context`、`expected_output` | `{ agent_id }` | 恒为 `true`，持有者继续本回合 |
 | `message_agent` | 持有者与子代理 | `to`、`message`、`still_working` | `{ ok }` | 取模型的 `still_working`，默认 `false`：不需要对方回信 |
 
 - `to` 写 `parent`，或持有者某个子代理的 id。顶层 agent 写 `parent` 会报错。
@@ -254,7 +254,7 @@ object AgentMessagesTable : Table("agent_messages") {
 聊天 agent 的 `chatTools` 拆成两组，`SubagentSpec.tools` 只给第一组：
 
 - **共享工具**：`bash`（可转后台，框架自动附带 `kill_task`）、`web_search`、`web_fetch`、MCP 工具。
-- **聊天专属工具**：`send_message`、`react_message`、`stay_silent`、`enter_focus`、`sleep`、`download_attachment`、`read_image`、`ask_about_image`。
+- **聊天专属工具**：`send_message`、`react_message`、`stay_silent`、`sleep`、`download_attachment`、`read_image`、`ask_about_image`。
 
 子代理拿不到聊天记录，也拿不到任何能对外发言的工具。
 
@@ -289,7 +289,7 @@ object AgentMessagesTable : Table("agent_messages") {
 ![创建、回信与再唤醒](images/subagent-message-flow.svg)
 
 ```text
-t0    [持有者 step N] 模型调用 spawn_agent(task = "查一下 X 的定价")
+t0    [持有者 step N] 模型调用 spawn_agent(task_basis = "assigned", task = "查一下 X 的定价")
       ├─ SubagentManager：持有者正在关闭 → 工具返回错误，结束
       ├─ insertTask(from = chat:C, content = …) → AgentMessage(to = sa-417, …)；mailbox.addChild(sa-417)
       ├─ registry.getOrCreate("sa-417", parentMailbox = 持有者的信箱) { 子代理配方 }

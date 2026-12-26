@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.adapter.OutgoingAttachment
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.ReactionAdapter
+import ink.chyk.edelweiss.agent.ASSIGNED_WORK
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
@@ -15,7 +16,6 @@ import ink.chyk.edelweiss.agent.tool.objectSchema
 import ink.chyk.edelweiss.agent.tool.typedTool
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
-import ink.chyk.edelweiss.chat.tools.FOCUS_MODE
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
@@ -129,7 +129,7 @@ fun sendMessageTool(
         text = args.text,
         replyToMessageId = replyTo,
         hasAttachments = args.attachments.isNotEmpty(),
-        inFocus = agent.tempStates[FOCUS_MODE] == true,
+        hasAssignedWork = agent.tempStates[ASSIGNED_WORK] == true,
         canReact = adapter is ReactionAdapter,
         states = agent.tempStates,
     )

@@ -6,7 +6,6 @@ import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.timeline.StepEntry
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolBackgroundPolicy
-import ink.chyk.edelweiss.agent.tool.ToolContinuation
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
@@ -247,6 +246,7 @@ class AgentLoop(
         if (!_state.compareAndSet(AgentState.IDLE, AgentState.REASONING)) return null
         logger.info("Agent state: agentId={} {} -> {}", id, AgentState.IDLE, AgentState.REASONING)
         tempStates.clear()
+        if (reasons.any { it.taskBasis == TaskBasis.ASSIGNED }) tempStates[ASSIGNED_WORK] = true
         lastActiveAt = clock.now()
         val completion = CompletableDeferred<RunResult>()
         val lastResult = AtomicReference<RunResult?>(null) // 暂存本次运行的收尾结果
@@ -631,30 +631,24 @@ class AgentLoop(
         val call: LlmOutputContent.ToolCall,
         val tool: AgentTool,
         val arguments: JsonElement,
+        val taskBasis: TaskBasis?,
     )
 
     /**
      * 先批量校验本 step 的所有工具调用，再按 [ToolExecutionLane] 调度执行。
      *
-     * [ToolExecutionLane.PRELUDE] 先按模型写出顺序全部执行完毕，再同时启动 [ToolExecutionLane.SERIAL]
+     * 同时启动 [ToolExecutionLane.SERIAL]
      * （按写出顺序逐个执行）与 [ToolExecutionLane.PARALLEL]（并发执行）。
-     * 后两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
+     * 两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
      * 最终结果仍按模型输出的原始顺序写回，保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
-    private data class ExecutedToolResult(
-        val callId: String,
-        val content: List<LlmInputContent>,
-        val continuation: ToolContinuation,
-    )
-
     private suspend fun executeTools(
         runId: String,
         seq: Long,
         calls: List<LlmOutputContent.ToolCall>,
         toolsByName: Map<String, AgentTool>,
     ): List<StepEntry.ToolResult> {
-        val results = AtomicReferenceArray<ExecutedToolResult>(calls.size)
-        val prelude = ArrayList<PreparedToolCall>()
+        val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
         val serial = ArrayList<PreparedToolCall>()
         val parallel = ArrayList<PreparedToolCall>()
 
@@ -677,10 +671,24 @@ class AgentLoop(
                 continue
             }
 
-            val cleanArguments = if (tool.backgroundPolicy is ToolBackgroundPolicy.Enabled && call.arguments is JsonObject) {
-                JsonObject(call.arguments - "original_motivation" - "intention")
-            } else {
-                call.arguments
+            val args = call.arguments as? JsonObject
+            val basis = if (tool.hasTaskBasis) {
+                val raw = args?.get("task_basis") as? JsonPrimitive
+                val parsed = TaskBasis.parse(raw?.takeIf { it.isString }?.content)
+                if (parsed == null) {
+                    val actual = args?.get("task_basis") ?: "missing"
+                    reject(index, call, "Invalid task_basis: expected 'assigned' or 'self', got $actual")
+                    continue
+                }
+                parsed
+            } else null
+            val cleanArguments = when {
+                args == null -> call.arguments
+                tool.hasWorkMetadata ->
+                    JsonObject(args - "original_motivation" - "task_basis" - "intention")
+                tool.backgroundPolicy is ToolBackgroundPolicy.Enabled ->
+                    JsonObject(args - "original_motivation" - "intention")
+                else -> args
             }
 
             val validationErrors = try {
@@ -711,6 +719,7 @@ class AgentLoop(
                 continue
             }
 
+            if (basis == TaskBasis.ASSIGNED) tempStates[ASSIGNED_WORK] = true
             val prepared = PreparedToolCall(
                 runId = runId,
                 seq = seq,
@@ -718,16 +727,12 @@ class AgentLoop(
                 call = call,
                 tool = tool,
                 arguments = cleanArguments,
+                taskBasis = basis,
             )
             when (tool.lane) {
-                ToolExecutionLane.PRELUDE -> prelude += prepared
                 ToolExecutionLane.SERIAL -> serial += prepared
                 ToolExecutionLane.PARALLEL -> parallel += prepared
             }
-        }
-
-        for (item in prelude) {
-            executePrepared(item, results)
         }
 
         coroutineScope {
@@ -743,28 +748,15 @@ class AgentLoop(
             }
         }
 
-        val executed = List(calls.size) { index -> checkNotNull(results.get(index)) }
-        val allDeferred = executed.all { it.continuation == ToolContinuation.DEFER }
-        return executed.map { item ->
-            val stillWorking = when (item.continuation) {
-                ToolContinuation.CONTINUE -> true
-                ToolContinuation.STOP -> false
-                ToolContinuation.DEFER -> allDeferred
-            }
-            StepEntry.ToolResult(
-                callId = item.callId,
-                content = item.content,
-                stillWorking = stillWorking,
-            )
-        }
+        return List(calls.size) { index -> checkNotNull(results.get(index)) }
     }
 
-    private fun errorToolResult(callId: String, message: String): ExecutedToolResult {
+    private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
         val outcome = ToolOutcome.error(message, stillWorking = true)
-        return ExecutedToolResult(
+        return StepEntry.ToolResult(
             callId = callId,
             content = outcome.content,
-            continuation = outcome.continuation,
+            stillWorking = outcome.stillWorking,
         )
     }
 
@@ -774,7 +766,7 @@ class AgentLoop(
 
     private suspend fun executePrepared(
         item: PreparedToolCall,
-        results: AtomicReferenceArray<ExecutedToolResult>,
+        results: AtomicReferenceArray<StepEntry.ToolResult>,
     ) {
         currentCoroutineContext().ensureActive()
         val call = item.call
@@ -817,17 +809,17 @@ class AgentLoop(
 
         results.set(
             item.index,
-            ExecutedToolResult(
+            StepEntry.ToolResult(
                 callId = call.callId,
                 content = finalOutcome.content,
-                continuation = finalOutcome.continuation,
+                stillWorking = finalOutcome.stillWorking,
             ),
         )
     }
 
     /**
      * 可转后台的工具走 [BackgroundTaskManager]：前台窗口内跑完直接返回结果，
-     * 超时则登记为后台任务，返回 [ToolContinuation.STOP] 结果：若同 step 无其他需要继续的工具，
+     * 超时则登记为后台任务，返回 stillWorking=false：若同 step 无其他需要继续的工具，
      * 本轮就此回到 IDLE，等待完成事件、进度心跳或新外部消息再唤醒。
      */
     private suspend fun runOrBackground(
@@ -850,6 +842,7 @@ class AgentLoop(
                 toolName = item.call.name,
                 originalMotivation = motivation("original_motivation"),
                 intention = resolvedIntention,
+                taskBasis = item.taskBasis,
                 foregroundWait = foregroundWait,
                 outputMaxBytes = toolOutputMaxBytes,
                 onBackgrounded = { task ->

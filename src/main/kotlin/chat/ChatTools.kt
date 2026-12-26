@@ -13,7 +13,6 @@ import ink.chyk.edelweiss.chat.tools.StaySilentTool
 import ink.chyk.edelweiss.chat.tools.StaySilentWithReasonTool
 import ink.chyk.edelweiss.chat.tools.askAboutImageTool
 import ink.chyk.edelweiss.chat.tools.downloadAttachmentTool
-import ink.chyk.edelweiss.chat.tools.enterFocusTool
 import ink.chyk.edelweiss.chat.tools.platformApiTool
 import ink.chyk.edelweiss.chat.tools.reactMessageTool
 import ink.chyk.edelweiss.chat.tools.readImageTool
@@ -60,7 +59,7 @@ data class ChatToolGroups(
  * 按单个聊天会话的配置与适配器能力，装配该会话 agent 可用的全部工具。
  *
  * 由 [AgentSpec.tools] 在 agent 的壳建好之后调用，工具因此拿得到 [agent]：
- * `enter_focus` 和 `send_message` 的各个 guard 读写的是 [Agent.tempStates] 里本次运行的状态。
+ * `send_message` 的各个 guard 读写的是 [Agent.tempStates] 里本次运行的状态。
  */
 fun chatTools(
     agent: Agent,
@@ -161,7 +160,6 @@ fun chatToolGroups(
             add(askAboutImageTool(describer, imageLoader, imageConfig.model, imageConfig.pixelBudget))
         }
 
-        add(enterFocusTool(agent))
 
         add(
             if (toolsConfig.staySilent.recordReason) {

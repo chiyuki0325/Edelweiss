@@ -109,6 +109,10 @@ private class TypedAgentTool<Args>(
     private val validateArgs: (Args) -> List<String>,
     private val handler: suspend (args: Args) -> ToolOutcome,
 ) : AgentTool {
+    private val properties = parameters["properties"] as? JsonObject
+    override val hasTaskBasis = properties?.containsKey("task_basis") == true
+    override val hasWorkMetadata = hasTaskBasis && properties?.containsKey("original_motivation") == true
+
     override val backgroundPolicy: ToolBackgroundPolicy = if (backgroundable) {
         ToolBackgroundPolicy.Enabled(
             defaultIntention = { raw ->

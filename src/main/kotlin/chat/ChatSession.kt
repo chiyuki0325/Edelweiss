@@ -217,6 +217,7 @@ class ChatSession(
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     kind = AgentKind.CHAT,
+                    hooks = { listOf(AssignedWorkHook(it)) },
                     model = chatConfig.model,
                     chatId = chatId,
                     systemPrompt = { agent ->
