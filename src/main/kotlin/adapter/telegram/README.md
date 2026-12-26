@@ -6,7 +6,7 @@
 
 Kotlin主动连接桥接进程的WebSocket，桥接进程需要单独启动。WebSocket承载RPC和事件，附件上传走HTTP multipart；Bot与旁观UserBot的接入逻辑位于桥接端。
 
-`TelegramBridgeClient`负责通信，`TelegramClient` 负责按群过滤、转换事件并回调应用。chat级Adapter复用Client；群Adapter额外提供历史查询，基础Adapter提供反应（发送与可用列表查询）、输入状态和输入状态轮询能力。
+应用持有的 `JsBridgeClient` 负责共享连接和 RPC 通信。`TelegramClient` 负责启停 Telegram 模块、按群过滤、转换事件并回调应用。chat级Adapter复用Client；群Adapter额外提供历史查询，基础Adapter提供反应（发送与可用列表查询）、输入状态和输入状态轮询能力。
 
 ## 主要流程
 

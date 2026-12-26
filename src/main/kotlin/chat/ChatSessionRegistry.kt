@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.config.ChatConfig
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
 import ink.chyk.edelweiss.integrations.mcp.McpClientManager
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
@@ -29,6 +30,7 @@ class ChatSessionRegistry(
     private val databasePath: Path,
     private val agentRegistry: AgentRegistry,
     private val systemOneClient: SystemOneClient? = null,
+    private val jsBridge: JsBridgeClient? = null,
     private val webHttpClient: HttpClient,
     private val mediaCache: MediaCache,
     private val instantViewImages: TelegramInstantViewImageRepository,
@@ -64,6 +66,7 @@ class ChatSessionRegistry(
                 databasePath = databasePath,
                 agentRegistry = agentRegistry,
                 systemOneClient = systemOneClient,
+                jsBridge = jsBridge,
                 webHttpClient = webHttpClient,
                 mediaCache = mediaCache,
                 instantViewImages = instantViewImages,

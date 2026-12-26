@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.llm.LlmOutputContent
 import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /**
  * 一次模型调用及其工具执行的结果。
@@ -29,6 +30,8 @@ data class AgentStep(
     val inputTokens: Long = 0,
     val outputTokens: Long = 0,
     val modelName: String = "",
+    /** 随步骤保存的内部记录，不进入模型消息。 */
+    val ext: JsonObject? = null,
 ) : TimelineEntry {
 
     /** assistant 和工具结果按 journal 里的原始顺序进入模型上下文。 */

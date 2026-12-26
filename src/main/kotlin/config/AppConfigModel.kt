@@ -24,7 +24,8 @@ data class AppConfig(
     val agentPoolSize: Map<String, Int> = emptyMap(),
     // key为mcpServers里的条目名；只有被chats引用的条目才会连接。
     val mcpServers: Map<String, McpServerConfig> = emptyMap(),
-    val telegram: TelegramConfig? = null,
+    val jsBridge: JsBridgeConfig? = null,
+    val telegram: JsBridgeConfig? = null, // 兼容原有连接配置
     val onebot: OneBotConfig? = null,
     val qqbot: QQBotConfig? = null,
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456、qqbot:group:xxx、qqbot:c2c:xxx；同时决定要启动哪些平台。
@@ -358,16 +359,10 @@ data class SendMessageToolConfig(
  *
  * 发送后滑动窗口启发式与 `<human-likeness>` 尾部提示词反馈出自
  * https://github.com/Menci/Cahciua （旧 Edelweiss 的上游）；
- * 发送前硬拦截守卫在本轮有受托工作时自动跳过，且单次运行内每种最多拦截一次。
+ * 防御性写作审查在本轮有受托工作时跳过，单次运行最多拦截一次。
  */
 data class HumanLikenessConfig(
-    /** 拦截含「确实」的草稿（主要针对 DeepSeek V4 系列高频口癖）。 */
-    val rejectQueshi: Boolean = true,
-    /** 拦截独立成句的「我认 / 认栽」消极让步（主要针对 Opus 4.6 / DeepSeek 0731 口头禅）。 */
-    val rejectConcession: Boolean = true,
-    /** 拦截「不是…而是… / 是…不是… / 不是…是…」固定对比模板（各 LLM 常见通病）。 */
-    val rejectRigidContrast: Boolean = true,
-    /** 命中关键字时调用全局 `systemOne` 审查防御性写作（主要针对 GPT 系列「东坡语法」，需配置顶层 `systemOne`）。 */
+    /** 命中关键字时调用顶层 `systemOne` 审查防御性写作和无人要求的纠正。 */
     val rejectDefensiveWriting: Boolean = true,
     /** 检测句尾句号（`。` 或单个 `.`，排除省略号）。 */
     val trailingPeriod: Boolean = true,
@@ -383,8 +378,12 @@ data class HumanLikenessConfig(
     val newline: Boolean = true,
     /** 人设词 -> 近 5 条消息累计出现达到该次数后提醒减少使用，避免生硬「卖人设」。 */
     val reducePersonaWords: Map<String, Int> = emptyMap(),
+    val userScripts: List<String> = emptyList(),
 ) {
     init {
+        require(userScripts.all { it.matches(Regex("[a-zA-Z0-9_-]+")) }) {
+            "chat.humanLikeness.userScripts 需要不带路径和扩展名的脚本名"
+        }
         reducePersonaWords.forEach { (word, threshold) ->
             require(word.isNotBlank()) { "chat.humanLikeness.reducePersonaWords词条不能为空" }
             require(threshold > 0) { "chat.humanLikeness.reducePersonaWords['$word']阈值必须为正数" }
@@ -511,18 +510,18 @@ data class OneBotConfig(
         "OneBotConfig(accessToken=***, host=$host, port=$port, requestTimeoutSec=$requestTimeoutSec)"
 }
 
-data class TelegramConfig(
+data class JsBridgeConfig(
     val wsUrl: String,
     val key: String,
     val requestTimeoutSec: Long = 60,
 ) {
     init {
-        require(wsUrl.startsWith("ws://") || wsUrl.startsWith("wss://")) { "telegram.wsUrl必须是WS地址" }
-        require(key.isNotBlank()) { "telegram.key不能为空" }
-        require(requestTimeoutSec > 0) { "telegram.requestTimeoutSec必须为正数" }
+        require(wsUrl.startsWith("ws://") || wsUrl.startsWith("wss://")) { "jsBridge.wsUrl必须是WS地址" }
+        require(key.isNotBlank()) { "jsBridge.key不能为空" }
+        require(requestTimeoutSec > 0) { "jsBridge.requestTimeoutSec必须为正数" }
     }
 
-    override fun toString(): String = "TelegramConfig(key=***, requestTimeoutSec=$requestTimeoutSec)"
+    override fun toString(): String = "JsBridgeConfig(key=***, requestTimeoutSec=$requestTimeoutSec)"
 }
 
 /**

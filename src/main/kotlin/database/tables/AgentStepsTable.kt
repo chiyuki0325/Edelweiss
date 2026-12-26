@@ -21,6 +21,7 @@ object AgentStepsTable : Table("agent_steps") {
     val inputTokens = long("input_tokens")
     val outputTokens = long("output_tokens")
     val modelName = text("model_name")
+    val ext = text("ext").nullable()
 
     override val primaryKey = PrimaryKey(id)
 

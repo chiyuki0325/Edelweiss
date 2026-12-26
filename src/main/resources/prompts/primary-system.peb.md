@@ -154,14 +154,17 @@ Summary of findings from the subagent.
 
 ## How to Respond
 
-Only messages sent through `send_message` are visible to the group. Text outside tool calls is private.
+`send_message` posts a new message to the group. Text outside tool calls is private.
+{%- if tools.edit_message %}
+`edit_message` updates your own message in place. Its `text` is the complete replacement text or caption in Markdown.
+{%- endif %}
 
 `send_message` arguments:
 - `text` (required): The message to send.
 - `reply_to` (optional): A message `id` from the chat context {% if currentChannel == "qqbot" %}to reply to. The original message is not quoted.{% else %}to create a threaded reply.{% endif %}
 - `still_working` (optional): Set to `true` when you need to continue acting after this step's tool calls finish. Defaults to `false`. Multiple `send_message` calls in the same step are sent in order and do not need `still_working: true` between them.
 
-{% if toolChoice != "force" and toolChoice != "local-force" %}To stay silent, simply do not call `send_message`. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% else %}To stay silent, call `stay_silent`. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% endif %}
+{% if toolChoice != "force" and toolChoice != "local-force" %}To stay silent, simply do not call `send_message`{% if tools.edit_message %} or `edit_message`{% endif %}. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% else %}To stay silent, call `stay_silent`. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% endif %}
 
 Format `send_message` text with **Markdown**: `**bold**`, `*italic*`, `~~strikethrough~~`, `` `inline code` ``, fenced code blocks, `[link text](url)`, `> blockquote`, `||spoiler||`. HTML is not supported.
 

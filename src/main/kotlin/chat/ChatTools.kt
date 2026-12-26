@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.InstantViewAdapter
+import ink.chyk.edelweiss.adapter.MessageEditAdapter
 import ink.chyk.edelweiss.adapter.PlatformApiAdapter
 import ink.chyk.edelweiss.adapter.ReactionAdapter
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
@@ -17,12 +18,10 @@ import ink.chyk.edelweiss.chat.tools.downloadAttachmentTool
 import ink.chyk.edelweiss.chat.tools.platformApiTool
 import ink.chyk.edelweiss.chat.tools.reactMessageTool
 import ink.chyk.edelweiss.chat.tools.readImageTool
-import ink.chyk.edelweiss.chat.tools.sendmessage.ConcessionGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.DefensiveWritingGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.MessageLengthGuard
-import ink.chyk.edelweiss.chat.tools.sendmessage.QueshiGuard
-import ink.chyk.edelweiss.chat.tools.sendmessage.RigidContrastGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.SendMessageHook
+import ink.chyk.edelweiss.chat.tools.sendmessage.editMessageTool
 import ink.chyk.edelweiss.chat.tools.sendmessage.sendMessageTool
 import ink.chyk.edelweiss.config.WebFetchBackendConfig
 import ink.chyk.edelweiss.config.WebSearchProviderConfig
@@ -122,13 +121,17 @@ fun chatToolGroups(
     }
     val chatOnly = buildList {
         agent.subagents?.let { add(ChatWorkTool(spawnAgentTool(it))) }
+        val hooks = buildSendMessageHooks(session, systemOneClient)
         add(
             sendMessageTool(
                 agent, session.adapter, workspaceRuntime, session.messageIds, session.events,
-                buildSendMessageHooks(session, systemOneClient),
+                hooks,
             ),
         )
 
+        if (session.adapter is MessageEditAdapter) {
+            add(editMessageTool(agent, session.adapter, session.messageIds, session.events, hooks))
+        }
         if (session.adapter is ReactionAdapter) {
             add(
                 reactMessageTool(
@@ -208,12 +211,8 @@ private fun buildSendMessageHooks(
     systemOneClient: SystemOneClient?,
 ): List<SendMessageHook> = buildList {
     val sendCfg = session.chatConfig.tools.sendMessage
-    val humanCfg = session.chatConfig.humanLikeness
     sendCfg.maxBytes?.let { add(MessageLengthGuard(it)) }
-    if (humanCfg.rejectQueshi) add(QueshiGuard())
-    if (humanCfg.rejectConcession) add(ConcessionGuard())
-    if (humanCfg.rejectRigidContrast) add(RigidContrastGuard())
-    if (humanCfg.rejectDefensiveWriting && systemOneClient != null) {
+    if (session.chatConfig.humanLikeness.rejectDefensiveWriting && systemOneClient != null) {
         add(DefensiveWritingGuard(systemOneClient, session::reviewMessages))
     }
     add(session.humanLikenessTracker)

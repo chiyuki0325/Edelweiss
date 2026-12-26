@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
@@ -52,6 +53,7 @@ class AgentStepRepository(
                 it[inputTokens] = step.inputTokens
                 it[outputTokens] = step.outputTokens
                 it[modelName] = step.modelName
+                it[ext] = step.ext?.toString()
             }[AgentStepsTable.id]
         }
     }
@@ -63,6 +65,7 @@ class AgentStepRepository(
                 AgentStepsTable.update({ AgentStepsTable.id eq step.id }) {
                     it[committedAtNs] = step.committedAt?.toEpochNanos()
                     it[status] = step.status.name
+                    it[ext] = step.ext?.toString()
                     it[entries] = json.encodeToString(entriesSerializer, step.entries)
                     it[text] = step.entries.searchableText()
                 }
@@ -121,6 +124,7 @@ class AgentStepRepository(
                 inputTokens = row[AgentStepsTable.inputTokens],
                 outputTokens = row[AgentStepsTable.outputTokens],
                 modelName = row[AgentStepsTable.modelName],
+                ext = row[AgentStepsTable.ext]?.let { json.parseToJsonElement(it).jsonObject },
             )
         }
     }

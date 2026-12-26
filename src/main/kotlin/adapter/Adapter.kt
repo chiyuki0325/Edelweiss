@@ -68,6 +68,16 @@ interface HistoryAdapter : Adapter {
     suspend fun getHistory(limit: Int = 20, beforeMessageId: String? = null): List<ChatEvent>
 }
 
+interface MessageEditAdapter : Adapter {
+    suspend fun editMessage(messageId: MessageId, text: String): MessageEditResult
+}
+
+@Serializable
+data class MessageEditResult(
+    val editedAtMs: Long? = null,
+    val unchanged: Boolean = false,
+)
+
 interface ReactionAdapter : Adapter {
     fun normalizeReactionEmoji(emoji: String): String = emoji
 

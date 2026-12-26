@@ -11,7 +11,7 @@
 - `chats` 按聊天保存离线开关、稳定群名和最新群名。`chat_users` 以聊天 ID 和用户 ID 联合定位成员，含可选 `tag` 与 `role`。
 - `agent_progress` 按 agent 保存已读和已处理位置，`agent_compactions` 保存摘要与 `cutoff_seq`。
 - `onebot_inbox`：尚未完成转换的原始事件。保存接收时间、下次重试时间、失败次数和最近异常类名，成功交接后删除。
-- `agent_steps`：agent step journal。`id`是自增记录ID；`seq`是快照预先占好的时间线序号；`status`为`PENDING`、`COMPLETED`或`ABORTED`；`entries`保存assistant和toolResult的JSON，`text`保存assistant普通文本的派生拼接。`(agent_id, seq)`索引支持按序号加载。
+- `agent_steps`：agent step journal。`id`是自增记录ID；`seq`是快照预先占好的时间线序号；`status`为`PENDING`、`COMPLETED`或`ABORTED`；`entries`保存assistant和toolResult的JSON，`text`保存assistant普通文本的派生拼接。`ext` 保存可选的步骤扩展 JSON，无记录时为 SQL `NULL`。`(agent_id, seq)`索引支持按序号加载。
 - `background_tasks`：后台任务记录。`completed_seq`在任务进入终态时与终态更新一起写入，`(agent_id, completed_seq)`索引支持完成时间线读取；运行中的任务该列为空。
 - `media_descriptions`：媒体转文字描述永久表。`id`按类型带前缀（`img_`、`sticker_`、`animation_`、`emoji_`），保存`alt_text`、可选`sticker_set_name`和`updated_at_ns`。
 - `agent_runs`：每次运行的唤醒原因、开始和结束时间、结束原因及未捕获的异常。通过 `run_id` 关联模型请求。

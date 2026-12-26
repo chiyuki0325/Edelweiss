@@ -7,7 +7,22 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import busboy from 'busboy';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { BridgeEvent } from './types.js';
+
+export interface BridgeEvent {
+  type: 'event';
+  name: string;
+  data: unknown;
+}
+
+export type Publish = (event: BridgeEvent) => void;
+export type Dispatch = (method: string, params: Record<string, unknown>, file?: string) => Promise<unknown>;
+
+export interface BridgeModule {
+  dispatch: Dispatch;
+  uploads?: Record<string, string>;
+  disconnect?(): void;
+  close?(): Promise<void>;
+}
 
 export class RpcError extends Error {
   constructor(readonly code: string, message: string) {
@@ -15,7 +30,7 @@ export class RpcError extends Error {
   }
 }
 
-const withMediaUpload = async <T>(
+const withUpload = async <T>(
   request: IncomingMessage,
   send: (params: Record<string, unknown>, file: string) => Promise<T>,
 ): Promise<T> => {
@@ -65,11 +80,32 @@ const withMediaUpload = async <T>(
 
 export const createBridge = (
   key: string,
-  dispatch: (method: string, params: Record<string, unknown>, file?: string) => Promise<unknown>,
-  onClientConnected: () => void | Promise<void> = () => {},
-  onClientClosed: () => void = () => {},
+  factories: Record<string, (publish: Publish) => BridgeModule>,
 ) => {
-  if (!key) throw new Error('Bridge key must not be empty');
+  if (!key.trim()) throw new Error('Bridge key must not be empty');
+  let client: WebSocket | undefined;
+  const modules = new Map<string, BridgeModule>();
+  const uploads = new Map<string, { name: string; method: string }>();
+  for (const [name, create] of Object.entries(factories)) {
+    const module = create(event => {
+      if (client?.readyState === WebSocket.OPEN)
+        client.send(JSON.stringify({ ...event, module: name }));
+    });
+    modules.set(name, module);
+    for (const [path, method] of Object.entries(module.uploads ?? {})) {
+      if (uploads.has(path)) throw new Error(`Duplicate upload path: ${path}`);
+      uploads.set(path, { name, method });
+    }
+  }
+  const dispatch = (name: string, method: string, params: Record<string, unknown>, file?: string) => {
+    const module = modules.get(name);
+    if (!module) throw new RpcError('UNKNOWN_MODULE', `Unknown module: ${name}`);
+    return module.dispatch(method, params, file);
+  };
+  const details = (error: unknown) => error instanceof RpcError
+    ? { code: error.code, message: error.message }
+    : { code: 'BRIDGE_ERROR', message: 'Bridge operation failed' };
+
   const authorized = (authorization: string | undefined) => {
     const actual = Buffer.from(authorization ?? '');
     const expected = Buffer.from(`Bearer ${key}`);
@@ -80,22 +116,19 @@ export const createBridge = (
       response.writeHead(401).end();
       return;
     }
-    if (request.method !== 'POST' || request.url !== '/media') {
+    const upload = uploads.get(request.url ?? '');
+    if (request.method !== 'POST' || !upload) {
       response.writeHead(404).end();
       return;
     }
     try {
-      const result = await withMediaUpload(request, (params, file) => dispatch('sendMedia', params, file));
+      const result = await withUpload(request, (params, file) => dispatch(upload.name, upload.method, params, file));
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ result }));
     } catch (error) {
-      const details = error instanceof RpcError
-        ? { code: error.code, message: error.message }
-        : { code: 'TELEGRAM_ERROR', message: 'Telegram operation failed' };
-      response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: details }));
+      response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: details(error) }));
     }
   });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 0 });
-  let client: WebSocket | undefined;
   let alive = true;
   server.on('upgrade', (request, socket, head) => {
     if (!authorized(request.headers.authorization)) {
@@ -109,21 +142,15 @@ export const createBridge = (
     sockets.handleUpgrade(request, socket, head, connection => {
       client = connection;
       alive = true;
-      const ready = Promise.resolve().then(onClientConnected);
-      void ready.catch(() => {
-        if (connection.readyState === WebSocket.OPEN)
-          connection.close(1011, 'Client setup failed');
-      });
       connection.on('pong', () => { alive = true; });
       connection.on('error', () => connection.terminate());
       connection.on('close', () => {
         if (client !== connection) return;
         client = undefined;
-        onClientClosed();
+        for (const module of modules.values()) module.disconnect?.();
       });
       connection.on('message', (bytes, binary) => {
         void (async () => {
-          await ready;
           if (connection.readyState !== WebSocket.OPEN) return;
           let id: string | undefined;
           try {
@@ -131,13 +158,14 @@ export const createBridge = (
             const request: unknown = JSON.parse(bytes.toString());
             if (!request || typeof request !== 'object') throw new RpcError('BAD_REQUEST', 'Invalid request');
             const envelope = request as Record<string, unknown>;
-            if (envelope.type !== 'request' || typeof envelope.id !== 'string'
-              || typeof envelope.method !== 'string'
+            if (envelope.type !== 'request' || typeof envelope.id !== 'string')
+              throw new RpcError('BAD_REQUEST', 'Invalid request');
+            id = envelope.id;
+            if (typeof envelope.module !== 'string' || typeof envelope.method !== 'string'
               || !envelope.params || typeof envelope.params !== 'object' || Array.isArray(envelope.params)) {
               throw new RpcError('BAD_REQUEST', 'Invalid request');
             }
-            id = envelope.id;
-            const result = await dispatch(envelope.method, envelope.params as Record<string, unknown>);
+            const result = await dispatch(envelope.module, envelope.method, envelope.params as Record<string, unknown>);
             if (connection.readyState === WebSocket.OPEN)
               connection.send(JSON.stringify({ type: 'response', id, result }));
           } catch (error) {
@@ -145,11 +173,8 @@ export const createBridge = (
               connection.close(1008, 'Invalid request');
               return;
             }
-            const details = error instanceof RpcError
-              ? { code: error.code, message: error.message }
-              : { code: 'TELEGRAM_ERROR', message: 'Telegram operation failed' };
             if (connection.readyState === WebSocket.OPEN)
-              connection.send(JSON.stringify({ type: 'response', id, error: details }));
+              connection.send(JSON.stringify({ type: 'response', id, error: details(error) }));
           }
         })().catch(() => {});
       });
@@ -167,19 +192,14 @@ export const createBridge = (
   heartbeat.unref();
   return {
     server,
-    publish(event: BridgeEvent) {
-      if (client?.readyState !== WebSocket.OPEN) return;
-      client.send(JSON.stringify(event));
-    },
-    closeClient() {
-      if (client?.readyState === WebSocket.OPEN) client.close(1011, 'Telegram service stopped');
-    },
     async close() {
       clearInterval(heartbeat);
       client?.terminate();
+      client = undefined;
       sockets.close();
       if (server.listening) await new Promise<void>((resolve, reject) =>
         server.close(error => error ? reject(error) : resolve()));
+      await Promise.all(Array.from(modules.values(), module => module.close?.()));
     },
   };
 };

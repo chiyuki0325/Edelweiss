@@ -30,6 +30,9 @@ class MessageLengthGuard(
         val bytes = context.text.toByteArray(Charsets.UTF_8).size
         if (bytes <= limit) return SendMessageDecision.Allow
         context.flag(FLAGGED)
+        if (context.editingMessageId != null) {
+            return SendMessageDecision.Reject("编辑内容太长，原消息保持不变。")
+        }
 
         return SendMessageDecision.Reject(
             """
@@ -48,107 +51,6 @@ class MessageLengthGuard(
 }
 
 /**
- * 拦截含「确实」的草稿（单次运行最多拦一次，本轮有受托工作时跳过）。
- *
- * 主要针对 DeepSeek V4 Preview 模型高频发送「确实」的口癖（类似 Gemini 2.5 Pro / 3 系列的「极其」）。
- */
-class QueshiGuard : SendMessageHook {
-    override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.hasAssignedWork || context.wasFlagged(FLAGGED) || !context.text.contains("确实")) return SendMessageDecision.Allow
-        context.flag(FLAGGED)
-
-        val ackOption = acknowledgementOnlyHint(
-            canReact = context.canReact,
-            replyTo = context.replyToMessageId,
-            silentHint = "不要再发另一条纯附和的文字消息，直接调用 stay_silent。",
-        )
-        return SendMessageDecision.Reject(
-            """
-            Rejected: 草稿里包含了「确实」，发送前需要先确认是否有必要说这句话。
-            - 如果草稿里有新的实质信息：只去掉附和/认同的措辞，保留原本的观点、理由、纠正、建议或问题，用 send_message 重发。
-            - 如果只是单纯附和、没有新信息：$ackOption
-            """.trimIndent(),
-        )
-    }
-
-    private companion object {
-        const val FLAGGED = "queshi_flagged"
-    }
-}
-
-/**
- * 拦截独立成句的「我认 / 认栽」消极摊牌让步（单次运行最多拦一次，本轮有受托工作时跳过）。
- *
- * 主要针对 Opus 4.6 / DeepSeek 0731 把「我认」当口头禅的习惯。正则要求后面紧跟标点或结尾、
- * 前面不能是「不」，避免把「我认为」「我认识」「我认同」「我认可」「我认真」「我认出」「我认定」等正常词误判成口癖。
- */
-class ConcessionGuard : SendMessageHook {
-    override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.hasAssignedWork || context.wasFlagged(FLAGGED) || !CONCESSION_REGEX.containsMatchIn(context.text)) {
-            return SendMessageDecision.Allow
-        }
-        context.flag(FLAGGED)
-
-        val ackOption = acknowledgementOnlyHint(
-            canReact = context.canReact,
-            replyTo = context.replyToMessageId,
-            silentHint = "修改表达方式，或直接调用 stay_silent。",
-        )
-        return SendMessageDecision.Reject(
-            """
-            Rejected: 草稿里使用了「我认」的消极摊牌式让步，容易表达出一种「反正我就是个 bot，爱咋咋地」的拒绝沟通态度，通常令人厌烦。
-            - 如果还有实质内容要说：改为更积极自然的态度，具体说出承认的点或自己的观点，再用 send_message 重发。
-            - 如果只是单纯让步、没有别的话要补充：$ackOption
-            """.trimIndent(),
-        )
-    }
-
-    private companion object {
-        const val FLAGGED = "concession_flagged"
-
-        val CONCESSION_REGEX = Regex(
-            """(?<!不)(?:我认(?:栽|了)?|认栽了?)(?=[\s，。！？!?、；;：:…~～）」』”’"'》]|$)""",
-        )
-    }
-}
-
-/**
- * 拦截「不是…而是…」「是…不是…」「不是…是…」固定对比模板（单次运行最多拦一次，本轮有受托工作时跳过）。
- *
- * 绝大多数 LLM 都容易高频产出这类固定转折句式，常见于无意义的铺垫。
- */
-class RigidContrastGuard : SendMessageHook {
-    override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.hasAssignedWork || context.wasFlagged(FLAGGED) || !RIGID_CONTRAST_REGEX.containsMatchIn(context.text)) {
-            return SendMessageDecision.Allow
-        }
-        context.flag(FLAGGED)
-
-        val ackOption = acknowledgementOnlyHint(
-            canReact = context.canReact,
-            replyTo = context.replyToMessageId,
-            silentHint = "直接调用 stay_silent。",
-        )
-        return SendMessageDecision.Reject(
-            """
-            Rejected: 草稿里使用了「不是…而是…」「是…不是…」或「不是…是…」的固定对比模板，容易带出无意义的转折。
-            - 如果有实质内容要说：直接说出你的观点或结论。对比确实有意义时，用自然的口语表达，再用 send_message 发送。
-            - 如果只是主动转述群里刚说过的话：直接调用 stay_silent。
-            - 如果只是想表示认同：$ackOption
-            """.trimIndent(),
-        )
-    }
-
-    private companion object {
-        const val FLAGGED = "rigid_contrast_flagged"
-
-        val RIGID_CONTRAST_REGEX = Regex(
-            """(?:不是[\s\S]{1,20}?(?:而是|(?<![不而])是)|(?<!不)是[\s\S]{1,20}?不是)""",
-        )
-    }
-}
-
-/**
  * 关键字门控命中后调用 [SystemOneClient] 审查草稿是否包含防御性写作或没人问的硬纠正。
  *
  * 主要针对 GPT 系列模型的防御性写作（「东坡语法」，如「仅凭这些还不能……」「但这不代表……」）。
@@ -162,7 +64,7 @@ class DefensiveWritingGuard(
         if (context.hasAssignedWork || context.wasFlagged(FLAGGED)) return SendMessageDecision.Allow
         if (!GATE_REGEX.containsMatchIn(context.text)) return SendMessageDecision.Allow
 
-        val reviewContext = readMessages(context.replyToMessageId, CONTEXT_MESSAGE_LIMIT)
+        val reviewContext = readMessages(context.editingMessageId ?: context.replyToMessageId, CONTEXT_MESSAGE_LIMIT)
             .mapNotNull { it.content.plainText().trim().take(CONTEXT_TEXT_LIMIT).takeIf(String::isNotEmpty) }
             .joinToString("\n")
             .takeIf(String::isNotEmpty)
@@ -193,6 +95,10 @@ class DefensiveWritingGuard(
         if (!isUninvited && !isDefensive) return SendMessageDecision.Allow
         context.flag(FLAGGED)
 
+        if (context.editingMessageId != null) {
+            val reason = if (isUninvited) "可能在纠正没人提出的说法" else "可能包含多余的免责声明"
+            return SendMessageDecision.Reject("编辑内容${reason}，原消息保持不变。")
+        }
         return if (isUninvited) {
             SendMessageDecision.Reject(buildUninvitedRejection(context.canReact, context.replyToMessageId))
         } else {

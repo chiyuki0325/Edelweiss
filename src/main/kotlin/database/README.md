@@ -16,6 +16,23 @@
 
 `agent_steps`是 agent step journal。每个 step 一行，保存 `agent_id`、开始这次 step 时快照预先占好的序号、step 开始时间、提交时间、状态、assistant/toolResult 的 JSON（`entries`）、assistant 普通文本派生列（`text`）、token 用量和模型名。`PENDING` 行在工具执行前写入，工具结果补齐后更新为 `COMPLETED`；不参与上下文组装的状态由 `StepJournal` 过滤。
 
+从 v13 起，`agent_steps.ext` 保存步骤的内部扩展 JSON。没有扩展数据时为 SQL `NULL`，升级前的历史行也保留空值。聊天 Agent 的 `query_history` 视图不提供此列。
+
+- `userscript_hits` 按 `send_message` 的 `callId` 保存命中的脚本名数组。同一步内的多次发送独立记录。
+- `userscript_feedback` 保存本步模型请求所带的脚本反馈名称。同一步内重试只计一次。两项都随步骤完成写入，未完成的请求没有这份记录。
+
+在 SQLite 原库里按模型和脚本统计命中次数：
+
+```sql
+SELECT s.model_name, h.value AS script, count(*) AS hits
+FROM agent_steps AS s,
+     json_each(s.ext, '$.userscript_hits') AS c,
+     json_each(c.value) AS h
+WHERE s.ext IS NOT NULL
+GROUP BY s.model_name, h.value
+ORDER BY hits DESC;
+```
+
 `background_tasks`保存转后台的任务及终态摘要；`completed_seq` 是任务进入终态时在同一事务里领取的全局序号，只对已完成任务有值。
 
 `media_descriptions`是媒体转文字描述的永久表，不随原文件缓存 TTL 过期。主键`id`按媒体类型加前缀（`img_<sha256>`、`sticker_<sha256>`、`animation_<sha256>`、`emoji_<customEmojiId>`），保存文字描述、可选的贴纸包名与更新时间。媒体原文件本身存储在独立的文件系统缓存目录（见[media](../media/README.md)），不存进 SQLite。

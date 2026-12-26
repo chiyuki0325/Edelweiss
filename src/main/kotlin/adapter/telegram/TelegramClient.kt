@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundCustomEmoji
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.InstantViewPage
+import ink.chyk.edelweiss.adapter.MessageEditResult
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.PlatformApiException
@@ -21,12 +22,15 @@ import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
-import ink.chyk.edelweiss.config.TelegramConfig
+import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
+import ink.chyk.edelweiss.integrations.jsbridge.JsRpcException
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import org.slf4j.LoggerFactory
@@ -70,7 +74,7 @@ private val TELEGRAM_TARGETLESS_METHODS = setOf(
 )
 
 class TelegramClient(
-    private val config: TelegramConfig,
+    private val bridge: JsBridgeClient,
     private val allowedChats: Set<String>,
     private val accept: suspend (ChatEvent) -> Unit,
     private val onTyping: suspend (chatId: String, userId: String) -> Unit,
@@ -84,7 +88,8 @@ class TelegramClient(
     private val typingPollScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     @Volatile
-    private var client: TelegramBridgeClient? = null
+    private var readyAtMs: Long? = null
+    @Volatile
     private var job: Job? = null
 
     // chat 管理员很少调整可用 reaction，短 TTL 缓存既避免每次 react_message 都走 UserBot 查询，
@@ -93,24 +98,58 @@ class TelegramClient(
     private val availableReactionCache = ConcurrentHashMap<String, AvailableReactionCache>()
 
     override val platform = "telegram"
-    override val connectedAtMs: Long? get() = client?.connectedAtMs
+    override val connectedAtMs: Long? get() = readyAtMs?.takeIf { bridge.connectedAtMs.value != null }
 
     override val isRunning: Boolean get() = job?.isActive == true
 
     @Synchronized
     override fun start() {
         if (job?.isActive == true) return
-        val bridge = TelegramBridgeClient(config)
-        client = bridge
         job = scope.launch {
-            try {
-                bridge.run { envelope, receivedAt -> receive(bridge, envelope, receivedAt) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                logger.error("Telegram adapter stopped because an incoming event could not be processed")
-            } finally {
-                bridge.close()
+            while (isActive) {
+                try {
+                    runTelegram()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    logger.error("Telegram event processing failed, restarting in 3 seconds", error)
+                } finally {
+                    withContext(NonCancellable) {
+                        if (bridge.connectedAtMs.value != null) {
+                            runCatching { withTimeout(3_000) { bridge.call(platform, "stop") } }
+                                .onFailure { logger.warn("Failed to stop Telegram: {}", it.message) }
+                        }
+                    }
+                }
+                delay(3_000)
+            }
+        }
+    }
+
+    private suspend fun runTelegram(): Unit = coroutineScope {
+        val stopped = Channel<Unit>(Channel.CONFLATED)
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            bridge.listen(platform) { envelope, receivedAt ->
+                if (envelope["name"]?.jsonPrimitive?.content == "stopped") stopped.trySend(Unit)
+                else receive(envelope, receivedAt)
+            }
+        }
+        bridge.connectedAtMs.collectLatest { connectedAt ->
+            if (connectedAt == null) return@collectLatest
+            while (isActive) {
+                try {
+                    bridge.call(platform, "start")
+                    readyAtMs = Clock.System.now().toEpochMilliseconds()
+                    logger.info("Telegram bridge connected")
+                    stopped.receive()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    logger.warn("Telegram startup failed: {}", error.message)
+                } finally {
+                    readyAtMs = null
+                }
+                delay(3_000)
             }
         }
     }
@@ -119,7 +158,6 @@ class TelegramClient(
     override fun stop() {
         runBlocking { job?.cancelAndJoin() }
         job = null
-        client = null
         availableReactionCache.clear()
     }
 
@@ -188,6 +226,17 @@ class TelegramClient(
         replyToMessageId?.let { put("replyToMessageId", it) }
     }))
 
+    suspend fun editMessage(chatId: String, messageId: String, text: String): MessageEditResult {
+        val rendered = renderTelegramMessage(text)
+        return decode(call("editMessage", buildJsonObject {
+            put("chatId", rawChatId(chatId))
+            put("messageId", messageId)
+            put("text", rendered.html)
+            put("rich", rendered is TelegramText.Rich)
+            put("caption", renderTelegramHtml(text, foldLongMessage = false))
+        }))
+    }
+
     suspend fun sendMedia(
         chatId: String,
         mediaType: String,
@@ -205,10 +254,7 @@ class TelegramClient(
             if (html) put("html", true)
             replyToMessageId?.let { put("replyToMessageId", it) }
         }
-        return decode(
-            (client ?: throw TelegramRpcException("DISCONNECTED", "Telegram adapter is not running"))
-                .sendMedia(params, source)
-        )
+        return decode(runningBridge().upload("media", params, source::openStream))
     }
 
     suspend fun sendReaction(chatId: String, messageId: String, emoji: String) {
@@ -332,12 +378,12 @@ class TelegramClient(
                 put("method", method)
                 put("params", targeted)
             })
-            redactPlatformApiResult(result, listOf(config.key))
+            redactPlatformApiResult(result, listOf(bridge.key))
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             throw PlatformApiException(
-                redactSecrets(error.message ?: "Telegram Bot API call failed", listOf(config.key)),
+                redactSecrets(error.message ?: "Telegram Bot API call failed", listOf(bridge.key)),
             )
         }
     }
@@ -375,16 +421,21 @@ class TelegramClient(
     }
 
     private suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement =
-        (client ?: throw TelegramRpcException("DISCONNECTED", "Telegram adapter is not running")).call(method, params)
+        runningBridge().call(platform, method, params)
+
+    private fun runningBridge(): JsBridgeClient {
+        if (!isRunning) throw JsRpcException("DISCONNECTED", "Telegram adapter is not running")
+        return bridge
+    }
 
     private inline fun <reified Value> decode(value: JsonElement): Value =
         json.decodeFromJsonElement(value)
 
-    private suspend fun receive(bridge: TelegramBridgeClient, envelope: JsonObject, receivedAt: Instant) {
+    private suspend fun receive(envelope: JsonObject, receivedAt: Instant) {
         val name = envelope.getValue("name").jsonPrimitive.content
         val data = envelope.getValue("data")
         if (name == "delete") {
-            val deleted = bridge.json.decodeFromJsonElement<Deleted>(data)
+            val deleted = json.decodeFromJsonElement<Deleted>(data)
             for (messageId in deleted.messageIds) {
                 processEvent(ChatEvent(
                     "telegram:${deleted.chatId}", receivedAt, Instant.fromEpochMilliseconds(deleted.dateMs),
@@ -395,17 +446,17 @@ class TelegramClient(
         }
         val event = when (name) {
             "message", "edit" -> TelegramEventMapper.message(
-                bridge.json.decodeFromJsonElement<TelegramMessage>(data), receivedAt, name == "edit",
+                json.decodeFromJsonElement<TelegramMessage>(data), receivedAt, name == "edit",
             )
             "reaction" -> {
-                val reaction = bridge.json.decodeFromJsonElement<Reaction>(data)
+                val reaction = json.decodeFromJsonElement<Reaction>(data)
                 ChatEvent(
                     "telegram:${reaction.chatId}", receivedAt, Instant.fromEpochMilliseconds(reaction.dateMs),
                     ChatEventPayload.Reaction(reaction.messageId, reaction.emoji, reaction.count, reaction.sender),
                 )
             }
             "typing" -> {
-                val typing = bridge.json.decodeFromJsonElement<TelegramTyping>(data)
+                val typing = json.decodeFromJsonElement<TelegramTyping>(data)
                 val chatId = "telegram:${typing.chatId}"
                 if (chatId in allowedChats) onTyping(chatId, typing.userId)
                 return

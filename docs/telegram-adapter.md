@@ -2,32 +2,38 @@
 
 ## 设计边界
 
-Node 端通过 grammY 接入 Bot API，通过 Teleproto 接入 MTProto。它负责登录、实体解析、双入口去重和平台调用。Kotlin 主动连接 Node，将入站事件转换为统一的 `ChatEvent`，交给对应会话。
+Node 端通过 grammY 接入 Bot API，通过 Teleproto 接入 MTProto。它负责登录、实体解析、双入口去重和平台调用。Kotlin 应用持有与 Node 之间的 JS Bridge 连接。Telegram 模块通过这条连接传递事件和 RPC。Kotlin 将入站事件转换为统一的 `ChatEvent`，交给对应会话。
 
 会话提交投影、更新内存并释放历史锁后，只将新增的外部普通消息投到自己的队列。模型取快照时从同一份内存时间线读取聊天记录。详见[聊天时间线与已读回执](chat-timeline.md)。
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
-`TelegramClient`管理平台连接和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession` 在主 agent 的历史锁内更新 `ChatTimeline`，启动时从 SQLite 恢复。
+`TelegramClient`管理 Telegram 模块的启停和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession` 在主 agent 的历史锁内更新 `ChatTimeline`，启动时从 SQLite 恢复。
 
 ## 运行
 
 Node.js要求22或以上，Kotlin使用项目现有JDK21。
 
+从旧版升级时，桥接目录已从 `telegram-bridge/` 改为 `js-bridge/`。将原有的 `.env` 和 `session.txt` 迁到新目录，使用自定义 session 路径时核对 `TELEGRAM_SESSION_FILE`。同步更新服务的工作目录和部署脚本中的路径。下方复制 `.env.example` 的命令仅用于首次配置。
+
 ```sh
-cd telegram-bridge
+cd js-bridge
 pnpm install --frozen-lockfile
 cp .env.example .env
 ```
 
-编辑`.env`：
+只运行 JS Bridge 时，在 `.env` 设置 `JS_BRIDGE_KEY` 后即可运行 `pnpm start`。接入 Telegram 时还需配置 Bot 和 UserBot，并完成下方的登录步骤。
+
+公共连接配置兼容旧的 `TELEGRAM_BRIDGE_KEY`、`TELEGRAM_BRIDGE_HOST`、`TELEGRAM_BRIDGE_PORT`。同一项同时设置时优先使用 `JS_BRIDGE_*`。Kotlin 侧原有的 `telegram` 连接配置在启用 Telegram 且未设置 `jsBridge` 时仍然生效。升级时需要同步更新两端程序。
+
+`.env` 各项含义如下。
 
 - `TELEGRAM_BOT_TOKEN`：Bot token，仅留在Node。
 - `TELEGRAM_API_ID`、`TELEGRAM_API_HASH`：UserBot凭据，仅留在Node。
-- `TELEGRAM_BRIDGE_KEY`：自行生成的随机key，两端一致。
+- `JS_BRIDGE_KEY`：自行生成的随机key，两端一致。
 - `TELEGRAM_CHAT_IDS`：允许接入的Telegram原始chat ID，逗号分隔，不能为空。未列出的聊天既不推送也不能通过RPC访问。
 - `TELEGRAM_SESSION_FILE`：session文件位置，默认当前目录`session.txt`。
-- `TELEGRAM_BRIDGE_HOST`、`TELEGRAM_BRIDGE_PORT`：默认`127.0.0.1:13002`。
+- `JS_BRIDGE_HOST`、`JS_BRIDGE_PORT`：默认`127.0.0.1:13002`。
 
 `.env`由Node读取，已有环境变量优先。不要提交`.env`或session文件。更改session位置时，也要自行确保它位于版本控制之外。
 
@@ -41,21 +47,21 @@ pnpm start
 Kotlin的`config.yaml`增加：
 
 ```yaml
-telegram:
+jsBridge:
   wsUrl: "ws://127.0.0.1:13002/"
-  key: "${TELEGRAM_BRIDGE_KEY}"
+  key: "${JS_BRIDGE_KEY}"
   requestTimeoutSec: 60
 chats:
   "telegram:-1001234567890": {}
 ```
 
-Kotlin进程需要单独设置`TELEGRAM_BRIDGE_KEY`环境变量；它不会读取Node的`.env`。
+Kotlin进程需要单独设置`JS_BRIDGE_KEY`环境变量；它不会读取Node的`.env`。
 
 ```sh
 ./gradlew run
 ```
 
-只有`chats`中引用Telegram时才会启动TelegramClient，此时必须提供`telegram`配置；对应原始chat ID也需要列入Node的`TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并准备好会话队列），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。Node在客户端连接后才连接UserBot并开始Bot长轮询，客户端断开后停止二者。
+配置 `jsBridge` 后，应用会建立共享连接。只有 `chats` 中引用 Telegram 时，应用才会启动 TelegramClient，对应原始 chat ID 也需要列入 Node 的 `TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并准备好会话队列），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。TelegramClient 在每次连接成功后调用 Telegram 模块的 `start`，此时 Node 才读取 Telegram 凭据、连接 UserBot 并开始 Bot 长轮询。调用 `stop` 或断开连接时，Node 停止二者。Telegram 启动失败时，其他模块仍可使用共享连接。
 
 跨机器运行时，在Node前配置支持WebSocket和HTTP上传的TLS反向代理，Kotlin使用`wss://`，附件上传使用同一地址对应的`https://`。代理的上传大小和超时配置也会影响文件发送。不要直接把明文WS、HTTP和key暴露到公网。
 
@@ -102,6 +108,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 - 普通emoji的实名反应更新按用户旧／新集合生成增减事件。`Reaction.count`在此Adapter中表示增量：添加`+1`、撤销`-1`，不是总量。
 - 所有反应事件经过500ms防抖：同一聊天、消息、emoji、发送者在窗口内的添加和撤销互相抵消，都不发布。
 - 频道匿名反应通过`message_reaction_count`收到计数更新，Node用UserBot分页拉取反应者名单，与上一份快照做差集后按同样的增减事件发布。快照只存在Node内存，没有上一份快照时只记录不出事件，名单拉取失败时跳过本次更新。
+- `edit_message` 以当前聊天的 `message_id` 和完整 Markdown `text` 替换自己发过的正文或媒体说明。桥接端从缓存或 UserBot 核对原消息的作者，根据原消息类型调用 `editMessageText` 或 `editMessageCaption`。编辑结果进入现有的编辑事件流。内容未变化时工具返回 `unchanged: true`。
 - `getAvailableReactions`通过UserBot查询全局及群／频道当前允许的普通emoji reaction，供`react_message`在发送前校验；自定义和付费reaction不暴露。
 - 反应更新需要Bot具备管理员权限。
 - 普通typing、录音、录像状态从UserBot推送。Kotlin在防抖等待期间调用`startTypingPoll`，结束后调用`stopTypingPoll`；Node用UserBot按pts轮询频道差集补上推送未到的typing，轮询期间保持账号在线，全部停止后恢复离线。基础群没有pts差集，只做在线心跳和已读标记。Kotlin客户端断开时Node停止全部轮询。
@@ -111,7 +118,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 请求：
 
 ```json
-{"type":"request","id":"request-id","method":"sendMessage","params":{"chatId":"-100123","text":"你好"}}
+{"type":"request","id":"request-id","module":"telegram","method":"sendMessage","params":{"chatId":"-100123","text":"你好"}}
 ```
 
 成功：
@@ -129,11 +136,13 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 事件：
 
 ```json
-{"type":"event","name":"message","data":{}}
+{"type":"event","module":"telegram","name":"message","data":{}}
 ```
 
 | 方法 | 用途 |
 | --- | --- |
+| `start` | 启动 Telegram，等待 UserBot 和 Bot 就绪 |
+| `stop` | 停止 Telegram |
 | `getMe` | 查询Bot身份 |
 | `getChat` | 查询聊天名称 |
 | `sendMessage` | 文本发送；可选回复目标和显式HTML |
@@ -165,11 +174,11 @@ RPC和HTTP发送没有自动重试。发送超时、取消或断线，都可能�
 ## 可靠性范围
 
 - Kotlin断线后每3秒重新连接，所有在途RPC立即失败，不跨连接重发。
-- WS心跳检测失效连接。Kotlin事件队列积压时断开。
+- WS心跳检测失效连接。Telegram 启动失败或 Bot 长轮询异常停止后，Kotlin 每 3 秒重试启动 Telegram。
 - **没有离线消息队列、ACK、持久化游标或断线自动补拉。**Node没有客户端时停止Bot长轮询并断开UserBot。尚未确认的Bot更新留在Telegram服务端，客户端重连后恢复拉取；服务端只保留有限时间（约24小时），超时或Bot不可见的消息仍会缺失。UserBot离线期间没有服务端待投递队列，重连不会补发，也不会自动按chat调用`getHistory`。
 - 需要历史恢复时显式调用`getHistory`。它无法还原期间的所有编辑、删除和反应变化。
 - Node的去重索引和反应快照不跨进程重启保存，不承诺exactly-once。
-- Kotlin 持久化或事件转换失败时停止 TelegramClient 接收任务并记录错误。`TelegramClient.isConnected` 表示 WS 连接状态，`ChatSessionRegistry.isRunning` 表示会话注册表的运行状态。
+- Kotlin 的 Telegram 事件队列溢出、持久化或事件转换失败时，记录错误并重启 Telegram 模块。重启期间可能丢失事件。`TelegramClient.isConnected` 表示 Telegram 模块就绪状态，`ChatSessionRegistry.isRunning` 表示会话注册表的运行状态。
 - 不支持自动切换为UserBot身份发送。Bot对目标消息的可操作性与UserBot可见性分别处理。
 
 ## 后续再做

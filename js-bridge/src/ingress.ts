@@ -1,5 +1,6 @@
+import type { BridgeEvent } from './bridge.js';
 import { partialRichMessage } from './types.js';
-import type { BridgeEvent, TelegramAttachment, TelegramMessage } from './types.js';
+import type { TelegramAttachment, TelegramMessage } from './types.js';
 
 // 两个入口给出的尺寸、下载凭据可能不同，富消息按正文中媒体的身份与顺序判重。
 const sameAttachments = (before: TelegramAttachment[], after: TelegramAttachment[]) =>
@@ -122,8 +123,12 @@ export class TelegramIngress {
     this.publish({ type: 'event', name: 'delete', data: { chatId, messageIds, dateMs: Date.now() } });
   }
 
+  cachedMessage(chatId: string, messageId: string): Readonly<TelegramMessage> | undefined {
+    return this.messages.get(`${chatId}:${messageId}`);
+  }
+
   fileId(chatId: string, messageId: string, mediaKey?: string): string | undefined {
-    const message = this.messages.get(`${chatId}:${messageId}`);
+    const message = this.cachedMessage(chatId, messageId);
     return message?.attachments.find(item => item.mediaKey === mediaKey)?.fileId;
   }
 }
