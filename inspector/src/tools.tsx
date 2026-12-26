@@ -15,7 +15,6 @@ import {
   PuzzlePieceRegular,
   SearchRegular,
   SendRegular,
-  TargetRegular,
   WindowConsoleRegular,
   type FluentIcon,
 } from '@fluentui/react-icons'
@@ -32,7 +31,6 @@ const icons = new Map<string, FluentIcon>([
   ['download_attachment', ArrowDownloadRegular],
   ['read_image', ImageRegular],
   ['ask_about_image', ImageSearchRegular],
-  ['enter_focus', TargetRegular],
   ['stay_silent', ChatOffRegular],
   ['spawn_agent', BotAddRegular],
   ['message_agent', ChatArrowBackRegular],
@@ -68,8 +66,6 @@ function preview(name: string, args: Record<string, unknown>) {
       return text(args.url)
     case 'stay_silent':
       return text(args.reason)
-    case 'enter_focus':
-      return '进入专注模式'
     case 'spawn_agent':
       return text(args.task)
     case 'message_agent':
