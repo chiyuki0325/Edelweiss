@@ -7,8 +7,6 @@ import ink.chyk.edelweiss.agent.subagent.AgentMessageType
 import ink.chyk.edelweiss.agent.subagent.InMemoryAgentMailboxStore
 import ink.chyk.edelweiss.agent.subagent.SubagentStarted
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
-import ink.chyk.edelweiss.agent.tool.AgentTool
-import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.CopyOnWriteArrayList
@@ -23,8 +21,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 
 /**
@@ -195,19 +191,7 @@ class AgentSchedulerTest {
 
         val toolStarted = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()
-        val calls = AtomicInteger(0)
-        val tool = object : AgentTool {
-            override val name = "wait_tool"
-            override val description = "waits"
-            override val parameters = buildJsonObject {}
-            override suspend fun execute(arguments: JsonElement, metadata: JsonObject): ToolOutcome {
-                if (calls.getAndIncrement() == 0) {
-                    toolStarted.complete(Unit)
-                    releaseFirst.await()
-                }
-                return ToolOutcome.text("still working", stillWorking = true)
-            }
-        }
+        val tool = gatedTool(toolStarted, releaseFirst)
         val llm = scriptedLlm { _, _ ->
             listOf(LlmOutputContent.ToolCall("c1", "wait_tool", buildJsonObject {}))
         }

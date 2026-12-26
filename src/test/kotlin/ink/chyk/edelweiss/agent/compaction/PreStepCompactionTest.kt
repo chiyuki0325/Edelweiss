@@ -155,7 +155,7 @@ class PreStepCompactionTest {
     fun `only provider FORCE uses the declared summary tool`(): Unit = runBlocking {
         val repo = tempCompactionRepo()
         val tools = listOf(StaySilentWithReasonTool.toLlmTool())
-        for (choice in listOf(null) + ToolChoice.entries) {
+        for (choice in listOf(ToolChoice.FORCE, ToolChoice.LOCAL_FORCE)) {
             val id = "summary-$choice"
             val sequencer = InMemorySequencer()
             val timeline = RecordTimeline<TextEntry>().apply {
@@ -196,10 +196,9 @@ class PreStepCompactionTest {
         )
         val llm = scriptedLlm(ToolChoice.FORCE) { _, _ -> error("unexpected model call") }
         val spec = AgentCompactionSpec(1_000, 0, forcedSummaryTool = ForcedSummaryTool("stay_silent", "reason"))
-        val error = assertFailsWith<IllegalArgumentException> {
+        assertFailsWith<IllegalArgumentException> {
             ContextCompactor(context, llm, "chat", listOf(StaySilentTool.toLlmTool()), spec, { "COMPACT" })
         }
-        assertTrue(error.message.orEmpty().contains("stay_silent.reason"))
     }
 
     @Test

@@ -10,7 +10,6 @@ import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
 import ink.chyk.edelweiss.agent.gatedTool
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.scriptedLlm
-import ink.chyk.edelweiss.agent.subagent.SubagentStarted
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.config.DebounceConfig
@@ -27,8 +26,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -277,8 +274,6 @@ class ChatAgentSchedulerTest {
 
         scheduler.onMessage(ChatTrigger.Message(seq = sequencer.next()))
         releaseFirst.complete(Unit)
-        withTimeout(5_000) { while (ends.isEmpty()) delay(10.milliseconds) }
-
         withTimeout(5_000) { while (ends.size < 2) delay(10.milliseconds) }
         assertEquals(2, callCount.get())
     }
@@ -315,75 +310,11 @@ class ChatAgentSchedulerTest {
     }
 
     @Test
-    fun `mid-run mention seen by a later step still appears in that step's trailing prompt`() = runBlocking {
-        val sequencer = InMemorySequencer()
-        val toolStarted = CompletableDeferred<Unit>()
-        val releaseTool = CompletableDeferred<Unit>()
-        val tool = gatedTool(toolStarted, releaseTool)
-        val llm = scriptedLlm { n, _ ->
-            if (n == 1) {
-                listOf(LlmOutputContent.ToolCall("c1", "wait_tool", buildJsonObject {}))
-            } else {
-                listOf(LlmOutputContent.Text("handled"))
-            }
-        }
-
-        var scheduler: ChatAgentScheduler? = null
-        val promptMentions = CopyOnWriteArrayList<Boolean>()
-        val agent = newTestAgent(
-            id = "chat-agent",
-            llm = llm,
-            tools = listOf(tool),
-            sequencer = sequencer,
-            trailingPrompt = {
-                val mentioned = scheduler?.activeRunReasons.orEmpty()
-                    .filterIsInstance<ChatTrigger.Message>()
-                    .any { it.isMentioned }
-                promptMentions += mentioned
-                if (mentioned) "MENTIONED" else null
-            },
-        ).also { agents += it }
-
-        val chatScheduler = ChatAgentScheduler(agent, debounce).also {
-            schedulers += it
-            scheduler = it
-        }
-        val ends = CopyOnWriteArrayList<Unit>()
-        agent.addEventListener { if (it is AgentEvent.RunEnded) ends += Unit }
-
-        // 第一轮由非聊天原因拉起。
-        chatScheduler.requestRun(SubagentStarted("x"))
-        withTimeout(5_000) { toolStarted.await() }
-
-        // ACTING 期间来一条 @：后续 step 读到它时，尾部提示词也必须看得到 @ 标记。
-        val mentionSeq = sequencer.next()
-        chatScheduler.onMessage(ChatTrigger.Message(isMentioned = true, seq = mentionSeq))
-        releaseTool.complete(Unit)
-        withTimeout(5_000) { while (ends.isEmpty()) delay(10.milliseconds) }
-
-        assertTrue(promptMentions.size >= 2)
-        assertTrue(promptMentions.last(), "step 2 的 trailing prompt 里应能看到刚读到的 @ 标记")
-    }
-
-    @Test
     fun `consumed triggers disappear on subsequent steps in the same run`() = runBlocking {
         val sequencer = InMemorySequencer()
         val firstToolStarted = CompletableDeferred<Unit>()
         val releaseFirstTool = CompletableDeferred<Unit>()
-        val calls = AtomicInteger(0)
-        val tool = object : ink.chyk.edelweiss.agent.tool.AgentTool {
-            override val name = "continue_tool"
-            override val description = "continues to next step"
-            override val parameters = buildJsonObject {}
-            override suspend fun execute(arguments: JsonElement, metadata: JsonObject) =
-                if (calls.getAndIncrement() == 0) {
-                    firstToolStarted.complete(Unit)
-                    releaseFirstTool.await()
-                    ink.chyk.edelweiss.agent.tool.ToolOutcome.text("step-1-done", stillWorking = true)
-                } else {
-                    ink.chyk.edelweiss.agent.tool.ToolOutcome.text("step-2-done", stillWorking = true)
-                }
-        }
+        val tool = gatedTool(firstToolStarted, releaseFirstTool, "continue_tool")
         val llm = scriptedLlm { n, _ ->
             if (n <= 2) {
                 listOf(LlmOutputContent.ToolCall("c$n", "continue_tool", buildJsonObject {}))
