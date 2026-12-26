@@ -143,7 +143,7 @@ function App() {
   const { theme, resolved } = useWinuiTheme(mode)
   return (
     <WinuiStringsProvider locale="zh-Hans">
-      <FluentProvider theme={theme}>
+      <FluentProvider theme={{ ...theme, fontFamilyBase: 'var(--ui-font)', fontFamilyNumeric: 'var(--ui-font)' }}>
         <div className={'app ' + resolved}>
           <SessionGate>
             {(session) => <Workspace session={session} mode={mode} setMode={setMode} resolved={resolved} />}

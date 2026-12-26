@@ -1,3 +1,7 @@
+:root {
+  --ui-font: system-ui, sans-serif;
+  --fontFamilyBase: var(--ui-font);
+}
 html,
 body,
 #root {
