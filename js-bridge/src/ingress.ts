@@ -123,8 +123,12 @@ export class TelegramIngress {
     this.publish({ type: 'event', name: 'delete', data: { chatId, messageIds, dateMs: Date.now() } });
   }
 
+  cachedMessage(chatId: string, messageId: string): Readonly<TelegramMessage> | undefined {
+    return this.messages.get(`${chatId}:${messageId}`);
+  }
+
   fileId(chatId: string, messageId: string, mediaKey?: string): string | undefined {
-    const message = this.messages.get(`${chatId}:${messageId}`);
+    const message = this.cachedMessage(chatId, messageId);
     return message?.attachments.find(item => item.mediaKey === mediaKey)?.fileId;
   }
 }

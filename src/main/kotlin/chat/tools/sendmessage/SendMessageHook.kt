@@ -3,7 +3,7 @@ package ink.chyk.edelweiss.chat.tools.sendmessage
 import ink.chyk.edelweiss.adapter.MessageId
 import ink.chyk.edelweiss.agent.TemporaryStates
 
-/** 单次 `send_message` 调用交给各个 [SendMessageHook] 审查或记录的上下文。 */
+/** 单次发送或编辑交给各个 [SendMessageHook] 审查或记录的上下文。 */
 data class SendMessageContext(
     val text: String,
     val replyToMessageId: String?,
@@ -12,6 +12,7 @@ data class SendMessageContext(
     val canReact: Boolean,
     /** 本次运行期间的临时状态；各 guard 的「单次运行最多拦一次」标记写在这里。 */
     val states: TemporaryStates,
+    val editingMessageId: MessageId? = null,
 ) {
     /** 本 Guard 是否在本次运行里已经拦截过一次。 */
     fun wasFlagged(key: String): Boolean = states[key] == true

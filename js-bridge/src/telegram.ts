@@ -10,6 +10,7 @@ import { requiredEnv } from './config.js';
 import { chatIdsFromEnv, userbotConfig } from './telegram-config.js';
 import { downloadInstantViewPhoto, fetchInstantView } from './instant-view.js';
 import { richMedia } from './media.js';
+import { editOwnMessage } from './edit-message.js';
 import { TelegramIngress } from './ingress.js';
 import {
   botChat, botUser, fromBot as mapFromBot, fromGram as mapFromGram, fromGramService, gramLinkPreview, gramUser, peerId,
@@ -308,6 +309,25 @@ export async function createTelegram() {
         }
         case 'getAvailableReactions':
           return { emojis: await getAvailableReactionEmojis(chatId) };
+        case 'editMessage': {
+          const id = messageId(params.messageId);
+          let original = ingress.cachedMessage(chatId, String(id));
+          if (!original) {
+            requireSharedChat(chatId);
+            const [message] = await userbot.getMessages(chatId, { ids: [id] });
+            if (message instanceof Api.Message) original = await fromGram(message);
+          }
+          const edited = await editOwnMessage(bot.api, botUserId, chatId, id, original, {
+            text: stringParam(params, 'text'),
+            rich: params.rich === true,
+            caption: stringParam(params, 'caption'),
+          });
+          if (edited === null) return { unchanged: true };
+          if (edited === true) return { unchanged: false };
+          const mapped = await fromBot(edited);
+          await ingress.enqueue(chatId, async () => { ingress.edit(mapped, { source: 'bot', previewKnown: false }); });
+          return { editedAtMs: mapped.editDateMs };
+        }
         case 'sendRichMessage':
         case 'sendMessage': {
           const text = stringParam(params, 'text');

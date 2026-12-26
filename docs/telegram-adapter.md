@@ -108,6 +108,7 @@ OneBot原始事件先写入`onebot_inbox`，再按chat转换；保存统一事�
 - 普通emoji的实名反应更新按用户旧／新集合生成增减事件。`Reaction.count`在此Adapter中表示增量：添加`+1`、撤销`-1`，不是总量。
 - 所有反应事件经过500ms防抖：同一聊天、消息、emoji、发送者在窗口内的添加和撤销互相抵消，都不发布。
 - 频道匿名反应通过`message_reaction_count`收到计数更新，Node用UserBot分页拉取反应者名单，与上一份快照做差集后按同样的增减事件发布。快照只存在Node内存，没有上一份快照时只记录不出事件，名单拉取失败时跳过本次更新。
+- `edit_message` 以当前聊天的 `message_id` 和完整 Markdown `text` 替换自己发过的正文或媒体说明。桥接端从缓存或 UserBot 核对原消息的作者，根据原消息类型调用 `editMessageText` 或 `editMessageCaption`。编辑结果进入现有的编辑事件流。内容未变化时工具返回 `unchanged: true`。
 - `getAvailableReactions`通过UserBot查询全局及群／频道当前允许的普通emoji reaction，供`react_message`在发送前校验；自定义和付费reaction不暴露。
 - 反应更新需要Bot具备管理员权限。
 - 普通typing、录音、录像状态从UserBot推送。Kotlin在防抖等待期间调用`startTypingPoll`，结束后调用`stopTypingPoll`；Node用UserBot按pts轮询频道差集补上推送未到的typing，轮询期间保持账号在线，全部停止后恢复离线。基础群没有pts差集，只做在线心跳和已读标记。Kotlin客户端断开时Node停止全部轮询。

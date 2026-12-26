@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.InstantViewAdapter
+import ink.chyk.edelweiss.adapter.MessageEditAdapter
 import ink.chyk.edelweiss.adapter.PlatformApiAdapter
 import ink.chyk.edelweiss.adapter.ReactionAdapter
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
@@ -20,6 +21,7 @@ import ink.chyk.edelweiss.chat.tools.readImageTool
 import ink.chyk.edelweiss.chat.tools.sendmessage.DefensiveWritingGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.MessageLengthGuard
 import ink.chyk.edelweiss.chat.tools.sendmessage.SendMessageHook
+import ink.chyk.edelweiss.chat.tools.sendmessage.editMessageTool
 import ink.chyk.edelweiss.chat.tools.sendmessage.sendMessageTool
 import ink.chyk.edelweiss.config.WebFetchBackendConfig
 import ink.chyk.edelweiss.config.WebSearchProviderConfig
@@ -119,13 +121,17 @@ fun chatToolGroups(
     }
     val chatOnly = buildList {
         agent.subagents?.let { add(ChatWorkTool(spawnAgentTool(it))) }
+        val hooks = buildSendMessageHooks(session, systemOneClient)
         add(
             sendMessageTool(
                 agent, session.adapter, workspaceRuntime, session.messageIds, session.events,
-                buildSendMessageHooks(session, systemOneClient),
+                hooks,
             ),
         )
 
+        if (session.adapter is MessageEditAdapter) {
+            add(editMessageTool(agent, session.adapter, session.messageIds, session.events, hooks))
+        }
         if (session.adapter is ReactionAdapter) {
             add(
                 reactMessageTool(

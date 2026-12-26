@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.adapter.INBOUND_ARCHIVE_SIZE_LIMIT
 import ink.chyk.edelweiss.adapter.InboundCustomEmoji
 import ink.chyk.edelweiss.adapter.InboundMediaProcessor
 import ink.chyk.edelweiss.adapter.InstantViewPage
+import ink.chyk.edelweiss.adapter.MessageEditResult
 import ink.chyk.edelweiss.adapter.OutgoingMediaType
 import ink.chyk.edelweiss.adapter.OutgoingMessage
 import ink.chyk.edelweiss.adapter.PlatformApiException
@@ -224,6 +225,17 @@ class TelegramClient(
         put("html", html)
         replyToMessageId?.let { put("replyToMessageId", it) }
     }))
+
+    suspend fun editMessage(chatId: String, messageId: String, text: String): MessageEditResult {
+        val rendered = renderTelegramMessage(text)
+        return decode(call("editMessage", buildJsonObject {
+            put("chatId", rawChatId(chatId))
+            put("messageId", messageId)
+            put("text", rendered.html)
+            put("rich", rendered is TelegramText.Rich)
+            put("caption", renderTelegramHtml(text, foldLongMessage = false))
+        }))
+    }
 
     suspend fun sendMedia(
         chatId: String,

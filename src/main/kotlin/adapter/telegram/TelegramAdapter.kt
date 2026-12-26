@@ -11,7 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 open class TelegramAdapter(
     override val chatId: String,
     final override val client: TelegramClient,
-) : ReactionAdapter, TypingAdapter, TypingPollAdapter, InstantViewAdapter, PlatformApiAdapter {
+) : MessageEditAdapter, ReactionAdapter, TypingAdapter, TypingPollAdapter, InstantViewAdapter, PlatformApiAdapter {
     override val platformApiSpec = PlatformApiSpec(
         description = "Call the Telegram Bot API for the current chat. Returns the API's result as JSON.",
         methodDescription = "Telegram Bot API method name in camelCase, for example getChatMember.",
@@ -24,6 +24,9 @@ open class TelegramAdapter(
 
     override suspend fun sendMessage(message: OutgoingMessage): MessageId =
         client.sendMessage(chatId, message).messageId
+
+    override suspend fun editMessage(messageId: MessageId, text: String): MessageEditResult =
+        client.editMessage(chatId, messageId, text)
 
     override suspend fun downloadMedia(attachment: ChatAttachment): ByteArray {
         val ref = requireNotNull(attachment.fileRef) { "Missing Telegram file reference" }

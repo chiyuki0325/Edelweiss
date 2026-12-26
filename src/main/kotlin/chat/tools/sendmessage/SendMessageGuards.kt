@@ -30,6 +30,9 @@ class MessageLengthGuard(
         val bytes = context.text.toByteArray(Charsets.UTF_8).size
         if (bytes <= limit) return SendMessageDecision.Allow
         context.flag(FLAGGED)
+        if (context.editingMessageId != null) {
+            return SendMessageDecision.Reject("编辑内容太长，原消息保持不变。")
+        }
 
         return SendMessageDecision.Reject(
             """
@@ -61,7 +64,7 @@ class DefensiveWritingGuard(
         if (context.hasAssignedWork || context.wasFlagged(FLAGGED)) return SendMessageDecision.Allow
         if (!GATE_REGEX.containsMatchIn(context.text)) return SendMessageDecision.Allow
 
-        val reviewContext = readMessages(context.replyToMessageId, CONTEXT_MESSAGE_LIMIT)
+        val reviewContext = readMessages(context.editingMessageId ?: context.replyToMessageId, CONTEXT_MESSAGE_LIMIT)
             .mapNotNull { it.content.plainText().trim().take(CONTEXT_TEXT_LIMIT).takeIf(String::isNotEmpty) }
             .joinToString("\n")
             .takeIf(String::isNotEmpty)
@@ -92,6 +95,10 @@ class DefensiveWritingGuard(
         if (!isUninvited && !isDefensive) return SendMessageDecision.Allow
         context.flag(FLAGGED)
 
+        if (context.editingMessageId != null) {
+            val reason = if (isUninvited) "可能在纠正没人提出的说法" else "可能包含多余的免责声明"
+            return SendMessageDecision.Reject("编辑内容${reason}，原消息保持不变。")
+        }
         return if (isUninvited) {
             SendMessageDecision.Reject(buildUninvitedRejection(context.canReact, context.replyToMessageId))
         } else {
