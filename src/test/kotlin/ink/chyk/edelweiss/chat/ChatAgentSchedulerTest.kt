@@ -1,14 +1,19 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.agent.AgentEvent
+import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.GatedLlm
 import ink.chyk.edelweiss.agent.RunEndReason
+import ink.chyk.edelweiss.agent.TaskBasis
+import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
+import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
 import ink.chyk.edelweiss.agent.gatedTool
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.scriptedLlm
 import ink.chyk.edelweiss.agent.subagent.SubagentStarted
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
+import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.config.DebounceConfig
 import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.CopyOnWriteArrayList
@@ -17,6 +22,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -41,6 +47,52 @@ class ChatAgentSchedulerTest {
     }
 
     private val debounce = DebounceConfig(initialDelayMs = 120, typingExtendMs = 120, maxDelayMs = 5_000)
+
+    @Test
+    fun `a task result read mid-run protects only assigned work`() = runBlocking {
+        for (basis in TaskBasis.entries) {
+            val seq = InMemorySequencer()
+            val timeline = RecordTimeline<BackgroundTaskRecord>()
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val reasoning = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val llm = scriptedLlm { step, _ ->
+                if (step == 1) {
+                    listOf(LlmOutputContent.ToolCall("c1", "wait_tool", buildJsonObject {}))
+                } else {
+                    reasoning.complete(Unit)
+                    finish.await()
+                    listOf(LlmOutputContent.Text("done"))
+                }
+            }
+            val hooks = mutableListOf<AgentHook>()
+            val agent = newTestAgent(
+                "chat-agent", llm, externalTimelines = listOf(timeline), sequencer = seq,
+                tools = listOf(gatedTool(started, release)), hooks = hooks,
+            ).also { agents += it }
+            hooks += AssignedWorkHook(agent)
+            val scheduler = ChatAgentScheduler(agent, debounce).also { schedulers += it }
+            val ended = CompletableDeferred<RunEndReason>()
+            agent.addEventListener { if (it is AgentEvent.RunEnded) ended.complete(it.reason) }
+
+            scheduler.onMessage(ChatTrigger.Message(isMentioned = true))
+            withTimeout(5000) { started.await() }
+            timeline.append(
+                BackgroundTaskRecord(
+                    id = 1, seq = seq.next(), agentId = agent.id, toolName = "web_search",
+                    originalMotivation = null, intention = null, status = BackgroundTaskStatus.COMPLETED,
+                    startedAt = Clock.System.now(), taskBasis = basis,
+                ),
+            )
+            release.complete(Unit)
+            withTimeout(5000) { reasoning.await() }
+            scheduler.onMessage()
+            finish.complete(Unit)
+            val expected = if (basis == TaskBasis.ASSIGNED) RunEndReason.COMPLETED else RunEndReason.INTERRUPTED
+            assertEquals(expected, withTimeout(5000) { ended.await() })
+        }
+    }
 
     @Test
     fun `the displayed debounce window follows extensions and clears when cancelled`() {

@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.background
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
@@ -984,10 +985,11 @@ class BackgroundTaskManagerTest {
             originalMotivation: String?,
             intention: String?,
             startedAt: Instant,
+            taskBasis: TaskBasis?,
         ): Long {
             recordStartedCount.incrementAndGet()
             onRecordStarted()
-            return delegate.recordStarted(toolName, originalMotivation, intention, startedAt)
+            return delegate.recordStarted(toolName, originalMotivation, intention, startedAt, taskBasis)
         }
 
         override suspend fun recordFinished(
@@ -996,6 +998,7 @@ class BackgroundTaskManagerTest {
             originalMotivation: String?,
             intention: String?,
             startedAt: Instant,
+            taskBasis: TaskBasis?,
             status: BackgroundTaskStatus,
             completedAt: Instant,
             finalSummary: String,
@@ -1007,6 +1010,7 @@ class BackgroundTaskManagerTest {
                 taskId = taskId,
                 toolName = toolName,
                 originalMotivation = originalMotivation,
+                taskBasis = taskBasis,
                 intention = intention,
                 startedAt = startedAt,
                 status = status,

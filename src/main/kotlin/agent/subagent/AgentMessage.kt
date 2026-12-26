@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.subagent
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
@@ -43,6 +44,7 @@ data class AgentMessage(
     val content: String,
     val at: Instant,
     val parentId: String? = null,
+    val taskBasis: TaskBasis? = null,
 ) : TimelineEntry {
     val fromAgent: String get() = from
     val toAgent: String get() = to
@@ -62,6 +64,7 @@ data class AgentMessage(
             append(escapeXmlAttr(displayedFrom))
             append("\" type=\"")
             append(type.wireName)
+            if (taskBasis != null) append("\" task-basis=\"${taskBasis.wireName}")
             append("\" at=\"")
             append(formatTimestamp(at, zone))
             append("\">")

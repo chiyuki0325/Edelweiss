@@ -113,8 +113,8 @@ private fun historyToolDescription(
     }
     append(
         "agent_steps(seq, started_at, started_at_sec, committed_at, model_name, text, tool_calls), " +
-            "agent_messages(seq, from_agent, type, content, at, at_sec), " +
-            "background_tasks(id, seq, tool_name, original_motivation, intention, status, started_at, completed_at, " +
+            "agent_messages(seq, from_agent, type, task_basis, content, at, at_sec), " +
+            "background_tasks(id, seq, tool_name, original_motivation, task_basis, intention, status, started_at, completed_at, " +
                 "completed_at_sec, final_summary, output_path).\n\n",
     )
     if (includeChat) {

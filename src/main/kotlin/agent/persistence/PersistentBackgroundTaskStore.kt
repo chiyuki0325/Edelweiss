@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.persistence
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStore
@@ -17,10 +18,12 @@ class PersistentBackgroundTaskStore(
         originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
+        taskBasis: TaskBasis?,
     ): Long = repository.insertRunning(
         agentId = agentId,
         toolName = toolName,
         originalMotivation = originalMotivation,
+        taskBasis = taskBasis,
         intention = intention,
         startedAt = startedAt,
     )
@@ -31,6 +34,7 @@ class PersistentBackgroundTaskStore(
         originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
+        taskBasis: TaskBasis?,
         status: BackgroundTaskStatus,
         completedAt: Instant,
         finalSummary: String,
@@ -49,6 +53,7 @@ class PersistentBackgroundTaskStore(
             agentId = agentId,
             toolName = toolName,
             originalMotivation = originalMotivation,
+            taskBasis = taskBasis,
             intention = intention,
             status = status,
             startedAt = startedAt,

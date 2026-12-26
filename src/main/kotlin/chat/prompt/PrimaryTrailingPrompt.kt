@@ -57,7 +57,7 @@ internal fun renderActiveBackgroundTasksXml(
         for (task in tasks) {
             val startedAt = formatTrailingTime(task.startedAt, zone)
             append("<task id=\"${task.id}\" tool=\"${escapeXmlAttr(task.toolName)}\" started-at=\"$startedAt\">\n")
-            appendTaskMotivation(task.originalMotivation, task.intention)
+            appendTaskMotivation(task.originalMotivation, task.intention, task.taskBasis)
             if (!task.outputPath.isNullOrBlank()) {
                 append("<output-file>${escapeXmlText(task.outputPath)}</output-file>\n")
             }

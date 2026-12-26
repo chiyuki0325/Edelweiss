@@ -22,6 +22,9 @@ interface AgentTool {
 
     val parameters: JsonObject
 
+    val hasWorkMetadata: Boolean get() = false
+    val hasTaskBasis: Boolean get() = hasWorkMetadata
+
     /** 单 step 内的并发策略，默认落到 [ToolExecutionLane.SERIAL]。 */
     val lane: ToolExecutionLane
         get() = ToolExecutionLane.SERIAL
@@ -58,14 +61,10 @@ internal fun AgentTool.toLlmTool(): LlmTool = LlmTool(
 /**
  * 同一个模型 step 内工具的并发策略。
  *
- * `PRELUDE` 会先于其余泳道按模型写出顺序执行完毕，随后 `SERIAL` 与 `PARALLEL` 并发启动；
  * `SERIAL` 和 `PARALLEL` 之间不保证先后，需要顺序的调用由模型在下一个 step 发起。
  * 最终写回 journal 的工具结果始终按模型输出的原始顺序排列。
  */
 enum class ToolExecutionLane {
-    /** 本 step 内最先按模型写出顺序执行完毕，供后续泳道看到它改写的运行期状态（如 enter_focus）。 */
-    PRELUDE,
-
     /** 按模型写出的顺序逐个执行（如 send_message、react_message、sleep）。 */
     SERIAL,
 
@@ -101,44 +100,11 @@ sealed interface ToolBackgroundPolicy {
     ) : ToolBackgroundPolicy
 }
 
-/**
- * 单个工具执行完后，对当前 step 是否继续进入下一轮模型调用的表态。
- *
- * - [CONTINUE]：产出了需要模型查看的新信息或显式要求继续（如同步工具结果、`send_message(still_working=true)`、报错）。
- * - [STOP]：本工具已收尾或转入后台挂起，不要求立刻继续（如 `stay_silent`、`send_message(still_working=false)`、转后台结果）。
- * - [DEFER]：只切换前置运行态（如 `enter_focus`），不主导本 step 是否继续；
- *   同 step 存在其他工具时服从它们的结果，整步只有 [DEFER] 工具时才继续下一步。
- */
-enum class ToolContinuation {
-    CONTINUE,
-    STOP,
-    DEFER,
-}
-
-/**
- * 一次工具执行的返回值。
- *
- * [continuation] 表达本工具对当前 step 结束后是否继续进入下一轮模型调用的意图；
- * 布尔构造与 [stillWorking] 保留给只需明确继续或停止的常规工具使用。
- */
 data class ToolOutcome(
     val content: List<LlmInputContent>,
-    val continuation: ToolContinuation = ToolContinuation.STOP,
+    val stillWorking: Boolean = false,
     val isError: Boolean = false,
 ) {
-    /** 本工具是否显式要求继续下一步；[ToolContinuation.DEFER] 由 AgentLoop 在整步结算时统一展开。 */
-    val stillWorking: Boolean get() = continuation == ToolContinuation.CONTINUE
-
-    constructor(
-        content: List<LlmInputContent>,
-        stillWorking: Boolean,
-        isError: Boolean = false,
-    ) : this(
-        content = content,
-        continuation = if (stillWorking) ToolContinuation.CONTINUE else ToolContinuation.STOP,
-        isError = isError,
-    )
-
     companion object {
         fun text(
             text: String,
@@ -150,16 +116,6 @@ data class ToolOutcome(
             isError = isError,
         )
 
-        fun text(
-            text: String,
-            continuation: ToolContinuation,
-            isError: Boolean = false,
-        ): ToolOutcome = ToolOutcome(
-            content = listOf(LlmInputContent.Text(text)),
-            continuation = continuation,
-            isError = isError,
-        )
-
         fun json(
             element: JsonElement,
             stillWorking: Boolean = true,
@@ -167,16 +123,6 @@ data class ToolOutcome(
         ): ToolOutcome = text(
             text = element.toString(),
             stillWorking = stillWorking,
-            isError = isError,
-        )
-
-        fun json(
-            element: JsonElement,
-            continuation: ToolContinuation,
-            isError: Boolean = false,
-        ): ToolOutcome = text(
-            text = element.toString(),
-            continuation = continuation,
             isError = isError,
         )
 

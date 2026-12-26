@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.agent.events
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.RunTrigger
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.timeline.Timeline
@@ -20,9 +21,11 @@ data class RuntimeEventArrived(
     val eventId: Long,
     val type: String,
     override val seq: Long? = null,
+    override val taskBasis: TaskBasis? = null,
 ) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
         put("seq", seq)
+        taskBasis?.let { put("task_basis", it.wireName) }
         put("kind", "runtime")
         put("eventId", eventId)
         put("type", type)

@@ -11,7 +11,7 @@ import kotlinx.serialization.json.put
 /**
  * 限制普通聊天消息的单条字节长度，督促模型把长回复拆成更自然的短消息。
  *
- * 处于 focus 模式、或正文含代码块 / 引用块时自动豁免。
+ * 本轮有受托工作、或正文含代码块 / 引用块时自动豁免。
  * 本轮首次按 [maxBytes] 拦截；已经拦过一次后放宽到 1.5 倍，避免模型拆条后略微踩线又被挡回。
  */
 class MessageLengthGuard(
@@ -22,7 +22,7 @@ class MessageLengthGuard(
     }
 
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus) return SendMessageDecision.Allow
+        if (context.hasAssignedWork) return SendMessageDecision.Allow
         if (context.text.contains("```") || BLOCKQUOTE_LINE_REGEX.containsMatchIn(context.text)) {
             return SendMessageDecision.Allow
         }
@@ -48,13 +48,13 @@ class MessageLengthGuard(
 }
 
 /**
- * 拦截含「确实」的草稿（单次运行最多拦一次，focus 期间跳过）。
+ * 拦截含「确实」的草稿（单次运行最多拦一次，本轮有受托工作时跳过）。
  *
  * 主要针对 DeepSeek V4 Preview 模型高频发送「确实」的口癖（类似 Gemini 2.5 Pro / 3 系列的「极其」）。
  */
 class QueshiGuard : SendMessageHook {
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || context.wasFlagged(FLAGGED) || !context.text.contains("确实")) return SendMessageDecision.Allow
+        if (context.hasAssignedWork || context.wasFlagged(FLAGGED) || !context.text.contains("确实")) return SendMessageDecision.Allow
         context.flag(FLAGGED)
 
         val ackOption = acknowledgementOnlyHint(
@@ -77,14 +77,14 @@ class QueshiGuard : SendMessageHook {
 }
 
 /**
- * 拦截独立成句的「我认 / 认栽」消极摊牌让步（单次运行最多拦一次，focus 期间跳过）。
+ * 拦截独立成句的「我认 / 认栽」消极摊牌让步（单次运行最多拦一次，本轮有受托工作时跳过）。
  *
  * 主要针对 Opus 4.6 / DeepSeek 0731 把「我认」当口头禅的习惯。正则要求后面紧跟标点或结尾、
  * 前面不能是「不」，避免把「我认为」「我认识」「我认同」「我认可」「我认真」「我认出」「我认定」等正常词误判成口癖。
  */
 class ConcessionGuard : SendMessageHook {
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || context.wasFlagged(FLAGGED) || !CONCESSION_REGEX.containsMatchIn(context.text)) {
+        if (context.hasAssignedWork || context.wasFlagged(FLAGGED) || !CONCESSION_REGEX.containsMatchIn(context.text)) {
             return SendMessageDecision.Allow
         }
         context.flag(FLAGGED)
@@ -113,13 +113,13 @@ class ConcessionGuard : SendMessageHook {
 }
 
 /**
- * 拦截「不是…而是…」「是…不是…」「不是…是…」固定对比模板（单次运行最多拦一次，focus 期间跳过）。
+ * 拦截「不是…而是…」「是…不是…」「不是…是…」固定对比模板（单次运行最多拦一次，本轮有受托工作时跳过）。
  *
  * 绝大多数 LLM 都容易高频产出这类固定转折句式，常见于无意义的铺垫。
  */
 class RigidContrastGuard : SendMessageHook {
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || context.wasFlagged(FLAGGED) || !RIGID_CONTRAST_REGEX.containsMatchIn(context.text)) {
+        if (context.hasAssignedWork || context.wasFlagged(FLAGGED) || !RIGID_CONTRAST_REGEX.containsMatchIn(context.text)) {
             return SendMessageDecision.Allow
         }
         context.flag(FLAGGED)
@@ -152,14 +152,14 @@ class RigidContrastGuard : SendMessageHook {
  * 关键字门控命中后调用 [SystemOneClient] 审查草稿是否包含防御性写作或没人问的硬纠正。
  *
  * 主要针对 GPT 系列模型的防御性写作（「东坡语法」，如「仅凭这些还不能……」「但这不代表……」）。
- * 审查走 fail-open（接口失败或超时直接放行），单次运行最多拦截一次，focus 期间跳过。
+ * 审查走 fail-open（接口失败或超时直接放行），单次运行最多拦截一次，本轮有受托工作时跳过。
  */
 class DefensiveWritingGuard(
     private val systemOne: SystemOneClient,
     private val readMessages: suspend (replyToMessageId: String?, limit: Int) -> List<MessageSnapshot>,
 ) : SendMessageHook {
     override suspend fun beforeSend(context: SendMessageContext): SendMessageDecision {
-        if (context.inFocus || context.wasFlagged(FLAGGED)) return SendMessageDecision.Allow
+        if (context.hasAssignedWork || context.wasFlagged(FLAGGED)) return SendMessageDecision.Allow
         if (!GATE_REGEX.containsMatchIn(context.text)) return SendMessageDecision.Allow
 
         val reviewContext = readMessages(context.replyToMessageId, CONTEXT_MESSAGE_LIMIT)

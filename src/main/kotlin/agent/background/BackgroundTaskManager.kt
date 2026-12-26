@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentState
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
 import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
@@ -76,6 +77,7 @@ class BackgroundTaskManager(
         val id: Long,
         val toolName: String,
         val originalMotivation: String?,
+        val taskBasis: TaskBasis?,
         val intention: String?,
         val startedAt: Instant,
         val outputMaxBytes: Int,
@@ -121,6 +123,7 @@ class BackgroundTaskManager(
         intention: String?,
         foregroundWait: Duration,
         outputMaxBytes: Int,
+        taskBasis: TaskBasis? = null,
         onBackgrounded: (ActiveBackgroundTask) -> Unit = {},
         block: suspend () -> ToolOutcome,
     ): RunOrBackgroundResult {
@@ -166,11 +169,12 @@ class BackgroundTaskManager(
         // 3. 超时仍未完成：登记为受管后台任务
         val managed = try {
             if (closed.get()) throw CancellationException("BackgroundTaskManager is closed")
-            val taskId = store.recordStarted(toolName, originalMotivation, intention, startedAt)
+            val taskId = store.recordStarted(toolName, originalMotivation, intention, startedAt, taskBasis)
             ManagedTask(
                 id = taskId,
                 toolName = toolName,
                 originalMotivation = originalMotivation,
+                taskBasis = taskBasis,
                 intention = intention,
                 startedAt = startedAt,
                 outputMaxBytes = outputMaxBytes,
@@ -308,6 +312,7 @@ class BackgroundTaskManager(
                 taskId = managed.id,
                 tool = managed.toolName,
                 originalMotivation = managed.originalMotivation,
+                taskBasis = managed.taskBasis,
                 intention = managed.intention,
                 outputFile = outputPath,
                 elapsedSec = (now - managed.startedAt).inWholeSeconds.coerceAtLeast(0L),
@@ -395,6 +400,7 @@ class BackgroundTaskManager(
                         taskId = managed.id,
                         toolName = managed.toolName,
                         originalMotivation = managed.originalMotivation,
+                        taskBasis = managed.taskBasis,
                         intention = managed.intention,
                         startedAt = managed.startedAt,
                         status = status,
@@ -448,6 +454,7 @@ class BackgroundTaskManager(
         id = id,
         toolName = toolName,
         originalMotivation = originalMotivation,
+        taskBasis = taskBasis,
         intention = intention,
         startedAt = startedAt,
         liveSummary = runCatching { progress.currentLiveSummary() }.getOrDefault(""),

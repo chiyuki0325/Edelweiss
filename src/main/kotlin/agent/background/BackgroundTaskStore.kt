@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.background
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.Sequencer
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Instant
@@ -14,6 +15,7 @@ interface BackgroundTaskStore {
         originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
+        taskBasis: TaskBasis? = null,
     ): Long
 
     /** 任务进入终态时写盘或记账，返回完整记录。 */
@@ -23,6 +25,7 @@ interface BackgroundTaskStore {
         originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
+        taskBasis: TaskBasis? = null,
         status: BackgroundTaskStatus,
         completedAt: Instant,
         finalSummary: String,
@@ -44,6 +47,7 @@ class InMemoryBackgroundTaskStore(
         originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
+        taskBasis: TaskBasis?,
     ): Long = nextTaskId.incrementAndGet()
 
     override suspend fun recordFinished(
@@ -52,6 +56,7 @@ class InMemoryBackgroundTaskStore(
         originalMotivation: String?,
         intention: String?,
         startedAt: Instant,
+        taskBasis: TaskBasis?,
         status: BackgroundTaskStatus,
         completedAt: Instant,
         finalSummary: String,
@@ -62,6 +67,7 @@ class InMemoryBackgroundTaskStore(
         agentId = agentId,
         toolName = toolName,
         originalMotivation = originalMotivation,
+        taskBasis = taskBasis,
         intention = intention,
         status = status,
         startedAt = startedAt,

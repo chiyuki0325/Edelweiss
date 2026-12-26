@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.events
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.background.appendTaskMotivation
 import ink.chyk.edelweiss.agent.timeline.TimelineEntry
 import ink.chyk.edelweiss.llm.LlmInputContent
@@ -28,6 +29,7 @@ sealed interface RuntimeEventPayload {
         val tool: String,
         @SerialName("original_motivation") val originalMotivation: String? = null,
         val intention: String? = null,
+        @SerialName("task_basis") val taskBasis: TaskBasis? = null,
         @SerialName("output_file") val outputFile: String? = null,
         @SerialName("elapsed_sec") val elapsedSec: Long,
         @SerialName("no_output_sec") val noOutputSec: Long? = null,
@@ -61,6 +63,7 @@ data class RuntimeEvent(
     val at: Instant,
 ) : TimelineEntry {
     val type: String get() = payload.type
+    val taskBasis get() = (payload as? RuntimeEventPayload.TaskStillRunning)?.taskBasis
 
     override fun toMessages(): List<LlmMessage> = listOf(
         LlmMessage.User(listOf(LlmInputContent.Text(renderXml()))),
@@ -80,7 +83,7 @@ data class RuntimeEvent(
                     append(" no-output-for=\"${formatDurationCompact(idle)}\"")
                 }
                 append(" t=\"$timestamp\">\n")
-                appendTaskMotivation(current.originalMotivation, current.intention)
+                appendTaskMotivation(current.originalMotivation, current.intention, current.taskBasis)
                 if (!current.outputFile.isNullOrBlank()) {
                     append("<output-file>${escapeXmlText(current.outputFile)}</output-file>\n")
                 }

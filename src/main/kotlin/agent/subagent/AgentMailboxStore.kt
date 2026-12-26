@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.subagent
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.RecordTimeline
 import ink.chyk.edelweiss.agent.timeline.Sequencer
@@ -14,7 +15,7 @@ interface AgentMailboxStore {
     suspend fun insert(from: String, to: String, type: AgentMessageType, content: String): AgentMessage
 
     /** 写 task 行：先插占位行拿到主键，回填 to_agent，同一事务；返回这封任务信。 */
-    suspend fun insertTask(from: String, content: String): AgentMessage
+    suspend fun insertTask(from: String, content: String, taskBasis: TaskBasis? = null): AgentMessage
 
     /** 恢复指定收件人尚未压缩的来信。 */
     suspend fun load(agentId: String, after: Long): List<AgentMessage>
@@ -44,6 +45,9 @@ class InMemoryAgentMailboxStore(
             from = from,
             to = to,
             type = type,
+            taskBasis = messages.firstOrNull {
+                it.type == AgentMessageType.TASK && it.to == from && it.from == to
+            }?.taskBasis,
             content = content,
             at = clock.now(),
         )
@@ -51,7 +55,11 @@ class InMemoryAgentMailboxStore(
         message
     }
 
-    override suspend fun insertTask(from: String, content: String): AgentMessage = mutex.withLock {
+    override suspend fun insertTask(
+        from: String,
+        content: String,
+        taskBasis: TaskBasis?,
+    ): AgentMessage = mutex.withLock {
         val id = nextId.incrementAndGet()
         val childId = "sa-$id"
         val message = AgentMessage(
@@ -60,6 +68,7 @@ class InMemoryAgentMailboxStore(
             from = from,
             to = childId,
             type = AgentMessageType.TASK,
+            taskBasis = taskBasis,
             content = content,
             at = clock.now(),
         )

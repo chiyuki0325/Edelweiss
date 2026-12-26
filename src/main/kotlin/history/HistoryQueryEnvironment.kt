@@ -314,12 +314,12 @@ class HistoryQueryEnvironment(
         )
         executeDdl(
             connection,
-            "CREATE TEMP VIEW \"$messagesInner\" AS SELECT seq, from_agent, type, content, at_ns " +
+            "CREATE TEMP VIEW \"$messagesInner\" AS SELECT seq, from_agent, type, task_basis, content, at_ns " +
                 "FROM main.agent_messages WHERE to_agent = ${sqlLiteral(agentId)}",
         )
         executeDdl(
             connection,
-            "CREATE TEMP VIEW \"$tasksInner\" AS SELECT id, completed_seq, tool_name, original_motivation, intention, status, " +
+            "CREATE TEMP VIEW \"$tasksInner\" AS SELECT id, completed_seq, tool_name, original_motivation, task_basis, intention, status, " +
                 "started_at_ns, completed_at_ns, final_summary, output_path " +
                 "FROM main.background_tasks WHERE agent_id = ${sqlLiteral(agentId)} AND completed_seq IS NOT NULL",
         )
@@ -338,7 +338,7 @@ class HistoryQueryEnvironment(
             connection,
             """
             CREATE TEMP VIEW "agent_messages" AS
-            SELECT seq, from_agent, type, content, _ed_fmt_ns(at_ns) AS at,
+            SELECT seq, from_agent, type, task_basis, content, _ed_fmt_ns(at_ns) AS at,
                    at_ns / 1000000000 AS at_sec
             FROM temp."$messagesInner"
             """.trimIndent(),
@@ -347,7 +347,7 @@ class HistoryQueryEnvironment(
             connection,
             """
             CREATE TEMP VIEW "background_tasks" AS
-            SELECT id, completed_seq AS seq, tool_name, original_motivation, intention, status,
+            SELECT id, completed_seq AS seq, tool_name, original_motivation, task_basis, intention, status,
                    _ed_fmt_ns(started_at_ns) AS started_at,
                    _ed_fmt_ns(completed_at_ns) AS completed_at,
                    completed_at_ns / 1000000000 AS completed_at_sec,

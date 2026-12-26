@@ -21,11 +21,11 @@
 <text class="s" x="104" y="48">由 AgentRegistry 按配方装配</text>
 <rect class="b" x="32" y="66" width="528" height="60"/>
 <text class="m" x="48" y="92">tools</text>
-<text class="s" x="48" y="112">send_message、enter_focus、bash、stay_silent、kill_task</text>
+<text class="s" x="48" y="112">send_message、bash、stay_silent、kill_task</text>
 <rect class="n" x="32" y="140" width="528" height="66"/>
 <text class="m" x="48" y="166">tempStates</text>
 <text class="k" x="150" y="166">每次启动清空</text>
-<text class="k" x="48" y="190">focus_mode、guard 标记</text>
+<text class="k" x="48" y="190">assigned_work、guard 标记</text>
 <rect class="b" x="32" y="220" width="528" height="220"/>
 <text class="m" x="48" y="246">AgentLoop</text>
 <text class="s" x="136" y="246">状态机 IDLE / REASONING / ACTING / AFTER_STEP</text>
@@ -63,7 +63,7 @@
 <text class="s" x="740" y="318">state.agent</text>
 <rect class="b" x="626" y="334" width="342" height="56"/>
 <text class="m" x="642" y="358">ChatAgentScheduler</text>
-<text class="s" x="642" y="378">读 agent.tempStates["focus_mode"]</text>
+<text class="s" x="642" y="378">读 agent.tempStates["assigned_work"]</text>
 <rect class="b" x="626" y="402" width="342" height="56"/>
 <text class="m" x="642" y="426">ChatTimeline</text>
 <text class="s" x="642" y="446">保存聊天条目和成员信息</text>

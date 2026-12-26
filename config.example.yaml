@@ -157,7 +157,7 @@ chats:
           # 主聊天模型使用 toolChoice: FORCE 时，压缩器需要这个字段返回摘要，须设为 true
           recordReason: true
         sendMessage:
-          # 非 focus 模式、不含代码块/引用块时的单条消息字节上限；设为 null 关闭限制
+          # 本轮无受托工作、不含代码块/引用块时的单条消息字节上限；设为 null 关闭限制
           maxBytes: 512
         reactMessage:
           # 在平台允许的 reaction 列表上再排除这些 emoji；默认配置排除 😁 和 🖕，不写时不做本地排除

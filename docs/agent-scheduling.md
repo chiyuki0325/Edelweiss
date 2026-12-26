@@ -74,7 +74,7 @@
    - 取消防抖定时器、停止等待，直接调用父类 `requestRun(trigger, interrupt = interruptInFlight)`；`batchDeadlineMs` 保留到这一轮结算，和普通消息属于同一批。
 3. **运行中到达普通消息**：
    - **不调用 `requestRun()`**（避免结算时立刻重跑而跳过防抖），只记下待防抖标记和这批消息的最大 `seq`；仅在 `interruptInFlight && now < batchDeadlineMs` 时调用父类 `interrupt()`；
-   - `canInterrupt()` 覆写为 `agent.tempStates[FOCUS_MODE] != true`，focus 模式下不打断；
+   - `canInterrupt()` 覆写为 `agent.tempStates[ASSIGNED_WORK] != true`，本轮有受托工作时不打断；
    - 若成功打断，结算时 `onRunSettled(true)` 保留 `batchDeadlineMs` 并按 `typingExtendMs` 重排防抖定时器，同时记录 `interruptedAfterStepId`（供尾部提示词通过 `isInterruptedAfterStep()` 提示未完成工具循环）；
    - 若正常结束，`onRunSettled(false)` 将待防抖批次的最大序号与已处理位置比较。已经处理过就撤掉等待，否则继续防抖。
 4. **防抖期间被其他源（如后台任务）提前拉起**：

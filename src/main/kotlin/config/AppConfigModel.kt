@@ -339,7 +339,7 @@ data class StaySilentToolConfig(
 /**
  * `send_message` 工具配置。
  *
- * [maxBytes] 为非 focus 模式下普通文本的 UTF-8 字节上限（含代码块或引用块时豁免），设为 null 时不限长。
+ * [maxBytes] 为本轮无受托工作时普通文本的 UTF-8 字节上限（含代码块或引用块时豁免），设为 null 时不限长。
  */
 data class SendMessageToolConfig(
     val maxBytes: Int? = DEFAULT_MAX_BYTES,
@@ -358,7 +358,7 @@ data class SendMessageToolConfig(
  *
  * 发送后滑动窗口启发式与 `<human-likeness>` 尾部提示词反馈出自
  * https://github.com/Menci/Cahciua （旧 Edelweiss 的上游）；
- * 发送前硬拦截守卫在 focus 模式下自动跳过，且单次运行内每种最多拦截一次。
+ * 发送前硬拦截守卫在本轮有受托工作时自动跳过，且单次运行内每种最多拦截一次。
  */
 data class HumanLikenessConfig(
     /** 拦截含「确实」的草稿（主要针对 DeepSeek V4 系列高频口癖）。 */

@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.persistence
 
+import ink.chyk.edelweiss.agent.TaskBasis
 import ink.chyk.edelweiss.agent.subagent.AgentMailboxStore
 import ink.chyk.edelweiss.agent.subagent.AgentMessage
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
@@ -16,6 +17,7 @@ import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
@@ -42,7 +44,13 @@ class AgentMessageRepository(
         transaction(database) {
             val seq = sequences.nextInTransaction()
             val atNs = at.toEpochNanos()
+            val basis = AgentMessagesTable.select(AgentMessagesTable.taskBasis)
+                .where { AgentMessagesTable.toAgent eq from }
+                .andWhere { AgentMessagesTable.fromAgent eq to }
+                .andWhere { AgentMessagesTable.type eq AgentMessageType.TASK.wireName }
+                .firstOrNull()?.get(AgentMessagesTable.taskBasis)
             val id = AgentMessagesTable.insert {
+                it[taskBasis] = basis
                 it[AgentMessagesTable.seq] = seq
                 it[fromAgent] = from
                 it[toAgent] = to
@@ -56,6 +64,7 @@ class AgentMessageRepository(
                 from = from,
                 to = to,
                 type = type,
+                taskBasis = TaskBasis.parse(basis),
                 content = content,
                 at = instantFromEpochNanos(atNs),
             )
@@ -63,12 +72,17 @@ class AgentMessageRepository(
     }
 
     /** 写 task 行并返回这封任务信；占位与回填在同一事务里。 */
-    override suspend fun insertTask(from: String, content: String): AgentMessage = withContext(Dispatchers.IO) {
+    override suspend fun insertTask(
+        from: String,
+        content: String,
+        taskBasis: TaskBasis?,
+    ): AgentMessage = withContext(Dispatchers.IO) {
         val at = clock.now()
         transaction(database) {
             val seq = sequences.nextInTransaction()
             val atNs = at.toEpochNanos()
             val rowId = AgentMessagesTable.insert {
+                it[AgentMessagesTable.taskBasis] = taskBasis?.wireName
                 it[AgentMessagesTable.seq] = seq
                 it[fromAgent] = from
                 it[toAgent] = ""
@@ -81,7 +95,10 @@ class AgentMessageRepository(
                 it[toAgent] = childId
             }
             check(updated == 1) { "Cannot backfill task message: id=$rowId" }
-            AgentMessage(rowId, seq, from, childId, AgentMessageType.TASK, content, instantFromEpochNanos(atNs))
+            AgentMessage(
+                rowId, seq, from, childId, AgentMessageType.TASK, content, instantFromEpochNanos(atNs),
+                taskBasis = taskBasis,
+            )
         }
     }
 
@@ -113,6 +130,7 @@ class AgentMessageRepository(
 
     private fun toMessage(row: ResultRow): AgentMessage = AgentMessage(
         id = row[AgentMessagesTable.id],
+        taskBasis = TaskBasis.parse(row[AgentMessagesTable.taskBasis]),
         seq = row[AgentMessagesTable.seq],
         from = row[AgentMessagesTable.fromAgent],
         to = row[AgentMessagesTable.toAgent],

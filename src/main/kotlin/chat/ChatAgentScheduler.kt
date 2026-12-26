@@ -1,11 +1,11 @@
 package ink.chyk.edelweiss.chat
 
+import ink.chyk.edelweiss.agent.ASSIGNED_WORK
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentScheduler
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.HoldReason
 import ink.chyk.edelweiss.agent.RunTrigger
-import ink.chyk.edelweiss.chat.tools.FOCUS_MODE
 import ink.chyk.edelweiss.config.DebounceConfig
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
@@ -155,7 +155,7 @@ class ChatAgentScheduler(
         if (agent.state.value > AgentState.IDLE) {
             // 正在运行：只考虑掐断，不提交运行请求。这一轮的消息已经在上下文里，
             // 提交请求会让它在结算时立刻重跑，把防抖整个跳过。
-            // 不打断时（ACTING / focus / 已过批次上限）什么都不做，结算后由 onRunSettled 续上防抖。
+            // 不打断时（ACTING / 受托工作 / 已过批次上限）什么都不做，结算后由 onRunSettled 续上防抖。
             if (interruptInFlight && nowMs < deadlineMs) interrupt()
         } else {
             scheduleWaitLocked(extend = extendNextWait || debounceWaiting)
@@ -174,8 +174,8 @@ class ChatAgentScheduler(
 
     //region 扩展点实现
 
-    /** focus 模式下不再掐断：那一轮正在按计划埋头做事。 */
-    override fun canInterrupt(): Boolean = agent.tempStates[FOCUS_MODE] != true
+    /** 本轮有受托工作时，聊天消息不再掐断推理。 */
+    override fun canInterrupt(): Boolean = agent.tempStates[ASSIGNED_WORK] != true
 
     /**
      * 这一轮启动时，把已经随 `snapshot()` 进入本轮的消息所对应的防抖态收掉。

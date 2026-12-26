@@ -8,7 +8,7 @@ data class SendMessageContext(
     val text: String,
     val replyToMessageId: String?,
     val hasAttachments: Boolean,
-    val inFocus: Boolean,
+    val hasAssignedWork: Boolean,
     val canReact: Boolean,
     /** 本次运行期间的临时状态；各 guard 的「单次运行最多拦一次」标记写在这里。 */
     val states: TemporaryStates,
