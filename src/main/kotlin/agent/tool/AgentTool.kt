@@ -92,6 +92,8 @@ data class ToolOutcome(
     val content: List<LlmInputContent>,
     val stillWorking: Boolean = false,
     val isError: Boolean = false,
+    /** 仅供 stepExt 汇总，不会拼入工具结果正文。 */
+    val ext: JsonObject? = null,
 ) {
     companion object {
         fun text(
@@ -108,8 +110,10 @@ data class ToolOutcome(
             element: JsonElement,
             stillWorking: Boolean = true,
             isError: Boolean = false,
-        ): ToolOutcome = text(
-            text = element.toString(),
+            ext: JsonObject? = null,
+        ): ToolOutcome = ToolOutcome(
+            content = listOf(LlmInputContent.Text(element.toString())),
+            ext = ext,
             stillWorking = stillWorking,
             isError = isError,
         )

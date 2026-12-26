@@ -241,7 +241,7 @@ function assess(messages) {
 }
 ```
 
-`messages` 按从旧到新排列，包含刚发出的消息。每项有原文 `text`、是否有受托工作 `hasAssignedWork`、是否带附件 `hasAttachments` 和回复目标 `replyToMessageId`（没有时为 `null`）。脚本同步返回给模型看的反馈字符串，或返回 `undefined`。最新一次发送产生的脚本反馈只在下一次构建尾部提示词时使用一次。内置格式提醒仍按原窗口统计。
+`messages` 按从旧到新排列，包含刚发出的消息。每项有原文 `text`、是否有受托工作 `hasAssignedWork`、是否带附件 `hasAttachments` 和回复目标 `replyToMessageId`（没有时为 `null`）。脚本同步返回给模型看的反馈字符串，或返回 `undefined`。最新一次发送产生的脚本反馈随下一步模型请求送出。请求前刷新快照会保留这批反馈。[查询命中和反馈记录](../src/main/kotlin/database/README.md#存储边界)。内置格式提醒仍按原窗口统计。
 
 脚本在同一 Worker 内逐个执行，每次都有新的 `node:vm` 上下文。只加载自己信任且审阅过的本地代码。脚本可以看到消息原文，返回文字会进入模型提示词。脚本超时或报错时查看桥接端日志，已发出的消息仍算发送成功。
 

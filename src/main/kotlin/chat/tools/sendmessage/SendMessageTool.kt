@@ -20,6 +20,7 @@ import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
@@ -172,9 +173,12 @@ fun sendMessageTool(
         ),
     )
 
+    var ext: JsonObject? = null
     for (hook in hooks) {
         try {
-            hook.afterSend(hookContext, messageId)
+            hook.afterSend(hookContext, messageId)?.let { fields ->
+                ext = JsonObject(ext.orEmpty() + fields)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -188,6 +192,7 @@ fun sendMessageTool(
             put("message_id", messageIds.modelVisibleId(messageId))
         },
         stillWorking = args.stillWorking ?: false,
+        ext = ext,
     )
 }
 

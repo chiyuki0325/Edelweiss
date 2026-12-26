@@ -1,12 +1,16 @@
 package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
+import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.config.HumanLikenessConfig
 import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
+import ink.chyk.edelweiss.llm.LlmCall
+import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.util.escapeXmlText
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -80,7 +84,7 @@ class HumanLikenessTracker(
     private val config: HumanLikenessConfig,
     private val windowSize: Int = DEFAULT_WINDOW_SIZE,
     private val jsBridge: JsBridgeClient? = null,
-) : SendMessageHook {
+) : SendMessageHook, AgentHook {
     init {
         require(config.userScripts.isEmpty() || jsBridge != null) { "humanLikeness.userScripts 需要配置 jsBridge" }
         require(windowSize > 0) { "windowSize must be positive" }
@@ -102,11 +106,17 @@ class HumanLikenessTracker(
 
     private val recent = ArrayDeque<MessageAssessment>(windowSize)
 
-    private var scriptFeedback = emptyList<String>()
+    @Serializable
+    private data class ScriptFeedback(val script: String, val feedback: String) {
+        fun xml() = "<feature>${escapeXmlText(feedback)}</feature>"
+    }
 
-    override suspend fun afterSend(context: SendMessageContext, messageId: MessageId) {
+    private var scriptFeedback = emptyList<ScriptFeedback>()
+    private var delivered = emptyList<String>()
+
+    override suspend fun afterSend(context: SendMessageContext, messageId: MessageId): JsonObject? {
         val message = ScriptMessage(context.text, context.hasAssignedWork, context.hasAttachments, context.replyToMessageId)
-        val window = record(message) ?: return
+        val window = record(message) ?: return null
         val params = buildJsonObject {
             put("scripts", Json.encodeToJsonElement(config.userScripts))
             put("messages", Json.encodeToJsonElement(window))
@@ -114,16 +124,41 @@ class HumanLikenessTracker(
         val result = withTimeoutOrNull(2_000) {
             requireNotNull(jsBridge).call("userscript", "assess", params)
         } ?: error("UserScript assessment timed out")
-        val feedback = Json.decodeFromJsonElement<List<String>>(result)
+        val feedback = Json.decodeFromJsonElement<List<ScriptFeedback>>(result)
         synchronized(this) {
             // 等待 RPC 时可能已经有新消息发出，或会话已清空窗口。
             if (recent.lastOrNull()?.message === message) scriptFeedback = feedback
+        }
+        if (feedback.isEmpty()) return null
+        return buildJsonObject { put("userscript_hits", Json.encodeToJsonElement(feedback.map { it.script })) }
+    }
+
+    // 压缩可能丢弃已渲染的快照，等请求使用尾部提示词时才消费这批反馈。
+    override suspend fun beforeLlmCall(call: LlmCall, attempt: Int): LlmCall {
+        if (attempt == 0) synchronized(this) {
+            val tail = (call.messages.lastOrNull() as? LlmMessage.Developer)?.content
+            delivered = scriptFeedback.filter { tail?.contains(it.xml()) == true }.map { it.script }
+            scriptFeedback = emptyList()
+        }
+        return call
+    }
+
+    @Synchronized
+    override fun stepExt(toolExt: Map<String, JsonObject>): JsonObject? {
+        val hits = buildJsonObject {
+            for ((callId, fields) in toolExt) fields["userscript_hits"]?.let { put(callId, it) }
+        }
+        if (hits.isEmpty() && delivered.isEmpty()) return null
+        return buildJsonObject {
+            if (hits.isNotEmpty()) put("userscript_hits", hits)
+            if (delivered.isNotEmpty()) put("userscript_feedback", Json.encodeToJsonElement(delivered))
         }
     }
 
     @Synchronized
     fun clear() {
         recent.clear()
+        delivered = emptyList()
         scriptFeedback = emptyList()
     }
 
@@ -155,7 +190,6 @@ class HumanLikenessTracker(
             if (count >= threshold) word to count else null
         }
         val feedback = scriptFeedback
-        scriptFeedback = emptyList()
         if (featureCounts.isEmpty() && personaAlerts.isEmpty() && feedback.isEmpty()) return null
 
         return buildString {
@@ -164,9 +198,7 @@ class HumanLikenessTracker(
             append("\" window-size=\"")
             append(windowSize)
             append("\">\n")
-            for (text in feedback.distinct()) {
-                append("<feature>").append(escapeXmlText(text)).append("</feature>\n")
-            }
+            for (item in feedback.distinctBy { it.feedback }) appendLine(item.xml())
             for ((feature, count) in featureCounts) {
                 append("<feature name=\"")
                 append(feature.xmlName)

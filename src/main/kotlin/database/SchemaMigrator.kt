@@ -29,10 +29,11 @@ import org.slf4j.LoggerFactory
  * - v8 -> v9：移除旧模型用量小时桶，由 model_requests 记录新请求。
  * - v9 -> v10：由 openDatabase 创建 agent_runs 和 agent_errors。
  * - v10 / v11 -> v12：后台任务、心跳和子代理消息改用工作元数据。
+ * - v12 -> v13：agent_steps 增加可空的 ext 列。
  */
 internal object SchemaMigrator {
     private val logger = LoggerFactory.getLogger(javaClass)
-    internal const val SCHEMA_VERSION = 12
+    internal const val SCHEMA_VERSION = 13
 
     /** 需要按时间线顺序重新编号的表，以及判断它是否已经是新结构的列。 */
     private val timelineMarkers = mapOf(
@@ -144,6 +145,12 @@ internal object SchemaMigrator {
             connection.executeSql("PRAGMA user_version = 9")
         }
         if (version < 12) migrateToV12(connection)
+        if (version < 13) {
+            val columns = connection.columnNames("agent_steps")
+            if (columns.isNotEmpty() && "ext" !in columns) {
+                connection.executeSql("ALTER TABLE agent_steps ADD COLUMN ext TEXT")
+            }
+        }
         return shouldVacuum
     }
 

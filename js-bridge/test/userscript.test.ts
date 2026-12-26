@@ -22,7 +22,8 @@ test('附和提醒区分短附和、句中确认与受托回答', async t => {
   const assess = (text: string, hasAssignedWork = false) => module.dispatch('assess', {
     scripts: ['agreement'], messages: [{ text: '确实挺难的' }, { text, hasAssignedWork }],
   });
-  assert.notDeepEqual(await assess('那确实难受'), []);
+  const hits = await assess('那确实难受');
+  assert.ok(Array.isArray(hits) && hits.length === 1 && hits[0].script === 'agreement' && hits[0].feedback);
   assert.deepEqual(await assess('编译出的汇编里确实只有循环'), []);
   assert.deepEqual(await assess('确实有这个配置', true), []);
 });

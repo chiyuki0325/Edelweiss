@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
 import ink.chyk.edelweiss.agent.TemporaryStates
+import kotlinx.serialization.json.JsonObject
 
 /** 单次发送或编辑交给各个 [SendMessageHook] 审查或记录的上下文。 */
 data class SendMessageContext(
@@ -40,5 +41,5 @@ sealed interface SendMessageDecision {
 interface SendMessageHook {
     suspend fun beforeSend(context: SendMessageContext): SendMessageDecision = SendMessageDecision.Allow
 
-    suspend fun afterSend(context: SendMessageContext, messageId: MessageId) {}
+    suspend fun afterSend(context: SendMessageContext, messageId: MessageId): JsonObject? = null
 }

@@ -396,7 +396,7 @@ class AgentLoop(
 
             // 纯文本直接结束的分支也落一个完整的空结果 step，与工具分支合流到 step 后的 hook 再退出。
             val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
-            val toolResults = if (toolCalls.isEmpty()) {
+            val outcomes = if (toolCalls.isEmpty()) {
                 emptyList()
             } else {
                 // 兜底：即使底层实现未先发出 ToolCallDelta，执行工具前也必须处于 ACTING。
@@ -409,7 +409,11 @@ class AgentLoop(
                 }
             }
 
-            val completed = context.completeStep(step, toolResults)
+            val toolResults = outcomes.mapIndexed { index, outcome ->
+                StepEntry.ToolResult(toolCalls[index].callId, outcome.content, outcome.stillWorking)
+            }
+            val ext = collectStepExt(toolCalls, outcomes)
+            val completed = context.completeStep(step.copy(ext = ext), toolResults)
             stepCount++
 
             val stopRequested = runAfterStep(StepCompletion(snapshot, completed, result.usage)) == StepDecision.Stop
@@ -644,12 +648,12 @@ class AgentLoop(
         seq: Long,
         calls: List<LlmOutputContent.ToolCall>,
         toolsByName: Map<String, AgentTool>,
-    ): List<StepEntry.ToolResult> {
-        val results = AtomicReferenceArray<StepEntry.ToolResult>(calls.size)
+    ): List<ToolOutcome> {
+        val results = AtomicReferenceArray<ToolOutcome>(calls.size)
         val batch = ArrayList<PreparedToolCall>(calls.size)
 
         suspend fun reject(index: Int, call: LlmOutputContent.ToolCall, message: String, cause: Throwable? = null) {
-            results.set(index, errorToolResult(call.callId, message))
+            results.set(index, ToolOutcome.error(message))
             runRepository?.issue(
                 id, runId, "validation", call.name,
                 cause?.let { ExecutionError.from(it, llm.config.apiKey) }
@@ -720,13 +724,22 @@ class AgentLoop(
         return List(calls.size) { index -> checkNotNull(results.get(index)) }
     }
 
-    private fun errorToolResult(callId: String, message: String): StepEntry.ToolResult {
-        val outcome = ToolOutcome.error(message, stillWorking = true)
-        return StepEntry.ToolResult(
-            callId = callId,
-            content = outcome.content,
-            stillWorking = outcome.stillWorking,
-        )
+    private suspend fun collectStepExt(
+        calls: List<LlmOutputContent.ToolCall>,
+        outcomes: List<ToolOutcome>,
+    ): JsonObject? {
+        val toolExt = buildMap {
+            outcomes.forEachIndexed { index, outcome ->
+                outcome.ext?.let { put(calls[index].callId, it) }
+            }
+        }
+        val fields = buildMap {
+            for (hook in hooks) {
+                val ext = runHook(hook, "stepExt") { it.stepExt(toolExt) } ?: continue
+                putAll(ext)
+            }
+        }
+        return fields.takeIf { it.isNotEmpty() }?.let(::JsonObject)
     }
 
     //endregion
@@ -735,7 +748,7 @@ class AgentLoop(
 
     private suspend fun executePrepared(
         item: PreparedToolCall,
-        results: AtomicReferenceArray<StepEntry.ToolResult>,
+        results: AtomicReferenceArray<ToolOutcome>,
     ) {
         currentCoroutineContext().ensureActive()
         val call = item.call
@@ -776,14 +789,7 @@ class AgentLoop(
 
         val finalOutcome = outputLimiter.limitOutcome(call.name, rawOutcome, toolOutputMaxBytes)
 
-        results.set(
-            item.index,
-            StepEntry.ToolResult(
-                callId = call.callId,
-                content = finalOutcome.content,
-                stillWorking = finalOutcome.stillWorking,
-            ),
-        )
+        results.set(item.index, finalOutcome)
     }
 
     /**

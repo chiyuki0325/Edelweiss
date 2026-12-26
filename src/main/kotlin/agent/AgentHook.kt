@@ -124,6 +124,9 @@ interface AgentHook {
     /** 按模型写出顺序提供本步通过校验的调用，此时所有泳道都还没有启动。 */
     suspend fun beforeTools(calls: List<ValidatedToolCall>) {}
 
+    /** 工具全部完成后，按 callId 汇总工具内部数据，随本步一起写入 ext。 */
+    fun stepExt(toolExt: Map<String, JsonObject>): JsonObject? = null
+
     /**
      * 每个 step 落盘之后调用，此时 [AgentLoop] 处于不可打断的 [AgentState.AFTER_STEP]。
      * 返回 [StepDecision.Stop] 时本次运行就此收尾。

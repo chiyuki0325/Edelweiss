@@ -26,7 +26,7 @@ parentPort.on('message', ({ id, scripts, input }) => {
       if (result === undefined) continue;
       if (isPromise(result)) result.catch(() => {});
       if (typeof result !== 'string') throw new TypeError('assess must return a string or undefined');
-      if (result.trim()) feedback.push(result.trim());
+      if (result.trim()) feedback.push({ script: name, feedback: result.trim() });
     } catch (error) {
       console.error(`UserScript ${name} failed: ${error?.message ?? String(error)}`);
     }
