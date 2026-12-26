@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.llm.responses
 
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.*
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
@@ -299,6 +300,11 @@ class ResponsesApi(
         call.system?.let { put("instructions", it) }
         if (call.tools.isNotEmpty()) {
             put("tools", toolsAsResponsesJson(call.tools))
+        }
+        when (model.toolChoice) {
+            ToolChoice.FORCE -> put("tool_choice", "required")
+            ToolChoice.NONE -> put("tool_choice", "none")
+            else -> Unit
         }
         put("stream", true)
     }

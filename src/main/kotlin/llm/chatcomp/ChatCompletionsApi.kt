@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.llm.chatcomp
 
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.*
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
@@ -162,6 +163,11 @@ class ChatCompletionsApi(
         )
         if (call.tools.isNotEmpty()) {
             put("tools", toolsAsChatJson(call.tools))
+        }
+        when (model.toolChoice) {
+            ToolChoice.FORCE -> put("tool_choice", "required")
+            ToolChoice.NONE -> put("tool_choice", "none")
+            else -> Unit
         }
         put("stream", true)
         put(

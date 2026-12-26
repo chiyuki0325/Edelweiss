@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent.compaction
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.config.ToolChoice
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -23,6 +24,13 @@ data class AgentCompactionSpec(
      * 聊天会覆盖成自己的群聊摘要模板，因为它对消息格式和引用有额外要求。
      */
     val instructionPrompt: suspend (Agent) -> String = { HANDOFF_INSTRUCTION_PROMPT },
+    /**
+     * 主模型配了 [ToolChoice.FORCE] 时，借哪个工具的哪个字符串参数承载纯文本摘要。
+     *
+     * FORCE 下提供商不允许纯文本，摘要只能放进一次工具调用的参数里；工具列表又必须和刚才的 step 完全一致
+     * （见 [ContextCompactor]），所以只能借用调用方工具列表里已有的工具。FORCE 下组装时校验工具和参数，其他模式忽略此项。
+     */
+    val forcedSummaryTool: ForcedSummaryTool? = null,
     /** 压缩失败时的最大尝试次数（含首次）；用完后本轮 run 不再重试。 */
     val maxAttempts: Int = 3,
     /** 两次重试之间的等待时间。 */
@@ -53,3 +61,11 @@ data class AgentCompactionSpec(
         """.trimIndent()
     }
 }
+
+/** 借来承载纯文本摘要的工具，见 [AgentCompactionSpec.forcedSummaryTool]。 */
+data class ForcedSummaryTool(
+    /** 工具名，必须在工具列表里存在。 */
+    val name: String,
+    /** 接收摘要的字符串参数名，必须在该工具的参数 schema 里声明。 */
+    val argument: String,
+)

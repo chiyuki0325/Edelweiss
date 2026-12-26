@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
@@ -546,6 +547,37 @@ class ResponsesApiBehaviorTest {
     }
 
     /**
+     * 来源：OR-SPEC#tool_choice。
+     * 依据：none 禁止模型调用工具，但 tools 定义仍留在请求中供上下文使用。
+     */
+    @Test
+    fun `tool choice none is sent with the tool definitions intact`() = withResponsesApi(
+        response = sse(
+            """
+            |response.completed
+            |{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"no tool"}]}]}}
+            """.trimMargin(),
+        ),
+        toolChoice = ToolChoice.NONE,
+    ) { api, requestBodies ->
+        api.execute(
+            LlmCall(
+                messages = listOf(user("answer directly")),
+                tools = listOf(
+                    LlmTool(
+                        name = "lookup",
+                        parameters = buildJsonObject { put("type", "object") },
+                    ),
+                ),
+            ),
+        ).toList()
+
+        val body = requestBodies.single().jsonObject
+        assertEquals("none", body["tool_choice"]?.jsonPrimitive?.content)
+        assertEquals("lookup", body["tools"]!!.jsonArray.single().jsonObject["name"]?.jsonPrimitive?.content)
+    }
+
+    /**
      * 来源：OAI-OPENAPI#Message.content、#RefusalContent；OAI-CONVERSATION。
      * 依据：完整 output 回放时，refusal 内容块必须保持 refusal 类型。
      */
@@ -675,6 +707,7 @@ class ResponsesApiBehaviorTest {
     private fun withResponsesApi(
         response: String,
         developerRole: Boolean? = null,
+        toolChoice: ToolChoice? = null,
         block: suspend (ResponsesApi, List<JsonObject>) -> Unit,
     ) {
         val requestBodies = mutableListOf<JsonObject>()
@@ -698,7 +731,8 @@ class ResponsesApiBehaviorTest {
                     apiKey = "test-key",
                     model = "test-model",
                     apiFormat = ModelApiFormat.RESPONSES,
-                ).let { if (developerRole == null) it else it.copy(useDeveloperRole = developerRole) },
+                ).let { if (developerRole == null) it else it.copy(useDeveloperRole = developerRole) }
+                    .copy(toolChoice = toolChoice),
                 transport = SseHttpTransport(client),
                 json = json,
             )

@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.llm.messages
 
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.*
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
@@ -259,6 +260,23 @@ class AnthropicMessagesApi(
                     },
                 ),
             )
+        }
+        when (model.toolChoice) {
+            ToolChoice.FORCE -> put(
+                "tool_choice",
+                buildJsonObject {
+                    put("type", "any")
+                },
+            )
+
+            ToolChoice.NONE -> put(
+                "tool_choice",
+                buildJsonObject {
+                    put("type", "none")
+                },
+            )
+
+            else -> Unit
         }
         put("stream", true)
     }

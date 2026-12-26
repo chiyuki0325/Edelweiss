@@ -29,7 +29,11 @@ import ink.chyk.edelweiss.agent.subagent.spawnAgentTool
 import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.StepJournal
 import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
+import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
+import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
 import ink.chyk.edelweiss.agent.tool.toLlmTool
+import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -317,7 +321,7 @@ class AgentRegistry(
             chatId = spec.chatId,
             tools = tools,
             tempStates = agent.tempStates,
-            hooks = hooks + budgetHook,
+            hooks = hooks + budgetHook + localToolChoiceHook(id, llm.config, spec.localToolChoice),
             maxSteps = spec.maxSteps,
             toolOutputMaxBytes = spec.toolOutputMaxBytes,
             outputLimiter = spec.outputLimiter,
@@ -330,6 +334,24 @@ class AgentRegistry(
         // getting everything together... Bang!
         agent.assemble(context, loop, tools, backgroundTasks, compactor, runtimeEvents)
         return agent
+    }
+
+    /** 按配方与模型配置解析出真正生效的本地策略；协议层自己能处理的 FORCE / NONE 不需要 hook。 */
+    private fun localToolChoiceHook(
+        agentId: String,
+        model: ModelConfig,
+        policy: LocalToolChoicePolicy,
+    ): List<AgentHook> {
+        val toolChoice = when (policy) {
+            LocalToolChoicePolicy.Inherit -> model.toolChoice
+            LocalToolChoicePolicy.Disabled -> null
+            is LocalToolChoicePolicy.Override -> policy.toolChoice
+        }
+        return if (toolChoice == ToolChoice.LOCAL_FORCE || toolChoice == ToolChoice.LOCAL_NONE) {
+            listOf(LocalToolChoiceHook(agentId, toolChoice, model.localForceMaxRetries))
+        } else {
+            emptyList()
+        }
     }
 
     companion object {

@@ -41,8 +41,8 @@
 <text class="s" x="76" y="258">ContextBudgetHook</text>
 <text class="s" x="76" y="278">内含 ContextCompactor</text>
 <rect class="b" x="292" y="236" width="184" height="58"/>
-<text class="s" x="304" y="258">AgentSpec.hooks</text>
-<text class="s" x="304" y="278">业务钩子</text>
+<text class="s" x="304" y="258">LocalToolChoiceHook</text>
+<text class="s" x="304" y="278">本地工具选择约束</text>
 
 <rect class="b" x="36" y="328" width="228" height="108"/>
 <text class="m" x="50" y="352">AgentContext</text>

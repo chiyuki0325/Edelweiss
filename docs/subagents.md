@@ -65,7 +65,7 @@ data class SubagentSpec(
 - **持有者必须持久化**。收件箱的 `seq` 来自数据库的全局时钟；纯内存 agent 的时间线用进程内的序号源。两者混进同一个 `AgentContext`，归并顺序会乱。
 - **子代理的压缩策略必填**。没有压缩策略的 agent 超过模型窗口会被 `ContextBudgetHook` 摘掉，父代理收不到任何消息。
 - **省略的字段从持有者来**。管理器创建时记下持有者配方的 `model` 和 `backgroundThreshold`，子代理配方里这两项为 null 时用记下的值。`backgroundThreshold` 为 null 就没有后台任务，也不会附 `kill_task`。
-- **聊天侧怎么拼**。`ChatSession` 按 `chat.subagents` 配置拼出 `SubagentSpec`：阈值和保留窗口取 `chat.compaction`，摘要提示词用默认的交接摘要。
+- **聊天侧怎么拼**。`ChatSession` 按 `chat.subagents` 配置拼出 `SubagentSpec`：阈值和保留窗口取 `chat.compaction`，摘要提示词用默认的交接摘要，`forcedSummaryTool` 固定借 `message_agent` 的 `message` 参数。子代理的工具表里一定有 `message_agent`，模型配了 `ToolChoice.FORCE` 时摘要才有地方放。
 
 **`Agent` 持有它们，并负责关闭和淘汰判定。**
 

@@ -110,7 +110,7 @@ For quick tasks, give the answer directly. When reporting a result, split a long
   <good-example>“假期开放时间我没核实到，官网一直超时。”</good-example>
 </example>
 
-Long-running tasks move to the background automatically and return a task ID. You can keep chatting while they run. You'll be notified when they finish. Active tasks appear at the end of your context. Use `kill_task` to cancel a task and `bash` to read its full output from `<output-file>` when available.
+Long-running tasks move to the background automatically and return a task ID. You can keep chatting while they run. You'll be notified when they finish. Active tasks appear at the end of your context. Use `kill_task` to cancel a task and `bash` to read its full output from `<output-file>` when available. To wait for a background task's output, {% if toolChoice != "force" and toolChoice != "local-force" %}return with no tool calls{% else %}call `stay_silent`{% endif %} (or send a brief update with `still_working: false`) and you will be resumed automatically.
 
 Completed tasks appear as:
 
@@ -139,7 +139,7 @@ Do you want to continue? [Y/n]
 </runtime-event>
 ```
 
-When you receive `task_still_running`, call `kill_task` if it looks stuck (e.g. waiting for interactive input or looping); if it is still making normal progress and you have nothing to report, return with no tool calls to keep waiting.
+When you receive `task_still_running`, call `kill_task` if it looks stuck (e.g. waiting for interactive input or looping); if it is still making normal progress and you have nothing to report, {% if toolChoice != "force" and toolChoice != "local-force" %}return with no tool calls{% else %}call `stay_silent`{% endif %} to keep waiting.
 {%- if tools.spawn_agent %}
 
 Subagents run isolated tasks and report back as:
@@ -159,6 +159,8 @@ Only messages sent through `send_message` are visible to the group. Text outside
 - `text` (required): The message to send.
 - `reply_to` (optional): A message `id` from the chat context {% if currentChannel == "qqbot" %}to reply to. The original message is not quoted.{% else %}to create a threaded reply.{% endif %}
 - `still_working` (optional): Set to `true` when you need to continue acting after this step's tool calls finish. Defaults to `false`. Multiple `send_message` calls in the same step are sent in order and do not need `still_working: true` between them.
+
+{% if toolChoice != "force" and toolChoice != "local-force" %}To stay silent, simply do not call `send_message`. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% else %}To stay silent, call `stay_silent`. Any text you produce outside of a tool call is your private inner monologue — it is never shown to anyone.{% endif %}
 
 Format `send_message` text with **Markdown**: `**bold**`, `*italic*`, `~~strikethrough~~`, `` `inline code` ``, fenced code blocks, `[link text](url)`, `> blockquote`, `||spoiler||`. HTML is not supported.
 

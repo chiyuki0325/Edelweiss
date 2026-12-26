@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.timeline.Timeline
 import ink.chyk.edelweiss.config.ModelConfig
+import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
@@ -34,6 +35,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.slf4j.LoggerFactory
 
 /** 一次自动压缩尝试的结果。 */
@@ -55,8 +59,14 @@ enum class CompactionOutcome {
  * 压缩由 [ContextBudgetHook] 在 step 边界触发，或由 [Agent.compact] 手动触发，都经 [compactionJob] 在后台执行：
  * 先从各 [Timeline] 切出前缀，直接发一次内部 [LlmCall] 生成摘要，交给 [AgentContext.applyCompaction] 持久化并更新内存。
  *
- * 压缩请求复用 [AgentSpec.model] 和普通 step 的工具定义、系统提示词，以共享前缀 KV 缓存。
- * 只接受非空的纯文本摘要；模型返回工具调用时重试，不执行工具。
+ * 摘要始终由主模型（`[AgentSpec.model]`）来写：保持 `tools -> system -> messages` 和 `tool_choice` 与刚才的 step 一致，以命中前缀 KV 缓存。
+ * `tool_choice` 来自模型配置，压缩请求走同一个 [LlmApi] 实例，所以自然一致。
+ *
+ * 摘要默认从纯文本里提取，模型输出 ToolCall 会被判为无效并重试。主模型配置了 [ToolChoice.FORCE] 时这条路走不通：
+ * 提供商强制工具调用、不允许纯文本。压缩请求不能改 `tool_choice`，也不能换 tools 列表：Anthropic 把 tools、system、
+ * messages 和 tool_choice 一起算作缓存键，改了其中任何一项，前面已经算热的缓存就失效了。
+ * 所以只能借调用方在 [AgentCompactionSpec.forcedSummaryTool] 里声明的工具，把摘要写进它的某个字符串参数，
+ * 再从 ToolCall 参数里取出来。因为不经过工具执行循环，这个调用没有副作用。
  */
 class ContextCompactor(
     private val context: AgentContext,
@@ -75,6 +85,21 @@ class ContextCompactor(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val safeWindowTokens: Long = safeContextWindow(contextWindowTokens)
     private val toolsTokens: Long = TokenEstimator.estimateTools(tools)
+
+    /** 只有提供商强制调用工具时才改变摘要的返回格式。 */
+    private val summaryTool: ForcedSummaryTool? = if (compactionLlm.config.toolChoice == ToolChoice.FORCE) {
+        val carrier = requireNotNull(spec.forcedSummaryTool) {
+            "Compaction with tool choice FORCE requires forcedSummaryTool: agentId=${context.agentId}"
+        }
+        val tool = tools.singleOrNull { it.name == carrier.name }
+        val properties = tool?.parameters?.get("properties") as? JsonObject
+        val argument = properties?.get(carrier.argument) as? JsonObject
+        require(argument?.get("type") == JsonPrimitive("string")) {
+            "Compaction with tool choice FORCE requires a string parameter ${carrier.name}.${carrier.argument} " +
+                "in the configured tools: agentId=${context.agentId}"
+        }
+        carrier
+    } else null
 
     init {
         require(contextWindowTokens > 0) { "contextWindowTokens must be positive" }
@@ -204,7 +229,7 @@ class ContextCompactor(
         if (cut == 0) throw NothingToCompactException("no frozen prefix outside the working window")
         val cutoffSeq = entries[cut - 1].seq
 
-        val instruction = instructionPrompt().trim()
+        val instruction = instructionPrompt().trim() + summaryTool?.let(::forcedSummaryInstruction).orEmpty()
         val instructionMessage = LlmMessage.Developer(instruction)
 
         // 按模型物理窗口的安全上限核算本次压缩能装下的前缀预算；
@@ -238,7 +263,7 @@ class ContextCompactor(
         onEvent(AgentEvent.CompactionStarted(attempt, previous, cutoffSeq, call))
         val assistant = execute(call, attempt)
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
-        val summary = extractPlainText(assistant)
+        val summary = summaryTool?.let { extractFromToolCall(assistant, it) } ?: extractPlainText(assistant)
 
         return CompactionCheckpoint(
             agentId = context.agentId,
@@ -258,6 +283,24 @@ class ContextCompactor(
             .trim()
         if (text.isEmpty()) throw CompactionInvalidOutputException("compaction model returned empty summary")
         return text
+    }
+
+    private fun extractFromToolCall(assistant: LlmMessage.Assistant, carrier: ForcedSummaryTool): String {
+        val calls = assistant.content.filterIsInstance<LlmOutputContent.ToolCall>()
+        val call = calls.singleOrNull()
+            ?: throw CompactionInvalidOutputException("compaction model returned ${calls.size} tool calls")
+        if (call.name != carrier.name) {
+            throw CompactionInvalidOutputException(
+                "compaction model called ${call.name} instead of ${carrier.name}",
+            )
+        }
+        val summary = ((call.arguments as? JsonObject)?.get(carrier.argument) as? JsonPrimitive)
+            ?.contentOrNull
+            ?.trim()
+        if (summary.isNullOrEmpty()) {
+            throw CompactionInvalidOutputException("${carrier.name} call carried no ${carrier.argument}")
+        }
+        return summary
     }
 
     private suspend fun recordFailure(stage: String, error: Exception) {
@@ -284,4 +327,8 @@ class ContextCompactor(
     private class NothingToCompactException(message: String) : Exception(message)
 
     private class CompactionInvalidOutputException(message: String) : Exception(message)
+
+    private fun forcedSummaryInstruction(carrier: ForcedSummaryTool): String =
+        "\n\nThis request requires a tool call. Call ${carrier.name} once and put the complete summary in " +
+            "its ${carrier.argument} argument. DO NOT WRITE THE SUMMARY AS PLAIN TEXT."
 }
