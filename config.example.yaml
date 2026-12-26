@@ -23,10 +23,10 @@ agentPoolSize:
 # 全局工具代理（web_search、web_fetch 和远程 MCP）。支持 http://host:port 和 socks5://host:port。
 # toolProxy: "socks5://127.0.0.1:1080"
 
-# 只有chats引用的平台才会启动；Bot和UserBot凭据仅配置在Node侧。
-# telegram:
+# 配置 jsBridge 后，应用会连接 Node。只有 chats 引用 Telegram 时才启动 Telegram 模块。
+# jsBridge:
 #   wsUrl: "ws://127.0.0.1:13002/"
-#   key: "${TELEGRAM_BRIDGE_KEY}"
+#   key: "${JS_BRIDGE_KEY}"
 #   requestTimeoutSec: 60
 
 # OneBot11 Universal反向WS，连接地址ws://127.0.0.1:13001/，消息格式选择数组。

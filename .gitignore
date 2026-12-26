@@ -6,6 +6,8 @@ build/
 /docs/local-prod.md
 /deploy.sh
 node_modules/
+/js-bridge/.env
+/js-bridge/session.txt
 /telegram-bridge/.env
 /telegram-bridge/session.txt
 !gradle/wrapper/gradle-wrapper.jar

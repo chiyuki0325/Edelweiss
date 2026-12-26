@@ -1,4 +1,5 @@
-import type { BridgeEvent, TelegramUser } from './types.js';
+import type { BridgeEvent } from './bridge.js';
+import type { TelegramUser } from './types.js';
 
 /** 防抖窗口：窗口内同一条反应的添加与撤销互相抵消，都不发布。 */
 const DEBOUNCE_MS = 500;

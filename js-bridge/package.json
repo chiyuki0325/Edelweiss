@@ -1,5 +1,5 @@
 {
-  "name": "edelweiss-telegram-bridge",
+  "name": "edelweiss-js-bridge",
   "private": true,
   "type": "module",
   "engines": {

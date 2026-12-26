@@ -77,12 +77,6 @@ export interface TelegramMessage {
   isAssociatedChannelPost?: boolean;
 }
 
-export interface BridgeEvent {
-  type: 'event';
-  name: string;
-  data: unknown;
-}
-
 export interface TelegramTyping {
   chatId: string;
   userId: string;

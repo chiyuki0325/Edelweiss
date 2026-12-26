@@ -1,5 +1,6 @@
+import type { BridgeEvent } from './bridge.js';
 import { partialRichMessage } from './types.js';
-import type { BridgeEvent, TelegramAttachment, TelegramMessage } from './types.js';
+import type { TelegramAttachment, TelegramMessage } from './types.js';
 
 // 两个入口给出的尺寸、下载凭据可能不同，富消息按正文中媒体的身份与顺序判重。
 const sameAttachments = (before: TelegramAttachment[], after: TelegramAttachment[]) =>

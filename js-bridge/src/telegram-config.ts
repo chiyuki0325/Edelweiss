@@ -1,8 +1,4 @@
-export const requiredEnv = (name: string): string => {
-  const value = process.env[name];
-  if (!value?.trim()) throw new Error(`Missing ${name}`);
-  return value;
-};
+import { requiredEnv } from './config.js';
 
 export const chatIdsFromEnv = (): Set<string> => {
   const chats = requiredEnv('TELEGRAM_CHAT_IDS').split(',').map(value => value.trim());
@@ -19,8 +15,3 @@ export const userbotConfig = () => {
     sessionFile: process.env.TELEGRAM_SESSION_FILE ?? 'session.txt',
   };
 };
-import { loadEnvFile } from 'node:process';
-
-try { loadEnvFile('.env'); } catch (error) {
-  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-}

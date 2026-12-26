@@ -6,7 +6,7 @@
 
 ```text
 聊天平台                                     Edelweiss 主进程（JVM）
-├─ Telegram ──► telegram-bridge (Node) ◄──WS──┤
+├─ Telegram ──► JS Bridge (Node)       ◄──WS──┤
 ├─ QQ (NapCat) ─────── 反向 WS ──────────────►├──► LLM API（主模型 + 视觉模型）
 └─ QQ 官方 Bot ─────── 官方网关 ──────────────►├──► ./data/edelweiss.db（SQLite）
                                               └──► ./data/media_cache/（附件缓存）
@@ -24,7 +24,7 @@
   - **Java 21**
   - **`ffmpeg` 与 `ffprobe`**：启用动图、视频贴纸或动态自定义表情描述时必需（静态图与 `.tgs` Lottie 贴纸不依赖 ffmpeg）。
 - **接入 Telegram 时额外需要**：
-  - **Node.js 22+** 与 **pnpm**（用于运行独立的 `telegram-bridge/` 进程）。
+  - **Node.js 22+** 与 **pnpm**（用于运行独立的 `js-bridge/` 进程）。
 - **从源码构建发行包时需要**：
   - **JDK 21**、**Node.js** 与 **pnpm**（构建时 Gradle 会自动打包 `inspector/` 前端并打进应用 JAR，运行发行包时无需单独启动前端，也不再需要 Node.js）。
 
@@ -95,9 +95,9 @@ models:
     model: "gpt-6-luna"
 
 # 2. 平台连接（按实际使用的平台保留对应区块即可）
-telegram:
+jsBridge:
   wsUrl: "ws://127.0.0.1:13002/"
-  key: "${TELEGRAM_BRIDGE_KEY}"
+  key: "${JS_BRIDGE_KEY}"
 
 # onebot:
 #   host: "127.0.0.1"
@@ -141,20 +141,20 @@ Java / Kotlin 生态完全没有好使的 MTProto 客户端，所以 Edelweiss �
 1. **准备桥接端配置**（需要 Node.js 22+ 与 pnpm）：
 
    ```bash
-   cd telegram-bridge
+   cd js-bridge
    pnpm install --frozen-lockfile
    cp .env.example .env
    ```
 
-   编辑 `telegram-bridge/.env`：
+   编辑 `js-bridge/.env`：
 
    | 变量 | 说明 |
    |---|---|
    | `TELEGRAM_BOT_TOKEN` | 从 BotFather 获取的 Bot Token |
-   | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | UserBot 的 MTProto 凭据，从 https://my.telegram.org/apps 获取。不 |
-   | `TELEGRAM_BRIDGE_KEY` | 自行生成的随机密钥，需与 Kotlin 侧 `telegram.key` 一致 |
+   | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | UserBot 的 MTProto 凭据，从 https://my.telegram.org/apps 获取。 |
+   | `JS_BRIDGE_KEY` | 自行生成的随机密钥，需与 Kotlin 侧 `jsBridge.key` 一致 |
    | `TELEGRAM_CHAT_IDS` | 允许接入的 Telegram 原始 chat ID，逗号分隔（如 `-1001234567890`）；未列出的群不会推送也无法访问 |
-   | `TELEGRAM_BRIDGE_HOST` / `TELEGRAM_BRIDGE_PORT` | 桥接端监听地址，默认 `127.0.0.1:13002` |
+   | `JS_BRIDGE_HOST` / `JS_BRIDGE_PORT` | 桥接端监听地址，默认 `127.0.0.1:13002` |
    | `TELEGRAM_SESSION_FILE` | UserBot 登录会话文件路径，默认当前目录 `session.txt` |
 
 2. **首次交互登录 UserBot**：
@@ -172,8 +172,8 @@ Java / Kotlin 生态完全没有好使的 MTProto 客户端，所以 Edelweiss �
    ```
 
 4. **配置 Kotlin 侧**：
-   - 在 `config.yaml` 中配置 `telegram` 区块，并在 `chats` 中添加 `"telegram:<原始chat ID>"`（与 `TELEGRAM_CHAT_IDS` 里的 ID 对应）。
-   - **Kotlin 进程不会读取 `telegram-bridge/.env`**，需要在启动 Edelweiss 的环境中单独提供 `TELEGRAM_BRIDGE_KEY`（或直接填进 `config.yaml`）。
+   - 在 `config.yaml` 中配置 `jsBridge` 区块，并在 `chats` 中添加 `"telegram:<原始chat ID>"`（与 `TELEGRAM_CHAT_IDS` 里的 ID 对应）。
+   - **Kotlin 进程不会读取 `js-bridge/.env`**，需要在启动 Edelweiss 的环境中单独提供 `JS_BRIDGE_KEY`（或直接填进 `config.yaml`）。
    - 如果希望 agent 收到群里的 emoji 表态（reaction）更新，需要给 Bot 授予群管理员权限。
    - 跨机器部署时，不要把明文 WS/HTTP 暴露到公网；请在桥接端前加一层支持 WebSocket 和 HTTP 文件上传的 TLS 反向代理，Kotlin 侧改填 `wss://...`。
 
@@ -230,11 +230,11 @@ OneBot 11 使用 **Universal 反向 WebSocket**：由 Edelweiss 监听端口，N
 
 ### 启动与验证
 
-准备好 `config.yaml` 和环境变量后启动主程序（如果接入了 Telegram，先确认 `telegram-bridge` 已经在运行）：
+准备好 `config.yaml` 和环境变量后启动主程序（如果配置了 jsBridge，先确认 `js-bridge` 已经在运行）：
 
 ```bash
 export OPENAI_API_KEY="sk-..."
-export TELEGRAM_BRIDGE_KEY="..."   # 接入 Telegram 时
+export JS_BRIDGE_KEY="..."   # 配置 jsBridge 时
 ./bin/edelweiss                    # 源码运行用 ./gradlew run
 ```
 
@@ -267,7 +267,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-如果同时部署了 `telegram-bridge`，建议把它也做成单独的 systemd 服务，启动时先起桥接端再起主服务，停服时先停主服务再停桥接端。
+如果同时部署了 `js-bridge`，建议把它也做成单独的 systemd 服务，启动时先起桥接端再起主服务，停服时先停主服务再停桥接端。
 
 ---
 

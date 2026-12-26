@@ -24,7 +24,8 @@ data class AppConfig(
     val agentPoolSize: Map<String, Int> = emptyMap(),
     // key为mcpServers里的条目名；只有被chats引用的条目才会连接。
     val mcpServers: Map<String, McpServerConfig> = emptyMap(),
-    val telegram: TelegramConfig? = null,
+    val jsBridge: JsBridgeConfig? = null,
+    val telegram: JsBridgeConfig? = null, // 兼容原有连接配置
     val onebot: OneBotConfig? = null,
     val qqbot: QQBotConfig? = null,
     // key为统一chat ID，如telegram:-100123、onebot:123、onebot:private:456、qqbot:group:xxx、qqbot:c2c:xxx；同时决定要启动哪些平台。
@@ -511,18 +512,18 @@ data class OneBotConfig(
         "OneBotConfig(accessToken=***, host=$host, port=$port, requestTimeoutSec=$requestTimeoutSec)"
 }
 
-data class TelegramConfig(
+data class JsBridgeConfig(
     val wsUrl: String,
     val key: String,
     val requestTimeoutSec: Long = 60,
 ) {
     init {
-        require(wsUrl.startsWith("ws://") || wsUrl.startsWith("wss://")) { "telegram.wsUrl必须是WS地址" }
-        require(key.isNotBlank()) { "telegram.key不能为空" }
-        require(requestTimeoutSec > 0) { "telegram.requestTimeoutSec必须为正数" }
+        require(wsUrl.startsWith("ws://") || wsUrl.startsWith("wss://")) { "jsBridge.wsUrl必须是WS地址" }
+        require(key.isNotBlank()) { "jsBridge.key不能为空" }
+        require(requestTimeoutSec > 0) { "jsBridge.requestTimeoutSec必须为正数" }
     }
 
-    override fun toString(): String = "TelegramConfig(key=***, requestTimeoutSec=$requestTimeoutSec)"
+    override fun toString(): String = "JsBridgeConfig(key=***, requestTimeoutSec=$requestTimeoutSec)"
 }
 
 /**
