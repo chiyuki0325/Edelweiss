@@ -84,10 +84,23 @@ function StepOutput({ node }: { node: Item }) {
   ) : null
 }
 
-export function Steps({ node }: { node: Item }) {
+export function useHistory(node: Item) {
+  const [opened, setOpened] = useState(false)
+  const steps = usePage(node, 'steps')
+  const runs = usePage(node, 'runs', undefined, opened)
+  return { steps, runs, openRuns: () => setOpened(true) }
+}
+
+function ArchivedSteps({ node }: { node: Item }) {
+  const history = useHistory(node)
+  return <Steps node={node} history={history} />
+}
+
+export function Steps({ node, history }: { node: Item; history: ReturnType<typeof useHistory> }) {
   const [view, setView] = useState<'steps' | 'runs'>('steps')
   const [pages, set] = useState<number[]>([])
-  const result = usePage(node, view, pages.at(-1))
+  const older = usePage(node, view, pages.at(-1), pages.length > 0)
+  const result = pages.length ? older : history[view]
   return (
     <>
       <TabList
@@ -96,6 +109,7 @@ export function Steps({ node }: { node: Item }) {
         onTabSelect={(_, d) => {
           if (d.value === view) return
           set([])
+          if (d.value === 'runs') history.openRuns()
           setView(d.value === 'runs' ? 'runs' : 'steps')
         }}
       >
@@ -343,7 +357,7 @@ export function Mailbox({ node, pick }: { node: Item; pick: (id: string) => void
       <>
         <Button onClick={() => set(undefined)}>返回信箱</Button>
         <h3>{archive}</h3>
-        <Steps key={archive} node={{ ...node, key: archive }} />
+        <ArchivedSteps key={archive} node={{ ...node, key: archive }} />
       </>
     )
   return (

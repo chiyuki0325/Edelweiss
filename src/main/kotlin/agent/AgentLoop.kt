@@ -255,7 +255,7 @@ class AgentLoop(
             try {
                 runRepository?.begin(execution.id, id, chatId, startedAt, reasons)
                 for ((hook, error) in startErrors) recordHookError(hook, "onRunStart", error)
-                emitEvent(AgentEvent.RunStarted(reasons))
+                emitEvent(AgentEvent.RunStarted(reasons, execution.id))
                 lastResult.set(runToResult())
             } catch (error: CancellationException) {
                 // 取消异常要继续往上抛给协程框架
@@ -291,7 +291,7 @@ class AgentLoop(
                 else -> RunResult(null, RunEndReason.FAILED)
             }
             // 锁已经释放，监听器里可以直接调 start() / interrupt()。
-            emitEvent(AgentEvent.RunEnded(result.reason, result.error?.toString(), context.handledUpToSeq))
+            emitEvent(AgentEvent.RunEnded(result.reason, result.error?.toString(), context.handledUpToSeq, execution.id))
             completion.complete(result)
         }
         run = job

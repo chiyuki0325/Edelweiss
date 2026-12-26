@@ -29,11 +29,12 @@ internal data class Subscription(
 internal class InspectorConnection(
     private val chatId: String? = null,
     private val owner: (String) -> String? = { null },
+    private val history: suspend (InspectorEvent) -> JsonObject? = { null },
     private val detach: (InspectorConnection) -> Unit,
 ) : AutoCloseable {
     private val agents = mutableSetOf<String>()
     private val chats = mutableSetOf<String>()
-    private val outbox = Channel<() -> JsonObject>(256)
+    private val outbox = Channel<suspend () -> JsonObject>(256)
     val frames = outbox.receiveAsFlow().map { it() }
 
     @Synchronized
@@ -41,7 +42,10 @@ internal class InspectorConnection(
         if (chatId != null && update.chatId != chatId) return
         val detailed = if (update.agentId != null) update.agentId in agents else update.chatId in chats
         if (!detailed && (update.event is AgentEvent.RequestDelta || update.scheduler != null)) return
-        enqueue { update.toJson(detailed) }
+        enqueue {
+            val records = if (detailed && update.event != null) history(update) else null
+            update.toJson(detailed, records)
+        }
     }
 
     private var previousActivity = emptyMap<String, ActivityPreview>()
@@ -126,7 +130,7 @@ internal class InspectorConnection(
         }
     }
 
-    private fun enqueue(frame: () -> JsonObject) {
+    private fun enqueue(frame: suspend () -> JsonObject) {
         // 慢客户端需要重连并重新取得初始状态，不能让 agent 等待浏览器。
         if (outbox.trySend(frame).isFailure) outbox.close()
     }

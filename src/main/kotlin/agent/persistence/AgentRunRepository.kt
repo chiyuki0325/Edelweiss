@@ -142,10 +142,12 @@ class AgentRunRepository(private val database: Database) {
     suspend fun latest(
         agentId: String, before: Long? = null, limit: Int = 25, from: Instant? = null, until: Instant? = null,
         abnormalOnly: Boolean = false,
+        runId: String? = null,
     ): List<RunRecord> = withContext(Dispatchers.IO) {
         transaction(database) {
             val query = Runs.selectAll().where { Runs.agentId eq agentId }
             if (before != null) query.andWhere { Runs.id less before }
+            if (runId != null) query.andWhere { Runs.runId eq runId }
             if (abnormalOnly) {
                 query.andWhere { Runs.endReason inList listOf("FAILED", "MAX_STEPS", "STOPPED", "INTERRUPTED") }
                 query.andWhere { Runs.failedRequestId.isNull() }
@@ -158,9 +160,11 @@ class AgentRunRepository(private val database: Database) {
 
     suspend fun errors(
         agentId: String, runIds: List<String>? = null, from: Instant? = null, until: Instant? = null, limit: Int? = null,
+        callId: String? = null,
     ): List<AgentError> = withContext(Dispatchers.IO) {
         transaction(database) {
             val query = Errors.selectAll().where { Errors.agentId eq agentId }
+            if (callId != null) query.andWhere { Errors.callId eq callId }
             if (runIds != null) query.andWhere { Errors.runId inList runIds }
             if (from != null) query.andWhere { Errors.atNs greaterEq from.toEpochNanos() }
             if (until != null) query.andWhere { Errors.atNs less until.toEpochNanos() }

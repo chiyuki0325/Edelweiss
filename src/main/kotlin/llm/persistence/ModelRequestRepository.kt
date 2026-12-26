@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.ModelRequestsTable as Requests
 import ink.chyk.edelweiss.database.toEpochNanos
 import ink.chyk.edelweiss.llm.RequestStatus
+import ink.chyk.edelweiss.llm.RequestPurpose
 import ink.chyk.edelweiss.util.ExecutionError
 import java.sql.Connection
 import kotlin.time.Clock
@@ -131,6 +132,9 @@ class ModelRequestRepository(private val database: Database) {
         before: Long? = null,
         limit: Int = 25,
         issuesOnly: Boolean = false,
+        seq: Long? = null,
+        attempt: Int? = null,
+        purpose: RequestPurpose? = null,
     ): List<RequestRecord> = withContext(Dispatchers.IO) {
         transaction(database) {
             val query = Requests.selectAll()
@@ -139,6 +143,9 @@ class ModelRequestRepository(private val database: Database) {
             if (from != null) query.andWhere { Requests.startedAtNs greaterEq from.toEpochNanos() }
             if (until != null) query.andWhere { Requests.startedAtNs less until.toEpochNanos() }
             if (before != null) query.andWhere { Requests.id less before }
+            if (purpose != null) query.andWhere { Requests.purpose eq purpose.name }
+            if (seq != null) query.andWhere { Requests.seq eq seq }
+            if (attempt != null) query.andWhere { Requests.attempt eq attempt }
             if (issuesOnly) query.andWhere { Requests.status inList listOf("FAILED", "RETRIED", "INTERRUPTED") }
             query.orderBy(Requests.id to SortOrder.DESC).limit(limit).map(::record)
         }

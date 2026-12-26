@@ -241,6 +241,12 @@ const tasks = (list: Task[], task: Task, start: boolean) => [
   ...(start ? [task] : []),
 ]
 
+function mergeRows<T extends { id: number }>(rows: T[], incoming: T[]) {
+  const merged = new Map(rows.map((row) => [row.id, row]))
+  for (const row of incoming) merged.set(row.id, row)
+  return [...merged.values()].sort((a, b) => b.id - a.id)
+}
+
 type Changes = { [K in Page]?: (data: Pages[K], u: Update) => Pages[K] }
 const changes: Changes = {
   context: (data, u) => u.event?.request ?? data,
@@ -248,13 +254,19 @@ const changes: Changes = {
     const e = u.event
     const next = { ...data }
     if (u.state) next.state = u.state
+    if (u.records?.run && (!data.lastRun || u.records.run.id >= data.lastRun.id)) next.lastRun = u.records.run
+    if (u.records && 'failure' in u.records) next.failure = u.records.failure ?? null
     if (e?.request) {
+      next.attempt = e.request.attempt
       next.lastRequestSeq = e.request.structured.seq
       next.readUpToSeq = e.request.structured.readUpToSeq
     }
     if (e?.cacheUsage) next.cacheUsage = e.cacheUsage
     if (e?.type === 'requestCompleted' || e?.type === 'compactionCompleted') next.failure = null
-    if (e?.step) next.lastCompletedStepId = e.step.id
+    if (e?.step) {
+      next.lastCompletedStepId = e.step.id
+      next.hasUnfinishedToolLoop = e.step.entries.some((entry) => entry.type === 'tool_result' && entry.stillWorking)
+    }
     if (e?.task) next.activeTasks = tasks(data.activeTasks, e.task, e.type === 'taskStarted')
     if (e?.type === 'compactionStarted') next.compacting = true
     if (e?.type === 'compactionCompleted' || (e?.type === 'compactionFailed' && !e.willRetry))
@@ -271,12 +283,47 @@ const changes: Changes = {
     }
   },
   steps(data, u) {
-    const step = u.event?.step
-    if (!step) return data
-    const rows = [step, ...data.steps.filter((s) => s.seq !== step.seq)].sort((a, b) => b.seq - a.seq)
-    return rows.length > 25
-      ? { ...data, steps: rows.slice(0, 25), nextBefore: rows[24].seq }
-      : { ...data, steps: rows }
+    const records = u.records
+    const step = u.event?.step ?? records?.abortedStep
+    if (!step && !records) return data
+    const run = records?.run
+    const abnormal = run?.endReason && run.endReason !== 'COMPLETED' && run.failedRequestId == null
+    const issues = records?.requests?.filter((r) => ['FAILED', 'RETRIED', 'INTERRUPTED'].includes(r.status)) ?? []
+    if (!step && !abnormal && !issues.length && !records?.errors?.length) return data
+    const rows = step
+      ? [step, ...data.steps.filter((s) => s.seq !== step.seq)].sort((a, b) => b.seq - a.seq)
+      : data.steps
+    const nextBefore = rows.length > 25 ? rows[24].seq : data.nextBefore
+    const from = nextBefore == null ? -Infinity : Date.parse(rows[24].stepStartedAt)
+    return {
+      steps: rows.slice(0, 25),
+      nextBefore,
+      issues: mergeRows(data.issues, issues).filter((r) => Date.parse(r.startedAt) >= from).slice(0, 25),
+      errors: mergeRows(data.errors, records?.errors ?? []).filter((e) => Date.parse(e.at) >= from).slice(0, 25),
+      runs: mergeRows(data.runs, abnormal ? [run] : []).filter((r) => Date.parse(r.endedAt ?? r.startedAt) >= from).slice(0, 25),
+    }
+  },
+  runs(data, u) {
+    const records = u.records
+    if (!records) return data
+    const run = records.run
+    let rows = data.runs
+    if (run) {
+      const previous = rows.find((r) => r.id === run.id)
+      const current = { requests: [], errors: [], ...previous, ...run }
+      rows = mergeRows(rows, [current])
+    }
+    rows = rows.map((row) => {
+      const requests = records.requests?.filter((r) => r.runId === row.runId) ?? []
+      const errors = records.errors?.filter((e) => e.runId === row.runId) ?? []
+      if (!requests.length && !errors.length) return row
+      return {
+        ...row,
+        requests: mergeRows(row.requests, requests).reverse(),
+        errors: mergeRows(row.errors, errors),
+      }
+    })
+    return { runs: rows.slice(0, 25), nextBefore: rows.length > 25 ? rows[24].id : data.nextBefore }
   },
   tasks(data, u) {
     const task = u.event?.task
@@ -310,14 +357,16 @@ interface Result<T> {
   data?: T
   error?: string
 }
-export function usePage<K extends Page>(node: Item, page: K, before?: number) {
+export type PageResult<K extends Page> = Result<Pages[K]> & { reload: () => void }
+
+export function usePage<K extends Page>(node: Item, page: K, before?: number, enabled = true) {
   const [result, setResult] = useState<Result<Pages[K]>>({})
   const [retry, setRetry] = useState(0)
   const previousPath = useRef<string>(undefined)
   const ready = useFeed(() => (target(node) ? feed.ready === node.id : feed.status === '已连接'))
   const { id, key, instanceId } = node
   useEffect(() => {
-    if (!ready) return
+    if (!ready || !enabled) return
     const controller = new AbortController()
     const resource = page === 'client' || page === 'adapter' || page === 'chat' ? page + 's' : 'agents'
     const subpath = ['client', 'adapter', 'chat', 'info'].includes(page) ? '' : '/' + page
@@ -325,24 +374,9 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
     const apply = changes[page]
     const pending: Update[] = []
     let loaded = false
-    let refreshTimer = 0
     const off = feed.listen((u) => {
       if (before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
-      const type = u.event?.type
-      if (
-        ((page === 'steps' || page === 'info' || page === 'runs') &&
-          (type === 'requestFailed' ||
-            type === 'requestRetried' ||
-            type === 'compactionFailed' ||
-            (type === 'runEnded' && (page !== 'steps' || u.event?.reason !== 'COMPLETED')) ||
-            (page !== 'info' && type === 'toolCallEnded' && u.event?.isError))) ||
-        ((page === 'runs' || page === 'info') && type === 'runStarted') ||
-        (page === 'runs' && (type === 'requestCompleted' || type === 'compactionCompleted'))
-      ) {
-        if (!refreshTimer) refreshTimer = window.setTimeout(() => setRetry((i) => i + 1), 150)
-        return
-      }
       if (!apply) return
       if (!loaded) pending.push(u)
       else
@@ -370,10 +404,9 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number) {
       })
     return () => {
       off()
-      clearTimeout(refreshTimer)
       controller.abort()
     }
-  }, [ready, id, key, instanceId, page, before, retry])
+  }, [ready, id, key, instanceId, page, before, retry, enabled])
   return { ...result, reload: () => setRetry((i) => i + 1) }
 }
 

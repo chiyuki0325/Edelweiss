@@ -3,9 +3,13 @@ package ink.chyk.edelweiss.inspector
 import ink.chyk.edelweiss.EdelweissApp
 import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.AgentEvent
+import ink.chyk.edelweiss.agent.RunEndReason
+import ink.chyk.edelweiss.agent.timeline.StepStatus
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
+import ink.chyk.edelweiss.llm.RequestPurpose
 import ink.chyk.edelweiss.llm.persistence.ModelUsageBucket
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
@@ -271,6 +275,55 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         put("attempt", request?.attempt)
         put("activeTasks", json(agent.activeBackgroundTasks))
         put("tools", json(agent.tools.map { it.toLlmTool() }))
+    }
+
+    suspend fun records(update: InspectorEvent): JsonObject? {
+        val id = update.agentId ?: return null
+        val event = update.event
+        if (event is AgentEvent.RequestDelta) return null
+        return buildJsonObject {
+            when (event) {
+                is AgentEvent.RunStarted -> {
+                    val run = app.agentRuns.latest(id, limit = 1, runId = event.runId).firstOrNull() ?: return null
+                    put("run", json(run))
+                }
+                is AgentEvent.RunEnded -> {
+                    val run = app.agentRuns.latest(id, limit = 1, runId = event.runId).firstOrNull() ?: return null
+                    put("run", json(run))
+                    if (event.reason == RunEndReason.INTERRUPTED) {
+                        val step = app.agentSteps.latest(id, before = null, limit = 1).firstOrNull()
+                        if (step?.status == StepStatus.ABORTED && step.stepStartedAt >= run.startedAt)
+                            put("abortedStep", json(step))
+                    }
+                    if (event.reason != RunEndReason.COMPLETED)
+                        put("requests", json(app.modelRequests.forRuns(listOf(event.runId))))
+                    put("errors", json(app.agentRuns.errors(id, runIds = listOf(event.runId))))
+                }
+                is AgentEvent.RequestCompleted -> requestRecord(id, event.seq, event.attempt)
+                is AgentEvent.RequestFailed -> requestRecord(id, event.seq, event.attempt)
+                is AgentEvent.RequestRetried -> requestRecord(id, event.seq, event.attempt)
+                is AgentEvent.CompactionCompleted, is AgentEvent.CompactionFailed -> {
+                    val request = app.modelRequests.latest(
+                        agentId = id, purpose = RequestPurpose.COMPACTION, until = update.at, limit = 1,
+                    )
+                    put("requests", json(request))
+                    if (event is AgentEvent.CompactionFailed)
+                        put("errors", json(app.agentRuns.errors(id, until = update.at, limit = 1)))
+                }
+                is AgentEvent.ToolCallEnded -> {
+                    if (event.cancelled || (event.error == null && event.outcome?.isError != true)) return null
+                    put("errors", json(app.agentRuns.errors(id, callId = event.callId, limit = 1)))
+                }
+                else -> return null
+            }
+            if (event is AgentEvent.RequestFailed || event is AgentEvent.RequestRetried ||
+                event is AgentEvent.CompactionFailed || event is AgentEvent.RunEnded
+            ) put("failure", json(app.modelRequests.lastFailures(listOf(id))[id]))
+        }
+    }
+
+    private suspend fun JsonObjectBuilder.requestRecord(id: String, seq: Long, attempt: Int) {
+        put("requests", json(app.modelRequests.latest(agentId = id, seq = seq, attempt = attempt, limit = 1)))
     }
 
     suspend fun steps(id: String, before: Long?, limit: Int): JsonObject? {

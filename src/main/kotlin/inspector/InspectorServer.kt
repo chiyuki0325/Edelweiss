@@ -125,7 +125,7 @@ internal class InspectorServer(
                         this@webSocket.close()
                     }
                     try {
-                        events.connect(session) { app.agentRegistry.find(it)?.chatId }.use { it.serve(this, reports) }
+                        events.connect(session, queries) { app.agentRegistry.find(it)?.chatId }.use { it.serve(this, reports) }
                     } finally {
                         expiry.cancel()
                     }

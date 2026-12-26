@@ -203,6 +203,7 @@ export interface CacheUsage {
 export const percent = (read: number | null | undefined, total: number | undefined) =>
   read == null || !total ? '未上报' : ((read / total) * 100).toFixed(1) + '%'
 export interface RequestRecord {
+  runId: string | null
   id: number
   agentId: string | null
   modelName: string
@@ -221,6 +222,7 @@ export interface RequestRecord {
 }
 
 export interface AgentError {
+  runId: string | null
   id: number
   at: string
   source: 'tool' | 'validation' | 'hook' | 'compaction'
@@ -263,6 +265,8 @@ export interface AgentInfo {
   compacting: boolean
   lastCompletedStepId: number | null
   lastRequestSeq: number | null
+  attempt: number | null
+  hasUnfinishedToolLoop: boolean
   readUpToSeq: number
   handledUpToSeq: number
   activeTasks: Task[]
@@ -371,6 +375,13 @@ export interface Update {
   instanceId?: string
   at: string
   state?: string
+  records?: {
+    run?: RunRecord
+    abortedStep?: Step
+    failure?: RequestRecord | null
+    requests?: RequestRecord[]
+    errors?: AgentError[]
+  }
   event?: RuntimeEvent
 }
 export interface ActivityPreview {

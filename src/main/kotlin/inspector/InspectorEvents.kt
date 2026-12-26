@@ -34,13 +34,14 @@ internal data class InspectorEvent(
     val scheduler: ChatAgentScheduler.ChatSnapshot? = null,
     val at: Instant = Clock.System.now(),
 ) {
-    fun toJson(detailed: Boolean) = buildJsonObject {
+    fun toJson(detailed: Boolean, records: JsonObject? = null) = buildJsonObject {
         put("type", type)
         put("chatId", chatId)
         put("agentId", agentId)
         put("instanceId", instanceId)
         put("state", state?.name)
         put("at", at.toString())
+        if (records != null) put("records", records)
         if (type == "created") put("parentId", parentId)
         put("event", when {
             event != null -> event.toJson(detailed)
@@ -99,8 +100,8 @@ internal class InspectorEvents {
         topologyChanged.trySend(Unit)
     }
 
-    fun connect(session: InspectorSession, owner: (String) -> String?) =
-        InspectorConnection(session.chatId, owner) { connections.remove(it) }.also {
+    fun connect(session: InspectorSession, queries: InspectorQueries, owner: (String) -> String?) =
+        InspectorConnection(session.chatId, owner, queries::records) { connections.remove(it) }.also {
             connections += it
             refreshTopology()
             activityChanged.trySend(Unit)

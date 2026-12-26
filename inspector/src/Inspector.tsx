@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CalendarClockRegular,
   ChevronRightRegular,
@@ -14,7 +14,7 @@ import { RunFailure, runStatus } from './Runs'
 import { RequestFailure } from './ModelRequests'
 import { ActivityRows } from './Activity'
 import { ToolIcon } from './tools'
-import { feed, useFeed, usePage } from './live'
+import { feed, useFeed, usePage, type PageResult } from './live'
 import {
   adapterNames,
   capabilityNames,
@@ -31,25 +31,9 @@ import {
   type Item,
 } from './protocol'
 import { Block, Code, Copy, Empty, Field, Glyph, Raw, Section, Status, Tab, TabList } from './ui'
-import { Context, Load, Mailbox, Steps, Tasks } from './History'
+import { Context, Load, Mailbox, Steps, Tasks, useHistory } from './History'
 
 //region Agent 概览
-
-function RecentActivity({ node, open }: { node: Item; open: () => void }) {
-  const result = usePage(node, 'steps')
-  return (
-    <Block
-      name="最近活动"
-      action={
-        <button className="link" onClick={open}>
-          活动轨迹 <ChevronRightRegular />
-        </button>
-      }
-    >
-      <Load result={result}>{(page) => <ActivityRows page={page} view="recent" />}</Load>
-    </Block>
-  )
-}
 
 function Related({ node, graph, pick }: { node: Item; graph: Graph; pick: (id: string) => void }) {
   const adjacent = graph.edges.flatMap((e) => (e.to === node.id ? [e.from] : e.from === node.id ? [e.to] : []))
@@ -74,11 +58,13 @@ function Overview({
   node,
   info,
   steps,
+  recent,
   related,
 }: {
   node: Item
   info: AgentInfo
   steps: () => void
+  recent: PageResult<'steps'>
   related: ReactNode
 }) {
   const latest = info.cacheUsage.latest
@@ -146,7 +132,16 @@ function Overview({
         {related}
         <Raw value={info} />
       </div>
-      <RecentActivity node={node} open={steps} />
+      <Block
+        name="最近活动"
+        action={
+          <button className="link" onClick={steps}>
+            活动轨迹 <ChevronRightRegular />
+          </button>
+        }
+      >
+        <Load result={recent}>{(page) => <ActivityRows page={page} view="recent" />}</Load>
+      </Block>
       <Section name="可用工具" action={<small>{info.tools.length} 个</small>}>
         <div className="settings-list">
           {!info.tools.length && <Empty>未配置工具</Empty>}
@@ -186,17 +181,16 @@ function AgentPanel({
   pick: (id: string) => void
   related: ReactNode
 }) {
+  const info = usePage(node, 'info')
+  const history = useHistory(node)
   if (tab === 'context') return <Context node={node} />
-  if (tab === 'steps') return <Steps node={node} />
+  if (tab === 'steps') return <Steps node={node} history={history} />
   if (tab === 'tasks') return <Tasks node={node} />
   if (tab === 'mailbox') return <Mailbox node={node} pick={pick} />
-  return <AgentOverview node={node} related={related} steps={() => go('steps')} />
-}
-
-function AgentOverview({ node, related, steps }: { node: Item; related: ReactNode; steps: () => void }) {
-  const result = usePage(node, 'info')
   return (
-    <Load result={result}>{(info) => <Overview node={node} info={info} related={related} steps={steps} />}</Load>
+    <Load result={info}>
+      {(data) => <Overview node={node} info={data} related={related} steps={() => go('steps')} recent={history.steps} />}
+    </Load>
   )
 }
 function ChatPanel({ node }: { node: Item }) {
@@ -296,6 +290,8 @@ interface Props {
 }
 export function Inspector({ node, chart, pick }: Props) {
   const [tab, go] = useState('overview')
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => body.current?.scrollTo(0, 0), [tab])
   const heading = title(primaryChat(node, chart) ?? node)
   const tabs = node.kind === 'agent' ? ['overview', 'context', 'steps', 'tasks', 'mailbox'] : ['overview']
   const status = useFeed(() => feed.status)
@@ -327,7 +323,7 @@ export function Inspector({ node, chart, pick }: Props) {
           ))}
         </TabList>
       )}
-      <div className={'panel-body ' + (tab === 'overview' ? 'overview ' + node.kind : '')} key={tab}>
+      <div ref={body} className={'panel-body ' + (tab === 'overview' ? 'overview ' + node.kind : '')}>
         {status !== '已连接' && <div className="notice">实时连接已断开，正在重新连接</div>}
         {node.kind === 'agent' ? (
           <AgentPanel
