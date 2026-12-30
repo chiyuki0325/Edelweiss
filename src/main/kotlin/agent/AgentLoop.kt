@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
+import ink.chyk.edelweiss.agent.session.ItemRenderer
 import ink.chyk.edelweiss.agent.session.Session
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.agent.tool.AgentTool
@@ -67,6 +68,7 @@ class AgentLoop(
     private val session: Session,
     private val systemPrompt: String,
     private val observe: suspend (Session) -> Unit = {},
+    private val itemRenderer: ItemRenderer? = null,
     private val llm: LlmApi,
     private val chatId: String,
     val tools: List<AgentTool>,
@@ -359,7 +361,7 @@ class AgentLoop(
 
     private suspend fun requestCompletion(seq: Long, runId: String): LlmResult {
         var call = LlmCall(
-            input = session.context(llm.config.model).input(),
+            input = session.context(llm.config.model).input(itemRenderer),
             system = systemPrompt,
             tools = tools.map { it.toLlmTool() },
         )

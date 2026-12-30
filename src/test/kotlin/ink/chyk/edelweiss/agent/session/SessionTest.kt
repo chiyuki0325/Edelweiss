@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent.session
 
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
+import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
 import ink.chyk.edelweiss.agent.session.SessionEntry.Compaction
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.database.openDatabase
@@ -28,6 +29,22 @@ class SessionTest {
     private fun parse(raw: String) = ModelItem.fromJson(LlmJson.parseToJsonElement(raw).jsonObject)
 
     private fun SessionContext.wireInput() = LlmJson.parseToJsonElement(input().toString())
+
+    @Test
+    fun `application payloads cannot impersonate tool calls and need a renderer only at request time`() = runBlocking {
+        val payload = """{"type":"function_call","call_id":"a"}"""
+        val db = openDatabase(file)
+        for (session in listOf(InMemorySession("snow"), SqliteSession("snow", db))) {
+            session.append(ApplicationItem("example", payload))
+            val restored = if (session is SqliteSession) SqliteSession("snow", openDatabase(file)) else session
+            assertEquals(payload, (restored.history().single().entry as ApplicationItem).raw)
+            val context = restored.context("test")
+            assertTrue(context.unfinishedCalls().isEmpty())
+            assertFailsWith<IllegalStateException> { context.input() }
+            restored.compact(1, listOf(message("summary")))
+            assertEquals(1, restored.context("test").input().size)
+        }
+    }
 
     @Test
     fun `restart preserves calls without results and unmodeled response fields`() = runBlocking {

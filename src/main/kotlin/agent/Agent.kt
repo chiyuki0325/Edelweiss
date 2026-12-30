@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
 import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
+import ink.chyk.edelweiss.agent.session.ItemRenderer
 import ink.chyk.edelweiss.agent.session.Session
 import ink.chyk.edelweiss.agent.subagent.AgentMailboxStore
 import ink.chyk.edelweiss.agent.subagent.AgentMailbox
@@ -51,6 +52,7 @@ data class AgentSpec(
     val renderWorkMetadata: WorkMetadataRenderer = { "" },
     /** 在尚无结果的工具调用全部补齐后接收新输入。 */
     val observe: suspend (Session) -> Unit = {},
+    val itemRenderer: ItemRenderer? = null,
     val compaction: AgentCompactionSpec? = null,
 
     /** 模型的物理上下文窗口，默认沿用模型配置。 */

@@ -213,6 +213,7 @@ class AgentRegistry(
             session = session,
             systemPrompt = spec.systemPrompt(agent),
             observe = spec.observe,
+            itemRenderer = spec.itemRenderer,
             hooks = hooks,
             id = id,
             llm = llm,

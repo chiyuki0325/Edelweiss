@@ -13,11 +13,14 @@ AgentRegistry ── Agent ── Session ─┬─ InMemorySession
 `SessionEntry.ModelItem` 保存一条 Responses Item 的原始 JSON 文本。模型输出另记来源模型。
 换模型只在构造输入时过滤异源 reasoning，切回原模型仍能使用先前的记录。
 
+`SessionEntry.ApplicationItem` 保存应用定义的类型和 JSON。Session 可以直接追加和回查这些记录。
+构造请求时，agent 使用应用提供的 `ItemRenderer` 把每条应用记录转换成一条 Responses 消息。原生 Item 直接进入请求。
+
 工具调用与结果各占一条记录，通过 `call_id` 关联。历史允许出现尚无结果的调用。
 压缩不能覆盖待处理的调用，也不能把调用和结果分到切点两侧。
 
 `SessionEntry.Compaction` 记录覆盖到哪个条目，以及替代前缀中的消息。
-压缩记录有自己的追加位置，覆盖范围由 `through` 指定。模型输入由最近的替代前缀和未覆盖的模型条目组成。
+压缩记录有自己的追加位置，覆盖范围由 `through` 指定。模型输入由最近的替代前缀和未覆盖的条目组成。
 回查历史仍能取得已覆盖的原文。
 
 ## 工具调用和恢复
@@ -37,7 +40,7 @@ AgentRegistry ── Agent ── Session ─┬─ InMemorySession
 ## 外部事件
 
 聊天档案、子代理信件、运行时事件和后台任务各自独立保存。外部记录的 ID 只在来源内部使用。
-观察时将可见信息渲染成 Item 并追加到 Session。外部资料变化不会改写已追加的经历。
+观察时将可见信息投影成 Item 并追加到 Session。外部资料变化不会改写已追加的经历。
 
 ## 运行记录
 
