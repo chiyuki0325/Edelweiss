@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
+import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.config.HumanLikenessConfig
 import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
 import ink.chyk.edelweiss.util.escapeXmlText
@@ -81,7 +82,7 @@ class HumanLikenessTracker(
     private val config: HumanLikenessConfig,
     private val windowSize: Int = DEFAULT_WINDOW_SIZE,
     private val jsBridge: JsBridgeClient? = null,
-) : SendMessageHook {
+) : SendMessageHook, AgentHook {
     init {
         require(config.userScripts.isEmpty() || jsBridge != null) { "humanLikeness.userScripts 需要配置 jsBridge" }
         require(windowSize > 0) { "windowSize must be positive" }
@@ -108,6 +109,7 @@ class HumanLikenessTracker(
         fun xml() = "<feature>${escapeXmlText(feedback)}</feature>"
     }
 
+    private var changed = false
     private var scriptFeedback = emptyList<ScriptFeedback>()
 
     override suspend fun afterSend(context: SendMessageContext, messageId: MessageId): JsonObject? {
@@ -131,12 +133,14 @@ class HumanLikenessTracker(
 
     @Synchronized
     fun clear() {
+        changed = false
         recent.clear()
         scriptFeedback = emptyList()
     }
 
     @Synchronized
     private fun record(message: ScriptMessage): List<ScriptMessage>? {
+        changed = true
         if (recent.size >= windowSize) recent.removeFirst()
         recent.addLast(MessageAssessment(
             message = message,
@@ -147,9 +151,13 @@ class HumanLikenessTracker(
         return if (config.userScripts.isEmpty()) null else recent.map { it.message }
     }
 
-    /** 内置特征按窗口统计，脚本反馈只随下一次尾部提示词送出。 */
-    @Synchronized
-    fun renderXml(): String? {
+    override suspend fun feedback(): String? = synchronized(this) {
+        if (!changed) return@synchronized null
+        changed = false
+        renderXml()
+    }
+
+    private fun renderXml(): String? {
         if (recent.isEmpty()) return null
         val checkedCount = recent.size
 

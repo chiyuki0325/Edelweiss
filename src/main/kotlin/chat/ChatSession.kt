@@ -194,7 +194,7 @@ class ChatSession(
                 AgentSpec(
                     kind = AgentKind.CHAT,
                     renderWorkMetadata = ::renderChatWorkMetadata,
-                    hooks = { listOf(AssignedWorkHook(it)) },
+                    hooks = { listOf(AssignedWorkHook(it), humanLikenessTracker) },
                     model = chatConfig.model,
                     chatId = chatId,
                     systemPrompt = { agent ->
