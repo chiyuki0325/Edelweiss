@@ -9,13 +9,13 @@
 
 输入状态 → ChatSession.onTyping() → ChatAgentScheduler
 
-agent 发起观察 → ChatObservation → 投影与渲染 → 追加 Session 并更新观察进度
+agent 发起观察 → ChatObservation → 投影为 chat_item → 追加 Session 并更新观察进度
 ```
 
 | 包 | 职责 |
 |---|---|
 | [model](model/README.md) | 平台共用的事件、正文、用户和附件 |
-| [observation](observation/README.md) | 把可见记录渲染为模型输入 |
+| [observation](observation/README.md) | 观察时投影为 JSON，请求时序列化为 XML |
 | `persistence` | 事件归档、消息索引和离线状态 |
 | `prompt` | 主聊天的系统提示词和尾部提示词。通用模板引擎在顶层 `prompt` 包 |
 | `tools` | 发消息、表态、读取附件等聊天工具及发送前检查 |

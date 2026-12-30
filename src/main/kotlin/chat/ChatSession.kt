@@ -30,6 +30,7 @@ import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
 import ink.chyk.edelweiss.chat.observation.ChatNode
+import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.chat.observation.ChatRenderer
 import ink.chyk.edelweiss.chat.observation.MessageSnapshot
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
@@ -194,7 +195,8 @@ class ChatSession(
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     kind = AgentKind.CHAT,
-                    observe = repository.observation(chatId, ChatRenderer(zone, chatConfig.nicknameOverride))::observe,
+                    itemRenderer = ChatRenderer,
+                    observe = repository.observation(chatId, ChatItemProjection(zone, chatConfig.nicknameOverride))::observe,
                     renderWorkMetadata = ::renderChatWorkMetadata,
                     hooks = { listOf(AssignedWorkHook(it), humanLikenessTracker) },
                     model = chatConfig.model,

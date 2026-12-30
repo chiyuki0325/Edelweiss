@@ -6,9 +6,11 @@ import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
 import ink.chyk.edelweiss.agent.scriptedLlm
+import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
+import ink.chyk.edelweiss.chat.model.ChatContent.AttachmentRef
 import ink.chyk.edelweiss.chat.model.ChatContent.Text
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
@@ -19,6 +21,7 @@ import ink.chyk.edelweiss.chat.model.ChatEventPayload.Service
 import ink.chyk.edelweiss.chat.model.ChatServiceAction.ChatRenamed
 import ink.chyk.edelweiss.chat.model.ChatServiceAction.MessagePinned
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.chat.observation.ChatRenderer
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.database.openDatabase
@@ -30,6 +33,8 @@ import ink.chyk.edelweiss.llm.responses.toJson
 import java.nio.file.Path
 import java.sql.DriverManager
 import java.sql.SQLException
+import java.time.ZoneId
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -38,6 +43,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
 
 class ChatObservationTest {
@@ -56,14 +65,67 @@ class ChatObservationTest {
     }
 
     private suspend fun SqliteSession.texts() = history().mapNotNull { record ->
-        val message = (record.entry as? ModelItem)?.decode() as? ResponseItem.Message ?: return@mapNotNull null
+        val message = ChatRenderer.render(record.entry as? ApplicationItem ?: return@mapNotNull null)
         assertEquals("user", message.role)
         (message.content.single() as InputText).text
     }
 
     @Test
+    fun `one observation spanning the fall back keeps both offsets and the observed sender after restart`() = runBlocking {
+        val session = SqliteSession("fall", db)
+        val projection = ChatItemProjection(ZoneId.of("America/New_York"), mapOf("a" to "白露"))
+        for ((i, instant) in listOf("2026-11-01T05:59:59Z", "2026-11-01T06:00:00Z").withIndex()) {
+            val at = Instant.parse(instant)
+            val payload = message("$i", "收到").copy(sender = alice.copy(username = "bailu"))
+            archive.write { archive(ChatEvent(room, at, at, payload)) }
+        }
+        archive.observation(room, projection).observe(session)
+        val before = session.context("fake").input(ChatRenderer)
+        val restored = SqliteSession("fall", openDatabase(file))
+        val history = restored.history()
+        val first = history[2].entry as ApplicationItem
+        assertEquals("chat_item", first.type)
+        val json = Json.parseToJsonElement(first.raw).jsonObject
+        assertEquals(setOf("type", "id", "sender", "time", "text"), json.keys)
+        assertEquals("白露 (@bailu)", json.getValue("sender").jsonPrimitive.content)
+        assertEquals("收到", json.getValue("text").jsonPrimitive.content)
+        assertEquals("2026-11-01T01:59:59-04:00", json.getValue("time").jsonPrimitive.content)
+        assertContains(restored.texts().first(), """timezone="America/New_York"""")
+        assertContains(restored.texts().last(), """time="2026-11-01T01:00:00-05:00"""")
+        assertEquals(before, restored.context("fake").input(ChatRenderer))
+        val replacement = listOf(history.first().entry as ApplicationItem, ModelItem.of(inputMessage("user", "summary")))
+        restored.compact(history[2].id, replacement)
+        val compacted = SqliteSession("fall", openDatabase(file)).context("fake")
+        val input = Json.parseToJsonElement(compacted.input(ChatRenderer).toString()).jsonArray
+        assertEquals(listOf(before.first(), inputMessage("user", "summary").toJson(), before.last()), input.toList())
+    }
+
+    @Test
+    fun `reply truncation precedes XML escaping and mixed content preserves its boundaries`() = runBlocking {
+        val session = SqliteSession("mixed", db)
+        val prefix = "&".repeat(99) + "🐈"
+        post(message("1", prefix + "hidden"))
+        val file = ChatAttachment(ChatAttachmentType.PHOTO, mediaId = "secret", altText = "a < b")
+        post(message("2", "").copy(
+            replyToMessageId = "1",
+            content = listOf(Text("a\n</message>"), AttachmentRef(0), Text("b")),
+            attachments = listOf(file),
+        ))
+        archive.observation(room, ChatItemProjection()).observe(session)
+        val item = session.history().last().entry as ApplicationItem
+        assertFalse("secret" in item.raw || "hidden" in item.raw || "&amp;" in item.raw)
+        val xml = session.texts().last()
+        val root = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(xml.byteInputStream()).documentElement
+        assertEquals(prefix + "…", root.firstChild.textContent)
+        assertEquals("a\n</message>", root.childNodes.item(1).textContent)
+        assertEquals("a < b", root.childNodes.item(2).textContent)
+        assertEquals("b", root.lastChild.textContent)
+    }
+
+    @Test
     fun `independent observations fold only unseen changes and preserve the version seen by a reply`() = runBlocking {
-        val observe = archive.observation(room, ChatRenderer())
+        val observe = archive.observation(room, ChatItemProjection())
         val awake = SqliteSession("awake", db)
         val asleep = SqliteSession("asleep", db)
         post(Service(ChatRenamed("Group")))
@@ -100,7 +162,7 @@ class ChatObservationTest {
 
     @Test
     fun `only the compacted agent introduces a speaker again and restart keeps the new window`() = runBlocking {
-        val observe = archive.observation(room, ChatRenderer())
+        val observe = archive.observation(room, ChatItemProjection())
         val a = SqliteSession("a", db)
         val b = SqliteSession("b", db)
         post(message("1", "one"))
@@ -110,7 +172,7 @@ class ChatObservationTest {
         observe.observe(a)
         val reopened = openDatabase(file)
         val restored = SqliteSession("a", reopened)
-        val read = ChatEventRepository(reopened).observation(room, ChatRenderer())
+        val read = ChatEventRepository(reopened).observation(room, ChatItemProjection())
         post(message("2", "two").copy(sender = alice.copy(tag = null)))
         read.observe(restored)
         observe.observe(b)
@@ -127,7 +189,7 @@ class ChatObservationTest {
     fun `blocking affects only later observations including old previews and senderless edits`() = runBlocking {
         val session = SqliteSession("a", db)
         post(message("1", "private"))
-        archive.observation(room, ChatRenderer()).observe(session)
+        archive.observation(room, ChatItemProjection()).observe(session)
         val prefix = session.texts()
         post(Edit("1", listOf(Text("hidden")), emptyList()))
         post(message("2", "reply").copy(sender = bob, replyToMessageId = "1", replyQuoteText = "private"))
@@ -135,7 +197,7 @@ class ChatObservationTest {
         post(message("4", "echo").copy(isSelfSent = true, sender = bob))
         post(ChatEventPayload.Reaction("2", "!", 1, alice))
         val policy = BlockedUserPolicy(mapOf(room to listOf(alice.id)))
-        ChatEventRepository(db, policy).observation(room, ChatRenderer()).observe(session)
+        ChatEventRepository(db, policy).observation(room, ChatItemProjection()).observe(session)
         val texts = session.texts()
         assertEquals(prefix, texts.take(prefix.size))
         val tail = texts.drop(prefix.size)
@@ -144,14 +206,14 @@ class ChatObservationTest {
         assertContains(tail[1], """<in-reply-to id="m1"/>""")
         assertContains(tail[2], """deleted="true"""")
         assertFalse(tail.any { "private" in it || "hidden" in it || "Alice" in it })
-        archive.observation(room, ChatRenderer()).observe(session)
+        archive.observation(room, ChatItemProjection()).observe(session)
         assertEquals(texts, session.texts())
     }
 
     @Test
     fun `a failed Session insert rolls back cursor profiles and earlier items in the batch`() = runBlocking {
         val session = SqliteSession("test", db)
-        val observe = archive.observation(room, ChatRenderer())
+        val observe = archive.observation(room, ChatItemProjection())
         post(message("1", "fail-me"))
         DriverManager.getConnection("jdbc:sqlite:$file").use { connection ->
             connection.createStatement().use {
@@ -184,7 +246,7 @@ class ChatObservationTest {
         post(message("a", "first"))
         AgentRegistry(db, mapOf("fake" to model)).use { registry ->
             val agent = registry.getOrCreate("test") {
-                AgentSpec("fake", room, observe = archive.observation(room, ChatRenderer())::observe)
+                AgentSpec("fake", room, itemRenderer = ChatRenderer, observe = archive.observation(room, ChatItemProjection())::observe)
             }
             repeat(2) { assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason) }
         }

@@ -3,13 +3,12 @@ package ink.chyk.edelweiss.chat.persistence
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
 import ink.chyk.edelweiss.agent.session.Session
-import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.observation.ChatRecord
-import ink.chyk.edelweiss.chat.observation.ChatRenderer
+import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.chat.observation.projectChat
 import ink.chyk.edelweiss.database.tables.ChatEventsTable as Events
 import ink.chyk.edelweiss.database.tables.ChatMessagesTable as Messages
@@ -32,7 +31,7 @@ internal class ChatObservation(
     private val database: Database,
     private val chatId: String,
     private val blocked: BlockedUserPolicy,
-    private val renderer: ChatRenderer,
+    private val items: ChatItemProjection,
 ) {
     private val ids = MessageIdMapper(chatId)
 
@@ -54,14 +53,14 @@ internal class ChatObservation(
 
             val (prior, rowIds) = references(incoming, cursor)
             val projection = projectChat(prior + incoming, cursor, seen, rowIds, blocked)
-            val items = buildList {
+            val batch = buildList {
                 if (state == null) {
                     val title = Chats.select(Chats.currentTitle).where { Chats.chatId eq chatId }
                         .singleOrNull()?.get(Chats.currentTitle)
-                    add(ModelItem.of(renderer.renderMeta(chatId, title)))
+                    add(items.meta(chatId, title))
                 }
                 for (node in projection.nodes) {
-                    renderer.render(node, ids)?.let { add(ModelItem.of(it)) }
+                    items.project(node, ids)?.let { add(it) }
                 }
             }
             Observations.upsert {
@@ -71,7 +70,7 @@ internal class ChatObservation(
                 it[lastCompactionId] = compactionId
                 it[seenUsers] = chatJson.encodeToString(projection.seenUsers)
             }
-            items
+            batch
         }
     }
 

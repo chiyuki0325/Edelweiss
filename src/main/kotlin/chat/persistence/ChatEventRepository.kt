@@ -10,7 +10,7 @@ import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.SenderObservation
 import ink.chyk.edelweiss.chat.model.mergeObservation
 import ink.chyk.edelweiss.chat.observation.MessageSnapshot
-import ink.chyk.edelweiss.chat.observation.ChatRenderer
+import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatUsersTable as Users
 import ink.chyk.edelweiss.database.tables.ChatsTable as Chats
@@ -51,8 +51,8 @@ class ChatEventRepository(
     private val database: Database,
     private val blocked: BlockedUserPolicy = BlockedUserPolicy(emptyMap()),
 ) {
-    internal fun observation(chatId: String, renderer: ChatRenderer) =
-        ChatObservation(database, chatId, blocked, renderer)
+    internal fun observation(chatId: String, items: ChatItemProjection) =
+        ChatObservation(database, chatId, blocked, items)
 
     //region 事件归档与投影
 

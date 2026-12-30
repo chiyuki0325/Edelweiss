@@ -5,6 +5,7 @@
 ```text
 chat_events ← chat_messages          session_entries
             ← 附件引用                 ├─ response_item
+                                     ├─ chat_item
                                      └─ compacted
 ```
 
