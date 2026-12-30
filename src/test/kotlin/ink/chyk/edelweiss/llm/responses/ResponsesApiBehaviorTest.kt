@@ -4,18 +4,12 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
-import ink.chyk.edelweiss.agent.timeline.requestInput
-import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.database.openDatabase
-import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
-import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmJson
-import ink.chyk.edelweiss.llm.LlmMessage
-import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmTool
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
@@ -123,25 +117,6 @@ class ResponsesApiBehaviorTest {
         val result = api.execute(question("hi")).toList().completed()
         assertEquals(listOf("reasoning", "message"), result.output.map { it.itemType() })
         assertEquals("opaque", result.output.first().getValue("encrypted_content").jsonPrimitive.content)
-    }
-
-    @Test
-    fun `old protocol reasoning stays local when resuming a conversation`() = withResponsesApi(
-        response = completeRefusal("ok"),
-    ) { api, bodies ->
-        val history = LlmMessage.Assistant(
-            listOf(
-                LlmOutputContent.Reasoning(ModelApiFormat.CHAT_COMPLETIONS, "old reasoning", "opaque"),
-                LlmOutputContent.Reasoning(ModelApiFormat.ANTHROPIC_MESSAGES, "old thinking", "signature"),
-                LlmOutputContent.Text("visible"),
-            ),
-        )
-        api.execute(LlmCall(listOf(history).requestInput())).toList()
-
-        val input = bodies.single().jsonObject.getValue("input").jsonArray
-        assertEquals(1, input.size)
-        val block = input.first().jsonObject.getValue("content").jsonArray.single().jsonObject
-        assertEquals("visible", block.getValue("text").jsonPrimitive.content)
     }
 
     /**
@@ -476,25 +451,13 @@ class ResponsesApiBehaviorTest {
     ) { api, requestBodies ->
         api.execute(
             LlmCall(
-                input = listOf(
-                    LlmMessage.User(listOf(LlmInputContent.Text("look"))),
-                    LlmMessage.Assistant(
-                        listOf(
-                            LlmOutputContent.ToolCall(
-                                callId = "call_1",
-                                name = "capture",
-                                arguments = buildJsonObject { put("source", "camera") },
-                            ),
-                        ),
-                    ),
-                    LlmMessage.ToolResult(
-                        callId = "call_1",
-                        content = listOf(
-                            LlmInputContent.Text("frame"),
-                            LlmInputContent.Image("https://example.test/frame.png", ImageDetail.HIGH),
-                        ),
-                    ),
-                ).requestInput(),
+                input = JsonArray(listOf(
+                    inputMessage("user", "look").toJson(),
+                    ResponseItem.FunctionCall("call_1", "capture", """{"source":"camera"}""").toJson(),
+                    ResponseItem.FunctionCallOutput("call_1", Json.parseToJsonElement(
+                        """[{"type":"input_text","text":"frame"},{"type":"input_image","image_url":"https://example.test/frame.png","detail":"high"}]""",
+                    )).toJson(),
+                )),
             ),
         ).toList()
 

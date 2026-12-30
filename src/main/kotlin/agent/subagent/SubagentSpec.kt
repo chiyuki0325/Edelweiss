@@ -3,7 +3,7 @@ package ink.chyk.edelweiss.agent.subagent
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
-import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
+import ink.chyk.edelweiss.agent.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import kotlin.time.Duration

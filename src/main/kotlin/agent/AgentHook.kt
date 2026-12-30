@@ -1,15 +1,13 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.agent.timeline.AgentStep
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
-import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.LlmResult
-import ink.chyk.edelweiss.llm.LlmUsage
 import kotlinx.serialization.json.JsonObject
 
 data class ValidatedToolCall(
-    val call: LlmOutputContent.ToolCall,
+    val call: ResponseItem.FunctionCall,
     val metadata: JsonObject,
 )
 
@@ -24,23 +22,11 @@ enum class RunEndReason {
     /** 跑满 `maxSteps` 时还有 `stillWorking` 的工具调用等待后续跟进。 */
     MAX_STEPS,
 
-    /** 有 [AgentHook] 在 step 前或 step 完成后要求停下，如上下文用满或前置压缩失败。 */
+    /** 本轮提前停止。 */
     STOPPED,
 
     /** 循环里抛出了未捕获异常。 */
     FAILED,
-}
-
-/** [AgentHook.beforeStep] 对即将发起的这一步的处置结果。 */
-sealed interface PreStepDecision {
-    /** 直接用当前快照发起模型请求。 */
-    data object Proceed : PreStepDecision
-
-    /** 上下文已更新（例如前置压缩推进了切点），需重新取一次快照后再发请求。 */
-    data object RefreshSnapshot : PreStepDecision
-
-    /** 本次运行到此为止，不发起这一步的模型请求。 */
-    data object Stop : PreStepDecision
 }
 
 /** [AgentHook.onLlmEvent] 对流式事件的处置结果。 */
@@ -59,80 +45,22 @@ sealed interface LlmCallDecision {
     data class Retry(val nextCall: LlmCall) : LlmCallDecision
 }
 
-/** [AgentHook.onStepComplete] 对「接下来还跑不跑」的处置结果。 */
-sealed interface StepDecision {
-    data object Continue : StepDecision
-
-    /** 本次运行到此为止，不再发起下一个 step。 */
-    data object Stop : StepDecision
-}
-
-/**
- * 一个已完成 step 的输入与用量。
- *
- * [snapshot] 是这个 step 开始时交给模型的上下文，[step] 是落盘后的记录；两者合起来能估出下一次请求的输入体积，
- * 压缩和用满判定就靠这个数。
- */
-data class StepCompletion(
-    val snapshot: AgentContext.Snapshot,
-    val step: AgentStep,
-    val usage: LlmUsage,
-)
-
-/**
- * 挂在 agent 运行生命周期上的扩展点，通过 [AgentSpec.hooks] 装配给 [AgentLoop]。
- *
- * 切点只覆盖当下需要的几段：运行开始与结束、每次模型请求前后、工具执行前、每个 step 完成。
- * 历史消息的改写和单个工具的调用拦截不在这里：前者会破坏时间线归并与 KV 前缀缓存，
- * 后者依赖 `send_message` 自己的业务上下文，继续留在工具内部。
- *
- * 回调都在运行协程里同步执行，[AgentLoop] 内部的状态切换已经先完成；
- * 回调抛出的异常由 [AgentLoop] 记录日志后忽略，不会中断运行，取消信号例外。
- */
 interface AgentHook {
-    /** 运行启动之后、第一个 step 之前调用。 */
     fun onRunStart(reasons: List<RunTrigger>) {}
-
-    /**
-     * 每次取完上下文快照、发起模型请求之前调用，此时 [AgentLoop] 处于可打断的 [AgentState.REASONING]。
-     *
-     * 返回 [PreStepDecision.RefreshSnapshot] 时循环会重新取一次快照再发请求；
-     * 返回 [PreStepDecision.Stop] 时本次运行就此收尾，不发起模型请求。
-     */
-    suspend fun beforeStep(snapshot: AgentContext.Snapshot): PreStepDecision = PreStepDecision.Proceed
-
     /** 在每次发起模型请求前调用（包括同一步内的重试），可以返回调整后的请求。 */
     suspend fun beforeLlmCall(call: LlmCall, attempt: Int): LlmCall = call
 
     /**
      * 在流式接收模型事件时调用，早于 [AgentLoop] 把状态切到 [AgentState.ACTING]。
-     *
-     * 例如 `LOCAL_NONE` 收到首个 [LlmEvent.ToolCallDelta] 就要求中断并重试，
-     * 这样模型不会继续生成工具参数，状态也始终留在可以被打断的 [AgentState.REASONING]。
      */
     suspend fun onLlmEvent(call: LlmCall, event: LlmEvent, attempt: Int): LlmEventDecision =
         LlmEventDecision.Continue
 
-    /**
-     * 在模型完整返回后、写进 journal 和执行工具之前调用。
-     *
-     * 返回 [LlmCallDecision.Retry] 时本次输出不会落到 journal，只在当前 step 内用新请求重试。
-     */
     suspend fun afterLlmCall(call: LlmCall, result: LlmResult, attempt: Int): LlmCallDecision =
         LlmCallDecision.Accept(result)
 
     /** 按模型写出顺序提供本步通过校验的调用，此时所有泳道都还没有启动。 */
     suspend fun beforeTools(calls: List<ValidatedToolCall>) {}
-
-    /** 工具全部完成后，按 callId 汇总工具内部数据，随本步一起写入 ext。 */
-    fun stepExt(toolExt: Map<String, JsonObject>): JsonObject? = null
-
-    /**
-     * 每个 step 落盘之后调用，此时 [AgentLoop] 处于不可打断的 [AgentState.AFTER_STEP]。
-     * 返回 [StepDecision.Stop] 时本次运行就此收尾。
-     */
-    suspend fun onStepComplete(completion: StepCompletion): StepDecision = StepDecision.Continue
-
     /**
      * 一轮运行收尾时、状态切回 [AgentState.IDLE] 之前调用。
      *

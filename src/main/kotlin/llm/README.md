@@ -14,11 +14,10 @@
 
 通过`execute`调用时，并发限制覆盖整个流消费周期。并发上限按模型实例隔离：同一个配置项被多个chat复用时共享一个信号量，两个指向相同端点的配置项则各自限流。
 
-`LOCAL_FORCE` / `LOCAL_NONE` 不写入协议请求，由 [agent](../agent/README.md) 的 `LocalToolChoiceHook` 在本地追加纠偏提示并重试；协议层只处理 `FORCE` / `NONE`。
 
 ## 请求记录与用量
 
-应用为各模型配置绑定 `ModelRequestLog`。`LlmApi.execute` 在收集流时记录一次请求，普通推理、重试和上下文压缩都写入 `model_requests`。请求记录独立于 Agent 的 Step，失败的请求也能查询。请求明细不保存完整输入输出。
+应用为各模型配置绑定 `ModelRequestLog`。`LlmApi.execute` 在收集流时记录一次请求，普通推理、重试和上下文压缩都写入 `model_requests`。请求记录独立于 Session，失败的请求也能查询。请求明细不保存完整输入输出。
 
 `LlmUsage.inputTokens` 包含命中缓存和写入缓存的输入。`cacheReadTokens == null` 表示提供方没有上报缓存命中，不等同于命中 0；`cacheCreationTokens` 只记提供方明确上报的缓存写入。收到完整响应后重试，已经产生的用量仍计入统计。
 

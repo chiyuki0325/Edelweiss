@@ -1,10 +1,7 @@
 package ink.chyk.edelweiss.agent.events
 
-import ink.chyk.edelweiss.agent.timeline.TimelineEntry
-import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
+import ink.chyk.edelweiss.agent.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
-import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
@@ -48,25 +45,14 @@ sealed interface RuntimeEventPayload {
     ) : RuntimeEventPayload
 }
 
-/**
- * 一条已进入时间线的系统运行时事件。
- *
- * 与聊天消息、后台任务终态记录共用全局 `seq`，在 [ink.chyk.edelweiss.agent.AgentContext] 中按序归并，
- * 并通过确定性 XML 渲染保证跨重启恢复后 KV 缓存前缀一致。
- */
 data class RuntimeEvent(
     val id: Long,
-    override val seq: Long,
     val agentId: String,
     val payload: RuntimeEventPayload,
     val at: Instant,
-) : TimelineEntry {
+) {
     val type: String get() = payload.type
     val metadata get() = (payload as? RuntimeEventPayload.TaskStillRunning)?.metadata ?: EMPTY_METADATA
-
-    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(
-        LlmMessage.User(listOf(LlmInputContent.Text(renderXml(renderMetadata)))),
-    )
 
     internal fun renderXml(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {
         val timestamp = formatTimestamp(at, zone)

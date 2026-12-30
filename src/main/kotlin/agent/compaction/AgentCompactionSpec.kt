@@ -10,7 +10,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * [maxContextTokens] 控制什么时候触发压缩，[workingWindowTokens] 控制压完后最近的内容留多少不压。
  * 注意两者的计算范围不同：触发压缩时看的是整次请求发给模型的总输入（包含 system、上一轮摘要和本步刚产生的内容），
- * 而保留近期内容时只算各条时间线条目本身。
+ * 而保留近期内容时只算Session 条目本身。
  */
 data class AgentCompactionSpec(
     /** 触发压缩的 token 阈值，按整次请求的输入大小算。 */
@@ -28,7 +28,7 @@ data class AgentCompactionSpec(
      * 主模型配了 [ToolChoice.FORCE] 时，借哪个工具的哪个字符串参数承载纯文本摘要。
      *
      * FORCE 下提供商不允许纯文本，摘要只能放进一次工具调用的参数里；工具列表又必须和刚才的 step 完全一致
-     * （见 [ContextCompactor]），所以只能借用调用方工具列表里已有的工具。FORCE 下组装时校验工具和参数，其他模式忽略此项。
+     * ，所以只能借用调用方工具列表里已有的工具。FORCE 下组装时校验工具和参数，其他模式忽略此项。
      */
     val forcedSummaryTool: ForcedSummaryTool? = null,
     /** 压缩失败时的最大尝试次数（含首次）；用完后本轮 run 不再重试。 */

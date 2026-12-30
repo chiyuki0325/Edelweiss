@@ -16,14 +16,10 @@ import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
-import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
-import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.RuntimeEventRepository
-import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.chat.ChatSessionRegistry
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
@@ -77,27 +73,20 @@ class EdelweissApp(
 ) : AutoCloseable {
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    val database: Database = openDatabase(
-        config.database, Path(config.mediaCache.dir),
-        legacyAppendOnly = config.chats.filterValues { !it.projectionEnabled }.keys,
-    )
-    val sequences: SequenceRepository = SequenceRepository(database)
+    val database: Database = openDatabase(config.database)
     private val blockedUsers = BlockedUserPolicy(
         config.chats.mapValues { (_, chat) -> chat.blockedUserIds },
     )
-    val chatEvents: ChatEventRepository = ChatEventRepository(database, sequences, blockedUsers)
+    val chatEvents: ChatEventRepository = ChatEventRepository(database, blockedUsers)
     val chatModes: ChatModeRepository = ChatModeRepository(database)
-    val agentSteps: AgentStepRepository = AgentStepRepository(database)
-    val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
     val oneBotInbox: OneBotInboxRepository = OneBotInboxRepository(database)
     val mediaDescriptions: MediaDescriptionRepository = MediaDescriptionRepository(database)
     private val inspectorEvents = config.inspector?.takeIf { it.enabled }?.let { InspectorEvents(this) }
     val agentRuns = AgentRunRepository(database, inspectorEvents?.let { it::issueRecorded })
     val modelRequests = ModelRequestRepository(database)
-    val agentCompactions: AgentCompactionRepository = AgentCompactionRepository(database)
-    val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database, sequences)
-    val runtimeEvents: RuntimeEventRepository = RuntimeEventRepository(database, sequences)
-    val agentMessages: AgentMessageRepository = AgentMessageRepository(database, sequences)
+    val backgroundTaskRepository: BackgroundTaskRepository = BackgroundTaskRepository(database)
+    val runtimeEvents: RuntimeEventRepository = RuntimeEventRepository(database)
+    val agentMessages: AgentMessageRepository = AgentMessageRepository(database)
     val instantViewImages: TelegramInstantViewImageRepository = TelegramInstantViewImageRepository(database)
 
     private val llmHttpClients = mutableMapOf<Proxy?, HttpClient>()
@@ -156,14 +145,11 @@ class EdelweissApp(
             mediaCache = MediaCache(Path(config.mediaCache.dir), config.mediaCache.ttl)
             agentRegistry = AgentRegistry(
                 llms = llms,
-                stepRepository = agentSteps,
+                database = database,
                 runRepository = agentRuns,
-                progressRepository = agentProgress,
-                compactionRepository = agentCompactions,
                 backgroundTaskRepository = backgroundTaskRepository,
                 runtimeEventRepository = runtimeEvents,
                 mailboxStore = agentMessages,
-                sequencer = sequences,
                 pools = config.agentPoolSize,
                 onCreated = inspectorEvents?.let { it::observe },
             )
@@ -192,7 +178,6 @@ class EdelweissApp(
                 adapters = adapters,
                 eventRepository = chatEvents,
                 modeRepository = chatModes,
-                databasePath = Path(config.database.path),
                 agentRegistry = agentRegistry,
                 systemOneClient = systemOneClient,
                 jsBridge = jsBridge,

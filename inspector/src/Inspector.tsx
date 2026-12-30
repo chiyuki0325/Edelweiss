@@ -66,7 +66,7 @@ function Overview({
                 <span title={new Date(info.lastActiveAt).toLocaleString()}>{time(info.lastActiveAt)}</span>
               </Field>
               <Field icon={<DatabaseRegular />} label="历史记录">
-                {info.persistJournal ? '持久化' : '仅内存'}
+                {info.persistent ? '持久化' : '仅内存'}
               </Field>
               <Field icon={<LayerRegular />} label="运行池">
                 {info.pool}

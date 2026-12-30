@@ -1,10 +1,6 @@
 package ink.chyk.edelweiss.demo
 
 import ink.chyk.edelweiss.agent.AgentRegistry
-import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
-import ink.chyk.edelweiss.agent.persistence.AgentProgressRepository
-import ink.chyk.edelweiss.agent.persistence.AgentStepRepository
-import ink.chyk.edelweiss.agent.persistence.SequenceRepository
 import ink.chyk.edelweiss.config.AppConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.ImageDetail
@@ -57,14 +53,10 @@ fun main(args: Array<String>) = runBlocking {
 
     llmHttpClient(proxy = model.proxy).use { httpClient ->
         val database = openDatabase(DEMO_DATABASE_PATH)
-        val sequences = SequenceRepository(database)
         val llm = LlmApi.from(model, SseHttpTransport(httpClient))
         AgentRegistry(
             llms = mapOf(modelName to llm),
-            stepRepository = AgentStepRepository(database),
-            progressRepository = AgentProgressRepository(database, sequences),
-            compactionRepository = AgentCompactionRepository(database),
-            sequencer = sequences,
+            database = database,
         ).use { agentRegistry ->
             val describer = MediaDescriber(
                 visionAgentRunner = VisionAgentRunner(agentRegistry),

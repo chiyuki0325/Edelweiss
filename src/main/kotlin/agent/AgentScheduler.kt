@@ -28,20 +28,15 @@ import org.slf4j.LoggerFactory
 interface RunTrigger {
     val metadata: JsonObject get() = EMPTY_METADATA
 
-    /** 对应条目的全局序号。无序号的显式请求始终保留。 */
-    val seq: Long? get() = null
-
     fun toTriggerJson(): JsonObject
 }
 
-/** 后台任务结束，结果已落库并进入上下文，需要 agent 醒来看一眼。 */
+/** 后台任务结束，结果已落库，需要 agent 醒来看一眼。 */
 data class BackgroundTaskCompleted(
     val taskId: Long,
-    override val seq: Long? = null,
     override val metadata: JsonObject = EMPTY_METADATA,
 ) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
-        put("seq", seq)
         if (metadata.isNotEmpty()) put("metadata", metadata)
         put("kind", "taskCompleted")
         put("taskId", taskId)
@@ -54,7 +49,7 @@ data class BackgroundTaskCompleted(
  * 会叠着用的原因定义在这里而不是业务包里：调度器的状态由各业务共享。
  */
 enum class HoldReason {
-    /** 离线模式：不拉起任何运行，消息照常进入上下文。 */
+    /** 离线模式：不拉起任何运行，消息照常归档。 */
     OFFLINE,
 }
 
@@ -87,15 +82,10 @@ open class AgentScheduler(
     /** 本次运行启动时交割下来的原因；被打断时只有它们进入 [carriedOverReasons]，不与运行中到达的 [pendingReasons] 重复。 */
     private var startedRunReasons: List<RunTrigger> = emptyList()
 
-    /** 启动本轮的全部原因。后续 step 消费触发消息时，仍可查看本轮的起因。 */
     @Volatile
     internal var runTriggers: List<RunTrigger> = emptyList()
         private set
 
-    /** 本轮已完成 step 读到的最大外部序号；后续 step 拼尾部提示词时据此裁掉已看过的触发原因。 */
-    private var stepConsumedUpToSeq: Long? = null
-
-    /** 当前 step 尚未看过的本轮原因（含运行中到达、尚未被已完成 step 读到的待跑原因）；已启动、未结算。子类拼提示词时直接读。 */
     @Volatile
     var activeRunReasons: List<RunTrigger> = emptyList()
         private set
@@ -112,7 +102,6 @@ open class AgentScheduler(
 
     private val removeEventListener: () -> Unit = agent.addEventListener { event ->
         when (event) {
-            is AgentEvent.StepCompleted -> onStepCompleted(event)
             is AgentEvent.RunEnded -> onRunEnd(event)
             else -> Unit
         }
@@ -135,12 +124,12 @@ open class AgentScheduler(
     init {
         // 后台任务结束不需要掐断正在推理的那一轮，只要空闲下来后跑一次。
         wakeOn(agent.backgroundTaskCompletions) { record ->
-            BackgroundTaskCompleted(record.id, record.seq, record.metadata)
+            BackgroundTaskCompleted(record.id, record.metadata)
         }
         // 运行时事件（如后台任务停滞检查、未来定时提醒）已落库并进入时间线，唤醒一次让模型查看。
-        wakeOn(agent.runtimeEvents) { event -> RuntimeEventArrived(event.id, event.type, event.seq, event.metadata) }
+        wakeOn(agent.runtimeEvents) { event -> RuntimeEventArrived(event.id, event.type, event.metadata) }
         // 子代理寄来的信已经写进持有者的收件箱，唤醒一次让它进入下一份快照。
-        wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id, message.seq, message.metadata) }
+        wakeOn(agent.arrivals) { message -> AgentMessageArrived(message.id, message.metadata) }
     }
 
     //region 对外入口
@@ -156,13 +145,9 @@ open class AgentScheduler(
                 logger.info("Run request ignored: agentId={} reason={} state=closed", agent.id, reason)
                 return
             }
-            if (isSettledLocked(reason)) {
-                logger.info("Run request ignored (already settled): agentId={} reason={}", agent.id, reason)
-                return
-            }
             pendingReasons = pendingReasons + reason
             if (runInFlight) {
-                refreshActiveRunReasonsLocked()
+                activeRunReasons = startedRunReasons + pendingReasons
             }
             logger.info(
                 "Run requested: agentId={} reason={} interrupt={} state={} held={} pending={}",
@@ -309,14 +294,11 @@ open class AgentScheduler(
         val reasons = carriedOverReasons + pendingReasons
         val previousStarted = startedRunReasons
         val previousActive = activeRunReasons
-        val previousConsumed = stepConsumedUpToSeq
         startedRunReasons = reasons
-        stepConsumedUpToSeq = null
         activeRunReasons = reasons
         if (!agent.start(reasons)) {
             logger.info("Run start rejected: agentId={} state={} reasons={}", agent.id, agent.state.value, reasons)
             startedRunReasons = previousStarted
-            stepConsumedUpToSeq = previousConsumed
             activeRunReasons = previousActive
             return
         }
@@ -327,11 +309,6 @@ open class AgentScheduler(
         runInFlight = true
         onRunStarted()
     }
-
-    protected fun isSettledLocked(seq: Long) = seq <= agent.handledUpToSeq
-
-    private fun isSettledLocked(reason: RunTrigger): Boolean =
-        reason.seq?.let { isSettledLocked(it) } ?: false
 
     /**
      * 在调度器锁内执行一段子类逻辑。
@@ -358,31 +335,6 @@ open class AgentScheduler(
 
     protected open fun onStateChanged() {}
 
-    private fun onStepCompleted(event: AgentEvent.StepCompleted) {
-        updateState {
-            if (closed || !runInFlight) return
-            stepConsumedUpToSeq = maxOf(stepConsumedUpToSeq ?: Long.MIN_VALUE, event.readUpToSeq)
-            // 已被本步快照读走的原因在后续 step 或打断重跑里都不应再重复触发尾部提示
-            startedRunReasons = startedRunReasons.filterNot { it.isCoveredBy(event.readUpToSeq) }
-            refreshActiveRunReasonsLocked()
-        }
-    }
-
-    private fun refreshActiveRunReasonsLocked() {
-        val consumed = stepConsumedUpToSeq
-        activeRunReasons = if (consumed == null) {
-            startedRunReasons + pendingReasons
-        } else {
-            startedRunReasons + pendingReasons.filter { reason ->
-                val seq = reason.seq
-                seq == null || seq > consumed
-            }
-        }
-    }
-
-    private fun RunTrigger.isCoveredBy(readUpToSeq: Long): Boolean =
-        seq?.let { it <= readUpToSeq } ?: true
-
     private fun onRunEnd(event: AgentEvent.RunEnded) {
         updateState {
             if (closed || !runInFlight) return
@@ -392,11 +344,7 @@ open class AgentScheduler(
             interruptedBySelf = false
             carriedOverReasons = if (bySelf) startedRunReasons else emptyList()
             startedRunReasons = emptyList()
-            stepConsumedUpToSeq = null
             activeRunReasons = emptyList()
-            if (event.reason == RunEndReason.COMPLETED) {
-                pendingReasons = pendingReasons.filterNot(::isSettledLocked)
-            }
             logger.info(
                 "Run ended: agentId={} reason={} interruptedBySelf={} pending={} carriedOver={}",
                 agent.id, event.reason, bySelf, pendingReasons.size, carriedOverReasons.size,

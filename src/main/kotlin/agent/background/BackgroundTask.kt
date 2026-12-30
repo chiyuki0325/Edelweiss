@@ -1,11 +1,7 @@
 package ink.chyk.edelweiss.agent.background
 
-import ink.chyk.edelweiss.agent.AgentContext
-import ink.chyk.edelweiss.agent.timeline.TimelineEntry
-import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
+import ink.chyk.edelweiss.agent.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
-import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
@@ -29,14 +25,10 @@ enum class BackgroundTaskStatus {
 
 /**
  * 一条已落库的后台任务记录。
- *
- * 进入终态后同时作为 [TimelineEntry] 参与 [AgentContext] 时间线归并，以进入终态时领取的 [seq] 为排序键，
- * 让任务完成通知按进入时间线的顺序插入聊天与 step 之间。
  */
 @Serializable
 data class BackgroundTaskRecord(
     val id: Long,
-    override val seq: Long,
     val agentId: String,
     val toolName: String,
     val status: BackgroundTaskStatus,
@@ -45,13 +37,9 @@ data class BackgroundTaskRecord(
     val finalSummary: String? = null,
     val outputPath: String? = null,
     val metadata: JsonObject = EMPTY_METADATA,
-) : TimelineEntry {
+) {
 
-    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(
-        LlmMessage.User(listOf(LlmInputContent.Text(renderCompletionXml(renderMetadata)))),
-    )
-
-    private fun renderCompletionXml(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {
+    internal fun renderCompletionXml(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {
         val timestamp = formatTimestamp(completedAt ?: startedAt, zone)
         val eventType = when (status) {
             BackgroundTaskStatus.COMPLETED -> "task_completed"

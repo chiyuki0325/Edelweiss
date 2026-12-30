@@ -83,3 +83,14 @@ fun JsonObject.itemType(): String? = (get("type") as? JsonPrimitive)?.content
 
 fun JsonObject.functionCall(): ResponseItem.FunctionCall? =
     if (itemType() == "function_call") LlmJson.decodeFromJsonElement<ResponseItem.FunctionCall>(this) else null
+
+fun List<JsonObject>.outputText(): String = buildString {
+    for (item in this@outputText) {
+        if (item.itemType() != "message") continue
+        for (part in item["content"] as? JsonArray ?: continue) {
+            if (part is JsonObject && part.itemType() == "output_text") {
+                append((part["text"] as? JsonPrimitive)?.content ?: continue)
+            }
+        }
+    }
+}

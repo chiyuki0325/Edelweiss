@@ -26,7 +26,7 @@ interface AgentTool {
     val lane: ToolExecutionLane
         get() = ToolExecutionLane.SERIAL
 
-    /** 崩溃后恢复 PENDING step 时的处理策略，默认不自动重跑。 */
+    /** 崩溃后恢复未完成的工具调用 时的处理策略，默认不自动重跑。 */
     val recoveryPolicy: ToolRecoveryPolicy
         get() = ToolRecoveryPolicy.FAIL_ON_RECOVERY
 
@@ -53,7 +53,7 @@ internal fun AgentTool.toLlmTool(): LlmTool = LlmTool(
  * 同一个模型 step 内工具的并发策略。
  *
  * `SERIAL` 和 `PARALLEL` 之间不保证先后，需要顺序的调用由模型在下一个 step 发起。
- * 最终写回 journal 的工具结果始终按模型输出的原始顺序排列。
+ * 工具执行结果始终按模型输出的原始顺序排列。
  */
 enum class ToolExecutionLane {
     /** 按模型写出的顺序逐个执行（如 send_message、react_message、sleep）。 */
@@ -63,11 +63,8 @@ enum class ToolExecutionLane {
     PARALLEL,
 }
 
-
 /**
- * 进程中断后恢复 PENDING step 时，单个工具的恢复策略。
- *
- * 恢复流程本身尚未接入 journal；这里先固定策略字段，避免后续具体工具补齐后再大面积改接口。
+ * 进程中断后恢复未完成的工具调用 时，单个工具的恢复策略。
  */
 enum class ToolRecoveryPolicy {
     /** 存在外部副作用或无法判重，恢复时不重跑，直接回填中断失败结果交给模型决定。 */
@@ -92,7 +89,6 @@ data class ToolOutcome(
     val content: List<LlmInputContent>,
     val stillWorking: Boolean = false,
     val isError: Boolean = false,
-    /** 仅供 stepExt 汇总，不会拼入工具结果正文。 */
     val ext: JsonObject? = null,
 ) {
     companion object {

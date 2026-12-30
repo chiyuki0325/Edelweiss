@@ -209,9 +209,6 @@ chats:
         maxContextTokens: 128_000
         workingWindowTokens: 8_000
 
-      # 自动裁剪历史 agent 活动轨迹。省 token，但会在历史中段改动前缀、拉低缓存命中率。
-      trimStaleSteps: false
-
       # 子代理能力；不写时不启用。开启后聊天 agent 会得到 spawn_agent 与 message_agent。
       # subagents:
       #   enabled: true
@@ -250,9 +247,7 @@ models:
     local-force-tools:
       # toolChoice: FORCE / LOCAL_FORCE / NONE / LOCAL_NONE
       # FORCE / NONE 会被传递给 API，但对于不支持 tool_choice 的供应商（如 DeepSeek）会报错
-      # LOCAL_FORCE / LOCAL_NONE 模式用提示词限定工具，如果模型不按规则调工具，则做本地重试
       toolChoice: LOCAL_FORCE
-      localForceMaxRetries: 3
 
     no-tools:
       toolChoice: NONE

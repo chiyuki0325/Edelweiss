@@ -20,7 +20,7 @@ export interface Item {
   members?: string[]
   expanded?: boolean
 }
-export type Trigger = { seq?: number | null } & (
+export type Trigger = { eventId?: number | null } & (
   | { kind: 'message'; isMentioned: boolean; isReplied: boolean; isAssociatedChannelPost: boolean }
   | { kind: 'taskCompleted'; taskId: number }
   | { kind: 'mail'; messageId: number }
@@ -211,11 +211,10 @@ export interface AgentInfo {
   chatId: string
   parentId: string | null
   evictable: boolean
-  persistJournal: boolean
+  persistent: boolean
   compacting: boolean
   lastRequestSeq: number | null
   attempt: number | null
-  hasUnfinishedToolLoop: boolean
   activeTasks: Task[]
   tools: { name: string; description: string; parameters: unknown }[]
 }
@@ -279,7 +278,7 @@ export interface RuntimeEvent {
   message?: Mail
   scheduler?: Scheduler
   mutation?: { title: string | null }
-  cutoffSeq?: number
+  through?: number
   toolName?: string
   callId?: string
   arguments?: unknown
@@ -385,7 +384,6 @@ const states: Record<string, string> = {
   OFFLINE: '离线',
   REASONING: '推理中',
   ACTING: '执行中',
-  AFTER_STEP: '收尾中',
   IDLE: '空闲',
   RUNNING: '运行中',
   COMPLETED: '已完成',
@@ -397,7 +395,7 @@ const states: Record<string, string> = {
 }
 export const stateName = (s: string) => states[s] ?? s
 export const busy = (s: string | null) =>
-  ['ACTING', 'REASONING', 'AFTER_STEP', 'RUNNING', 'PENDING'].includes(s ?? '')
+  ['ACTING', 'REASONING', 'RUNNING', 'PENDING'].includes(s ?? '')
 export const time = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }) : '—'
 export const num = (n?: number | null) => (n == null ? '—' : n.toLocaleString('en-US'))

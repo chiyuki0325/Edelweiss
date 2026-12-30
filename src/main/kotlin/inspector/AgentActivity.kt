@@ -1,5 +1,7 @@
 package ink.chyk.edelweiss.inspector
 
+import ink.chyk.edelweiss.llm.LlmJson
+import ink.chyk.edelweiss.llm.parseArguments
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.llm.LlmEvent
 import kotlinx.serialization.Serializable
@@ -36,7 +38,7 @@ internal class AgentActivity(val chatId: String? = null) {
                 is LlmEvent.Completed -> return false
             }
             is AgentEvent.ToolCallStarted -> {
-                val args = event.call.arguments as? JsonObject
+                val args = LlmJson.parseArguments(event.call.arguments) as? JsonObject
                 val reason = listOf("reason", "intention", "original_motivation").firstNotNullOfOrNull { key ->
                     (args?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
                 }

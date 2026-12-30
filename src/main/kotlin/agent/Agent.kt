@@ -5,28 +5,17 @@ import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
-import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
-import ink.chyk.edelweiss.agent.compaction.ContextCompactor
-import ink.chyk.edelweiss.agent.compaction.safeContextWindow
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
-import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
-import ink.chyk.edelweiss.agent.persistence.PersistentStepJournal
-import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
+import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
+import ink.chyk.edelweiss.agent.session.Session
+import ink.chyk.edelweiss.agent.subagent.AgentMailboxStore
 import ink.chyk.edelweiss.agent.subagent.AgentMailbox
 import ink.chyk.edelweiss.agent.subagent.AgentMessage
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
 import ink.chyk.edelweiss.agent.subagent.SubagentManager
 import ink.chyk.edelweiss.agent.subagent.SubagentSpec
-import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
-import ink.chyk.edelweiss.agent.timeline.Sequencer
-import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
-import ink.chyk.edelweiss.agent.timeline.Timeline
-import ink.chyk.edelweiss.agent.timeline.TimelineEntry
-import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.AgentTool
-import ink.chyk.edelweiss.agent.tool.LocalToolChoiceHook
-import ink.chyk.edelweiss.agent.tool.LocalToolChoicePolicy
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -44,7 +33,7 @@ import org.slf4j.LoggerFactory
 /**
  * 创建 [Agent] 时交给 [AgentRegistry.getOrCreate] 的配方。
  *
- * 配方只在不存在存活实例时用于装配 [AgentContext] 和 [AgentLoop]，注册表不保存它。
+ * 配方只在不存在存活实例时用于装配 [Session] 和 [AgentLoop]，注册表不保存它。
  * 配方里交给 agent 的每个回调都收 [Agent]，由 [AgentRegistry] 在建壳之后调用。
  */
 data class AgentSpec(
@@ -55,51 +44,19 @@ data class AgentSpec(
     val chatId: String,
 
     /** 装配时渲染一次的系统提示词；整个 agent 生命周期内保持不变。 */
-    val systemPrompt: (Agent) -> String = { AgentContext.DEFAULT_SYSTEM_PROMPT },
+    val systemPrompt: (Agent) -> String = {
+        "You are Edelweiss, an assistant participating in a chat. Use the available tools when they are necessary."
+    },
     /** 返回允许写进模型上下文的 XML 片段，默认不展示工作元数据。 */
     val renderWorkMetadata: WorkMetadataRenderer = { "" },
-    /** 锁内捕获、挂在窗口最前端的前置条目（如会话 `<meta>`），位于压缩摘要和正文时间线之前。 */
-    val leadingEntries: (Agent) -> List<TimelineEntry> = { emptyList() },
-    /** 冷启动时恢复业务时间线切点之后的原文。 */
-    val restoreSources: suspend (Long) -> Unit = {},
-    /** 在写入摘要的同一个数据库事务里更新切点对应的业务状态。 */
-    val persistState: (Long) -> Unit = {},
-
-    /**
-     * 每次 step 取快照时动态拼在上下文末尾的尾部提示词（不落盘、不进入 journal）。
-     *
-     * 返回 null 或空白时不追加；非空时以独立 `LlmMessage.Developer` 附在末尾，保持前方消息前缀缓存稳定。
-     */
-    val trailingPrompt: suspend (Agent) -> String? = { null },
-    /** 尾部指令附带的外部数据，单独以 user 身份发送。 */
-    val trailingData: (Agent) -> String? = { null },
-
-    /** 外部世界提供的时间线来源；每条时间线需自行按 seq 升序排列。 */
-    val externalTimelines: List<Timeline> = emptyList(),
-
     val compaction: AgentCompactionSpec? = null,
 
-    /**
-     * 模型的物理上下文窗口（token 数）；为 null 时由 [AgentRegistry] 取模型配置里的值。
-     *
-     * 没配 [compaction] 的 agent 超过窗口即视为用满并由 [AgentRegistry] 摘除；
-     * 配了压缩的 agent 用它的 80%（[safeContextWindow]）作为发请求前同步压缩的红线，
-     * 以及待压缩前缀超窗时掐头保留的预算上限。
-     */
+    /** 模型的物理上下文窗口，默认沿用模型配置。 */
     val contextWindowTokens: Long? = null,
 
     val tools: (Agent) -> List<AgentTool> = { emptyList() },
     val maxSteps: Int = 64,
 
-    /**
-     * 本地工具选择的拦截策略。
-     *
-     * `LOCAL_FORCE` / `LOCAL_NONE` 写不进协议层，由 [AgentRegistry] 按这里的策略决定是否挂载
-     * [LocalToolChoiceHook]：默认跟随模型配置，特定 agent 可以关掉或改成相反的策略。
-     */
-    val localToolChoice: LocalToolChoicePolicy = LocalToolChoicePolicy.Inherit,
-
-    /** 挂在运行生命周期上的扩展点；[AgentRegistry] 会把上下文预算和本地工具选择的 hook 接在后面。 */
     val hooks: (Agent) -> List<AgentHook> = { emptyList() },
 
     /** 单次工具调用返回文本的字节上限，超限时由框架做 50%/50% 头尾截断并保存完整结果。 */
@@ -124,28 +81,12 @@ data class AgentSpec(
     val backgroundHeartbeat: BackgroundTaskHeartbeatConfig? = null,
 
     /**
-     * 为 true 时，一段时间内不使用的话会被回收（如果采用的 AgentContext 是持久化的话可以重建）；
+     * 为 true 时，一段时间内不使用的话会被回收（如果采用的 Session 是持久化的话可以重建）；
      * 常驻聊天 agent 保持 false。
      * */
     val evictable: Boolean = false,
 
-    /** 为 true 时使用持久化 [PersistentStepJournal]；为 false 时使用纯内存 [TemporaryStepJournal]，不落盘。 */
-    val persistJournal: Boolean = true,
-
-    /**
-     * 纯内存 agent 使用的时间线序号源。
-     *
-     * 必须与它交给 [externalTimelines] 的条目共用同一个来源；不填时注册表会为这个 agent
-     * 新建一个 [InMemorySequencer]。持久化 agent 始终使用注册表的数据库序号源，不能设置这个字段。
-     */
-    val memorySequencer: Sequencer? = null,
-
-    /**
-     * 为 true 时，进上下文的历史 step 先经过 [StepHistoryTrimmer]：丢掉放旧的、模型没有调用工具的 step，
-     * 并把放旧了的超长工具结果收短。原始记录始终留在 journal 里。
-     */
-    val trimStaleSteps: Boolean = false,
-
+    val persistent: Boolean = true,
     /**
      * 子代理能力；null 时这个 agent 不能开子代理。
      * 非 null 时内核为它创建私有的 AgentMailbox 和 SubagentManager，自动附带 `spawn_agent` 与 `message_agent`。
@@ -168,16 +109,10 @@ data class AgentSpec(
         require(backgroundHeartbeat == null || backgroundThreshold != null) {
             "backgroundHeartbeat requires backgroundThreshold"
         }
-        require(compaction == null || persistJournal) {
-            "In-memory agents (persistJournal = false) do not support compaction"
-        }
-        require(memorySequencer == null || !persistJournal) {
-            "memorySequencer only applies to in-memory agents"
-        }
         require(contextWindowTokens == null || contextWindowTokens > 0) {
             "contextWindowTokens must be positive"
         }
-        require(subagents == null || persistJournal) {
+        require(subagents == null || persistent) {
             "Only persistent agents can spawn subagents"
         }
         require(pool.isNotBlank()) { "pool must not be blank" }
@@ -194,7 +129,7 @@ enum class AgentKind { GENERIC, CHAT, SUBAGENT, VISION }
  * 一个 agent 的运行期实体，持有执行循环与上下文，对外提供启动、打断和状态查询。
  *
  * 实例分两步建出来：[AgentRegistry] 先建壳，
- * 把壳交给配方里的工具工厂和 hook 工厂，再建 [AgentContext] 和 [AgentLoop]，最后用 [assemble] 补上。
+ * 把壳交给配方里的工具工厂和 hook 工厂，再建 [Session] 和 [AgentLoop]，最后用 [assemble] 补上。
  * 配方里的回调因此在建工具、建 hook 的那一刻就能拿到这个 agent。
  *
  * 装配完成之前实例不会进注册表，外面拿不到；调度器、适配器和工具都只持有装配完成后的实例。
@@ -215,7 +150,8 @@ class Agent internal constructor(
     val chatId = spec.chatId
     val kind = spec.kind
     val model = spec.model
-    val persistJournal = spec.persistJournal
+    val persistent = spec.persistent
+    val maxContextTokens = spec.compaction?.maxContextTokens
     val evictable = spec.evictable
     val pool = spec.pool
 
@@ -232,30 +168,23 @@ class Agent internal constructor(
     var subagents: SubagentManager? = null
         private set
 
-    /** 自己的收件箱时间线；既没有父代理也没有子代理时为 null。 */
-    var inbox: AgentInboxTimeline? = null
+    /** 收件箱存储。 */
+    var inbox: AgentMailboxStore? = null
         private set
 
     /** 子代理发来的新消息，replay = 0；没有子代理时为空。 */
     var arrivals: Flow<AgentMessage> = emptyFlow()
         private set
 
-    private lateinit var context: AgentContext
-    val readUpToSeq: Long get() = context.readUpToSeq
-    val handledUpToSeq: Long get() = context.handledUpToSeq
-
-    /** 外部记录的提交和内存更新与本 agent 的快照共用一把锁。 */
-    internal suspend fun <T> withHistoryLock(block: suspend () -> T): T = context.withHistoryLock(block)
+    lateinit var session: Session
+        private set
 
     internal suspend fun receive(from: String, type: AgentMessageType, content: String): AgentMessage =
-        withHistoryLock {
-            requireNotNull(inbox).deliver(from, type, content)
-        }.also { emitEvent(AgentEvent.MessageArrived(it)) }
+        requireNotNull(inbox).insert(from, id, type, content).also { emitEvent(AgentEvent.MessageArrived(it)) }
 
     private lateinit var loop: AgentLoop
-    private var compactor: ContextCompactor? = null
     private var backgroundTasks: BackgroundTaskManager? = null
-    private var runtimeEventTimeline: RuntimeEventTimeline? = null
+    private var runtimePublisher: RuntimeEventPublisher? = null
 
     /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
     lateinit var tools: List<AgentTool>
@@ -276,7 +205,7 @@ class Agent internal constructor(
 
     /** 装配子代理支持；由 [AgentRegistry] 在调用配方的工具工厂之前设置。 */
     internal fun attachSubagentSupport(
-        inbox: AgentInboxTimeline?,
+        inbox: AgentMailboxStore?,
         subagents: SubagentManager?,
         arrivals: Flow<AgentMessage>,
     ) {
@@ -291,25 +220,23 @@ class Agent internal constructor(
     }
 
     internal fun assemble(
-        context: AgentContext,
+        session: Session,
         loop: AgentLoop,
         tools: List<AgentTool>,
         backgroundTasks: BackgroundTaskManager?,
-        compactor: ContextCompactor?,
-        runtimeEvents: RuntimeEventTimeline? = null,
+        runtimeEvents: RuntimeEventPublisher? = null,
     ) {
-        require(context.agentId == id) {
-            "Context belongs to ${context.agentId}, expected $id"
+        require(session.agentId == id) {
+            "Session belongs to ${session.agentId}, expected $id"
         }
         require(loop.id == id) {
             "Loop belongs to ${loop.id}, expected $id"
         }
-        this.context = context
+        this.session = session
         this.loop = loop
         this.tools = tools
         this.backgroundTasks = backgroundTasks
-        this.compactor = compactor
-        this.runtimeEventTimeline = runtimeEvents
+        this.runtimePublisher = runtimeEvents
     }
 
     val state: StateFlow<AgentState> get() = loop.state
@@ -319,10 +246,6 @@ class Agent internal constructor(
     /** 最近一次推理的结构化上下文和实际请求，首次请求前及关闭后为 null。 */
     val lastRequest: AgentRequest? get() = loop.lastRequest
     val cacheUsage: AgentCacheUsage get() = loop.cacheUsage
-    val maxContextTokens: Long? get() = compactor?.maxContextTokens
-    val isCompacting: Boolean get() = compactor?.isCompacting == true
-
-    internal suspend fun recentSteps() = context.recentSteps()
 
     internal fun activeTaskNames(): Map<Long, String> = backgroundTasks?.activeTaskNames().orEmpty()
 
@@ -333,20 +256,14 @@ class Agent internal constructor(
     val backgroundTaskCompletions: Flow<BackgroundTaskRecord>
         get() = backgroundTasks?.taskCompletions ?: emptyFlow()
 
-    /** 系统运行时事件到达流（如后台任务运行中检查、未来定时提醒等）；未装配时间线时为空。 */
+    /** 系统运行时事件到达流（如后台任务运行中检查、未来定时提醒等）；未装配发布器时为空。 */
     val runtimeEvents: Flow<RuntimeEvent>
-        get() = runtimeEventTimeline?.arrivals ?: emptyFlow()
+        get() = runtimePublisher?.arrivals ?: emptyFlow()
 
     /** 向本 agent 投递一条持久化运行时事件并唤醒调度器。 */
     suspend fun publishRuntimeEvent(payload: RuntimeEventPayload): RuntimeEvent =
-        requireNotNull(runtimeEventTimeline) { "Agent $id has no runtime event timeline" }
-            .publish(this, payload)
-
-    /** 最近一条已完成 step 的 ID（无已完成记录或尚未加载时为 null）。 */
-    val lastCompletedStepId: Long? get() = context.lastCompletedStepId
-
-    /** 最近一条已完成 step 是否仍有 `stillWorking = true` 的工具调用等待后续跟进。 */
-    val hasUnfinishedToolLoop: Boolean get() = context.hasUnfinishedToolLoop
+        requireNotNull(runtimePublisher) { "Agent $id has no runtime event publisher" }
+            .publish(payload)
 
     fun start(): Boolean = loop.start()
     internal fun start(reasons: List<RunTrigger>): Boolean = loop.start(reasons)
@@ -385,21 +302,10 @@ class Agent internal constructor(
     /**
      * 启动一次运行并等待本次运行结束。
      *
-     * 我们暂时取最后一轮的 assistant message 作为返回内容，以后有需求再设计专门的返回工具。
-     * 运行出错或被打断时 [RunResult.assistant] 为 null，结束原因写在 [RunResult.reason] 里。
+     * 我们暂时取最后一轮的模型输出 作为返回内容，以后有需求再设计专门的返回工具。
+     * 运行出错或被打断时 [RunResult.output] 为 null，结束原因写在 [RunResult.reason] 里。
      */
     suspend fun runAndAwait(): RunResult = loop.runAndAwait()
-
-    /** 按统一切点恢复近期历史。 */
-    suspend fun restore() = context.restore()
-
-    /**
-     * 手动压缩一次上下文并等它跑完；没配压缩策略时返回 null。
-     *
-     * 和自动压缩共用同一个在飞任务：正在自动压缩时就等它跑完，不会两边各压一遍。
-     * 应用切点与取快照互斥，所以调用时不需要等 agent 空闲。
-     */
-    suspend fun compact(): CompactionOutcome? = compactor?.compactionJob(backgroundScope)?.await()
 
     /**
      * 关闭该 agent。

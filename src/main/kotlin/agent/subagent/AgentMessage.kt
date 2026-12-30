@@ -1,10 +1,7 @@
 package ink.chyk.edelweiss.agent.subagent
 
-import ink.chyk.edelweiss.agent.timeline.TimelineEntry
-import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
+import ink.chyk.edelweiss.agent.WorkMetadataRenderer
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
-import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
@@ -32,14 +29,10 @@ enum class AgentMessageType {
 
 /**
  * 一条写进某个 agent 收件箱的消息。
- *
- * [seq] 与时间线使用同一套全局序号，[at] 只用于渲染和排查。
- * [parentId] 是读取收件箱时由时间线填上的收信人父代理 id：发送方等于它时渲染成 `parent`。
  */
 @Serializable
 data class AgentMessage(
     val id: Long,
-    override val seq: Long,
     val from: String,
     val to: String,
     val type: AgentMessageType,
@@ -47,16 +40,12 @@ data class AgentMessage(
     val at: Instant,
     val parentId: String? = null,
     val metadata: JsonObject = EMPTY_METADATA,
-) : TimelineEntry {
+) {
     val fromAgent: String get() = from
     val toAgent: String get() = to
 
     /** 发送方是否就是收信人的父代理。 */
     fun isFromParent(parent: String?): Boolean = parent != null && from == parent
-
-    override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOf(
-        LlmMessage.User(listOf(LlmInputContent.Text(render(renderMetadata)))),
-    )
 
     /** 渲染成模型上下文里的一条 `<agent-message>` user 消息。 */
     fun render(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {

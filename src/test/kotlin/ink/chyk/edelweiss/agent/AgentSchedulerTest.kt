@@ -1,27 +1,15 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.agent.subagent.AgentInboxTimeline
-import ink.chyk.edelweiss.agent.subagent.AgentMailbox
-import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
-import ink.chyk.edelweiss.agent.subagent.AgentMessageType
-import ink.chyk.edelweiss.agent.subagent.InMemoryAgentMailboxStore
-import ink.chyk.edelweiss.agent.subagent.SubagentStarted
-import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.llm.LlmApi
-import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.buildJsonObject
 
 /**
  * 调度器的阻断与打断时序。
@@ -79,149 +67,6 @@ class AgentSchedulerTest {
         delay(200.milliseconds)
         // 被掐断的那轮结算后，没有任何新原因就不该自己再起来。
         assertEquals(1, ends.size)
-
-        scheduler.close()
-    }
-
-    @Test
-    fun `message read by a later step of the same run does not trigger a second run`() = runBlocking {
-        val sequencer = InMemorySequencer()
-        val store = InMemoryAgentMailboxStore(sequencer)
-        val childId = store.insertTask("holder", "initial task").to
-
-        val toolStarted = CompletableDeferred<Unit>()
-        val releaseTool = CompletableDeferred<Unit>()
-        val tool = gatedTool(toolStarted, releaseTool)
-        val callCount = AtomicInteger(0)
-        val llm = scriptedLlm { n, _ ->
-            callCount.set(n)
-            if (n == 1) {
-                listOf(LlmOutputContent.ToolCall("c1", "wait_tool", buildJsonObject {}))
-            } else {
-                listOf(LlmOutputContent.Text("handled"))
-            }
-        }
-        val agent = newTestAgent(
-            id = "holder",
-            llm = llm,
-            externalTimelines = listOf(AgentInboxTimeline("holder", null, store)),
-            tools = listOf(tool),
-            sequencer = sequencer,
-        ).also { agents += it }
-
-        val mailbox = AgentMailbox(agent, store)
-        val scheduler = AgentScheduler(agent)
-        val ends = agent.trackRunEnds()
-
-        scheduler.requestRun(SubagentStarted("holder"))
-        withTimeout(5_000) { toolStarted.await() }
-
-        // Step 1 正在 ACTING 时子代理回信：Step 2 的 snapshot 会读到它。
-        val reply = mailbox.post(childId, AgentMessageType.RESULT, "subagent answer")
-        assertTrue(mailbox.hasUnreadArrivals)
-        scheduler.requestRun(AgentMessageArrived(reply.id, reply.seq))
-        assertEquals(listOf(SubagentStarted("holder")), scheduler.runTriggers)
-
-        releaseTool.complete(Unit)
-        withTimeout(5_000) { while (ends.isEmpty()) delay(10.milliseconds) }
-        delay(200.milliseconds)
-
-        // Step 2 已经读完并正常结算：不该再拉起第二轮，且信箱已读水位同步推进。
-        assertTrue(scheduler.runTriggers.isEmpty())
-        assertEquals(1, ends.size)
-        assertEquals(2, callCount.get())
-        assertFalse(mailbox.hasUnreadArrivals)
-
-        // 结算后迟到的异步流重复唤醒同样不该再拉起。
-        scheduler.requestRun(AgentMessageArrived(reply.id, reply.seq))
-        delay(150.milliseconds)
-        assertEquals(1, ends.size)
-
-        scheduler.close()
-    }
-
-    @Test
-    fun `message arriving after the last step snapshot still triggers a second run`() = runBlocking {
-        val sequencer = InMemorySequencer()
-        val store = InMemoryAgentMailboxStore(sequencer)
-        val childId = store.insertTask("holder", "initial task").to
-
-        val firstSnapshotDone = CompletableDeferred<Unit>()
-        val releaseFirst = CompletableDeferred<Unit>()
-        val callCount = AtomicInteger(0)
-        val llm = scriptedLlm { n, _ ->
-            callCount.set(n)
-            if (n == 1) {
-                firstSnapshotDone.complete(Unit)
-                releaseFirst.await()
-            }
-            listOf(LlmOutputContent.Text("reply-$n"))
-        }
-        val agent = newTestAgent(
-            id = "holder",
-            llm = llm,
-            externalTimelines = listOf(AgentInboxTimeline("holder", null, store)),
-            sequencer = sequencer,
-        ).also { agents += it }
-
-        val mailbox = AgentMailbox(agent, store)
-        val scheduler = AgentScheduler(agent)
-        val ends = agent.trackRunEnds()
-
-        scheduler.requestRun(SubagentStarted("holder"))
-        withTimeout(5_000) { firstSnapshotDone.await() }
-
-        // 快照占号之后才到达的消息：第一轮看不到它，结算后必须拉起第二轮。
-        val reply = mailbox.post(childId, AgentMessageType.RESULT, "late answer")
-        scheduler.requestRun(AgentMessageArrived(reply.id, reply.seq))
-        releaseFirst.complete(Unit)
-
-        withTimeout(5_000) { while (ends.size < 2) delay(10.milliseconds) }
-        assertEquals(2, callCount.get())
-        assertFalse(mailbox.hasUnreadArrivals)
-
-        scheduler.close()
-    }
-
-    @Test
-    fun `MAX_STEPS after reading a message keeps the pending wake and the unread watermark`() = runBlocking {
-        val sequencer = InMemorySequencer()
-        val store = InMemoryAgentMailboxStore(sequencer)
-        val childId = store.insertTask("holder", "initial task").to
-
-        val toolStarted = CompletableDeferred<Unit>()
-        val releaseFirst = CompletableDeferred<Unit>()
-        val tool = gatedTool(toolStarted, releaseFirst)
-        val llm = scriptedLlm { _, _ ->
-            listOf(LlmOutputContent.ToolCall("c1", "wait_tool", buildJsonObject {}))
-        }
-        val agent = newTestAgent(
-            id = "holder",
-            llm = llm,
-            externalTimelines = listOf(AgentInboxTimeline("holder", null, store)),
-            tools = listOf(tool),
-            sequencer = sequencer,
-            maxSteps = 2,
-        ).also { agents += it }
-
-        val mailbox = AgentMailbox(agent, store)
-        val scheduler = AgentScheduler(agent)
-        val ends = agent.trackRunEnds()
-
-        scheduler.requestRun(SubagentStarted("holder"))
-        withTimeout(5_000) { toolStarted.await() }
-        val message = mailbox.post(childId, AgentMessageType.RESULT, "mid-run")
-        scheduler.requestRun(AgentMessageArrived(message.id, message.seq))
-        releaseFirst.complete(Unit)
-
-        // 第一轮最高到 MAX_STEPS；它不提交水位，pending 唤醒和未读状态都保留。
-        withTimeout(5_000) { while (ends.size < 1) delay(10.milliseconds) }
-        assertEquals(RunEndReason.MAX_STEPS, ends[0].reason)
-        assertTrue(mailbox.hasUnreadArrivals)
-
-        // 保留的 pending 触发会把下一轮拉起来。
-        withTimeout(5_000) { while (ends.size < 2) delay(10.milliseconds) }
-        assertEquals(RunEndReason.MAX_STEPS, ends[1].reason)
 
         scheduler.close()
     }

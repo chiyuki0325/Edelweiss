@@ -138,32 +138,6 @@ data class LlmCall(
 )
 
 @Serializable
-sealed interface LlmMessage {
-    @Serializable
-    @SerialName("developer")
-    data class Developer(val content: String) : LlmMessage
-
-    @Serializable
-    @SerialName("user")
-    data class User(
-        val content: List<LlmInputContent>,
-    ) : LlmMessage
-
-    @Serializable
-    @SerialName("assistant")
-    data class Assistant(
-        val content: List<LlmOutputContent>,
-    ) : LlmMessage
-
-    @Serializable
-    @SerialName("tool_result")
-    data class ToolResult(
-        val callId: String,
-        val content: List<LlmInputContent>,
-    ) : LlmMessage
-}
-
-@Serializable
 sealed interface LlmInputContent {
     @Serializable
     @SerialName("text")
@@ -183,45 +157,6 @@ sealed interface LlmInputContent {
 enum class ImageDetail {
     LOW,
     HIGH,
-}
-
-@Serializable
-sealed interface LlmOutputContent {
-    @Serializable
-    @SerialName("text")
-    data class Text(
-        val text: String,
-        /** assistant message 的 commentary/final_answer 阶段，回放时原样带回。 */
-        val phase: String? = null,
-        /** 来源 message item 的 id，用于把同一消息的多个内容块聚合回去。 */
-        val messageId: String? = null,
-    ) : LlmOutputContent
-
-    /** 模型拒绝生成时的内容；回放时使用 refusal 内容块，而不是 output_text。 */
-    @Serializable
-    @SerialName("refusal")
-    data class Refusal(
-        val refusal: String,
-        val phase: String? = null,
-        val messageId: String? = null,
-    ) : LlmOutputContent
-
-    @Serializable
-    @SerialName("reasoning")
-    data class Reasoning(
-        val sourceFormat: ModelApiFormat,
-        val text: String,
-        val signature: String? = null,
-        val opaque: JsonObject? = null,
-    ) : LlmOutputContent
-
-    @Serializable
-    @SerialName("tool_call")
-    data class ToolCall(
-        val callId: String,
-        val name: String,
-        val arguments: JsonElement,
-    ) : LlmOutputContent
 }
 
 @Serializable

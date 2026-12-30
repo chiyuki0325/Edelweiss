@@ -10,7 +10,7 @@ internal inline fun <reified T> json(value: T): JsonElement = inspectorJson.enco
 
 internal fun AgentRequest.toJson() = buildJsonObject {
     put("attempt", attempt)
-    put("seq", snapshot.seq)
+    put("seq", seq)
     put("rendered", json(call))
 }
 
@@ -24,6 +24,5 @@ internal fun ChatAgentScheduler.ChatSnapshot.toJson() = buildJsonObject {
     put("debounceWindow", json(debounceWindow))
     put("runTriggers", JsonArray(runTriggers.map { it.toTriggerJson() }))
     put("batchDeadlineMs", batchDeadlineMs)
-    put("pendingDebounceSeq", pendingDebounceSeq)
-    put("interruptedAfterStep", interruptedAfterStep)
+    put("pendingDebounceEventId", pendingDebounceEventId)
 }

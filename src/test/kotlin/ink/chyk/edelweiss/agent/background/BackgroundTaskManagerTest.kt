@@ -3,10 +3,9 @@ package ink.chyk.edelweiss.agent.background
 import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
-import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
+import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.scriptedLlm
-import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolPreparation
 import ink.chyk.edelweiss.llm.LlmInputContent
@@ -53,11 +52,9 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
 class BackgroundTaskManagerTest {
-    private val sequencer = InMemorySequencer()
     private val owner = newTestAgent(
         id = "agent-test",
         llm = scriptedLlm { _, _ -> error("Unexpected model call") },
-        sequencer = sequencer,
     )
 
     @AfterTest
@@ -84,7 +81,6 @@ class BackgroundTaskManagerTest {
             assertEquals(0, store.recordStartedCount.get())
             assertEquals(0, store.recordFinishedCount.get())
             assertFalse(manager.hasActiveTasks)
-            assertTrue(manager.completedTimeline().isEmpty())
             assertNull(completions.tryReceive().getOrNull())
         } finally {
             collector.cancel()
@@ -142,7 +138,6 @@ class BackgroundTaskManagerTest {
             assertEquals(BackgroundTaskStatus.FAILED, record.status)
             assertTrue(record.finalSummary.orEmpty().contains("boom background"))
             assertFalse(manager.hasActiveTasks)
-            assertEquals(listOf(record), manager.completedTimeline())
         } finally {
             collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
@@ -243,7 +238,6 @@ class BackgroundTaskManagerTest {
             assertEquals(1, store.recordStartedCount.get())
             assertEquals(1, store.recordFinishedCount.get())
             assertFalse(manager.hasActiveTasks)
-            assertEquals(listOf(record), manager.completedTimeline())
         } finally {
             collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
@@ -607,7 +601,7 @@ class BackgroundTaskManagerTest {
     //region 并发任务、快照、落盘容错、游标与 killTaskTool
 
     @Test
-    fun `parallel tasks are listed by id while their timeline follows completion order`(): Unit = runBlocking {
+    fun `parallel tasks are listed by id while their notifications follow completion order`(): Unit = runBlocking {
         val manager = BackgroundTaskManager(owner, HookedBackgroundTaskStore())
         val (completions, collector) = collectCompletions(manager)
         val tools = listOf("bash", "web_fetch", "bash")
@@ -652,7 +646,6 @@ class BackgroundTaskManagerTest {
                 assertEquals(active, manager.activeTasks().map { it.id })
             }
             assertFalse(manager.hasActiveTasks)
-            assertEquals(order, manager.completedTimeline().map { it.id })
         } finally {
             collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
@@ -695,7 +688,6 @@ class BackgroundTaskManagerTest {
 
             assertFalse(manager.hasActiveTasks)
             assertTrue(manager.activeTasks().isEmpty())
-            assertTrue(manager.completedTimeline().isEmpty())
             assertNull(completions.tryReceive().getOrNull())
         } finally {
             collector.cancel()
@@ -771,7 +763,6 @@ class BackgroundTaskManagerTest {
                 assertEquals(BackgroundTaskStatus.INTERRUPTED, record.status)
                 assertTrue(record.finalSummary.orEmpty().contains("fetching..."))
                 assertFalse(manager.hasActiveTasks)
-                assertEquals(listOf(record), manager.completedTimeline())
             } finally {
                 collector.cancel()
                 withContext(Dispatchers.IO) { manager.close() }
@@ -782,12 +773,12 @@ class BackgroundTaskManagerTest {
     fun `heartbeat wakes quickly on quiet stall with backoff and slowly while output keeps growing`(): Unit =
         runBlocking {
             val clock = MutableClock(Instant.fromEpochMilliseconds(10_000L))
-            val runtimeTimeline = RuntimeEventTimeline(owner.id, InMemoryRuntimeEventStore(sequencer), clock = clock)
+            val publisher = RuntimeEventPublisher(owner.id, InMemoryRuntimeEventStore(), clock = clock)
             val manager = BackgroundTaskManager(
                 owner = owner,
                 store = HookedBackgroundTaskStore(),
                 clock = clock,
-                runtimeEvents = runtimeTimeline,
+                runtimeEvents = publisher,
                 heartbeatConfig = BackgroundTaskHeartbeatConfig(
                     quietInitialDelay = 30.seconds,
                     activeInterval = 180.seconds,
@@ -798,7 +789,7 @@ class BackgroundTaskManagerTest {
             )
             val arrivals = Channel<RuntimeEvent>(Channel.UNLIMITED)
             val collector = launch(start = CoroutineStart.UNDISPATCHED) {
-                runtimeTimeline.arrivals.collect { arrivals.send(it) }
+                publisher.arrivals.collect { arrivals.send(it) }
             }
             val size = AtomicLong(100L)
             val tail = AtomicReference("Do you want to continue? [Y/n]")
@@ -889,7 +880,7 @@ class BackgroundTaskManagerTest {
     }
 
     private inner class HookedBackgroundTaskStore(
-        private val delegate: InMemoryBackgroundTaskStore = InMemoryBackgroundTaskStore(owner.id, sequencer),
+        private val delegate: InMemoryBackgroundTaskStore = InMemoryBackgroundTaskStore(owner.id),
         private val onRecordStarted: suspend () -> Unit = {},
         private val onRecordFinished: suspend () -> Unit = {},
     ) : BackgroundTaskStore by delegate {

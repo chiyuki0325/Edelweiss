@@ -1,7 +1,8 @@
 package ink.chyk.edelweiss.inspector
 
+import ink.chyk.edelweiss.llm.LlmJson
+import ink.chyk.edelweiss.llm.parseArguments
 import ink.chyk.edelweiss.agent.AgentEvent
-import ink.chyk.edelweiss.agent.timeline.stepContent
 import kotlinx.serialization.json.*
 
 internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
@@ -19,11 +20,10 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
         is AgentEvent.RunEnded -> {
             put("type", "runEnded")
             put("reason", event.reason.name)
-            put("handledUpToSeq", event.handledUpToSeq)
             if (detailed) put("error", event.error)
         }
         is AgentEvent.RequestStarted -> {
-            request("requestStarted", event.request.snapshot.seq, event.request.attempt)
+            request("requestStarted", event.request.seq, event.request.attempt)
             put("model", event.model)
             if (detailed) put("request", event.request.toJson())
         }
@@ -37,7 +37,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
             put("usage", json(event.result.usage))
             put("finishReason", event.result.finishReason)
             if (detailed) {
-                put("content", json(event.result.stepContent()))
+                put("content", json(event.result.output))
                 put("cacheUsage", json(event.cacheUsage))
             }
         }
@@ -56,7 +56,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
             put("seq", event.seq)
             put("callId", event.callId)
             put("toolName", event.toolName)
-            if (detailed) put("arguments", event.call.arguments)
+            if (detailed) put("arguments", LlmJson.parseArguments(event.call.arguments))
         }
         is AgentEvent.ToolCallEnded -> {
             put("type", "toolCallEnded")
@@ -88,31 +88,25 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
         }
         is AgentEvent.MessageArrived -> {
             put("type", "messageArrived")
-            put("seq", event.message.seq)
             if (detailed) put("message", json(event.message))
         }
         is AgentEvent.StepCompleted -> {
             put("type", "stepCompleted")
-            put("seq", event.step.seq)
             put("stepNumber", event.stepNumber)
-            put("readUpToSeq", event.readUpToSeq)
             put("willContinue", event.willContinue)
-            if (detailed) put("step", json(event.step))
         }
         is AgentEvent.CompactionStarted -> {
             put("type", "compactionStarted")
             put("attempt", event.attempt)
-            put("cutoffSeq", event.cutoffSeq)
+            put("through", event.through)
             if (detailed) {
-                put("previous", json(event.previous))
                 put("call", json(event.call))
             }
         }
         AgentEvent.CompactionCancelled -> put("type", "compactionCancelled")
         is AgentEvent.CompactionCompleted -> {
             put("type", "compactionCompleted")
-            put("cutoffSeq", event.checkpoint.cutoffSeq)
-            if (detailed) put("checkpoint", json(event.checkpoint))
+            put("through", event.checkpoint.through)
         }
         is AgentEvent.CompactionFailed -> {
             put("type", "compactionFailed")

@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.agent.background
 
-import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Instant
@@ -30,10 +29,8 @@ interface BackgroundTaskStore {
     ): BackgroundTaskRecord
 }
 
-/** 临时 agent 只在管理器的时间线里保留完成记录，这里负责分配任务 ID 和完成序号。 */
 class InMemoryBackgroundTaskStore(
     override val agentId: String,
-    private val sequencer: Sequencer,
 ) : BackgroundTaskStore {
     // 同一 step 里 PARALLEL 组的工具是并发跑的，
     // 两个长时工具（如 bash 与将来的 web_fetch）可能同时升级，所以发号必须是原子的
@@ -56,7 +53,6 @@ class InMemoryBackgroundTaskStore(
         outputPath: String?,
     ): BackgroundTaskRecord = BackgroundTaskRecord(
         id = taskId,
-        seq = sequencer.next(),
         agentId = agentId,
         toolName = toolName,
         metadata = metadata,

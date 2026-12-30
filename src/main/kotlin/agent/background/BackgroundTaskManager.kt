@@ -5,9 +5,7 @@ import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
-import ink.chyk.edelweiss.agent.events.RuntimeEventTimeline
-import ink.chyk.edelweiss.agent.timeline.RecordTimeline
-import ink.chyk.edelweiss.agent.timeline.StepJournal
+import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
@@ -19,6 +17,8 @@ import ink.chyk.edelweiss.agent.tool.typedTool
 import ink.chyk.edelweiss.llm.LlmInputContent
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -48,12 +48,9 @@ import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 
 /**
- * 归属单个 [Agent] 的后台任务管理器，与 [StepJournal] 平级，由一个 Agent 私有持有。
- *
  * 任意声明了 [AgentTool.backgroundable] 的工具都通过 [runOrBackground] 执行：
  * 先在独立作用域里跑满前台等待窗口，窗口内结束则直接返回结果、不落库；
- * 超时仍未结束时原地升级为受管后台任务，释放当前 step 让 agent 继续响应外部消息，
- * 任务结束后将结果写入所属 agent 的时间线，再通过 [taskCompletions] 通知调度器。
+ * 超时仍未结束时原地升级为受管后台任务，释放当前 step 让 agent 继续响应外部消息。
  *
  * 因为只服务一个 agent，任务天然按 Agent 隔离：`kill_task` 杀不掉别的会话的任务，
  * 关闭本 Agent 也只回收它自己的进程树。配置了 `AgentSpec.backgroundThreshold` 的 Agent
@@ -67,11 +64,13 @@ class BackgroundTaskManager(
     private val store: BackgroundTaskStore,
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(),
     private val clock: Clock = Clock.System,
-    private val runtimeEvents: RuntimeEventTimeline? = null,
+    private val runtimeEvents: RuntimeEventPublisher? = null,
     private val heartbeatConfig: BackgroundTaskHeartbeatConfig? = null,
 ) : AutoCloseable {
 
     //region 内部状态与对外属性
+
+    private val completionMutex = Mutex()
 
     private class ManagedTask(
         val id: Long,
@@ -262,7 +261,7 @@ class BackgroundTaskManager(
     private suspend fun monitorTaskProgress(
         managed: ManagedTask,
         probe: ToolOutputProbe,
-        events: RuntimeEventTimeline,
+        events: RuntimeEventPublisher,
         config: BackgroundTaskHeartbeatConfig,
         promotedAt: Instant,
     ) {
@@ -312,11 +311,11 @@ class BackgroundTaskManager(
                 recentOutput = recentOutput,
             )
             val emitted = try {
-                owner.withHistoryLock {
+                completionMutex.withLock {
                     if (closed.get() || managed.job.isCompleted || !activeTasks.containsKey(managed.id)) {
                         null
                     } else {
-                        events.appendLocked(payload, now)
+                        events.append(payload, now)
                     }
                 }
             } catch (error: CancellationException) {
@@ -387,7 +386,7 @@ class BackgroundTaskManager(
                     maxBytes = managed.outputMaxBytes,
                 )
                 val completedAt = clock.now()
-                val record = owner.withHistoryLock {
+                val record = completionMutex.withLock {
                     store.recordFinished(
                         taskId = managed.id,
                         toolName = managed.toolName,
@@ -397,7 +396,7 @@ class BackgroundTaskManager(
                         completedAt = completedAt,
                         finalSummary = limitedSummary,
                         outputPath = outputPath,
-                    ).also(timeline::append)
+                    )
                 }
                 activeTasks.remove(managed.id)
                 owner.emitEvent(AgentEvent.TaskCompleted(record))
@@ -431,8 +430,6 @@ class BackgroundTaskManager(
 
     //endregion
 
-    //region 状态查询与时间线恢复
-
     internal fun activeTaskNames(): Map<Long, String> = activeTasks.values.associate { it.id to it.toolName }
 
     /** 当前仍在运行的后台任务快照，供尾部提示词展示。 */
@@ -448,11 +445,6 @@ class BackgroundTaskManager(
         liveSummary = runCatching { progress.currentLiveSummary() }.getOrDefault(""),
         outputPath = runCatching { progress.currentOutputPath() }.getOrNull(),
     )
-
-    internal val timeline = RecordTimeline<BackgroundTaskRecord>()
-
-    suspend fun completedTimeline(): List<BackgroundTaskRecord> =
-        owner.withHistoryLock { timeline.entries() }
 
     //endregion
 

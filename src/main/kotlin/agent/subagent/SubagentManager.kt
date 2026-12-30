@@ -1,6 +1,8 @@
 package ink.chyk.edelweiss.agent.subagent
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.llm.responses.itemType
+import ink.chyk.edelweiss.llm.responses.outputText
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentKind
@@ -14,7 +16,6 @@ import ink.chyk.edelweiss.agent.RunResult
 import ink.chyk.edelweiss.agent.RunTrigger
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
-import ink.chyk.edelweiss.llm.LlmOutputContent
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -57,11 +58,10 @@ class SubagentManager internal constructor(
     private val children = ConcurrentHashMap<String, ChildRuntime>()
     private val pins = ConcurrentHashMap<String, AtomicInteger>()
 
-    /** 是否还有子代理在跑、有后台任务、子树里有人活动，或者自己的信箱里有没读过的信。 */
+    /** 是否还有子代理在跑、有后台任务、子树里有人活动。 */
     val hasActiveChildren: Boolean
         get() {
             if (closed.get()) return false
-            if (mailbox.hasUnreadArrivals) return true
             for (runtime in children.values) {
                 val child = runtime.agent
                 if (child.state.value != AgentState.IDLE) return true
@@ -123,7 +123,7 @@ class SubagentManager internal constructor(
                 cleanup(runtime)
                 error("Subagent manager is closed")
             }
-            runtime.scheduler.requestRun(AgentMessageArrived(message.id, message.seq))
+            runtime.scheduler.requestRun(AgentMessageArrived(message.id))
             if (!isOpen()) {
                 cleanup(runtime)
                 error("Subagent manager is closed")
@@ -192,8 +192,6 @@ class SubagentManager internal constructor(
             chatId = holderChatId,
             systemPrompt = spec.systemPrompt,
             renderWorkMetadata = spec.renderWorkMetadata,
-            trailingPrompt = { null },
-            externalTimelines = emptyList(),
             compaction = spec.compaction,
             tools = spec.tools,
             maxSteps = spec.maxSteps,
@@ -202,7 +200,7 @@ class SubagentManager internal constructor(
             maxConcurrentToolCalls = spec.maxConcurrentToolCalls,
             backgroundThreshold = spec.backgroundThreshold ?: holderBackgroundThreshold,
             evictable = true,
-            persistJournal = true,
+            persistent = true,
             subagents = childSubagents,
             pool = AgentRegistry.SUBAGENT_POOL,
         )
@@ -264,11 +262,9 @@ internal class SubagentResultHook(
     override suspend fun onRunEnd(result: RunResult) {
         val delivery = when (result.reason) {
             RunEndReason.COMPLETED -> {
-                val assistant = result.assistant ?: return
-                if (assistant.content.any { it is LlmOutputContent.ToolCall }) return
-                val text = assistant.content
-                    .filterIsInstance<LlmOutputContent.Text>()
-                    .joinToString("") { it.text }
+                val output = result.output ?: return
+                if (output.any { it.itemType() == "function_call" }) return
+                val text = output.outputText()
                 if (text.isBlank()) {
                     AgentMessageType.ERROR to "Subagent completed without a final reply."
                 } else {
@@ -331,7 +327,6 @@ internal class SubagentResultHook(
 /** 子代理第一轮运行的触发原因。 */
 data class SubagentStarted(val childId: String) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
-        put("seq", seq)
         put("kind", "subagentStarted")
         put("childId", childId)
     }
@@ -340,11 +335,9 @@ data class SubagentStarted(val childId: String) : RunTrigger {
 /** 子代理收到新消息的触发原因。 */
 data class AgentMessageArrived(
     val messageId: Long,
-    override val seq: Long? = null,
     override val metadata: JsonObject = EMPTY_METADATA,
 ) : RunTrigger {
     override fun toTriggerJson() = buildJsonObject {
-        put("seq", seq)
         if (metadata.isNotEmpty()) put("metadata", metadata)
         put("kind", "mail")
         put("messageId", messageId)

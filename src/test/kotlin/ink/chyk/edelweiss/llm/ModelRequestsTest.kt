@@ -6,7 +6,8 @@ import ink.chyk.edelweiss.agent.LlmEventDecision
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
-import ink.chyk.edelweiss.agent.timeline.outputItems
+import ink.chyk.edelweiss.llm.responses.inputMessage
+import ink.chyk.edelweiss.llm.responses.toJson
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
@@ -63,7 +64,7 @@ class ModelRequestsTest {
                 val n = calls++
                 emit(LlmEvent.TextDelta("part"))
                 val usage = if (n == 1) LlmUsage(100, 10, 20, 60) else LlmUsage(120, 12)
-                emit(LlmEvent.Completed(LlmResult(listOf(LlmOutputContent.Text("reply")).outputItems(), usage, "stop")))
+                emit(LlmEvent.Completed(LlmResult(listOf(inputMessage("assistant", "reply").toJson()), usage, "stop")))
             }
         }
         val hook = object : AgentHook {
@@ -104,7 +105,7 @@ class ModelRequestsTest {
         }
         newTestAgent("chat:b", llm, runRepository = AgentRunRepository(db)).use {
             assertEquals(RunEndReason.FAILED, it.runAndAwait().reason)
-            assertTrue(it.recentSteps().isEmpty())
+            assertTrue(it.session.history().isEmpty())
         }
         val reopened = openDatabase(file)
         val row = ModelRequestRepository(reopened).latest("chat:b").single()

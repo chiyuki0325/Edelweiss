@@ -3,7 +3,7 @@ package ink.chyk.edelweiss.inspector
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
 import ink.chyk.edelweiss.llm.LlmEvent
-import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.persistence.RequestRecord
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,7 +20,7 @@ class InspectorSubscriptionTest {
     @Test
     fun `queued tool arguments and deltas only go to the agent subscriber at emission time`() = runBlocking {
         val args = buildJsonObject { put("command", "echo hello") }
-        val call = LlmOutputContent.ToolCall("call-1", "bash", args)
+        val call = ResponseItem.FunctionCall("call-1", "bash", args.toString())
         val tool = InspectorEvent("agent", "chat", "a", event = AgentEvent.ToolCallStarted(7, call))
         val delta = tool.copy(event = AgentEvent.RequestDelta(7, 0, LlmEvent.TextDelta("output")))
 
@@ -72,10 +72,10 @@ class InspectorSubscriptionTest {
     @Test
     fun `background completion cannot erase a newer tool or request on the same card`() {
         val activity = AgentActivity()
-        val call = LlmOutputContent.ToolCall("a", "bash", buildJsonObject {
+        val call = ResponseItem.FunctionCall("a", "bash", buildJsonObject {
             put("command", "echo private")
             put("intention", "检查输出")
-        })
+        }.toString())
         activity.update(AgentEvent.ToolCallStarted(7, call))
         activity.update(AgentEvent.ToolCallStarted(7, call.copy(callId = "b")))
         assertEquals(2, activity.preview?.count)

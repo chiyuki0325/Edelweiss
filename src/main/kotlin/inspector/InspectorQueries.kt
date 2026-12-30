@@ -113,11 +113,9 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         }
         for ((id, chat) in sessions) {
             val state = if (chat.scheduler?.isOffline == true) "OFFLINE" else "ONLINE"
-            val activity = chat.messageActivity()
             nodes += Node(
                 "chat:$id", "chat", id, title(chat) ?: id, state,
                 debounceWindow = chat.scheduler?.debounceWindow, chatId = id,
-                lastMessageAtMs = activity?.lastMessageAtMs, pendingMessages = activity?.pendingMessages,
             )
             edges += Edge("adapter:$id", "chat:$id", "adapter")
         }
@@ -129,7 +127,6 @@ internal class InspectorQueries(private val app: EdelweissApp) {
                 "agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId,
                 chatId = agent.chatId,
                 modelName = app.config.models[agent.model]?.model ?: agent.model,
-                compacting = agent.isCompacting,
                 failure = runFailures[id] ?: failure?.let { row ->
                     row.error?.let { it.status?.let { code -> "HTTP $code" } ?: it.type.substringAfterLast('.') }
                         ?: row.status
@@ -257,18 +254,14 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         put("contextWindowTokens", agent.contextWindowTokens)
         put("maxContextTokens", agent.maxContextTokens)
         put("cacheUsage", json(agent.cacheUsage))
-        put("persistJournal", agent.persistJournal)
+        put("persistent", agent.persistent)
         put("evictable", agent.evictable)
         put("pool", agent.pool)
         put("state", agent.state.value.name)
         put("lastActiveAt", agent.lastActiveAt.toString())
         put("closing", agent.isClosing)
-        put("compacting", agent.isCompacting)
-        put("readUpToSeq", agent.readUpToSeq)
-        put("handledUpToSeq", agent.handledUpToSeq)
-        put("hasUnfinishedToolLoop", agent.hasUnfinishedToolLoop)
         val request = agent.lastRequest
-        put("lastRequestSeq", request?.snapshot?.seq)
+        put("lastRequestSeq", request?.seq)
         put("attempt", request?.attempt)
         put("activeTasks", json(agent.activeBackgroundTasks))
         put("tools", json(agent.tools.map { it.toLlmTool() }))
@@ -334,7 +327,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
 
     suspend fun tasks(agent: Agent) = buildJsonObject {
         put("active", json(agent.activeBackgroundTasks))
-        put("completed", json(app.backgroundTaskRepository.loadCompletedAfter(agent.id)))
+        put("completed", json(app.backgroundTaskRepository.loadCompleted(agent.id)))
     }
 
     suspend fun mailbox(agent: Agent) = buildJsonObject {

@@ -1,11 +1,10 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.agent.session.Session
+import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
-import ink.chyk.edelweiss.agent.timeline.StepEntry
-import ink.chyk.edelweiss.agent.timeline.requestInput
-import ink.chyk.edelweiss.agent.timeline.stepContent
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
@@ -16,8 +15,7 @@ import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
 import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
-import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmUsage
 import ink.chyk.edelweiss.llm.ModelRequest
@@ -58,30 +56,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.slf4j.LoggerFactory
 
-/**
- * 通用 agent 执行循环。
- *
- * 聊天、图片识别都使用该类，差别只在它绑定的 [AgentContext]（外部世界来源和 journal）以及创建时装配的 [tools]。
- *
- * agent 执行循环由自己管理，对外暴露 [state]、[start]、[interrupt]
- * 和 [runAndAwait]。状态按 [AgentState.IDLE] < [AgentState.REASONING] < [AgentState.ACTING] <
- * [AgentState.AFTER_STEP] 递增，
- * 没有显式「turn」边界：启动后每个 step 先进入 [AgentState.REASONING] 调模型，收到首个工具调用开始时切到
- * [AgentState.ACTING] 并持续到工具执行结束；继续下一个 step 时回到 [AgentState.REASONING]，
- * 直到模型不再要求继续，或达到 [maxSteps] 后回到 [AgentState.IDLE]；期间外部消息随时可以进入下一次 snapshot。
- *
- * step 是模型调用边界。每个 step 结束时，assistant 消息和工具调用/工具结果会作为一个原子单位
- * 写进 [AgentContext]；工具执行期间落盘的外部消息序号更大，会排在这个 step 之后。
- *
- * 每个 step 落盘之后进入不可打断的 [AgentState.AFTER_STEP]，把这一步的结果交给装配进来的 [hooks]。
- * 上下文压缩、上下文用满判定都跑在这里，hook 要求停下时本次运行就此收尾。
- *
- * 每次从 IDLE 启动都会清空 [tempStates]，运行的拦截切点交给静态装配的 [hooks]，
- * 只读运行事件（如 [AgentEvent.RunEnded]）交给动态注册的 [addEventListener]。
- */
 class AgentLoop(
     val id: String,
-    private val context: AgentContext,
+    private val session: Session,
+    private val systemPrompt: String,
     private val llm: LlmApi,
     private val chatId: String,
     val tools: List<AgentTool>,
@@ -99,8 +77,8 @@ class AgentLoop(
     private val toolCallLimiter: Semaphore
 
     init {
-        require(context.agentId == id) {
-            "Context belongs to ${context.agentId}, expected $id"
+        require(session.agentId == id) {
+            "Session belongs to ${session.agentId}, expected $id"
         }
         require(maxSteps > 0) { "maxSteps must be positive" }
         require(toolOutputMaxBytes > 0) { "toolOutputMaxBytes must be positive" }
@@ -153,8 +131,8 @@ class AgentLoop(
     /**
      * 启动一次运行并等待本次运行结束。
      *
-     * 我们暂时取最后一轮的 assistant message 作为返回内容，以后有需求再设计专门的返回工具。
-     * 运行出错或被打断时 [RunResult.assistant] 为 null，结束原因写在 [RunResult.reason] 里。
+     * 返回最后一轮的模型输出。
+     * 运行出错或被打断时 [RunResult.output] 为 null，结束原因写在 [RunResult.reason] 里。
      */
     suspend fun runAndAwait(): RunResult {
         check(!closed) { "Agent $id is closed" }
@@ -174,7 +152,7 @@ class AgentLoop(
      * 请求打断当前执行。
      *
      * 只在 [AgentState.REASONING] 时允许打断并返回 true；处于 [AgentState.ACTING]（已开始调用或执行工具）、
-     * [AgentState.AFTER_STEP] 或 [AgentState.IDLE] 时直接失败并返回 false。状态回到 IDLE 仍由执行协程自己完成。
+     * [AgentState.IDLE] 时直接失败并返回 false。状态回到 IDLE 仍由执行协程自己完成。
      */
     fun interrupt(): Boolean = synchronized(lifecycleLock) {
         if (_state.value != AgentState.REASONING) return false
@@ -224,7 +202,6 @@ class AgentLoop(
         }
     }
 
-
     //endregion
 
     //region 协程启动与状态切换
@@ -232,13 +209,6 @@ class AgentLoop(
     private data class ActiveRun(
         val job: Job,
         val completion: CompletableDeferred<RunResult>,
-    )
-
-    /** [runLoop] 正常返回时带出的收尾信息；被打断或抛异常时没有。[Agent] 内部使用 */
-    private data class LoopResult(
-        val reason: RunEndReason,
-        val assistant: LlmMessage.Assistant,
-        val handledThrough: Long? = null,
     )
 
     // 写所有synchronized(同一个对象)的代码块都会被强制顺序执行，防止并发启动/关闭/打断导致状态混乱。
@@ -294,7 +264,7 @@ class AgentLoop(
                 else -> RunResult(null, RunEndReason.FAILED)
             }
             // 锁已经释放，监听器里可以直接调 start() / interrupt()。
-            emitEvent(AgentEvent.RunEnded(result.reason, result.error?.toString(), context.handledUpToSeq, execution.id))
+            emitEvent(AgentEvent.RunEnded(result.reason, result.error?.toString(), execution.id))
             completion.complete(result)
         }
         run = job
@@ -324,29 +294,14 @@ class AgentLoop(
         }
     }
 
-    private fun enterAfterStep() {
-        synchronized(lifecycleLock) {
-            val previous = _state.value
-            if (run?.isActive == true && previous != AgentState.IDLE) {
-                _state.value = AgentState.AFTER_STEP
-                if (previous != AgentState.AFTER_STEP) {
-                    logger.info("Agent state: agentId={} {} -> {}", id, previous, AgentState.AFTER_STEP)
-                }
-            }
-        }
-    }
-
     //endregion
 
     //region 主执行循环与模型调用
 
     /** 执行一轮并调用收尾钩子；正常收尾、跑满步数和循环异常都经过这里，取消不经过。 */
     private suspend fun runToResult(): RunResult {
-        var handledThrough: Long? = null
         val result = try {
-            val loopResult = runLoop()
-            handledThrough = loopResult.handledThrough
-            RunResult(loopResult.assistant, loopResult.reason)
+            runLoop()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -356,144 +311,13 @@ class AgentLoop(
         for (hook in hooks) {
             runHook(hook, "onRunEnd") { it.onRunEnd(result) }
         }
-        if (result.reason == RunEndReason.COMPLETED) {
-            currentCoroutineContext().ensureActive()
-            context.markHandled(requireNotNull(handledThrough))
-        }
         return result
     }
 
-    private suspend fun runLoop(): LoopResult {
-        val runId = checkNotNull(currentCoroutineContext()[AgentRunContext]).id
-        val toolsByName = tools.associateBy { it.name }
-        var stepCount = 0
-        var lastAssistant: List<LlmOutputContent> = emptyList()
-        while (stepCount < maxSteps) {
-            currentCoroutineContext().ensureActive()
-            enterReasoning()
-
-            var snapshot = context.snapshot()
-            var refreshes = 0
-            while (true) {
-                when (runBeforeStep(snapshot)) {
-                    PreStepDecision.Proceed -> break
-                    PreStepDecision.Stop -> return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
-                    PreStepDecision.RefreshSnapshot -> {
-                        if (refreshes >= MAX_PRE_STEP_REFRESHES) {
-                            logger.warn(
-                                "Agent loop exceeded max pre-step snapshot refreshes: agentId={} refreshes={}",
-                                id,
-                                refreshes,
-                            )
-                            return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
-                        }
-                        refreshes++
-                        snapshot = context.snapshot()
-                    }
-                }
-            }
-            val result = requestCompletion(snapshot, runId)
-            val assistant = result.stepContent()
-            lastAssistant = assistant
-            val toolCalls = assistant.filterIsInstance<LlmOutputContent.ToolCall>()
-
-            // 纯文本直接结束的分支也落一个完整的空结果 step，与工具分支合流到 step 后的 hook 再退出。
-            val step = context.beginStep(snapshot, llm.config.model, assistant, result.usage)
-            val outcomes = if (toolCalls.isEmpty()) {
-                emptyList()
-            } else {
-                // 兜底：即使底层实现未先发出 ToolCallDelta，执行工具前也必须处于 ACTING。
-                enterActing()
-                try {
-                    executeTools(runId, step.seq, toolCalls, toolsByName)
-                } catch (error: CancellationException) {
-                    runCatching { context.abortStep(step) }
-                    throw error
-                }
-            }
-
-            val toolResults = outcomes.mapIndexed { index, outcome ->
-                StepEntry.ToolResult(toolCalls[index].callId, outcome.content, outcome.stillWorking)
-            }
-            val ext = collectStepExt(toolCalls, outcomes)
-            val completed = context.completeStep(step.copy(ext = ext), toolResults)
-            stepCount++
-
-            val stopRequested = runAfterStep(StepCompletion(snapshot, completed, result.usage)) == StepDecision.Stop
-            val willContinue = !stopRequested && toolCalls.isNotEmpty() &&
-                toolResults.any { it.stillWorking } && stepCount < maxSteps
-            emitEvent(
-                AgentEvent.StepCompleted(
-                    stepNumber = stepCount,
-                    willContinue = willContinue,
-                    readUpToSeq = snapshot.readUpToSeq,
-                    step = completed,
-                ),
-            )
-            if (stopRequested) {
-                return LoopResult(RunEndReason.STOPPED, LlmMessage.Assistant(lastAssistant))
-            }
-
-            if (toolResults.none { it.stillWorking }) {
-                return LoopResult(RunEndReason.COMPLETED, LlmMessage.Assistant(lastAssistant), snapshot.readUpToSeq)
-            }
-        }
-
-        // TODO: 达到 maxSteps 且还有 stillWorking 的工具时，应由调度器在本轮结束后再次拉起，
-        // 或者在这里显式 wake；当前先让它回到 IDLE，交给下一次外部事件。
-        logger.warn(
-            "Agent loop reached maxSteps without settling: agentId={} maxSteps={}",
-            id,
-            maxSteps,
-        )
-        return LoopResult(RunEndReason.MAX_STEPS, LlmMessage.Assistant(lastAssistant))
-    }
-
-    /**
-     * 在发起模型请求之前把当前快照交给各个 [AgentHook.beforeStep]。
-     *
-     * 任一 hook 要求停下就立刻返回 [PreStepDecision.Stop]；有 hook 更新了上下文（例如前置同步压缩）
-     * 时返回 [PreStepDecision.RefreshSnapshot]，由外层在发请求前重新取一次快照。
-     */
-    private suspend fun runBeforeStep(snapshot: AgentContext.Snapshot): PreStepDecision {
-        var refresh = false
-        for (hook in hooks) {
-            when (runHook(hook, "beforeStep") { it.beforeStep(snapshot) } ?: continue) {
-                PreStepDecision.Proceed -> Unit
-                PreStepDecision.RefreshSnapshot -> refresh = true
-                PreStepDecision.Stop -> return PreStepDecision.Stop
-            }
-        }
-        return if (refresh) PreStepDecision.RefreshSnapshot else PreStepDecision.Proceed
-    }
-
-    /**
-     * 进入不可打断的 step 后阶段，把这一步的结果交给各个 [AgentHook.onStepComplete]。
-     *
-     * 任一 hook 要求停下就立刻返回 [StepDecision.Stop]，后面的 hook 不再执行。
-     */
-    private suspend fun runAfterStep(completion: StepCompletion): StepDecision {
-        enterAfterStep()
-        for (hook in hooks) {
-            val decision = runHook(hook, "onStepComplete") { it.onStepComplete(completion) } ?: continue
-            if (decision == StepDecision.Stop) return decision
-        }
-        return StepDecision.Continue
-    }
-
-    /**
-     * 发起一次模型请求，并把 hook 的重试诉求收敛成一个最终的 [LlmResult]。
-     *
-     * 协议层只认 FORCE / NONE；LOCAL_FORCE / LOCAL_NONE 这类「本地约束」由 [AgentHook] 在两个位置介入：
-     * [AgentHook.onLlmEvent] 在流式阶段掐断违规输出，[AgentHook.afterLlmCall] 拿到完整结果后再兜底。
-     *
-     * 同一 step 内的重试共用一个 attempt 计数（从 0 开始，即第几次尝试）。重试用掉的 output token
-     * 也累进最终结果的 usage，否则模型越爱违规，账面上反而记得越少。
-     */
-    private suspend fun requestCompletion(snapshot: AgentContext.Snapshot, runId: String): LlmResult {
+    private suspend fun requestCompletion(seq: Long, runId: String): LlmResult {
         var call = LlmCall(
-            input = snapshot.messages.requestInput(),
-            system = snapshot.system,
+            input = session.context(llm.config.model).input(),
+            system = systemPrompt,
             tools = tools.map { it.toLlmTool() },
         )
         var attempt = 0
@@ -504,8 +328,8 @@ class AgentLoop(
                 call = runHook(hook, "beforeLlmCall") { it.beforeLlmCall(call, attempt) } ?: continue
             }
 
-            val invocation = ModelRequest(chatId, id, runId, snapshot.seq, attempt, RequestPurpose.AGENT)
-            val request = AgentRequest(snapshot, call, attempt)
+            val invocation = ModelRequest(chatId, id, runId, seq, attempt, RequestPurpose.AGENT)
+            val request = AgentRequest(seq, call, attempt)
             synchronized(lifecycleLock) {
                 if (!closed) lastRequest = request
             }
@@ -514,7 +338,7 @@ class AgentLoop(
             val result = try {
                 var completed: LlmResult? = null
                 llm.execute(call, invocation).collect { event ->
-                    if (event !is LlmEvent.Completed) emitEvent(AgentEvent.RequestDelta(snapshot.seq, attempt, event))
+                    if (event !is LlmEvent.Completed) emitEvent(AgentEvent.RequestDelta(seq, attempt, event))
                     for (hook in hooks) {
                         val decision = runHook(hook, "onLlmEvent") { it.onLlmEvent(call, event, attempt) } ?: continue
                         // 用异常退出 collect：这样流连同它持有的连接会被立刻取消，而不是把剩下的 token 读完。
@@ -535,20 +359,20 @@ class AgentLoop(
                 }
                 checkNotNull(completed) { "LLM stream finished without Completed event" }
             } catch (signal: RetrySignal) {
-                emitEvent(AgentEvent.RequestRetried(snapshot.seq, attempt, aborted = true))
+                emitEvent(AgentEvent.RequestRetried(seq, attempt, aborted = true))
                 call = signal.nextCall
                 attempt++
                 continue
             } catch (error: Exception) {
                 emitEvent(AgentEvent.RequestFailed(
-                    snapshot.seq, attempt, error.toString(), started.elapsedNow().inWholeMilliseconds,
+                    seq, attempt, error.toString(), started.elapsedNow().inWholeMilliseconds,
                     cancelled = error is CancellationException,
                 ))
                 throw error
             }
             cacheUsage = cacheUsage.record(result.usage)
             emitEvent(AgentEvent.RequestCompleted(
-                snapshot.seq, attempt, result, started.elapsedNow().inWholeMilliseconds, cacheUsage,
+                seq, attempt, result, started.elapsedNow().inWholeMilliseconds, cacheUsage,
             ))
             // 默认接受：没有 hook 或 hook 全部 Accept 时直接收尾，只有显式 Retry 才回到循环顶部。
             var accepted: LlmResult = result
@@ -564,7 +388,7 @@ class AgentLoop(
             }
             if (retry != null) {
                 llm.markRetried(invocation)
-                emitEvent(AgentEvent.RequestRetried(snapshot.seq, attempt, aborted = false))
+                emitEvent(AgentEvent.RequestRetried(seq, attempt, aborted = false))
                 call = retry
                 attempt++
                 continue
@@ -633,7 +457,7 @@ class AgentLoop(
         val runId: String,
         val seq: Long,
         val index: Int,
-        val call: LlmOutputContent.ToolCall,
+        val call: ResponseItem.FunctionCall,
         val tool: AgentTool,
         val arguments: JsonElement,
         val metadata: JsonObject,
@@ -644,18 +468,17 @@ class AgentLoop(
      *
      * 同时启动 [ToolExecutionLane.SERIAL]（按写出顺序逐个执行）与 [ToolExecutionLane.PARALLEL]（并发执行）。
      * 两组之间没有顺序保证，需要顺序的调用由模型在下一个 step 发起。
-     * 最终结果仍按模型输出的原始顺序写回，保证 journal 里的 assistant/toolResult 始终配对且顺序稳定。
      */
     private suspend fun executeTools(
         runId: String,
         seq: Long,
-        calls: List<LlmOutputContent.ToolCall>,
+        calls: List<ResponseItem.FunctionCall>,
         toolsByName: Map<String, AgentTool>,
     ): List<ToolOutcome> {
         val results = AtomicReferenceArray<ToolOutcome>(calls.size)
         val batch = ArrayList<PreparedToolCall>(calls.size)
 
-        suspend fun reject(index: Int, call: LlmOutputContent.ToolCall, message: String, cause: Throwable? = null) {
+        suspend fun reject(index: Int, call: ResponseItem.FunctionCall, message: String, cause: Throwable? = null) {
             results.set(index, ToolOutcome.error(message))
             runRepository?.issue(
                 id, runId, "validation", call.name,
@@ -675,7 +498,7 @@ class AgentLoop(
             }
 
             val preparation = try {
-                tool.prepare(call.arguments)
+                tool.prepare(LlmJson.parseToJsonElement(call.arguments))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -725,24 +548,6 @@ class AgentLoop(
         }
 
         return List(calls.size) { index -> checkNotNull(results.get(index)) }
-    }
-
-    private suspend fun collectStepExt(
-        calls: List<LlmOutputContent.ToolCall>,
-        outcomes: List<ToolOutcome>,
-    ): JsonObject? {
-        val toolExt = buildMap {
-            outcomes.forEachIndexed { index, outcome ->
-                outcome.ext?.let { put(calls[index].callId, it) }
-            }
-        }
-        val fields = buildMap {
-            for (hook in hooks) {
-                val ext = runHook(hook, "stepExt") { it.stepExt(toolExt) } ?: continue
-                putAll(ext)
-            }
-        }
-        return fields.takeIf { it.isNotEmpty() }?.let(::JsonObject)
     }
 
     //endregion
@@ -896,10 +701,6 @@ class AgentLoop(
 
     //endregion
 
-    private companion object {
-        /** 单个 step 发请求前最多连续刷新快照的次数，防止压缩期间持续涌入新消息导致死循环。 */
-        private const val MAX_PRE_STEP_REFRESHES = 3
-    }
 }
 
 internal class AgentRunContext : AbstractCoroutineContextElement(Key) {
@@ -923,17 +724,15 @@ data class AgentCacheUsage(
     }
 }
 
-
-/** 同一步内各次尝试共用 [snapshot]，每次交给模型的 [call] 都包含当次 hook 的改写。[attempt] 从 0 开始。 */
 data class AgentRequest(
-    val snapshot: AgentContext.Snapshot,
+    val seq: Long,
     val call: LlmCall,
     val attempt: Int,
 )
 
-/** 一次运行收尾后的结果。[assistant] 是最后一轮的 assistant 消息，出错或被打断时为 null。 */
+/** 一次运行收尾后的结果。[output] 是最后一轮的原生输出条目，出错或被打断时为 null。 */
 data class RunResult(
-    val assistant: LlmMessage.Assistant?,
+    val output: List<JsonObject>?,
     val reason: RunEndReason,
     /** [RunEndReason.FAILED] 时循环里抛出的异常。 */
     val error: Throwable? = null,
@@ -942,7 +741,7 @@ data class RunResult(
 /**
  * agent 的执行状态。
  *
- * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING < AFTER_STEP`），可直接比较大小；请保持顺序不变。
+ * 枚举声明顺序代表推进深度（`IDLE < REASONING < ACTING`），可直接比较大小；请保持顺序不变。
  */
 enum class AgentState {
     /** 没有正在执行，可以被调度器拉起。 */
@@ -954,8 +753,6 @@ enum class AgentState {
     /** 已收到工具调用开始或正在执行工具，不允许被打断。 */
     ACTING,
 
-    /** step 已落盘，正在跑 step 后的 hook（如上下文压缩），不允许被打断；完成后回到 REASONING 或 IDLE。 */
-    AFTER_STEP,
 }
 
 //endregion

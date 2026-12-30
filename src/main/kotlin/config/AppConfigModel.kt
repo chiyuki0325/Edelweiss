@@ -140,8 +140,6 @@ data class ChatConfig(
     val skills: SkillsConfig = SkillsConfig(),
     // 按新增外部消息的条数限制调度队列。队列满时记录错误，消息已保存在历史中。
     val eventQueueCapacity: Int = 256,
-    /** 兼容旧配置。仅在升级旧库时选择存量历史的还原方式。 */
-    val projectionEnabled: Boolean = true,
     /** 为 true 时，agent 推理阶段（REASONING）收到新消息会打断重来；进入工具动作阶段（ACTING）后不再打断。 */
     val interruptInFlight: Boolean = true,
     /** 入站消息防抖配置，控制新消息到达与对方正在输入时的等待窗口。 */
@@ -195,13 +193,6 @@ data class ChatConfig(
      * 不配置时使用默认阈值。摘要始终由 chat 的主模型来写。
      */
     val compaction: CompactionConfig = CompactionConfig(),
-
-    /**
-     * 为 true 时裁剪进上下文的历史 step：只留最近 5 个没有工具调用的 step，并把最旧的超长工具结果收短。
-     *
-     * 默认关闭，因为群友反馈雪绒花的缓存命中率低：裁剪会在历史中段改动前缀，从改动处往后的缓存全部失效。
-     */
-    val trimStaleSteps: Boolean = false,
 
     /** 子代理能力配置；不配置时不启用。 */
     val subagents: SubagentConfig? = null,
@@ -558,7 +549,6 @@ data class ModelConfig(
     val timeoutSec: Long? = null,
     val maxConcurrency: Int? = null,
     val extraBody: JsonObject? = null,
-    val localForceMaxRetries: Int = 3,
     val toolChoice: ToolChoice? = null,
     /**
      * 模型的物理上下文窗口（token 数）。
@@ -576,9 +566,6 @@ data class ModelConfig(
         require(maxConcurrency == null || maxConcurrency > 0) {
             "maxConcurrency 必须为正整数"
         }
-        require(localForceMaxRetries >= 0) {
-            "localForceMaxRetries 必须为非负整数"
-        }
         require(contextWindowTokens > 0) {
             "contextWindowTokens 必须为正数"
         }
@@ -594,7 +581,6 @@ data class ModelConfig(
                 "timeoutSec=$timeoutSec, " +
                 "maxConcurrency=$maxConcurrency, " +
                 "extraBodyKeys=${extraBody?.keys}, " +
-                "localForceMaxRetries=$localForceMaxRetries, " +
                 "toolChoice=$toolChoice, " +
                 "contextWindowTokens=$contextWindowTokens" +
                 ")"
@@ -604,16 +590,9 @@ data class ModelConfig(
     }
 }
 
-/**
- * 历史 step 中 Reasoning.sourceFormat 的序列化值。
- *
- * 现在只产生 RESPONSES；旧成员保留，用于读取已经落盘的 step。
- */
 @Serializable
 enum class ModelApiFormat {
-    CHAT_COMPLETIONS,
     RESPONSES,
-    ANTHROPIC_MESSAGES,
 }
 
 enum class ToolChoice {

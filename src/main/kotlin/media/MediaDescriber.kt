@@ -2,9 +2,8 @@ package ink.chyk.edelweiss.media
 
 import ink.chyk.edelweiss.database.toEpochNanos
 import ink.chyk.edelweiss.llm.ImageDetail
-import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
-import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.responses.ContentItem
+import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository
 import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository.Companion.HIGH
 import ink.chyk.edelweiss.media.persistence.MediaDescriptionRepository.Companion.LOW
@@ -29,7 +28,7 @@ data class MediaDescription(
 private class PreparedImagePrompt(
     val systemPrompt: String,
     val image: PreparedImage,
-    val content: List<LlmInputContent>,
+    val content: List<ContentItem>,
 )
 
 /** 一次读图或追问的结果。 */
@@ -259,10 +258,10 @@ class MediaDescriber(
                 ImagePreprocessor.stitchFrames(extracted.frames)
             }
             val content = listOf(
-                LlmInputContent.Text(scene.userPrompt),
-                LlmInputContent.Image(
-                    url = image.toDataUrl(),
-                    detail = if (extracted.frames.size > 1) ImageDetail.HIGH else ImageDetail.LOW,
+                ContentItem.InputText(scene.userPrompt),
+                ContentItem.InputImage(
+                    imageUrl = image.toDataUrl(),
+                    detail = if (extracted.frames.size > 1) "high" else "low",
                 ),
             )
             MediaDescription(
@@ -270,7 +269,7 @@ class MediaDescriber(
                     chatId = chatId,
                     agentId = agentId,
                     model = model,
-                    seed = VisionSeed(systemPrompt, listOf(LlmMessage.User(content))),
+                    seed = VisionSeed(systemPrompt, listOf(ResponseItem.Message("user", content))),
                     retain = retain,
                 ),
                 stickerSetName = normalizedSetName,
@@ -377,8 +376,8 @@ class MediaDescriber(
         return VisionSeed(
             systemPrompt = prompt.systemPrompt,
             messages = listOf(
-                LlmMessage.User(prompt.content),
-                LlmMessage.Assistant(listOf(LlmOutputContent.Text(description))),
+                ResponseItem.Message("user", prompt.content),
+                ResponseItem.Message("assistant", listOf(ContentItem.OutputText(description))),
             ),
         )
     }
@@ -414,8 +413,8 @@ class MediaDescriber(
             systemPrompt = systemPrompt,
             image = image,
             content = listOf(
-                LlmInputContent.Text(scene.userPrompt),
-                LlmInputContent.Image(url = image.toDataUrl(), detail = detail),
+                ContentItem.InputText(scene.userPrompt),
+                ContentItem.InputImage(imageUrl = image.toDataUrl(), detail = detail.name.lowercase()),
             ),
         )
     }
@@ -460,7 +459,7 @@ class MediaDescriber(
     //endregion
 
     private fun imageSeed(prompt: PreparedImagePrompt): VisionSeed =
-        VisionSeed(prompt.systemPrompt, listOf(LlmMessage.User(prompt.content)))
+        VisionSeed(prompt.systemPrompt, listOf(ResponseItem.Message("user", prompt.content)))
 
     private fun promptsFor(chatId: String): PromptRenderer =
         promptRenderers[chatId] ?: PromptRenderer.default
