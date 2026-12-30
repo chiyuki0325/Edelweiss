@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 
 class AgentRequestTest {
     @Test
@@ -22,7 +23,7 @@ class AgentRequestTest {
                 call.copy(system = "attempt $attempt")
 
             override suspend fun afterLlmCall(call: LlmCall, result: LlmResult, attempt: Int) =
-                if (attempt == 0) LlmCallDecision.Retry(call.copy(messages = emptyList()))
+                if (attempt == 0) LlmCallDecision.Retry(call.copy(input = JsonArray(emptyList())))
                 else LlmCallDecision.Accept(result)
         }
         val calls = mutableListOf<LlmCall>()

@@ -8,10 +8,12 @@ import ink.chyk.edelweiss.agent.LlmEventDecision
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
-import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
-import ink.chyk.edelweiss.llm.LlmOutputContent
 import ink.chyk.edelweiss.llm.LlmResult
+import ink.chyk.edelweiss.llm.responses.functionCall
+import ink.chyk.edelweiss.llm.responses.inputMessage
+import ink.chyk.edelweiss.llm.responses.itemType
+import ink.chyk.edelweiss.llm.responses.toJson
+import kotlinx.serialization.json.JsonArray
 import org.slf4j.LoggerFactory
 
 /**
@@ -21,7 +23,7 @@ import org.slf4j.LoggerFactory
  * `LOCAL_NONE` 也不强制后端的 `tool_choice`，所以仍保留完整的 `tools` 列表，前方请求字节与正常对话一致，
  * 命中提供商的 KV 前缀缓存。模型没按要求做的时候，本地重发一次请求。
  *
- * 重试是「追加到末尾」而不是改写历史：违规的 assistant 输出和纠偏提示临时接在 [LlmCall.messages] 后面，
+ * 重试是「追加到末尾」而不是改写历史：违规的 assistant 输出和纠偏提示临时接在 [LlmCall.input] 后面，
  * 这些消息不写进 journal，只在本次 step 的重试里存在。
  *
  * 重试上限复用 [ink.chyk.edelweiss.config.ModelConfig.localForceMaxRetries]，与旧版 TS 实现保持一致：
@@ -62,7 +64,7 @@ class LocalToolChoiceHook(
     }
 
     private fun afterLocalForce(call: LlmCall, result: LlmResult, attempt: Int): LlmCallDecision {
-        if (result.content.any { it is LlmOutputContent.ToolCall }) return LlmCallDecision.Accept(result)
+        if (result.output.any { it.itemType() == "function_call" }) return LlmCallDecision.Accept(result)
         if (attempt < maxRetries) return LlmCallDecision.Retry(call.withCorrection(violation = result))
 
         logger.warn(
@@ -75,7 +77,7 @@ class LocalToolChoiceHook(
 
     /** `LOCAL_NONE` 的兜底：没先发 delta 就直接返回 ToolCall，或者重试额度已用尽但仍带工具调用。 */
     private fun afterLocalNone(call: LlmCall, result: LlmResult, attempt: Int): LlmCallDecision {
-        val toolCall = result.content.filterIsInstance<LlmOutputContent.ToolCall>().firstOrNull()
+        val toolCall = result.output.firstNotNullOfOrNull { it.functionCall() }
             ?: return LlmCallDecision.Accept(result)
         if (attempt < maxRetries) return LlmCallDecision.Retry(call.withCorrection(violation = result))
 
@@ -85,7 +87,7 @@ class LocalToolChoiceHook(
             agentId,
             toolCall.name,
         )
-        return LlmCallDecision.Accept(result.copy(content = result.content.filterNot { it is LlmOutputContent.ToolCall }))
+        return LlmCallDecision.Accept(result.copy(output = result.output.filterNot { it.itemType() == "function_call" }))
     }
 
     /**
@@ -101,10 +103,6 @@ class LocalToolChoiceHook(
 
             else -> "DO NOT CALL ANY TOOLS."
         }
-        return copy(
-            messages = messages +
-                listOfNotNull(violation?.let { LlmMessage.Assistant(it.content) }) +
-                LlmMessage.User(listOf(LlmInputContent.Text(correction))),
-        )
+        return copy(input = JsonArray(input + violation?.output.orEmpty() + inputMessage("user", correction).toJson()))
     }
 }

@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.agent.timeline.InMemorySequencer
 import ink.chyk.edelweiss.agent.timeline.Sequencer
 import ink.chyk.edelweiss.agent.timeline.TemporaryStepJournal
 import ink.chyk.edelweiss.agent.timeline.Timeline
+import ink.chyk.edelweiss.agent.timeline.outputItems
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.config.ModelConfig
@@ -40,7 +41,7 @@ internal class GatedLlm : LlmApi(
 
     override fun stream(call: LlmCall): Flow<LlmEvent> = flow {
         gate.await()
-        emit(LlmEvent.Completed(LlmResult(listOf(LlmOutputContent.Text("ok")))))
+        emit(LlmEvent.Completed(LlmResult(listOf(LlmOutputContent.Text("ok")).outputItems())))
     }
 }
 
@@ -57,7 +58,7 @@ internal fun scriptedLlm(
     ) {
         override fun stream(call: LlmCall): Flow<LlmEvent> = flow {
             val n = count.incrementAndGet()
-            emit(LlmEvent.Completed(LlmResult(block(n, call))))
+            emit(LlmEvent.Completed(LlmResult(block(n, call).outputItems())))
         }
     }
 }

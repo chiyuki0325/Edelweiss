@@ -10,6 +10,8 @@ import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.timeline.Timeline
+import ink.chyk.edelweiss.agent.timeline.requestInput
+import ink.chyk.edelweiss.agent.timeline.stepContent
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.llm.LlmApi
@@ -261,7 +263,7 @@ class ContextCompactor(
         val messages = context.buildPrefix(leading, entries.subList(start, cut), previous, start > 0)
         val fullMessages = messages + instructionMessage
 
-        val call = LlmCall(messages = fullMessages, system = system, tools = tools)
+        val call = LlmCall(input = fullMessages.requestInput(), system = system, tools = tools)
         onEvent(AgentEvent.CompactionStarted(attempt, previous, cutoffSeq, call))
         val assistant = execute(call, attempt)
             ?: throw CompactionInvalidOutputException("LLM stream finished without a completed result")
@@ -319,7 +321,7 @@ class ContextCompactor(
             attempt = attempt, purpose = RequestPurpose.COMPACTION,
         )
         compactionLlm.execute(call, request).collect { event ->
-            if (event is LlmEvent.Completed) completed = event.result.content
+            if (event is LlmEvent.Completed) completed = event.result.stepContent()
         }
         return completed?.let(LlmMessage::Assistant)
     }

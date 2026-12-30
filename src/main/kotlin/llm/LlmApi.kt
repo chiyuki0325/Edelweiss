@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.slf4j.LoggerFactory
@@ -55,8 +56,8 @@ abstract class LlmApi(
         val startedAt = System.nanoTime()
         fun elapsedMs() = (System.nanoTime() - startedAt) / 1_000_000
         logger.info(
-            "LLM request: model={} apiFormat={} apiBaseUrl={} messages={} tools={} timeoutSec={}",
-            config.model, format, config.apiBaseUrl, call.messages.size, call.tools.size, config.timeoutSec,
+            "LLM request: model={} apiFormat={} apiBaseUrl={} items={} tools={} timeoutSec={}",
+            config.model, format, config.apiBaseUrl, call.input.size, call.tools.size, config.timeoutSec,
         )
         var result: LlmResult? = null
         var status = RequestStatus.FAILED
@@ -70,7 +71,7 @@ abstract class LlmApi(
                     logger.info(
                         "LLM response: model={} elapsedMs={} finishReason={} content={} inputTokens={} outputTokens={} cacheReadTokens={} cacheCreationTokens={}",
                         config.model, elapsedMs(), event.result.finishReason,
-                        event.result.content.joinToString(",") { it::class.simpleName.orEmpty() },
+                        event.result.output.joinToString(",") { it["type"].toString() },
                         usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheCreationTokens,
                     )
                 }
@@ -131,7 +132,7 @@ fun llmHttpClient(
 
 @Serializable
 data class LlmCall(
-    val messages: List<LlmMessage>,
+    val input: JsonArray,
     val system: String? = null,
     val tools: List<LlmTool> = emptyList(),
 )
@@ -262,7 +263,7 @@ sealed interface LlmEvent {
 
 @Serializable
 data class LlmResult(
-    val content: List<LlmOutputContent>,
+    val output: List<JsonObject>,
     val usage: LlmUsage = LlmUsage(),
     val finishReason: String? = null,
 )

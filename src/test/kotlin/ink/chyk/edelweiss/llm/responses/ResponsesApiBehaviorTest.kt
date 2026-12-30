@@ -2,21 +2,28 @@ package ink.chyk.edelweiss.llm.responses
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import ink.chyk.edelweiss.agent.persistence.SqliteSession
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
+import ink.chyk.edelweiss.agent.timeline.requestInput
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.ToolChoice
+import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.ImageDetail
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
 import ink.chyk.edelweiss.llm.LlmInputContent
+import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmTool
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.java.Java
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,12 +33,15 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.junit.jupiter.api.io.TempDir
 
 /**
  * Responses 协议的关键行为契约。
@@ -60,6 +70,62 @@ class ResponsesApiBehaviorTest {
     private val json = Json
 
     @Test
+    fun `reopened session replays the original output items and adds the result`(@TempDir dir: Path) {
+        val output = json.parseToJsonElement(
+            """
+            [
+              {"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque"},
+              {"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"one","annotations":[{"extra":null}]}]},
+              {"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"two"}]},
+              {"type":"function_call","call_id":"a","id":"fc_1","name":"weather","arguments":"{  \"city\": \"沈阳\" }","vendor":{"extra":42}}
+            ]
+            """.trimIndent()
+        ).jsonArray
+        val response = sse(
+            """
+            |response.completed
+            |{"type":"response.completed","response":{"status":"completed","output":$output}}
+            """.trimMargin()
+        )
+        withResponsesApi(response) { api, bodies ->
+            val file = dir.resolve("session.db").toString()
+            val session = SqliteSession("snow", openDatabase(file))
+            val observed = listOf(user("weather?"), user("沈阳"))
+            session.append(observed.map(ModelItem::fromJson))
+            val result = api.execute(LlmCall(session.context(api.config.model).input())).toList().completed()
+            session.appendOutput(api.config.model, result.output)
+
+            val restored = SqliteSession("snow", openDatabase(file))
+            val pending = restored.history().last().entry as ModelItem
+            val call = pending.decode() as ResponseItem.FunctionCall
+            val reply = ResponseItem.FunctionCallOutput(call.callId, "晴")
+            restored.append(ModelItem.of(reply))
+            api.execute(LlmCall(restored.context(api.config.model).input())).toList()
+
+            val replay = bodies.last().getValue("input").jsonArray
+            assertEquals(JsonArray(observed + output + reply.toJson()), replay)
+        }
+    }
+
+    @Test
+    fun `completed items retain their output order when terminal output is absent`() = withResponsesApi(
+        response = sse(
+            """
+            |response.output_item.done
+            |{"type":"response.output_item.done","output_index":1,"item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}
+            |response.output_item.done
+            |{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","encrypted_content":"opaque","summary":[]}}
+            |response.completed
+            |{"type":"response.completed","response":{"status":"completed"}}
+            """.trimMargin()
+        )
+    ) { api, _ ->
+        val result = api.execute(question("hi")).toList().completed()
+        assertEquals(listOf("reasoning", "message"), result.output.map { it.itemType() })
+        assertEquals("opaque", result.output.first().getValue("encrypted_content").jsonPrimitive.content)
+    }
+
+    @Test
     fun `old protocol reasoning stays local when resuming a conversation`() = withResponsesApi(
         response = completeRefusal("ok"),
     ) { api, bodies ->
@@ -70,10 +136,10 @@ class ResponsesApiBehaviorTest {
                 LlmOutputContent.Text("visible"),
             ),
         )
-        api.execute(LlmCall(listOf(history, user("continue")))).toList()
+        api.execute(LlmCall(listOf(history).requestInput())).toList()
 
         val input = bodies.single().jsonObject.getValue("input").jsonArray
-        assertEquals(2, input.size)
+        assertEquals(1, input.size)
         val block = input.first().jsonObject.getValue("content").jsonArray.single().jsonObject
         assertEquals("visible", block.getValue("text").jsonPrimitive.content)
     }
@@ -93,7 +159,7 @@ class ResponsesApiBehaviorTest {
         ),
     ) { api, _ ->
         val outcome = runCatching {
-            api.execute(LlmCall(listOf(user("hi")))).toList()
+            api.execute(question("hi")).toList()
         }
 
         val reportedSuccess = outcome.getOrNull()?.any { it is LlmEvent.Completed } == true
@@ -115,7 +181,7 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, _ ->
-        val events = api.execute(LlmCall(listOf(user("hi")))).toList()
+        val events = api.execute(question("hi")).toList()
 
         assertEquals(
             listOf("thinking"),
@@ -123,9 +189,7 @@ class ResponsesApiBehaviorTest {
         )
         assertEquals(
             "thinking",
-            events.completed().content.filterIsInstance<LlmOutputContent.Reasoning>()
-                .single()
-                .text,
+            events.completed().output.first().getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content,
         )
     }
 
@@ -151,7 +215,7 @@ class ResponsesApiBehaviorTest {
         ),
     ) { api, _ ->
         val llmCall = LlmCall(
-            messages = listOf(user("weather?")),
+            input = JsonArray(listOf(user("weather?"))),
             tools = listOf(
                 LlmTool(
                     name = "get_weather",
@@ -163,10 +227,10 @@ class ResponsesApiBehaviorTest {
         )
         val events = api.execute(llmCall).toList()
 
-        val call = events.completed().content.single() as LlmOutputContent.ToolCall
+        val call = checkNotNull(events.completed().output.single().functionCall())
         assertEquals("call_1", call.callId)
         assertEquals("get_weather", call.name)
-        assertEquals("Shanghai", call.arguments.jsonObject["city"]?.jsonPrimitive?.content)
+        assertEquals("Shanghai", json.parseToJsonElement(call.arguments).jsonObject["city"]?.jsonPrimitive?.content)
         assertEquals(
             listOf("{\"city\":", "\"Shanghai\"}"),
             events.filterIsInstance<LlmEvent.ToolCallDelta>()
@@ -188,15 +252,11 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, requestBodies ->
-        val first = api.execute(LlmCall(listOf(user("inspect")))).toList().completed()
+        val first = api.execute(question("inspect")).toList().completed()
 
         api.execute(
             LlmCall(
-                messages = listOf(
-                    user("inspect"),
-                    LlmMessage.Assistant(first.content),
-                    user("continue"),
-                ),
+                input = JsonArray(listOf(user("inspect")) + first.output + user("continue")),
             ),
         ).toList()
 
@@ -230,7 +290,7 @@ class ResponsesApiBehaviorTest {
         val events = mutableListOf<LlmEvent>()
 
         val error = assertFailsWith<ResponsesStreamException> {
-            api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
+            api.execute(question("hi")).collect { events += it }
         }
         assertEquals("failed midway", error.message)
         assertEquals(listOf<LlmEvent>(LlmEvent.TextDelta("partial")), events)
@@ -254,7 +314,7 @@ class ResponsesApiBehaviorTest {
         val events = mutableListOf<LlmEvent>()
 
         val error = assertFailsWith<ResponsesStreamException> {
-            api.execute(LlmCall(listOf(user("hi")))).collect { events += it }
+            api.execute(question("hi")).collect { events += it }
         }
         assertEquals("failed midway", error.message)
         assertEquals(listOf<LlmEvent>(LlmEvent.TextDelta("partial")), events)
@@ -275,17 +335,13 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, requestBodies ->
-        val events = api.execute(LlmCall(listOf(user("inspect")))).toList()
+        val events = api.execute(question("inspect")).toList()
         val first = events.completed()
         assertEquals(listOf("checked"), events.filterIsInstance<LlmEvent.ReasoningDelta>().map { it.text })
 
         api.execute(
             LlmCall(
-                messages = listOf(
-                    user("inspect"),
-                    LlmMessage.Assistant(first.content),
-                    user("continue"),
-                ),
+                input = JsonArray(listOf(user("inspect")) + first.output + user("continue")),
             ),
         ).toList()
 
@@ -309,10 +365,10 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, _ ->
-        val result = api.execute(LlmCall(listOf(user("hi")))).toList().completed()
+        val result = api.execute(question("hi")).toList().completed()
 
         assertEquals("incomplete", result.finishReason)
-        assertEquals(LlmOutputContent.Text("partial answer"), result.content.single())
+        assertEquals(ContentItem.OutputText("partial answer"), result.messageBlock())
     }
 
     /**
@@ -328,9 +384,9 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ) + "data: [DONE]\n\n",
     ) { api, _ ->
-        val result = api.execute(LlmCall(listOf(user("hi")))).toList().completed()
+        val result = api.execute(question("hi")).toList().completed()
 
-        assertEquals(LlmOutputContent.Text("done"), result.content.single())
+        assertEquals(ContentItem.OutputText("done"), result.messageBlock())
     }
 
     /**
@@ -348,17 +404,17 @@ class ResponsesApiBehaviorTest {
             |
         """.trimMargin(),
     ) { api, _ ->
-        val result = api.execute(LlmCall(listOf(user("hi")))).toList().completed()
+        val result = api.execute(question("hi")).toList().completed()
 
-        assertEquals(LlmOutputContent.Text("split"), result.content.single())
+        assertEquals(ContentItem.OutputText("split"), result.messageBlock())
     }
 
     /**
      * 来源：OR-SPEC#Extending Items、#Extending streaming events。
-     * 依据：未知扩展 item 应被忽略；未知扩展事件必须能安全跳过，不影响已知内容。
+     * 依据：未知流事件可以跳过，终态的扩展条目仍需保留。
      */
     @Test
-    fun `unknown semantic events and output item types are ignored`() = withResponsesApi(
+    fun `unknown stream events are ignored and unknown output items are retained`() = withResponsesApi(
         response = sse(
             """
             |acme:trace
@@ -370,9 +426,10 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, _ ->
-        val result = api.execute(LlmCall(listOf(user("hi")))).toList().completed()
+        val result = api.execute(question("hi")).toList().completed()
 
-        assertEquals(LlmOutputContent.Text("known"), result.content.single())
+        assertEquals(listOf("acme:search_result", "message"), result.output.map { it.itemType() })
+        assertEquals(ContentItem.OutputText("known"), result.messageBlock())
     }
 
     /**
@@ -396,10 +453,9 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, _ ->
-        val calls = api.execute(LlmCall(listOf(user("run both")))).toList()
+        val calls = api.execute(question("run both")).toList()
             .completed()
-            .content
-            .filterIsInstance<LlmOutputContent.ToolCall>()
+            .output.mapNotNull { it.functionCall() }
 
         assertEquals(listOf("call_a", "call_b"), calls.map { it.callId })
         assertEquals(listOf("first", "second"), calls.map { it.name })
@@ -420,8 +476,8 @@ class ResponsesApiBehaviorTest {
     ) { api, requestBodies ->
         api.execute(
             LlmCall(
-                messages = listOf(
-                    user("look"),
+                input = listOf(
+                    LlmMessage.User(listOf(LlmInputContent.Text("look"))),
                     LlmMessage.Assistant(
                         listOf(
                             LlmOutputContent.ToolCall(
@@ -438,7 +494,7 @@ class ResponsesApiBehaviorTest {
                             LlmInputContent.Image("https://example.test/frame.png", ImageDetail.HIGH),
                         ),
                     ),
-                ),
+                ).requestInput(),
             ),
         ).toList()
 
@@ -468,7 +524,7 @@ class ResponsesApiBehaviorTest {
     ) { api, requestBodies ->
         api.execute(
             LlmCall(
-                messages = listOf(user("answer directly")),
+                input = JsonArray(listOf(user("answer directly"))),
                 tools = listOf(
                     LlmTool(
                         name = "lookup",
@@ -491,19 +547,15 @@ class ResponsesApiBehaviorTest {
     fun `refusal streams as visible text and replays as a refusal`() = withResponsesApi(
         response = completeRefusal("I cannot help with that."),
     ) { api, requestBodies ->
-        val events = api.execute(LlmCall(listOf(user("do it")))).toList()
+        val events = api.execute(question("do it")).toList()
         val first = events.completed()
         val streamedText = events.filterIsInstance<LlmEvent.TextDelta>().joinToString("") { it.text }
         assertEquals("I cannot help with that.", streamedText)
-        assertEquals(LlmOutputContent.Refusal("I cannot help with that."), first.content.single())
+        assertEquals(ContentItem.Refusal("I cannot help with that."), first.messageBlock())
 
         api.execute(
             LlmCall(
-                messages = listOf(
-                    user("do it"),
-                    LlmMessage.Assistant(first.content),
-                    user("why not?"),
-                ),
+                input = JsonArray(listOf(user("do it")) + first.output + user("why not?")),
             ),
         ).toList()
 
@@ -530,7 +582,7 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, _ ->
-        val events = api.execute(LlmCall(listOf(user("hi")))).toList()
+        val events = api.execute(question("hi")).toList()
 
         assertEquals(
             listOf("provider-neutral thinking"),
@@ -552,7 +604,7 @@ class ResponsesApiBehaviorTest {
         ),
     ) { api, _ ->
         val error = assertFailsWith<ResponsesStreamException> {
-            api.execute(LlmCall(listOf(user("hi")))).toList()
+            api.execute(question("hi")).toList()
         }
 
         assertEquals("nested failure", error.message)
@@ -571,7 +623,7 @@ class ResponsesApiBehaviorTest {
             """.trimMargin(),
         ),
     ) { api, _ ->
-        val usage = api.execute(LlmCall(listOf(user("hi")))).toList().completed().usage
+        val usage = api.execute(question("hi")).toList().completed().usage
 
         assertEquals(20L, usage.inputTokens)
         assertEquals(5L, usage.outputTokens)
@@ -582,7 +634,7 @@ class ResponsesApiBehaviorTest {
     fun `developer instructions respect the model setting without changing user roles`() {
         for ((override, expected) in listOf(null to "developer", false to "user")) {
             withResponsesApi(completeRefusal("ok"), override) { api, bodies ->
-                api.execute(LlmCall(listOf(user("question"), LlmMessage.Developer("instruction")))).toList()
+                api.execute(LlmCall(JsonArray(listOf(user("question"), inputMessage("developer", "instruction").toJson())))).toList()
                 val messages = bodies.single().getValue("input").jsonArray
                 assertEquals(listOf("user", expected), messages.map { it.jsonObject.getValue("role").jsonPrimitive.content })
             }
@@ -629,7 +681,12 @@ class ResponsesApiBehaviorTest {
         }
     }
 
-    private fun user(text: String) = LlmMessage.User(listOf(LlmInputContent.Text(text)))
+    private fun question(text: String) = LlmCall(JsonArray(listOf(user(text))))
+
+    private fun user(text: String) = inputMessage("user", text).toJson()
+
+    private fun LlmResult.messageBlock() =
+        LlmJson.decodeFromJsonElement<ResponseItem.Message>(output.last()).content.single()
 
     private fun List<LlmEvent>.completed() =
         filterIsInstance<LlmEvent.Completed>().single().result

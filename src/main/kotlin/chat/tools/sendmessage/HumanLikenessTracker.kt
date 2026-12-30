@@ -5,12 +5,13 @@ import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.config.HumanLikenessConfig
 import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
 import ink.chyk.edelweiss.llm.LlmCall
-import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.util.escapeXmlText
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -136,7 +137,11 @@ class HumanLikenessTracker(
     // 压缩可能丢弃已渲染的快照，等请求使用尾部提示词时才消费这批反馈。
     override suspend fun beforeLlmCall(call: LlmCall, attempt: Int): LlmCall {
         if (attempt == 0) synchronized(this) {
-            val tail = (call.messages.lastOrNull() as? LlmMessage.Developer)?.content
+            val last = call.input.lastOrNull() as? JsonObject
+            val blocks = last?.get("content") as? JsonArray
+            val tail = if (last?.get("role") == JsonPrimitive("developer")) {
+                ((blocks?.lastOrNull() as? JsonObject)?.get("text") as? JsonPrimitive)?.content
+            } else null
             delivered = scriptFeedback.filter { tail?.contains(it.xml()) == true }.map { it.script }
             scriptFeedback = emptyList()
         }

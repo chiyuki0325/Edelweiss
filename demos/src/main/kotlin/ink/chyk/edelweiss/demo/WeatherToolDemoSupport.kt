@@ -1,5 +1,7 @@
 package ink.chyk.edelweiss.demo
 
+import ink.chyk.edelweiss.agent.session.InMemorySession
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
@@ -7,11 +9,12 @@ import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
-import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
-import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmTool
+import ink.chyk.edelweiss.llm.responses.ResponseItem
+import ink.chyk.edelweiss.llm.responses.functionCall
+import ink.chyk.edelweiss.llm.responses.inputMessage
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.JsonElement
@@ -28,22 +31,15 @@ private const val MAX_TOOL_ROUNDS = 5
 internal suspend fun runWeatherToolDemo(
     api: LlmApi,
 ) {
-    val messages = mutableListOf<LlmMessage>(
-        LlmMessage.User(
-            content = listOf(
-                LlmInputContent.Text(
-                    "请调用天气工具查询沈阳现在的天气，再根据工具结果回答。",
-                ),
-            ),
-        ),
-    )
+    val session = InMemorySession("weather")
+    session.append(ModelItem.of(inputMessage("user", "请调用天气工具查询沈阳现在的天气，再根据工具结果回答。")))
 
     repeat(MAX_TOOL_ROUNDS) { round ->
         println("=== round ${round + 1} ===")
         var completed: LlmResult? = null
         api.execute(
             LlmCall(
-                messages = messages,
+                input = session.context(api.config.model).input(),
                 tools = listOf(weatherTool),
             ),
         ).collect { event ->
@@ -56,19 +52,16 @@ internal suspend fun runWeatherToolDemo(
         val result = checkNotNull(completed) {
             "LLM stream ended without a Completed event"
         }
-        val toolCalls = result.content.filterIsInstance<LlmOutputContent.ToolCall>()
+        session.appendOutput(api.config.model, result.output)
+        val toolCalls = result.output.mapNotNull { it.functionCall() }
         if (toolCalls.isEmpty()) {
             return
         }
 
-        messages += LlmMessage.Assistant(result.content)
         toolCalls.forEach { toolCall ->
             val output = executeMockTool(toolCall)
             println("MockToolResult(callId=${toolCall.callId}, output=$output)")
-            messages += LlmMessage.ToolResult(
-                callId = toolCall.callId,
-                content = listOf(LlmInputContent.Text(output)),
-            )
+            session.append(ModelItem.of(ResponseItem.FunctionCallOutput(toolCall.callId, output)))
         }
     }
 
@@ -119,11 +112,11 @@ internal val weatherAgentTool: AgentTool = object : AgentTool {
         ToolOutcome.text(executeMockWeather(arguments), stillWorking = true)
 }
 
-private fun executeMockTool(toolCall: LlmOutputContent.ToolCall): String {
+private fun executeMockTool(toolCall: ResponseItem.FunctionCall): String {
     require(toolCall.name == weatherTool.name) {
         "Unknown tool: ${toolCall.name}"
     }
-    return executeMockWeather(toolCall.arguments)
+    return executeMockWeather(LlmJson.parseToJsonElement(toolCall.arguments))
 }
 
 private fun executeMockWeather(arguments: JsonElement): String {

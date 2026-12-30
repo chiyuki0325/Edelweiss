@@ -6,7 +6,6 @@ import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentLoop
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
-import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.scriptedLlm
@@ -43,8 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.*
 
 class PreStepCompactionTest {
     private class TextEntry(
@@ -61,12 +59,9 @@ class PreStepCompactionTest {
         return AgentCompactionRepository(db)
     }
 
-    private fun LlmCall.flattenedText(): String = messages.joinToString("\n") { message ->
-        when (message) {
-            is LlmMessage.Developer -> message.content
-            is LlmMessage.User -> message.content.filterIsInstance<LlmInputContent.Text>().joinToString("\n") { it.text }
-            is LlmMessage.Assistant -> message.content.filterIsInstance<LlmOutputContent.Text>().joinToString("\n") { it.text }
-            is LlmMessage.ToolResult -> message.content.filterIsInstance<LlmInputContent.Text>().joinToString("\n") { it.text }
+    private fun LlmCall.flattenedText(): String = input.joinToString("\n") { item ->
+        item.jsonObject["content"]?.jsonArray.orEmpty().joinToString("\n") { part ->
+            part.jsonObject["text"]?.jsonPrimitive?.content.orEmpty()
         }
     }
 
@@ -261,7 +256,7 @@ class PreStepCompactionTest {
             assertTrue(mainText.contains("MSG-10 "), "主请求应看到 workingWindow 内的最新消息")
             assertFalse(mainText.contains("MSG-1 "), "主请求不应再看到被压掉的旧消息")
             assertTrue(
-                TokenEstimator.estimateContext(calls[1].system, calls[1].messages) <= safeContextWindow(1_000),
+                assertNotNull(agent.lastRequest).snapshot.estimatedTokens <= safeContextWindow(1_000),
                 "刷新后的主请求必须落在模型安全窗口内",
             )
             assertNotNull(repo.load("a-trim"))
@@ -447,7 +442,7 @@ class PreStepCompactionTest {
             val mainCall = calls.last()
             assertTrue(mainCall.flattenedText().contains("SUMMARY_ROUND_2"))
             assertTrue(
-                TokenEstimator.estimateContext(mainCall.system, mainCall.messages) <= safeContextWindow(1_000),
+                assertNotNull(agent.lastRequest).snapshot.estimatedTokens <= safeContextWindow(1_000),
                 "最终发出的主请求必须落在模型安全窗口内",
             )
         } finally {
@@ -501,7 +496,7 @@ class PreStepCompactionTest {
             assertTrue(mainCall.flattenedText().contains("LATEST-SMALL"))
             assertFalse(mainCall.flattenedText().contains("GIANT-PREV"), "倒数第二条超大条目不应卡在保留窗口里")
             assertTrue(
-                TokenEstimator.estimateContext(mainCall.system, mainCall.messages) <= safeContextWindow(1_000),
+                assertNotNull(agent.lastRequest).snapshot.estimatedTokens <= safeContextWindow(1_000),
             )
         } finally {
             agent.close()

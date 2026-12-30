@@ -288,10 +288,11 @@ export interface RequestData {
   }
   rendered: {
     system: string
-    messages: (
-      | { type: 'developer'; content: string }
-      | { type: 'user' | 'assistant'; content: Content[] }
-      | { type: 'tool_result'; content: Content[]; callId: string }
+    input: (
+      | { type: 'message'; role: string; content: Content[] }
+      | { type: 'reasoning'; summary?: Content[]; content?: Content[] }
+      | { type: 'function_call'; call_id: string; name: string; arguments: string }
+      | { type: 'function_call_output'; call_id: string; output: string | Content[] }
     )[]
     tools: AgentInfo['tools']
   }

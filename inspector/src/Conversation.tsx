@@ -20,7 +20,7 @@ import {
   type Task,
 } from './protocol'
 
-type Message = RequestData['rendered']['messages'][number]
+type VisionMessage = { type: 'user' | 'assistant'; content: Content[] } | { type: 'developer'; content: string }
 
 //region 气泡和服务提示
 
@@ -442,7 +442,7 @@ export function ContextEntry({ entry, node }: { entry: Entry; node: Item }) {
     )
   }
   if (entry.kind === 'vision')
-    return (entry.data as Message[]).map((m, i) => (
+    return (entry.data as VisionMessage[]).map((m, i) => (
       <Bubble key={i} name={m.type} outgoing={m.type === 'assistant'} details={<Code value={m} />}>
         <TextBlocks items={m.type === 'developer' ? [{ type: 'text', text: m.content }] : m.content} />
       </Bubble>
@@ -461,44 +461,36 @@ export function ContextEntry({ entry, node }: { entry: Entry; node: Item }) {
 
 //endregion
 
-export function RenderedMessage({ messages, index }: { messages: Message[]; index: number }) {
-  const m = messages[index]
-  if (m.type === 'developer')
-    return (
-      <Bubble name={m.type} outgoing={false} details={<Raw value={m} />}>
-        <TextBlocks items={[{ type: 'text', text: m.content }]} raw />
-      </Bubble>
-    )
-  if (m.type === 'tool_result')
+export function RenderedMessage({ item }: { item: RequestData['rendered']['input'][number] }) {
+  if (item.type === 'function_call_output' || item.type === 'function_call') {
+    const call = item.type === 'function_call'
     return (
       <div className="context-tool">
-        <Fold title="工具结果" sub={m.callId} icon={<WrenchRegular />}>
-          <Contents items={m.content} />
-          <Raw value={m} />
+        <Fold title={call ? item.name : '工具结果'} sub={item.call_id} icon={<WrenchRegular />}>
+          {call ? <JsonText text={item.arguments} /> :
+            typeof item.output === 'string' ? <Code value={item.output} /> : <Contents items={item.output} />}
+          <Raw value={item} />
         </Fold>
       </div>
     )
-  const calls = m.content.filter((c) => c.type === 'tool_call')
-  const results = messages.slice(index + 1, index + 1 + calls.length).filter((r) => r.type === 'tool_result')
-  const text = m.content.filter((c) => c.type !== 'tool_call' && c.type !== 'reasoning')
+  }
+  if (item.type === 'reasoning')
+    return (
+      <Fold title="推理内容">
+        <Contents items={item.content ?? item.summary ?? []} />
+        <Raw value={item} />
+      </Fold>
+    )
+  if (item.type !== 'message') return <Raw value={item} />
+  const parts = item.content.map((part) => {
+    if (part.type === 'input_text' || part.type === 'output_text') return { ...part, type: 'text' }
+    if (part.type === 'input_image') return { ...part, type: 'image' }
+    return part
+  })
   return (
-    <Bubble
-      name={m.type}
-      outgoing={m.type === 'assistant'}
-      details={
-        <>
-          <Contents items={m.content} results={results} />
-          <Raw value={m} />
-        </>
-      }
-    >
-      <TextBlocks items={text} raw />
-      {calls.map((call) => (
-        <div key={call.callId} className="rendered-call">
-          {call.name} <JsonText text={JSON.stringify(call.arguments) ?? 'null'} />
-        </div>
-      ))}
-      {!text.length && !calls.length && <small>推理内容</small>}
+    <Bubble name={item.role} outgoing={item.role === 'assistant'}
+      details={<><Contents items={parts} /><Raw value={item} /></>}>
+      <TextBlocks items={parts} raw />
     </Bubble>
   )
 }

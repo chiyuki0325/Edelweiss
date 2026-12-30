@@ -4,11 +4,9 @@
 
 ## 调用边界
 
-`LlmApi.execute(call)`返回`Flow<LlmEvent>`，消费流时执行请求。`LlmCall`表达系统提示、对话和工具定义；消息内容包含文本、图片、模型推理、工具调用和工具结果。增量事件用于实时显示，`Completed`携带聚合后的结果及用量。
+`LlmApi.execute(call)` 返回 `Flow<LlmEvent>`，收集流时执行请求。`LlmCall.input` 是 Responses 输入数组，系统指令和工具定义分别传入。增量事件供实时显示，`Completed` 携带完整的输出条目和用量。
 
-`LlmOutputContent.Reasoning`保留来源格式、签名和不透明字段，供协议实现构造后续请求。它不只是可显示的推理文字。
-
-`LlmOutputContent.Refusal`表示模型拒绝生成的内容；文本和拒绝内容都保留来源 message 的 id 与 `phase`，协议层据此把同一消息的多个内容块聚合成一个 item 回放。
+`LlmResult.output` 保留原始条目的顺序、边界和未建模字段。读取工具参数等业务逻辑可以按需解码。Session 保存模型返回的原始条目，并在换模型时过滤异源推理项。
 
 每个模型配置对应一个 `ResponsesApi` 实例，持有配置和共享传输资源。会话历史由调用方传入。应用按模型名将实例交给 `AgentRegistry`。调度循环和工具执行见 [agent](../agent/README.md)。
 

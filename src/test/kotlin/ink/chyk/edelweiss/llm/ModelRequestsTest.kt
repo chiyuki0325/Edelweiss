@@ -6,6 +6,7 @@ import ink.chyk.edelweiss.agent.LlmEventDecision
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.newTestAgent
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
+import ink.chyk.edelweiss.agent.timeline.outputItems
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import org.junit.jupiter.api.io.TempDir
 
 class ModelRequestsTest {
@@ -61,7 +63,7 @@ class ModelRequestsTest {
                 val n = calls++
                 emit(LlmEvent.TextDelta("part"))
                 val usage = if (n == 1) LlmUsage(100, 10, 20, 60) else LlmUsage(120, 12)
-                emit(LlmEvent.Completed(LlmResult(listOf(LlmOutputContent.Text("reply")), usage, "stop")))
+                emit(LlmEvent.Completed(LlmResult(listOf(LlmOutputContent.Text("reply")).outputItems(), usage, "stop")))
             }
         }
         val hook = object : AgentHook {
@@ -129,7 +131,7 @@ class ModelRequestsTest {
         val changes = mutableListOf<RequestRecord?>()
         val llm = model({ changes.add(it) }) { flow { started.complete(Unit); awaitCancellation() } }
         val job = launch {
-            llm.execute(LlmCall(emptyList()), ModelRequest("chat", "agent", purpose = RequestPurpose.COMPACTION)).toList()
+            llm.execute(LlmCall(JsonArray(emptyList())), ModelRequest("chat", "agent", purpose = RequestPurpose.COMPACTION)).toList()
         }
         withTimeout(5000) { started.await() }
         val pending = records.latest().single()
@@ -155,7 +157,7 @@ class ModelRequestsTest {
         assertEquals(0, reopened.interruptPending())
         assertEquals("INTERRUPTED", reopened.lastFailures(listOf("agent"))["agent"]?.status)
         val llm = model { flow { emit(LlmEvent.Completed(LlmResult(emptyList()))) } }
-        llm.execute(LlmCall(emptyList()), request).toList()
+        llm.execute(LlmCall(JsonArray(emptyList())), request).toList()
         assertTrue(reopened.lastFailures(listOf("agent")).isEmpty())
         assertEquals(abandoned, reopened.latest("agent", issuesOnly = true).single().id)
     }

@@ -1,10 +1,15 @@
 package ink.chyk.edelweiss.llm.responses
 
+import ink.chyk.edelweiss.llm.LlmJson
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 
 /** 业务代码按需读取的 Responses 字段。完整的协议内容由 Session 保留。 */
 @Serializable
@@ -67,3 +72,14 @@ sealed interface ContentItem {
     @SerialName("refusal")
     data class Refusal(val refusal: String) : ContentItem
 }
+
+fun ResponseItem.toJson(): JsonObject =
+    LlmJson.encodeToJsonElement<ResponseItem>(this).jsonObject
+
+fun inputMessage(role: String, text: String): ResponseItem.Message =
+    ResponseItem.Message(role, listOf(ContentItem.InputText(text)))
+
+fun JsonObject.itemType(): String? = (get("type") as? JsonPrimitive)?.content
+
+fun JsonObject.functionCall(): ResponseItem.FunctionCall? =
+    if (itemType() == "function_call") LlmJson.decodeFromJsonElement<ResponseItem.FunctionCall>(this) else null

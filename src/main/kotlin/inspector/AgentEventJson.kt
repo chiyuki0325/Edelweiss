@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.inspector
 
 import ink.chyk.edelweiss.agent.AgentEvent
+import ink.chyk.edelweiss.agent.timeline.stepContent
 import kotlinx.serialization.json.*
 
 internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
@@ -36,7 +37,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
             put("usage", json(event.result.usage))
             put("finishReason", event.result.finishReason)
             if (detailed) {
-                put("content", json(event.result.content))
+                put("content", json(event.result.stepContent()))
                 put("cacheUsage", json(event.cacheUsage))
             }
         }

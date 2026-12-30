@@ -1,12 +1,17 @@
 package ink.chyk.edelweiss.agent.timeline
 
+import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.llm.LlmInputContent
+import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
+import ink.chyk.edelweiss.llm.LlmResult
+import ink.chyk.edelweiss.llm.parseArguments
+import ink.chyk.edelweiss.llm.responses.*
 import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.*
 
 /**
  * 一次模型调用及其工具执行的结果。
@@ -93,3 +98,145 @@ sealed interface StepEntry {
         val stillWorking: Boolean,
     ) : StepEntry
 }
+
+//region Step 与模型请求
+
+private fun JsonObject.string(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull
+
+internal fun LlmResult.stepContent(): List<LlmOutputContent> = output.flatMap { item ->
+    when (item.string("type")) {
+        "message" -> (item["content"] as? JsonArray)
+            .orEmpty()
+            .mapNotNull { blockElement ->
+                val block = blockElement as? JsonObject
+                    ?: return@mapNotNull null
+                when (block.string("type")) {
+                    "output_text" -> block.string("text")
+                        ?.let {
+                            LlmOutputContent.Text(
+                                text = it,
+                                phase = item.string("phase"),
+                                messageId = item.string("id"),
+                            )
+                        }
+
+                    "refusal" -> block.string("refusal")
+                        ?.let {
+                            LlmOutputContent.Refusal(
+                                refusal = it,
+                                phase = item.string("phase"),
+                                messageId = item.string("id"),
+                            )
+                        }
+
+                    else -> null
+                }
+            }
+
+        "reasoning" -> listOf(
+            LlmOutputContent.Reasoning(
+                sourceFormat = ModelApiFormat.RESPONSES,
+                text = item.reasoningText(),
+                opaque = item,
+            ),
+        )
+
+        "function_call" -> listOf(
+            LlmOutputContent.ToolCall(
+                callId = item.string("call_id").orEmpty(),
+                name = item.string("name").orEmpty(),
+                arguments = LlmJson.parseArguments(
+                    item.string("arguments").orEmpty(),
+                ),
+            ),
+        )
+
+        else -> emptyList()
+    }
+}
+
+private fun JsonObject.reasoningText(): String {
+    val content = textBlocks("content", "reasoning_text")
+    return content.ifEmpty {
+        textBlocks("summary", "summary_text")
+    }
+}
+
+private fun JsonObject.textBlocks(
+    key: String,
+    type: String,
+): String = (get(key) as? JsonArray)
+    .orEmpty()
+    .mapNotNull { element ->
+        (element as? JsonObject)
+            ?.takeIf { it.string("type") == type }
+            ?.string("text")
+    }
+    .joinToString("\n")
+
+internal fun List<LlmMessage>.requestInput(): JsonArray = buildJsonArray {
+    for (message in this@requestInput) {
+        when (message) {
+            is LlmMessage.User -> add(ResponseItem.Message("user", message.content.blocks()).toJson())
+            is LlmMessage.Developer -> add(inputMessage("developer", message.content).toJson())
+            is LlmMessage.ToolResult -> {
+                val text = message.content.singleOrNull() as? LlmInputContent.Text
+                val result = text?.let { JsonPrimitive(it.text) }
+                    ?: LlmJson.encodeToJsonElement(message.content.blocks())
+                add(ResponseItem.FunctionCallOutput(message.callId, result).toJson())
+            }
+            is LlmMessage.Assistant -> addAll(message.content.outputItems())
+        }
+    }
+}
+
+private fun List<LlmInputContent>.blocks(): List<ContentItem> = map {
+    when (it) {
+        is LlmInputContent.Text -> ContentItem.InputText(it.text)
+        is LlmInputContent.Image -> ContentItem.InputImage(it.url, detail = it.detail?.name?.lowercase())
+    }
+}
+
+internal fun List<LlmOutputContent>.outputItems(): List<JsonObject> = buildList {
+    var id: String? = null
+    var phase: String? = null
+    val blocks = mutableListOf<ContentItem>()
+    fun flush() {
+        if (blocks.isEmpty()) return
+        add(ResponseItem.Message("assistant", blocks, id, phase).toJson())
+        blocks.clear()
+    }
+    fun block(messageId: String?, messagePhase: String?, value: ContentItem) {
+        if (messageId != id || messagePhase != phase) flush()
+        id = messageId
+        phase = messagePhase
+        blocks.add(value)
+    }
+    for (content in this@outputItems) {
+        when (content) {
+            is LlmOutputContent.Text -> block(content.messageId, content.phase, ContentItem.OutputText(content.text))
+            is LlmOutputContent.Refusal -> block(content.messageId, content.phase, ContentItem.Refusal(content.refusal))
+            is LlmOutputContent.Reasoning -> {
+                flush()
+                if (content.sourceFormat == ModelApiFormat.RESPONSES) {
+                    add(content.opaque ?: ResponseItem.Reasoning(
+                        summary = buildJsonArray {
+                            addJsonObject {
+                                put("type", "summary_text")
+                                put("text", content.text)
+                            }
+                        },
+                        encryptedContent = content.signature,
+                    ).toJson())
+                }
+            }
+            is LlmOutputContent.ToolCall -> {
+                flush()
+                add(ResponseItem.FunctionCall(content.callId, content.name, content.arguments.toString()).toJson())
+            }
+        }
+    }
+    flush()
+}
+
+//endregion

@@ -4,6 +4,8 @@ import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.timeline.StepEntry
+import ink.chyk.edelweiss.agent.timeline.requestInput
+import ink.chyk.edelweiss.agent.timeline.stepContent
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
@@ -21,6 +23,7 @@ import ink.chyk.edelweiss.llm.LlmUsage
 import ink.chyk.edelweiss.llm.ModelRequest
 import ink.chyk.edelweiss.llm.RequestPurpose
 import ink.chyk.edelweiss.llm.RetrySignal
+import ink.chyk.edelweiss.llm.responses.itemType
 import ink.chyk.edelweiss.util.ExecutionError
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -390,7 +393,7 @@ class AgentLoop(
                 }
             }
             val result = requestCompletion(snapshot, runId)
-            val assistant = result.content
+            val assistant = result.stepContent()
             lastAssistant = assistant
             val toolCalls = assistant.filterIsInstance<LlmOutputContent.ToolCall>()
 
@@ -489,7 +492,7 @@ class AgentLoop(
      */
     private suspend fun requestCompletion(snapshot: AgentContext.Snapshot, runId: String): LlmResult {
         var call = LlmCall(
-            messages = snapshot.messages,
+            input = snapshot.messages.requestInput(),
             system = snapshot.system,
             tools = tools.map { it.toLlmTool() },
         )
@@ -521,7 +524,7 @@ class AgentLoop(
                         is LlmEvent.ToolCallDelta -> enterActing()
                         is LlmEvent.Completed -> {
                             outputTokens += event.result.usage.outputTokens
-                            if (event.result.content.any { it is LlmOutputContent.ToolCall }) {
+                            if (event.result.output.any { it.itemType() == "function_call" }) {
                                 enterActing()
                             }
                             completed = event.result

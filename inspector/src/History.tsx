@@ -295,8 +295,8 @@ export function Context({ node }: { node: Item }) {
                 </div>
                 <div className="conversation" data-layout={layout} key="rendered">
                   <Windowed
-                    items={r.messages}
-                    render={(_, i) => <RenderedMessage key={i} messages={r.messages} index={i} />}
+                    items={r.input}
+                    render={(item, i) => <RenderedMessage key={i} item={item} />}
                   />
                 </div>
               </>
