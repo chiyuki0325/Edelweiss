@@ -4,6 +4,8 @@ import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.media.MediaCache
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,7 +36,15 @@ open class TelegramAdapter(
         require(refChatId == chatId.removePrefix("telegram:")) {
             "Telegram file reference belongs to another chat"
         }
-        return client.downloadMedia(ref)
+        val hash = attachment.mediaId
+        require(hash != null || !ref["mediaKey"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) {
+            "The archived Telegram attachment has no verifiable media identity."
+        }
+        val bytes = client.downloadMedia(ref)
+        check(hash == null || MediaCache.sha256(bytes) == hash) {
+            "The downloaded file does not match the archived attachment."
+        }
+        return bytes
     }
 
     override fun normalizeReactionEmoji(emoji: String): String =

@@ -7,8 +7,8 @@ export class RichEntities {
   private prefix?: string;
   private readonly entities: TelegramEntity[] = [];
 
-  attachment(media: TelegramAttachment, mediaKey: string): string {
-    const attachmentIndex = this.attachments.push({ ...media, mediaKey }) - 1;
+  attachment(media: TelegramAttachment): string {
+    const attachmentIndex = this.attachments.push(media) - 1;
     return this.mark('[Attachment]', { type: 'attachment', attachmentIndex });
   }
 

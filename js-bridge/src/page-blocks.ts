@@ -15,7 +15,7 @@ export const renderPageBlocks = (
   const renderPhoto = (id: string, caption: string, spoiler?: boolean) => {
     if (photo) return photo(id, caption);
     const image = photos.get(id);
-    const label = image instanceof Api.Photo ? entities.attachment(gramPhoto(image, spoiler), `photo:${id}`) : '[Photo]';
+    const label = image instanceof Api.Photo ? entities.attachment(gramPhoto(image, spoiler)) : '[Photo]';
     return paragraphs(label, caption);
   };
 
@@ -23,7 +23,7 @@ export const renderPageBlocks = (
     if (page instanceof Api.Page) return [caption, `[${kind} ${id}]`].filter(Boolean).join('\n');
     const doc = documents.get(id);
     const label = doc instanceof Api.Document
-      ? entities.attachment(gramDocument(doc, spoiler), `document:${id}`) : `[${kind}]`;
+      ? entities.attachment(gramDocument(doc, spoiler)) : `[${kind}]`;
     return paragraphs(label, caption);
   };
 

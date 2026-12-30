@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Api, extensions, helpers } from 'teleproto';
 import { fromBot, fromGram } from '../src/mapping.js';
 import { TelegramIngress } from '../src/ingress.js';
-import { richMedia } from '../src/media.js';
+import { mediaByKey } from '../src/media.js';
 
 const plain = (text: string) => new Api.TextPlain({ text });
 const formula = String.raw`\frac{x_1}{2}`;
@@ -111,9 +111,28 @@ test('图文混排按媒体身份下载，缓存和回取都不依赖数组顺�
   assert.deepEqual(events, ['edit']);
   assert.equal(ingress.fileId('-7', '42', keys[1]), 'B');
   assert.equal(ingress.fileId('-7', '42', 'photo:999'), undefined);
-  assert.equal((await richMedia(msg, `document:${id}`) as Api.MessageMediaDocument).document, document);
+  assert.equal((await mediaByKey(msg, `document:${id}`) as Api.MessageMediaDocument).document, document);
   msg.richMessage.photos.unshift(new Api.Photo({ ...common, id: helpers.returnBigInt(99), sizes: [] }));
-  assert.equal((await richMedia(msg, `photo:${id}`) as Api.MessageMediaPhoto).photo, photo);
+  assert.equal((await mediaByKey(msg, `photo:${id}`) as Api.MessageMediaPhoto).photo, photo);
   msg.richMessage.photos.pop();
-  await assert.rejects(richMedia(msg, `photo:${id}`), { code: 'MEDIA_UNAVAILABLE' });
+  await assert.rejects(mediaByKey(msg, `photo:${id}`), { code: 'MEDIA_UNAVAILABLE' });
+});
+
+test('普通照片在两个入口共享媒体标识，替换后的同一条消息不能取回旧照片', async () => {
+  const bot = fromBot({
+    message_id: 42, chat: { id: -7, type: 'group', title: 'test' }, date: 1,
+    photo: [{ file_id: 'A', file_unique_id: 'AQADAQIDBAUGBwh9', width: 10, height: 10 }],
+  });
+  const id = helpers.returnBigInt('578437695752307201');
+  const photo = new Api.Photo({ id, accessHash: id, fileReference: Buffer.alloc(0), date: 1, dcId: 1, sizes: [] });
+  const message = new Api.Message({
+    id: 42, date: 1, peerId: new Api.PeerChat({ chatId: helpers.returnBigInt(7) }), message: '',
+    media: new Api.MessageMediaPhoto({ photo }),
+  });
+  const key = bot.attachments[0]!.mediaKey!;
+  assert.equal(key, `photo:${id}`);
+  assert.equal((await fromGram(message)).attachments[0]!.mediaKey, key);
+  assert.equal(await mediaByKey(message, key), message.media);
+  photo.id = helpers.returnBigInt(99);
+  await assert.rejects(mediaByKey(message, key), { code: 'MEDIA_UNAVAILABLE' });
 });

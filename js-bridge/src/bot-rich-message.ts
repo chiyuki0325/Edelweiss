@@ -1,5 +1,5 @@
 import type { RichBlock, RichBlockCaption, RichMessage, RichMessageButton, RichText } from 'grammy/types';
-import { botMediaKey, botDocument, botPhoto } from './media.js';
+import { botDocument, botPhoto } from './media.js';
 import { code, escapeText, link, listItem, math, paragraphs, quote, RichEntities, table } from './rich-markdown.js';
 
 const plain = (value: RichText): string => {
@@ -96,7 +96,7 @@ export const renderBotRichMessage = (message: RichMessage) => {
       }
       case 'photo': {
         const photo = item.photo.at(-1);
-        const label = photo ? entities.attachment(botPhoto(photo, item.has_spoiler), botMediaKey(photo.file_unique_id)) : '[Photo]';
+        const label = photo ? entities.attachment(botPhoto(photo, item.has_spoiler)) : '[Photo]';
         return paragraphs(label, caption(item.caption));
       }
       case 'animation':
@@ -107,7 +107,7 @@ export const renderBotRichMessage = (message: RichMessage) => {
         const media = kind === 'animation' ? item.animation : kind === 'audio' ? item.audio
           : kind === 'document' ? item.document : kind === 'video' ? item.video : item.voice_note;
         const attachment = botDocument(kind === 'voice_note' ? 'voice' : kind, media, 'has_spoiler' in item && item.has_spoiler);
-        return paragraphs(entities.attachment(attachment, botMediaKey(media.file_unique_id)), caption(item.caption));
+        return paragraphs(entities.attachment(attachment), caption(item.caption));
       }
       default: return `[Unsupported block: ${kind}]`;
     }

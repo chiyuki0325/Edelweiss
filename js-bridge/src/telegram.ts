@@ -9,7 +9,7 @@ import { type Dispatch, type Publish, RpcError } from './bridge.js';
 import { requiredEnv } from './config.js';
 import { chatIdsFromEnv, userbotConfig } from './telegram-config.js';
 import { downloadInstantViewPhoto, fetchInstantView } from './instant-view.js';
-import { richMedia } from './media.js';
+import { mediaByKey } from './media.js';
 import { editOwnMessage } from './edit-message.js';
 import { TelegramIngress } from './ingress.js';
 import {
@@ -417,7 +417,7 @@ export async function createTelegram() {
           if (!(message instanceof Api.Message))
             throw new RpcError('MEDIA_UNAVAILABLE', 'Message is unavailable');
           if (!mediaKey && !message.media) throw new RpcError('MEDIA_UNAVAILABLE', 'Message has no media');
-          const target = mediaKey ? await richMedia(message, mediaKey) : message;
+          const target = mediaKey ? await mediaByKey(message, mediaKey) : message;
           const data = await userbot.downloadMedia(target);
           if (!Buffer.isBuffer(data) || !data.length) throw new RpcError('MEDIA_UNAVAILABLE', 'Download failed');
           return { base64: data.toString('base64') };

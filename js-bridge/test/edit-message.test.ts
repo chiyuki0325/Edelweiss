@@ -30,8 +30,9 @@ test('编辑保留媒体，内嵌图片仍按富文本编辑，重复提交相�
   const edit = (original: TelegramMessage, rich = false) =>
     editOwnMessage(api, '1', '-7', 42, original, { ...replacement, rich });
   assert.equal(await edit(own), null);
-  await edit({ ...own, attachments: [{ type: 'photo' }] });
-  await edit({ ...own, attachments: [{ type: 'photo', mediaKey: 'photo:3' }] }, true);
+  await edit({ ...own, attachments: [{ type: 'photo', mediaKey: 'photo:3' }] });
+  await edit({ ...own, attachments: [{ type: 'photo', mediaKey: 'photo:3' }],
+    entities: [{ type: 'attachment', offset: 0, length: 12, attachmentIndex: 0 }] }, true);
   assert.deepEqual(calls, [
     ['editMessageText', { chat_id: '-7', message_id: 42, text: replacement.text, parse_mode: 'HTML' }],
     ['editMessageCaption', { chat_id: '-7', message_id: 42, caption: 'caption', parse_mode: 'HTML' }],

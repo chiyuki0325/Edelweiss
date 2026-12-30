@@ -15,8 +15,8 @@ export async function editOwnMessage(
   if (original.sender?.id !== botId)
     throw new RpcError('NOT_OWN_MESSAGE', `Message ${id} was not sent by this bot`);
 
-  // 富消息正文里的内嵌媒体带有 mediaKey，仍然通过 editMessageText 更新。
-  const media = original.attachments.find(item => !item.mediaKey);
+  const inline = new Set(original.entities.filter(e => e.type === 'attachment').map(e => e.attachmentIndex));
+  const media = original.attachments.find((_, index) => !inline.has(index));
   if (media?.type === 'sticker' || media?.type === 'video_note')
     throw new RpcError('NO_CAPTION', `Message ${id} is a ${media.type} and has no editable caption`);
   try {
