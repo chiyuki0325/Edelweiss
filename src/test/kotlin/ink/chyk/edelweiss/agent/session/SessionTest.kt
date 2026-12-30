@@ -49,7 +49,7 @@ class SessionTest {
         assertEquals("assistant", (items.first().decode() as ResponseItem.Message).role)
         assertEquals(call, items.last().decode())
         assertEquals(output.map { it.raw }, items.map { it.raw })
-        assertEquals(JsonArray(output.map { LlmJson.parseToJsonElement(it.raw) }), restored.context().wireInput())
+        assertEquals(JsonArray(output.map { LlmJson.parseToJsonElement(it.raw) }), restored.context("test").wireInput())
 
         val result = ResponseItem.FunctionCallOutput("call_1", """ok"}, {"type":"message"}""")
         val saved = restored.append(ModelItem.of(result))
@@ -58,7 +58,29 @@ class SessionTest {
         val history = first.history(after = batch[1].id)
         assertEquals(listOf(batch.last().id, saved.id), history.map { it.id })
         assertEquals(result, (history.last().entry as ModelItem).decode())
-        assertEquals(4, (first.context().wireInput() as JsonArray).size)
+        assertEquals(4, (first.context("test").wireInput() as JsonArray).size)
+    }
+
+    @Test
+    fun `switching models filters only foreign reasoning without rewriting history`() = runBlocking {
+        val message = message("observation")
+        val reasoning = parse("""{"type":"reasoning","encrypted_content":"opaque","summary":[]}""")
+        val reply = parse("""{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}""")
+        val call = ModelItem.of(ResponseItem.FunctionCall("a", "tool", "{}"))
+        val result = ModelItem.of(ResponseItem.FunctionCallOutput("a", "ok"))
+        for (session in listOf(InMemorySession("snow"), SqliteSession("snow", openDatabase(file)))) {
+            session.append(message)
+            session.appendOutput("first", listOf(reasoning, reply, call).map { LlmJson.parseToJsonElement(it.raw).jsonObject })
+            session.append(result)
+            session.appendOutput("second", listOf(LlmJson.parseToJsonElement(reasoning.raw).jsonObject))
+            val restored = if (session is SqliteSession) SqliteSession("snow", openDatabase(file)) else session
+            assertEquals(listOf(1L, 3L, 4L, 5L, 6L), restored.context("second").tail.map { it.id })
+            assertEquals(listOf(1L, 2L, 3L, 4L, 5L), restored.context("first").tail.map { it.id })
+            assertEquals(
+                listOf(null, "first", "first", "first", null, "second"),
+                restored.history().map { (it.entry as ModelItem).sourceModel },
+            )
+        }
     }
 
     @Test
@@ -71,7 +93,7 @@ class SessionTest {
         session.append(ModelItem.of(ResponseItem.FunctionCallOutput("a", "ok")))
         assertFailsWith<IllegalArgumentException> { session.compact(3, summary) }
         session.compact(4, summary)
-        assertTrue(session.context().tail.isEmpty())
+        assertTrue(session.context("test").tail.isEmpty())
     }
 
     @Test
@@ -82,7 +104,7 @@ class SessionTest {
             session.append(message("d"))
             session.compact(batch[1].id, message("summary 2"))
             val restored = if (session is SqliteSession) SqliteSession("a", openDatabase(file)) else session
-            val context = restored.context()
+            val context = restored.context("test")
             assertEquals(listOf(3L, 5L), context.tail.map { it.id })
             val expected = listOf("summary 2", "c", "d").map { LlmJson.parseToJsonElement(message(it).raw) }
             assertEquals(JsonArray(expected), context.wireInput())

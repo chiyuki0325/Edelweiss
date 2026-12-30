@@ -55,6 +55,7 @@ class SqliteSession(
             row[Entries.agentId] = this@SqliteSession.agentId
             when (entry) {
                 is ModelItem -> {
+                    row[Entries.sourceModel] = entry.sourceModel
                     row[Entries.type] = MODEL_ITEM
                     row[Entries.payload] = entry.raw
                 }
@@ -78,9 +79,9 @@ class SqliteSession(
         read(after, through, onlyModelItems = false)
     }
 
-    override suspend fun context() = inTransaction {
+    override suspend fun context(modelName: String) = inTransaction {
         val latest = latestCompaction()
-        SessionContext(latest, read(latest?.through ?: 0L, Long.MAX_VALUE, onlyModelItems = true))
+        SessionContext(latest, read(latest?.through ?: 0L, Long.MAX_VALUE, onlyModelItems = true), modelName)
     }
 
     private fun latestCompaction(): Compaction? = Entries.select(Entries.payload)
@@ -95,12 +96,12 @@ class SqliteSession(
             .andWhere { Entries.id lessEq through }
         if (onlyModelItems) query.andWhere { Entries.type eq MODEL_ITEM }
         return query.orderBy(Entries.id to SortOrder.ASC).map { row ->
-            SessionRecord(row[Entries.id], decode(row[Entries.type], row[Entries.payload]))
+            SessionRecord(row[Entries.id], decode(row[Entries.type], row[Entries.payload], row[Entries.sourceModel]))
         }
     }
 
-    private fun decode(type: String, payload: String): SessionEntry = when (type) {
-        MODEL_ITEM -> ModelItem.restore(payload)
+    private fun decode(type: String, payload: String, sourceModel: String?): SessionEntry = when (type) {
+        MODEL_ITEM -> ModelItem.restore(payload, sourceModel)
         COMPACTED -> decodeCompaction(payload)
         else -> error("Unknown session entry type: $type")
     }

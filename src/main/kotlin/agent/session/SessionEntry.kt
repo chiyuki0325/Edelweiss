@@ -7,22 +7,27 @@ import kotlinx.serialization.json.JsonPrimitive
 
 sealed interface SessionEntry {
     /** 一条完整的协议记录。只有业务代码访问字段时才解码，回传时保留未建模的字段。 */
-    class ModelItem private constructor(val raw: String) : SessionEntry {
+    class ModelItem private constructor(
+        val raw: String,
+        val sourceModel: String?,
+    ) : SessionEntry {
         fun decode(): ResponseItem = LlmJson.decodeFromString<ResponseItem>(raw)
 
         companion object {
-            fun of(item: ResponseItem): ModelItem =
-                ModelItem(LlmJson.encodeToString<ResponseItem>(item))
+            fun of(item: ResponseItem): ModelItem {
+                require(item !is ResponseItem.Reasoning) { "Reasoning requires a source model. Use appendOutput." }
+                return ModelItem(LlmJson.encodeToString<ResponseItem>(item), null)
+            }
 
-            fun fromJson(item: JsonObject): ModelItem {
+            internal fun fromJson(item: JsonObject, sourceModel: String? = null): ModelItem {
                 val type = item["type"] as? JsonPrimitive
                 require(type != null && type.isString && type.content.isNotBlank()) {
                     "Response item requires a non-empty string type"
                 }
-                return ModelItem(item.toString())
+                return ModelItem(item.toString(), sourceModel)
             }
 
-            internal fun restore(raw: String): ModelItem = ModelItem(raw)
+            internal fun restore(raw: String, sourceModel: String?): ModelItem = ModelItem(raw, sourceModel)
         }
     }
 

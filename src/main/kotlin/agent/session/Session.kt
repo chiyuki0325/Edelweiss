@@ -10,6 +10,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.buildJsonArray
 
@@ -21,19 +22,32 @@ interface Session {
 
     suspend fun append(item: ModelItem): SessionRecord = append(listOf(item)).single()
 
+    /** 与请求使用的模型名一同落盘，换模型时仅在有效上下文中过滤异源推理项。 */
+    suspend fun appendOutput(modelName: String, output: List<JsonObject>): List<SessionRecord> {
+        require(modelName.isNotBlank()) { "Missing source model for response output" }
+        return append(output.map { ModelItem.fromJson(it, modelName) })
+    }
+
     suspend fun compact(through: Long, summary: ModelItem): SessionRecord
 
     /** 读取 (after, through] 内的所有记录，包括已被压缩的原文。 */
     suspend fun history(after: Long = 0, through: Long = Long.MAX_VALUE): List<SessionRecord>
 
-    suspend fun context(): SessionContext
+    suspend fun context(modelName: String): SessionContext
 }
 
 /** 保留尾部条目的原始位置，供下一次选择压缩切点。 */
 class SessionContext internal constructor(
     val compaction: Compaction?,
-    val tail: List<SessionRecord>,
+    records: List<SessionRecord>,
+    modelName: String,
 ) {
+    val tail = records.filterNot { record ->
+        val item = record.entry as ModelItem
+        item.sourceModel != null && item.sourceModel != modelName &&
+            LlmJson.decodeFromString<ItemHeader>(item.raw).type == "reasoning"
+    }
+
     /** 只构造请求的历史部分。调用方负责确认所选协议允许续接这些条目。 */
     @OptIn(ExperimentalSerializationApi::class)
     fun input(): JsonArray = buildJsonArray {
@@ -45,7 +59,7 @@ class SessionContext internal constructor(
 }
 
 @Serializable
-private data class CallHeader(val type: String, @SerialName("call_id") val callId: String? = null)
+private data class ItemHeader(val type: String, @SerialName("call_id") val callId: String? = null)
 
 /** 压缩不能掩盖仍待恢复的调用，也不能把调用和结果分到切点两侧。 */
 internal fun Compaction.validate(previous: Compaction?, prefix: List<SessionRecord>) {
@@ -56,7 +70,7 @@ internal fun Compaction.validate(previous: Compaction?, prefix: List<SessionReco
     val pending = mutableSetOf<String>()
     for (record in prefix) {
         val item = record.entry as ModelItem
-        val header = LlmJson.decodeFromString<CallHeader>(item.raw)
+        val header = LlmJson.decodeFromString<ItemHeader>(item.raw)
         when (header.type) {
             "function_call" -> require(pending.add(requireNotNull(header.callId))) {
                 "Duplicate pending call at id ${record.id}"
@@ -95,8 +109,8 @@ class InMemorySession(override val agentId: String) : Session {
         records.filter { it.id > after && it.id <= through }
     }
 
-    override suspend fun context() = mutex.withLock {
-        SessionContext(latest, modelItems(Long.MAX_VALUE))
+    override suspend fun context(modelName: String) = mutex.withLock {
+        SessionContext(latest, modelItems(Long.MAX_VALUE), modelName)
     }
 
     private fun modelItems(through: Long): List<SessionRecord> {
