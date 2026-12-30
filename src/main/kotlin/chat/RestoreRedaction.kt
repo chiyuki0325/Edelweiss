@@ -1,13 +1,13 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
-import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.chat.observation.ChatNode
 
 /** 屏蔽名单可能在两次启动之间改变，恢复时也检查历史和引用预览。 */
 internal fun BlockedUserPolicy.redact(chatId: String, node: ChatNode): ChatNode? = when (node) {
     is ChatNode.Message -> when {
         isBlocked(chatId, node.message.sender?.id) ->
-            ChatNode.BlockedMessage(node.seq, node.receivedAt, node.occurredAt, node.message.messageId, node.messageRowId)
+            ChatNode.BlockedMessage(node.eventId, node.receivedAt, node.occurredAt, node.message.messageId, node.messageRowId)
         isBlocked(chatId, node.replyTarget?.sender?.id) -> node.copy(replyTarget = null)
         else -> node
     }

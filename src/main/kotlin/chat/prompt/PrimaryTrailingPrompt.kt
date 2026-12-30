@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss.chat.prompt
 
 import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
-import ink.chyk.edelweiss.agent.timeline.WorkMetadataRenderer
+import ink.chyk.edelweiss.agent.WorkMetadataRenderer
 import ink.chyk.edelweiss.config.ToolChoice
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.util.escapeXmlAttr

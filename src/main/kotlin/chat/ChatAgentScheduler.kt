@@ -35,11 +35,11 @@ sealed interface ChatTrigger : RunTrigger {
         val isMentioned: Boolean = false,
         val isReplied: Boolean = false,
         val isAssociatedChannelPost: Boolean = false,
-        override val seq: Long? = null,
+        val eventId: Long? = null,
         val isReplyToOther: Boolean = false,
     ) : ChatTrigger {
         override fun toTriggerJson() = buildJsonObject {
-            put("seq", seq)
+            put("eventId", eventId)
             put("kind", "message")
             put("isMentioned", isMentioned)
             put("isReplied", isReplied)
@@ -92,26 +92,12 @@ class ChatAgentScheduler(
      */
     private var timerGeneration = 0L
 
-    /**
-     * 上一轮在哪个 step 之后被掐断。
-     *
-     * 工具循环还没走完就被打断时记下来；只要这一轮的 `lastCompletedStepId` 还停在这个 step，
-     * 尾部提示词就告诉模型「上一轮的工具循环被打断了」。正常结束后清空。
-     */
-    private var interruptedAfterStepId: Long? = null
-
     /** 计时器自己跑在父类作用域里，[close] 时先取消计时器再取消作用域。 */
     private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    /**
-     * 防抖里已经攒着、但还没交给调度器的普通消息。
-     *
-     * 后台任务提前拉起 agent 时，这些消息也已经进了 `snapshot()`，[onRunStarted] 会把它们收掉；
-     * 运行期间到达、未打断本轮的普通消息，在 [onRunSettled] 时按 [pendingDebounce] 的序号对照已结算水位，
-     * 已被本轮后续 step 读掉的不再续排防抖。
-     */
+    /** 等待防抖结束的普通消息。 */
     private var pendingDebounce: ChatTrigger.Message? = null
 
     //region 聊天入口
@@ -129,14 +115,10 @@ class ChatAgentScheduler(
             agent.id, trigger.isMentioned, trigger.isReplied, trigger.isAssociatedChannelPost,
             agent.state.value, isHeld(HoldReason.OFFLINE),
         )
-        if (trigger.seq != null && isSettledLocked(trigger.seq)) {
-            logger.info("Scheduler message ignored (already settled): agentId={} seq={}", agent.id, trigger.seq)
-            return@updateState
-        }
         val immediate = trigger.isMentioned || trigger.isReplied || trigger.isAssociatedChannelPost
         val batch = pendingDebounce?.let { pending ->
             trigger.copy(
-                seq = listOfNotNull(pending.seq, trigger.seq).maxOrNull(),
+                eventId = listOfNotNull(pending.eventId, trigger.eventId).maxOrNull(),
                 isReplyToOther = pending.isReplyToOther || trigger.isReplyToOther,
             )
         } ?: trigger
@@ -192,29 +174,16 @@ class ChatAgentScheduler(
 
     override fun onRunSettled(interruptedBySelf: Boolean) {
         if (interruptedBySelf) {
-            // 工具循环还没走完就被打断：留给下一轮的尾部提示词。
-            interruptedAfterStepId = if (agent.hasUnfinishedToolLoop) agent.lastCompletedStepId else null
             // 被自己掐断的那批还没兑现完：保留下限 deadline，下一次等待直接按 typingExtendMs 走。
             extendNextWait = true
             if (timer == null && batchDeadlineMs != null && agent.state.value == AgentState.IDLE) {
                 scheduleWaitLocked(extend = true)
             }
         } else {
-            interruptedAfterStepId = null
             clearBatch()
-            val seq = pendingDebounce?.seq
-            if (seq != null && isSettledLocked(seq)) {
-                pendingDebounce = null
-            }
             // 防抖状态在运行期间被暂停过（例如运行时来的消息未被本轮读完），这里续上。
             if (pendingDebounce != null && agent.state.value == AgentState.IDLE) scheduleWaitLocked(extend = true)
         }
-    }
-
-    /** 当前这次运行是否接在一个被掐断的工具循环后面，供尾部提示词使用。 */
-    fun isInterruptedAfterStep(): Boolean = withLock {
-        val stepId = interruptedAfterStepId
-        stepId != null && agent.lastCompletedStepId == stepId
     }
 
     override fun onHeld(reason: HoldReason) {
@@ -335,8 +304,8 @@ class ChatAgentScheduler(
         val debounceWindow: DebounceWindow?,
         val runTriggers: List<RunTrigger>,
         val batchDeadlineMs: Long?,
-        val pendingDebounceSeq: Long?,
-        val interruptedAfterStep: Boolean,
+        val pendingDebounceEventId: Long?,
+
     )
 
     private val stateChanges = MutableStateFlow<ChatSnapshot?>(null)
@@ -349,7 +318,7 @@ class ChatAgentScheduler(
     internal fun chatSnapshot(): ChatSnapshot = withLock {
         ChatSnapshot(
             snapshot(), debounceWaiting, debounceWindow, runTriggers, batchDeadlineMs,
-            pendingDebounce?.seq, isInterruptedAfterStep(),
+            pendingDebounce?.eventId,
         )
     }
 

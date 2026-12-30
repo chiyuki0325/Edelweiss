@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.chat.model.plainText
-import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
+import ink.chyk.edelweiss.chat.observation.MessageSnapshot
 import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.llm.SystemOneQuestion
 import kotlinx.serialization.json.JsonPrimitive

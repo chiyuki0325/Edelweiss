@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.chat.timeline
+package ink.chyk.edelweiss.chat.observation
 
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatContent
@@ -17,7 +17,7 @@ data class MessageSnapshot(
 
 @Serializable
 sealed interface ChatNode {
-    val seq: Long
+    val eventId: Long
     val receivedAt: Instant
     val occurredAt: Instant
     val targetRowId: Long? get() = null
@@ -25,7 +25,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("message")
     data class Message(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val message: ChatEventPayload.Message,
@@ -39,7 +39,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("message_edited")
     data class MessageEdited(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
@@ -53,7 +53,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("message_deleted")
     data class MessageDeleted(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
@@ -63,7 +63,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("blocked_message")
     data class BlockedMessage(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
@@ -73,7 +73,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("reaction")
     data class Reaction(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val reaction: ChatEventPayload.Reaction,
@@ -83,7 +83,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("service")
     data class Service(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val service: ChatEventPayload.Service,
@@ -94,7 +94,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("user_profile")
     data class UserProfile(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val user: ChatUser,
@@ -104,7 +104,7 @@ sealed interface ChatNode {
     @Serializable
     @SerialName("user_updated")
     data class UserUpdated(
-        override val seq: Long,
+        override val eventId: Long,
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val previousUser: ChatUser,

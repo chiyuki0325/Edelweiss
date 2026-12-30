@@ -14,7 +14,6 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
-import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
 import ink.chyk.edelweiss.agent.compaction.ForcedSummaryTool
 import ink.chyk.edelweiss.agent.subagent.MESSAGE_AGENT_TOOL_NAME
 import ink.chyk.edelweiss.agent.subagent.SubagentSpec
@@ -22,21 +21,16 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEvent
+import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.parseCommand
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
-import ink.chyk.edelweiss.chat.prompt.renderActiveBackgroundTasksXml
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
-import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
-import ink.chyk.edelweiss.chat.timeline.ChatMutation
-import ink.chyk.edelweiss.chat.timeline.ChatNode
-import ink.chyk.edelweiss.chat.timeline.ChatProjector
-import ink.chyk.edelweiss.chat.timeline.ChatRenderer
-import ink.chyk.edelweiss.chat.timeline.ChatTimeline
-import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
+import ink.chyk.edelweiss.chat.observation.ChatNode
+import ink.chyk.edelweiss.chat.observation.MessageSnapshot
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_TOOL_NAME
 import ink.chyk.edelweiss.chat.tools.sendmessage.HumanLikenessTracker
@@ -53,11 +47,8 @@ import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.skills.scanSkills
 import ink.chyk.edelweiss.tools.renderWorkMotivation
 import io.ktor.client.HttpClient
-import java.nio.file.Path
 import java.time.ZoneId
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -82,7 +73,7 @@ private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 /**
  * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
  *
- * 聊天投影在主 agent 的历史锁中提交。调度队列只处理新增的外部消息。
+ * 聊天归档和消息索引在同一事务提交。调度队列只处理新增的外部消息。
  */
 class ChatSession(
     val adapter: Adapter,
@@ -90,9 +81,7 @@ class ChatSession(
     private val blockedUsers: BlockedUserPolicy,
     private val repository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
-    internal val databasePath: Path,
     private val agentRegistry: AgentRegistry,
-    renderer: ChatRenderer = ChatRenderer(nicknameOverride = chatConfig.nicknameOverride),
     private val systemOneClient: SystemOneClient? = null,
     jsBridge: JsBridgeClient? = null,
     private val webHttpClient: HttpClient,
@@ -102,7 +91,6 @@ class ChatSession(
     private val modelName: String,
     private val toolChoice: ToolChoice? = null,
     private val mcpManager: McpClientManager,
-    private val clock: Clock = Clock.System,
     internal val zone: ZoneId = ZoneId.systemDefault(),
     private val inspectorLink: ((String) -> String)? = null,
     val workspaceRuntime: WorkspaceRuntime = WorkspaceRuntime(chatConfig.runtime),
@@ -114,7 +102,6 @@ class ChatSession(
         val scope: CoroutineScope,
         val schedulingQueue: Channel<ChatNode.Message>,
         val notices: Channel<OutgoingMessage>,
-        val compacting: AtomicBoolean,
         val consumerJob: Job,
         val typingIndicator: WorkingTypingIndicator?,
         val removeAgentEventListener: () -> Unit,
@@ -133,49 +120,35 @@ class ChatSession(
     /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
     val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness, jsBridge = jsBridge)
 
-    private val timeline = ChatTimeline(adapter.chatId, renderer)
-
     @Volatile
     private var cachedSelfUser: ChatUser? = null
 
     @Volatile
     private var state: RunningState? = null
 
-    private val timelineListeners = CopyOnWriteArrayList<(ChatMutation) -> Unit>()
+    @Volatile
+    var title: String? = null
+        private set
 
-    internal fun addTimelineListener(listener: (ChatMutation) -> Unit): () -> Unit {
-        timelineListeners += listener
-        return { timelineListeners.remove(listener) }
-    }
+    internal val messageIds = MessageIdMapper(adapter.chatId)
 
-    val title: String? get() = timeline.currentTitle
+    internal suspend fun reviewMessages(replyToMessageId: String?, limit: Int): List<MessageSnapshot> =
+        repository.review(chatId, replyToMessageId, limit)
+
     val chatId: String get() = adapter.chatId
     val agentId: String get() = "chat:$chatId"
     val agent: Agent? get() = state?.agent
     val scheduler: ChatAgentScheduler? get() = state?.scheduler
     val tools: List<AgentTool> get() = state?.agent?.tools.orEmpty()
     val events: ChatEventRepository get() = repository
-    internal val messageIds get() = timeline.messageIds
-
-    internal suspend fun messageActivity() = agent?.let { owner ->
-        owner.withHistoryLock { timeline.messageActivity(owner.handledUpToSeq) }
-    }
-
-    internal suspend fun recentHistory(): List<ChatNode> =
-        requireNotNull(agent).withHistoryLock { timeline.snapshot() }
-
-    internal suspend fun reviewMessages(replyToMessageId: String?, limit: Int): List<MessageSnapshot> =
-        requireNotNull(agent).withHistoryLock {
-            if (replyToMessageId != null) listOfNotNull(timeline.currentMessage(replyToMessageId))
-            else timeline.recentExternalMessages(limit)
-        }
 
     //region 生命周期
 
-    /** 先恢复内存历史，再接收入站事件。 */
+    /** 加载聊天资料后接收入站事件。 */
     suspend fun start() {
         lifecycleMutex.withLock {
             if (state != null) return
+            title = repository.title(chatId)
             humanLikenessTracker.clear()
             // 读不到模式就不注册 agent，免得留下一个没人驱动的实例
             val offline = modeRepository.load(chatId)
@@ -221,7 +194,7 @@ class ChatSession(
                 AgentSpec(
                     kind = AgentKind.CHAT,
                     renderWorkMetadata = ::renderChatWorkMetadata,
-                    hooks = { listOf(AssignedWorkHook(it), humanLikenessTracker) },
+                    hooks = { listOf(AssignedWorkHook(it)) },
                     model = chatConfig.model,
                     chatId = chatId,
                     systemPrompt = { agent ->
@@ -236,14 +209,6 @@ class ChatSession(
                             skillCatalog = skillCatalog,
                         )
                     },
-                    leadingEntries = { timeline.leadingEntries() },
-                    restoreSources = ::restoreHistory,
-                    persistState = { cutoff -> repository.saveTitle(chatId, timeline.titleAt(cutoff)) },
-                    trailingPrompt = { agent -> buildTrailingPrompt(agent) },
-                    trailingData = { agent ->
-                        renderActiveBackgroundTasksXml(agent.activeBackgroundTasks, ::renderChatWorkMetadata, zone)
-                    },
-                    externalTimelines = listOf(timeline),
                     tools = { agent ->
                         chatTools(
                             agent = agent,
@@ -270,31 +235,14 @@ class ChatSession(
                         forcedSummaryTool = ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT),
                     ),
                     evictable = false,
-                    persistJournal = true,
-                    trimStaleSteps = chatConfig.trimStaleSteps,
+                    persistent = true,
                     subagents = subagentSpec,
                 )
-            }
-            try {
-                agent.restore()
-            } catch (error: Throwable) {
-                agentRegistry.remove(agentId)
-                throw error
             }
             val running = createRunningState(agent)
             state = running
             if (offline) running.scheduler.goOffline()
         }
-    }
-
-    private suspend fun restoreHistory(cutoff: Long) {
-        val history = repository.loadHistory(chatId, cutoff)
-        timeline.restore(
-            history.nodes.mapNotNull { blockedUsers.redact(chatId, it) },
-            history.members,
-            history.compactedTitle,
-            history.currentTitle,
-        )
     }
 
     /** 停止接收新事件，等待队列在超时内排空后关闭协程、调度器并移除注册表中的 agent。 */
@@ -347,7 +295,6 @@ class ChatSession(
             scope = scope,
             schedulingQueue = schedulingQueue,
             notices = notices,
-            compacting = AtomicBoolean(false),
             consumerJob = consumerJob,
             typingIndicator = typingIndicator,
             removeAgentEventListener = removeAgentEventListener,
@@ -394,35 +341,6 @@ class ChatSession(
         agentRegistry.remove(agentId)
     }
 
-    /**
-     * 本轮开头的尾部提示词。
-     *
-     * 「被 @ / 被回复 / 关联频道帖」这些标记来自调度器交割给本轮的原因：
-     * 后台任务拉起的运行里没有聊天原因，这些标记自然为 false。
-     *
-     * 只在运行中调用，此时 [state] 必然存在：调度器随 RunningState 建立，agent 一停运行也就结束了。
-     */
-    private fun buildTrailingPrompt(agent: Agent): String {
-        val scheduler = requireNotNull(state) { "Trailing prompt requested outside a running session: $chatId" }.scheduler
-        val readUpToSeq = agent.readUpToSeq
-        val triggers = scheduler.activeRunReasons
-            .filterIsInstance<ChatTrigger.Message>()
-            // 只保留已进本步快照的触发，避免 capture() 与 trailingPrompt() 之间晚到的消息提前泄漏进本步
-            .filter { it.seq == null || it.seq <= readUpToSeq }
-        return renderPrimaryTrailingPrompt(
-            prompts = prompts,
-            now = clock.now(),
-            zone = zone,
-            toolChoice = toolChoice,
-            isInterrupted = scheduler.isInterruptedAfterStep(),
-            isMentioned = triggers.any { it.isMentioned },
-            isReplied = triggers.any { it.isReplied },
-            isAssociatedChannelPost = triggers.any { it.isAssociatedChannelPost },
-            isReplyToOther = triggers.any { it.isReplyToOther },
-            humanLikenessXml = humanLikenessTracker.renderXml(),
-        )
-    }
-
     //endregion
 
     //region 历史提交与通知
@@ -431,7 +349,7 @@ class ChatSession(
     suspend fun onTyping(userId: String? = null) {
         if (blockedUsers.isBlocked(chatId, userId)) return
         val running = state ?: return
-        if (userId != null && running.agent.withHistoryLock { timeline.user(userId)?.isBot == true }) return
+        if (userId != null && repository.isBot(chatId, userId)) return
         running.scheduler.onTyping(userId)
     }
 
@@ -452,27 +370,24 @@ class ChatSession(
             repository.write { acknowledge() }
             return
         }
-        val mutation = running.agent.withHistoryLock {
-            repository.write {
-                val normalized = archive(event)
-                val changes = ChatProjector(::nextSeq).project(normalized, timeline, running.agent.readUpToSeq)
-                apply(chatId, changes, timeline.compactedTitle)
-                acknowledge()
-                changes
-            }.also(timeline::apply)
+        val archived = repository.write {
+            archive(event).also { acknowledge() }
         }
-        for (listener in timelineListeners) {
-            runCatching { listener(mutation) }.onFailure { logger.warn("Chat timeline listener failed", it) }
+        val payload = archived.event.payload
+        if (payload is ChatEventPayload.Service && payload.action is ChatServiceAction.ChatRenamed) {
+            title = payload.action.newTitle
         }
-        val node = mutation.newMessage
         // 即使第一条入站事件是反应或编辑，也可以提前查询自身身份，供后续 @ 判定使用。
         triggerSelfUserRefresh(running)
-        if (node == null || node.message.isMyself || node.message.isSelfSent) return
+        if (payload !is ChatEventPayload.Message || !archived.isNewMessage || payload.isMyself || payload.isSelfSent) return
+        val node = ChatNode.Message(archived.eventId, event.receivedAt, event.occurredAt, payload,
+            archived.preview, messageRowId = archived.messageRowId, contentEventId = archived.eventId,
+            targetRowId = archived.targetRowId)
         val result = running.schedulingQueue.trySend(node)
         if (result.isFailure) {
             logger.error(
-                "Chat scheduling queue {}: chatId={} seq={} messageId={} receivedAt={}; message remains in history",
-                if (result.isClosed) "closed" else "full", chatId, node.seq, node.message.messageId, node.receivedAt,
+                "Chat scheduling queue {}: chatId={} eventId={} messageId={} receivedAt={}; message remains in history",
+                if (result.isClosed) "closed" else "full", chatId, node.eventId, node.message.messageId, node.receivedAt,
             )
         }
     }
@@ -503,8 +418,8 @@ class ChatSession(
             throw error
         } catch (error: Exception) {
             logger.error(
-                "Chat message handling failed: chatId={} seq={} messageId={} receivedAt={}; message remains in history",
-                chatId, node.seq, node.message.messageId, node.receivedAt, error,
+                "Chat message handling failed: chatId={} eventId={} messageId={} receivedAt={}; message remains in history",
+                chatId, node.eventId, node.message.messageId, node.receivedAt, error,
             )
         }
     }
@@ -516,8 +431,8 @@ class ChatSession(
             val preview = if (text.length > 100) text.take(100) + "..." else text
             val sender = payload.sender
             logger.info(
-                "New chat message: chatId={} seq={} messageId={} senderId={} senderName={} senderUsername={} senderIsBot={} text={} length={}",
-                chatId, node.seq, payload.messageId, sender?.id, sender?.displayName, sender?.username, sender?.isBot,
+                "New chat message: chatId={} eventId={} messageId={} senderId={} senderName={} senderUsername={} senderIsBot={} text={} length={}",
+                chatId, node.eventId, payload.messageId, sender?.id, sender?.displayName, sender?.username, sender?.isBot,
                 Json.encodeToString(preview), text.length,
             )
         }
@@ -594,11 +509,6 @@ class ChatSession(
                 true
             }
 
-            "compact" -> {
-                if (!running.scheduler.isOffline) compactInBackground(running)
-                true
-            }
-
             else -> false
         }
     }
@@ -615,55 +525,26 @@ class ChatSession(
         if (!offline) running.scheduler.goOnline()
     }
 
-    private fun compactInBackground(running: RunningState) {
-        running.scope.launch {
-            if (!running.compacting.compareAndSet(false, true)) {
-                running.notice(COMPACT_BUSY_NOTICE)
-                return@launch
-            }
-            try {
-                running.notice(COMPACT_START_NOTICE)
-                running.notice(
-                    when (running.agent.compact()) {
-                        CompactionOutcome.Compacted -> COMPACT_DONE_NOTICE
-                        CompactionOutcome.NothingToCompact -> COMPACT_NOTHING_NOTICE
-                        CompactionOutcome.Failed -> COMPACT_FAILED_NOTICE
-                        null -> COMPACT_FAILED_NOTICE
-                    },
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                logger.error("Manual compaction failed: chatId={}", chatId, error)
-                running.notice(COMPACT_FAILED_NOTICE)
-            } finally {
-                running.compacting.set(false)
-            }
-        }
-    }
-
     //endregion
 
     //region 触发判定（Mention / 回复自己 / 关联频道帖）
 
     private suspend fun classifyTriggers(running: RunningState, node: ChatNode.Message): ChatTrigger.Message {
         val message = node.message
-        val replyTargetIsSelf = isReplyingToMe(message.replyToMessageId, running.agent)
+        val replyTargetIsSelf = isReplyingToMe(message.replyToMessageId)
         val isMentioned = isMentioningMe(running, message)
         return ChatTrigger.Message(
             isMentioned = isMentioned,
             isReplied = replyTargetIsSelf == true,
             isReplyToOther = replyTargetIsSelf == false,
             isAssociatedChannelPost = message.isAssociatedChannelPost,
-            seq = node.seq,
+            eventId = node.eventId,
         )
     }
 
-    private suspend fun isReplyingToMe(replyToId: String?, owner: Agent): Boolean? {
+    private suspend fun isReplyingToMe(replyToId: String?): Boolean? {
         if (replyToId == null) return null
-        val local = owner.withHistoryLock { timeline.original(replyToId) }
-        return if (local is ChatNode.Message) local.message.isMyself
-        else repository.isMessageFromMyself(chatId, replyToId)
+        return repository.isMessageFromMyself(chatId, replyToId)
     }
 
     private fun isMentioningMe(

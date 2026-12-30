@@ -2,7 +2,7 @@ package ink.chyk.edelweiss.chat.persistence
 
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
-import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
+import ink.chyk.edelweiss.chat.observation.MessageSnapshot
 import ink.chyk.edelweiss.database.tables.ChatMessagesTable as Messages
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -16,9 +16,12 @@ data class ArchivedChatEvent(
     val messageRowId: Long?,
     val targetRowId: Long?,
     val preview: MessageSnapshot?,
+    val isNewMessage: Boolean,
 )
 
-internal fun indexMessage(event: ChatEvent, eventId: Long): Long? {
+internal data class IndexedMessage(val id: Long, val isNew: Boolean)
+
+internal fun indexMessage(event: ChatEvent, eventId: Long): IndexedMessage? {
     val payload = event.payload
     if (payload is ChatEventPayload.Reaction || payload is ChatEventPayload.Service) return null
     val platformId = requireNotNull(payload.messageIdOrNull())
@@ -28,7 +31,7 @@ internal fun indexMessage(event: ChatEvent, eventId: Long): Long? {
     val message = payload as? ChatEventPayload.Message
     val original = message != null || payload is ChatEventPayload.BlockedMessage
     if (previous == null) {
-        return Messages.insert {
+        val id = Messages.insert {
             it[chatId] = event.chatId
             it[Messages.platformId] = platformId
             if (original) it[Messages.original] = eventId
@@ -38,6 +41,7 @@ internal fun indexMessage(event: ChatEvent, eventId: Long): Long? {
             it[isSelfSent] = message?.isSelfSent == true
             it[isAssociatedChannelPost] = message?.isAssociatedChannelPost == true
         }[Messages.id]
+        return IndexedMessage(id, message != null)
     }
 
     val id = previous[Messages.id]
@@ -52,5 +56,5 @@ internal fun indexMessage(event: ChatEvent, eventId: Long): Long? {
         if (payload is ChatEventPayload.Edit) it[content] = eventId
         if (payload is ChatEventPayload.Delete) it[deleted] = previous[deleted] ?: eventId
     }
-    return id
+    return IndexedMessage(id, message != null && previous[Messages.original] == null)
 }

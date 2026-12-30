@@ -1,17 +1,13 @@
 package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
-import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.config.HumanLikenessConfig
 import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
-import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.util.escapeXmlText
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
@@ -85,7 +81,7 @@ class HumanLikenessTracker(
     private val config: HumanLikenessConfig,
     private val windowSize: Int = DEFAULT_WINDOW_SIZE,
     private val jsBridge: JsBridgeClient? = null,
-) : SendMessageHook, AgentHook {
+) : SendMessageHook {
     init {
         require(config.userScripts.isEmpty() || jsBridge != null) { "humanLikeness.userScripts 需要配置 jsBridge" }
         require(windowSize > 0) { "windowSize must be positive" }
@@ -113,7 +109,6 @@ class HumanLikenessTracker(
     }
 
     private var scriptFeedback = emptyList<ScriptFeedback>()
-    private var delivered = emptyList<String>()
 
     override suspend fun afterSend(context: SendMessageContext, messageId: MessageId): JsonObject? {
         val message = ScriptMessage(context.text, context.hasAssignedWork, context.hasAttachments, context.replyToMessageId)
@@ -134,36 +129,9 @@ class HumanLikenessTracker(
         return buildJsonObject { put("userscript_hits", Json.encodeToJsonElement(feedback.map { it.script })) }
     }
 
-    // 压缩可能丢弃已渲染的快照，等请求使用尾部提示词时才消费这批反馈。
-    override suspend fun beforeLlmCall(call: LlmCall, attempt: Int): LlmCall {
-        if (attempt == 0) synchronized(this) {
-            val last = call.input.lastOrNull() as? JsonObject
-            val blocks = last?.get("content") as? JsonArray
-            val tail = if (last?.get("role") == JsonPrimitive("developer")) {
-                ((blocks?.lastOrNull() as? JsonObject)?.get("text") as? JsonPrimitive)?.content
-            } else null
-            delivered = scriptFeedback.filter { tail?.contains(it.xml()) == true }.map { it.script }
-            scriptFeedback = emptyList()
-        }
-        return call
-    }
-
-    @Synchronized
-    override fun stepExt(toolExt: Map<String, JsonObject>): JsonObject? {
-        val hits = buildJsonObject {
-            for ((callId, fields) in toolExt) fields["userscript_hits"]?.let { put(callId, it) }
-        }
-        if (hits.isEmpty() && delivered.isEmpty()) return null
-        return buildJsonObject {
-            if (hits.isNotEmpty()) put("userscript_hits", hits)
-            if (delivered.isNotEmpty()) put("userscript_feedback", Json.encodeToJsonElement(delivered))
-        }
-    }
-
     @Synchronized
     fun clear() {
         recent.clear()
-        delivered = emptyList()
         scriptFeedback = emptyList()
     }
 

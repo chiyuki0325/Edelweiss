@@ -1,4 +1,4 @@
-package ink.chyk.edelweiss.chat.timeline
+package ink.chyk.edelweiss.chat.observation
 
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
@@ -9,30 +9,30 @@ import ink.chyk.edelweiss.chat.model.ChatForwardInfo
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.literal
-import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.LlmMessage
+import ink.chyk.edelweiss.llm.responses.ContentItem
+import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
 
-/** 在历史锁外把一个聊天条目渲染为模型输入，时间戳取事件发生时间。 */
+/** 把一个聊天条目渲染为模型输入，时间戳取事件发生时间。 */
 class ChatRenderer(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val nicknameOverride: Map<String, String> = emptyMap(),
 ) {
-    fun renderMeta(chatId: String, chatName: String?): LlmMessage.User {
+    fun renderMeta(chatId: String, chatName: String?): ResponseItem.Message {
         val attrs = buildList {
             add("chat-id=\"${escapeXmlAttr(chatId)}\"")
             chatName?.takeIf { it.isNotBlank() }?.let {
                 add("chat-name=\"${escapeXmlAttr(it)}\"")
             }
         }
-        return LlmMessage.User(listOf(LlmInputContent.Text("<meta ${attrs.joinToString(" ")}/>")))
+        return ResponseItem.Message("user", listOf(ContentItem.InputText("<meta ${attrs.joinToString(" ")}/>")))
     }
 
-    fun renderUserProfile(user: ChatUser, occurredAt: Instant? = null): LlmMessage.User {
+    fun renderUserProfile(user: ChatUser, occurredAt: Instant? = null): ResponseItem.Message {
         val attrs = buildList {
             add("uid=\"${escapeXmlAttr(user.id)}\"")
             for ((key, value) in user.profileFields(resolvedName(user)).attributes()) {
@@ -40,13 +40,13 @@ class ChatRenderer(
             }
             occurredAt?.let { add("t=\"${formatTimestamp(it)}\"") }
         }
-        return LlmMessage.User(listOf(LlmInputContent.Text("<user-profile ${attrs.joinToString(" ")}/>")))
+        return ResponseItem.Message("user", listOf(ContentItem.InputText("<user-profile ${attrs.joinToString(" ")}/>")))
     }
 
-    fun render(node: ChatNode, ids: MessageIdMapper): LlmMessage.User? {
+    fun render(node: ChatNode, ids: MessageIdMapper): ResponseItem.Message? {
         val targetRowId = node.targetRowId
         fun targetId(id: String) = ids.modelVisibleId(id, targetRowId)
-        fun text(value: String) = listOf(LlmInputContent.Text(value))
+        fun text(value: String) = listOf(ContentItem.InputText(value))
         val content = when (node) {
             is ChatNode.Message -> {
                 if (node.message.isSelfSent) return null
@@ -62,15 +62,15 @@ class ChatRenderer(
             is ChatNode.Reaction -> text(renderReaction(node, targetId(node.reaction.messageId)))
             is ChatNode.Service -> text(renderService(node, ids, targetRowId))
             is ChatNode.UserProfile -> return renderUserProfile(node.user, node.occurredAt)
-            is ChatNode.UserUpdated -> listOfNotNull(renderUserUpdated(node)?.let(LlmInputContent::Text))
+            is ChatNode.UserUpdated -> listOfNotNull(renderUserUpdated(node)?.let(ContentItem::InputText))
         }
         if (content.isEmpty()) return null
-        return LlmMessage.User(content)
+        return ResponseItem.Message("user", content)
     }
 
     //region 消息
 
-    private fun renderMessage(node: ChatNode.Message, id: String, replyId: String?): List<LlmInputContent> {
+    private fun renderMessage(node: ChatNode.Message, id: String, replyId: String?): List<ContentItem> {
         val message = node.message
         val attrs = buildList {
             add("id=\"${escapeXmlAttr(id)}\"")
@@ -83,7 +83,7 @@ class ChatRenderer(
         }
 
         if (node.deletedAt != null) {
-            return listOf(LlmInputContent.Text("<message ${attrs.joinToString(" ")} deleted=\"true\"/>"))
+            return listOf(ContentItem.InputText("<message ${attrs.joinToString(" ")} deleted=\"true\"/>"))
         }
 
         val parts = buildList {
@@ -91,7 +91,7 @@ class ChatRenderer(
             addBody(node.contentEventId, message.content, message.attachments)
         }
         val text = "<message ${attrs.joinToString(" ")}>\n${parts.joinToString("\n")}\n</message>"
-        return listOf(LlmInputContent.Text(text))
+        return listOf(ContentItem.InputText(text))
     }
 
     private fun renderBlocked(node: ChatNode.BlockedMessage, id: String): String =
@@ -106,7 +106,7 @@ class ChatRenderer(
      * 已读后的编辑是一个独立节点，原消息仍然保留。
      * 编辑后的正文用 message-edited 包起来，模型可以把它当作一条后续更新。
      */
-    private fun renderEdited(node: ChatNode.MessageEdited, id: String): List<LlmInputContent> {
+    private fun renderEdited(node: ChatNode.MessageEdited, id: String): List<ContentItem> {
         val attrs = buildList {
             add("id=\"${escapeXmlAttr(id)}\"")
             node.sender?.let { add("sender=\"${escapeXmlAttr(formatSender(it))}\"") }
@@ -120,7 +120,7 @@ class ChatRenderer(
         } else {
             "<message-edited ${attrs.joinToString(" ")}>\n${parts.joinToString("\n")}\n</message-edited>"
         }
-        return listOf(LlmInputContent.Text(text))
+        return listOf(ContentItem.InputText(text))
     }
 
     private fun addReplyPreview(

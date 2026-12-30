@@ -14,20 +14,18 @@ import ink.chyk.edelweiss.llm.SystemOneClient
 import ink.chyk.edelweiss.media.MediaCache
 import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceCatalog
-import java.nio.file.Path
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 
-/** 平台连接建立前启动各会话并恢复历史，平台停止接收事件后排空各会话队列。 */
+/** 平台连接建立前启动各会话并加载聊天状态，平台停止接收事件后排空各会话队列。 */
 class ChatSessionRegistry(
     private val chats: Map<String, ChatConfig>,
     adapters: Map<String, Adapter>,
     private val eventRepository: ChatEventRepository,
     private val modeRepository: ChatModeRepository,
-    private val databasePath: Path,
     private val agentRegistry: AgentRegistry,
     private val systemOneClient: SystemOneClient? = null,
     private val jsBridge: JsBridgeClient? = null,
@@ -63,7 +61,6 @@ class ChatSessionRegistry(
                 blockedUsers = blockedUsers,
                 repository = eventRepository,
                 modeRepository = modeRepository,
-                databasePath = databasePath,
                 agentRegistry = agentRegistry,
                 systemOneClient = systemOneClient,
                 jsBridge = jsBridge,
