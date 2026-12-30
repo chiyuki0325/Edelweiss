@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.llm
 
-import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import kotlinx.serialization.json.*
 
@@ -23,24 +22,6 @@ internal fun buildRequestBody(
     block()
 }
 
-internal fun toolsAsChatJson(tools: List<LlmTool>): JsonArray = buildJsonArray {
-    tools.forEach { tool ->
-        add(
-            buildJsonObject {
-                put("type", "function")
-                put(
-                    "function",
-                    buildJsonObject {
-                        put("name", tool.name)
-                        tool.description?.let { put("description", it) }
-                        put("parameters", tool.parameters)
-                    },
-                )
-            },
-        )
-    }
-}
-
 internal fun toolsAsResponsesJson(tools: List<LlmTool>): JsonArray = buildJsonArray {
     tools.forEach { tool ->
         add(
@@ -55,28 +36,6 @@ internal fun toolsAsResponsesJson(tools: List<LlmTool>): JsonArray = buildJsonAr
     }
 }
 
-internal fun toolsAsAnthropicJson(tools: List<LlmTool>): JsonArray = buildJsonArray {
-    tools.forEach { tool ->
-        add(
-            buildJsonObject {
-                put("name", tool.name)
-                tool.description?.let { put("description", it) }
-                put("input_schema", tool.parameters)
-            },
-        )
-    }
-}
-
 internal fun Json.parseArguments(raw: String): JsonElement =
     runCatching { parseToJsonElement(raw) }
         .getOrElse { JsonPrimitive(raw) }
-
-internal fun LlmOutputContent.Reasoning.opaqueSignature(): String? {
-    signature?.let { return it }
-    val field = when (sourceFormat) {
-        ModelApiFormat.CHAT_COMPLETIONS -> "reasoning_opaque"
-        ModelApiFormat.RESPONSES -> "encrypted_content"
-        ModelApiFormat.ANTHROPIC_MESSAGES -> "data"
-    }
-    return (opaque?.get(field) as? JsonPrimitive)?.content
-}

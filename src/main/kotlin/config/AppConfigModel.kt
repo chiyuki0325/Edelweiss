@@ -552,8 +552,8 @@ data class ModelConfig(
     val apiBaseUrl: String,
     val apiKey: String,
     val model: String,
-    val apiFormat: ModelApiFormat = ModelApiFormat.CHAT_COMPLETIONS,
-    val useDeveloperRole: Boolean = apiFormat == ModelApiFormat.RESPONSES,
+    val apiFormat: ModelApiFormat = ModelApiFormat.RESPONSES,
+    val useDeveloperRole: Boolean = true,
     val maxImagesAllowed: Int? = null,
     val timeoutSec: Long? = null,
     val maxConcurrency: Int? = null,
@@ -570,8 +570,8 @@ data class ModelConfig(
     val proxy: Proxy? = null,
 ) {
     init {
-        require(!useDeveloperRole || apiFormat != ModelApiFormat.ANTHROPIC_MESSAGES) {
-            "ANTHROPIC_MESSAGES 不支持 useDeveloperRole=true"
+        require(apiFormat == ModelApiFormat.RESPONSES) {
+            "模型 $model 仅支持 RESPONSES，请检查 apiFormat=$apiFormat 和端点配置"
         }
         require(maxConcurrency == null || maxConcurrency > 0) {
             "maxConcurrency 必须为正整数"
@@ -589,7 +589,6 @@ data class ModelConfig(
                 "apiBaseUrl=$apiBaseUrl, " +
                 "apiKey=***, " +
                 "model=$model, " +
-                "apiFormat=$apiFormat, " +
                 "useDeveloperRole=$useDeveloperRole, " +
                 "maxImagesAllowed=$maxImagesAllowed, " +
                 "timeoutSec=$timeoutSec, " +
@@ -605,6 +604,11 @@ data class ModelConfig(
     }
 }
 
+/**
+ * 历史 step 中 Reasoning.sourceFormat 的序列化值。
+ *
+ * 现在只产生 RESPONSES；旧成员保留，用于读取已经落盘的 step。
+ */
 @Serializable
 enum class ModelApiFormat {
     CHAT_COMPLETIONS,

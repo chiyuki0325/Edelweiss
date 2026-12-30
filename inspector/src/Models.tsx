@@ -12,12 +12,6 @@ import { UsageChart } from './UsageChart'
 
 //region 用量与图表
 
-const protocols: Record<string, string> = {
-  CHAT_COMPLETIONS: 'Chat Completions',
-  RESPONSES: 'Responses',
-  ANTHROPIC_MESSAGES: 'Anthropic Messages',
-}
-
 function rate(t: Counts) {
   return t.calls ? percent(t.cacheReadTokens, t.cacheMeasuredInputTokens) : '—'
 }
@@ -125,7 +119,7 @@ export function Models({ graph }: { graph: Graph }) {
                     <div className="model-details">
                       {info && (
                         <>
-                          <Field label="协议">{protocols[info.format] ?? info.format}</Field>
+                          <Field label="协议">{info.format === 'RESPONSES' ? 'Responses' : info.format}</Field>
                           <Field label="上下文窗口">{num(info.contextWindowTokens)} tokens</Field>
                         </>
                       )}

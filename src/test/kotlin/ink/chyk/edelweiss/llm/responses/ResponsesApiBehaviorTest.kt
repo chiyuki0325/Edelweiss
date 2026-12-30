@@ -59,6 +59,25 @@ import kotlinx.serialization.json.put
 class ResponsesApiBehaviorTest {
     private val json = Json
 
+    @Test
+    fun `old protocol reasoning stays local when resuming a conversation`() = withResponsesApi(
+        response = completeRefusal("ok"),
+    ) { api, bodies ->
+        val history = LlmMessage.Assistant(
+            listOf(
+                LlmOutputContent.Reasoning(ModelApiFormat.CHAT_COMPLETIONS, "old reasoning", "opaque"),
+                LlmOutputContent.Reasoning(ModelApiFormat.ANTHROPIC_MESSAGES, "old thinking", "signature"),
+                LlmOutputContent.Text("visible"),
+            ),
+        )
+        api.execute(LlmCall(listOf(history, user("continue")))).toList()
+
+        val input = bodies.single().jsonObject.getValue("input").jsonArray
+        assertEquals(2, input.size)
+        val block = input.first().jsonObject.getValue("content").jsonArray.single().jsonObject
+        assertEquals("visible", block.getValue("text").jsonPrimitive.content)
+    }
+
     /**
      * 来源：OR-SPEC#Streaming HTTP Responses。
      * 依据：流必须包含 completed、failed 或 incomplete 之一作为终态事件。
@@ -596,7 +615,6 @@ class ResponsesApiBehaviorTest {
                     apiBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
                     apiKey = "test-key",
                     model = "test-model",
-                    apiFormat = ModelApiFormat.RESPONSES,
                 ).let { if (developerRole == null) it else it.copy(useDeveloperRole = developerRole) }
                     .copy(toolChoice = toolChoice),
                 transport = SseHttpTransport(client),

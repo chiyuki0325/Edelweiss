@@ -2,8 +2,6 @@ package ink.chyk.edelweiss.llm
 
 import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
-import ink.chyk.edelweiss.llm.chatcomp.ChatCompletionsApi
-import ink.chyk.edelweiss.llm.messages.AnthropicMessagesApi
 import ink.chyk.edelweiss.llm.persistence.ModelRequestLog
 import ink.chyk.edelweiss.llm.responses.ResponsesApi
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
@@ -107,17 +105,13 @@ abstract class LlmApi(
     protected abstract fun stream(call: LlmCall): Flow<LlmEvent>
 
     companion object {
-        /** 按 [ModelConfig.apiFormat] 构造对应的协议实现。 */
+        /** 用 Responses 协议实现构造模型 API。 */
         fun from(
             model: ModelConfig,
             transport: SseHttpTransport,
             json: Json = LlmJson,
             requestLog: ModelRequestLog? = null,
-        ): LlmApi = when (model.apiFormat) {
-            ModelApiFormat.CHAT_COMPLETIONS -> ChatCompletionsApi(model, transport, json, requestLog)
-            ModelApiFormat.RESPONSES -> ResponsesApi(model, transport, json, requestLog)
-            ModelApiFormat.ANTHROPIC_MESSAGES -> AnthropicMessagesApi(model, transport, json, requestLog)
-        }
+        ): LlmApi = ResponsesApi(model, transport, json, requestLog)
     }
 }
 

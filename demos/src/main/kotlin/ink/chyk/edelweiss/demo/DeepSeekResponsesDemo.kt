@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.demo
 
-import ink.chyk.edelweiss.config.ModelApiFormat
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.llmHttpClient
@@ -14,7 +13,6 @@ fun main() = runBlocking {
             apiBaseUrl = "https://api.deepseek.com/v1",
             apiKey = readDeepSeekToken(),
             model = "deepseek-flash",
-            apiFormat = ModelApiFormat.RESPONSES,
         )
         val api = ResponsesApi(
             model = model,

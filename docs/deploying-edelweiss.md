@@ -73,6 +73,8 @@ Edelweiss 的大部分配置项（数据库路径、媒体缓存、防抖、拟�
 
 ### 最小配置示例
 
+模型调用仅支持 Responses API。升级前请逐项检查模型端点和 `extraBody`。旧配置省略 `apiFormat` 时默认走 Chat Completions，升级后会请求 `apiBaseUrl` 下的 `/responses`。
+
 在工作目录下创建 `config.yaml`：
 
 ```yaml
@@ -81,7 +83,6 @@ models:
   primary:
     apiBaseUrl: "https://api.openai.com/v1"
     apiKey: "${OPENAI_API_KEY}"
-    apiFormat: RESPONSES           # CHAT_COMPLETIONS / RESPONSES / ANTHROPIC_MESSAGES
     model: "gpt-6.3-astra"
     # 模型真实的物理上下文窗口（token 数），默认 128_000；大窗口模型务必填写真实值
     contextWindowTokens: 272_000
@@ -91,7 +92,6 @@ models:
   vision:
     apiBaseUrl: "https://api.openai.com/v1"
     apiKey: "${OPENAI_API_KEY}"
-    apiFormat: RESPONSES
     model: "gpt-6-luna"
 
 # 2. 平台连接（按实际使用的平台保留对应区块即可）

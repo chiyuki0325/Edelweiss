@@ -250,12 +250,9 @@ class ResponsesApi(
                                     }
 
                                     content is LlmOutputContent.Reasoning -> {
-                                        add(
-                                            reasoningToResponsesJson(
-                                                content,
-                                                crossReasoningIndex++,
-                                            ),
-                                        )
+                                        if (content.sourceFormat == ModelApiFormat.RESPONSES) {
+                                            add(reasoningToResponsesJson(content, crossReasoningIndex++))
+                                        }
                                         contentIndex++
                                     }
 
@@ -406,10 +403,7 @@ class ResponsesApi(
         reasoning: LlmOutputContent.Reasoning,
         index: Int,
     ): JsonObject {
-        if (
-            reasoning.sourceFormat == ModelApiFormat.RESPONSES &&
-            reasoning.opaque?.string("type") == "reasoning"
-        ) {
+        if (reasoning.opaque?.string("type") == "reasoning") {
             return reasoning.opaque
         }
 
@@ -429,7 +423,7 @@ class ResponsesApi(
                     }
                 },
             )
-            reasoning.opaqueSignature()?.let {
+            (reasoning.signature ?: reasoning.opaque?.string("encrypted_content"))?.let {
                 put("encrypted_content", it)
             }
         }

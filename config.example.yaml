@@ -234,20 +234,15 @@ chats:
   #   "qqbot:c2c:USER_OPENID":
   #     use: [default]
 
+# 模型端点需支持 Responses API。
 models:
   profiles:
     openai:
       apiBaseUrl: "https://api.openai.com/v1"
       apiKey: "${OPENAI_API_KEY}"
-      apiFormat: RESPONSES  # CHAT_COMPLETIONS / ANTHROPIC_MESSAGES / RESPONSES
-      # useDeveloperRole: true  # RESPONSES 默认开启，CHAT_COMPLETIONS 默认关闭，ANTHROPIC_MESSAGES 禁止开启。关闭时指令以 user 发送。
+      # useDeveloperRole: true  # 关闭时以 user 角色发送 developer 指令。
       timeoutSec: 120  # 不写则永不超时
       maxConcurrency: 3
-
-    deepseek:
-      apiBaseUrl: "https://api.deepseek.com/v1"
-      apiKey: "${DEEPSEEK_API_KEY}"
-      apiFormat: ANTHROPIC_MESSAGES
 
     vision:
       maxImagesAllowed: 8

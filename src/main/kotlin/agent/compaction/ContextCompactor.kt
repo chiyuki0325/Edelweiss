@@ -63,9 +63,8 @@ enum class CompactionOutcome {
  * `tool_choice` 来自模型配置，压缩请求走同一个 [LlmApi] 实例，所以自然一致。
  *
  * 摘要默认从纯文本里提取，模型输出 ToolCall 会被判为无效并重试。主模型配置了 [ToolChoice.FORCE] 时这条路走不通：
- * 提供商强制工具调用、不允许纯文本。压缩请求不能改 `tool_choice`，也不能换 tools 列表：Anthropic 把 tools、system、
- * messages 和 tool_choice 一起算作缓存键，改了其中任何一项，前面已经算热的缓存就失效了。
- * 所以只能借调用方在 [AgentCompactionSpec.forcedSummaryTool] 里声明的工具，把摘要写进它的某个字符串参数，
+ * 为了在强制工具调用时沿用同一组工具和工具选择策略，
+ * 用 [AgentCompactionSpec.forcedSummaryTool] 指定的工具承载摘要，
  * 再从 ToolCall 参数里取出来。因为不经过工具执行循环，这个调用没有副作用。
  */
 class ContextCompactor(

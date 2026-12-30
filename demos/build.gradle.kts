@@ -39,18 +39,6 @@ fun registerDemo(
 }
 
 registerDemo(
-    name = "deepSeekMessages",
-    descriptionText = "通过 DeepSeek Anthropic Messages API 运行 mock 天气工具 Demo",
-    mainClassName = "ink.chyk.edelweiss.demo.DeepSeekMessagesDemoKt",
-)
-
-registerDemo(
-    name = "deepSeekChatComp",
-    descriptionText = "通过 DeepSeek Chat Completions API 运行 mock 天气工具 Demo",
-    mainClassName = "ink.chyk.edelweiss.demo.DeepSeekChatCompDemoKt",
-)
-
-registerDemo(
     name = "deepSeekResponses",
     descriptionText = "通过 DeepSeek Responses API 运行 mock 天气工具 Demo",
     mainClassName = "ink.chyk.edelweiss.demo.DeepSeekResponsesDemoKt",
