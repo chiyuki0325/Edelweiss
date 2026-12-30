@@ -111,8 +111,8 @@ class ChatTimelineTest {
         suspend fun post(payload: ChatEventPayload) = context.withHistoryLock {
             val event = ChatEvent(timeline.chatId, now, now, payload)
             val mutation = events.write {
-                archive(event)
-                val changes = ChatProjector(::nextSeq).project(event, timeline, context.readUpToSeq)
+                val normalized = archive(event)
+                val changes = ChatProjector(::nextSeq).project(normalized, timeline, context.readUpToSeq)
                 apply(timeline.chatId, changes, timeline.compactedTitle)
                 changes
             }
@@ -121,6 +121,36 @@ class ChatTimelineTest {
         }
 
         fun nodes() = timeline.snapshot()
+    }
+
+    @Test
+    fun `archive keeps sender snapshots across missing fields explicit clears and restarts`() = runBlocking {
+        val first = ChatEventRepository(openDatabase(path))
+        val known = alice.copy(tag = "萌新", role = "admin")
+        fun event(payload: ChatEventPayload) = ChatEvent("room", now, now, payload)
+        first.write {
+            archive(event(msg("1", "hello").copy(sender = known)))
+            archive(event(msg("2", "again").copy(senderObservation = SenderObservation())))
+        }
+
+        val reopened = ChatEventRepository(openDatabase(path))
+        val clear = SenderObservation(role = Observed.Known(null))
+        reopened.write {
+            archive(event(Edit("2", listOf(Text("edited")), emptyList(), alice, clear)))
+            archive(event(msg("3", "later").copy(senderObservation = SenderObservation())))
+            archive(event(msg("4", "elsewhere").copy(senderObservation = SenderObservation())).copy(chatId = "other"))
+        }
+        val users = reopened.load("room").map {
+            when (val payload = it.payload) {
+                is Message -> payload.sender
+                is Edit -> payload.sender
+                else -> error("Unexpected event: $payload")
+            }
+        }
+        val demoted = known.copy(role = null)
+        assertEquals(listOf<ChatUser?>(known, known, demoted, demoted), users)
+        assertEquals(alice, (reopened.load("other").single().payload as Message).sender)
+        assertEquals(demoted, reopened.loadHistory("room", 0).members.single())
     }
 
     @Test

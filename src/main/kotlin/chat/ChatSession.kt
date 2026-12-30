@@ -455,8 +455,8 @@ class ChatSession(
         }
         val mutation = running.agent.withHistoryLock {
             repository.write {
-                archive(event)
-                val changes = ChatProjector(::nextSeq).project(event, timeline, running.agent.readUpToSeq)
+                val normalized = archive(event)
+                val changes = ChatProjector(::nextSeq).project(normalized, timeline, running.agent.readUpToSeq)
                 apply(chatId, changes, timeline.compactedTitle)
                 acknowledge()
                 changes

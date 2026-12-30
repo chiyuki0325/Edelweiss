@@ -38,7 +38,7 @@ sealed interface ChatEventPayload {
         // Telegram由桥接端主动发送入口标记；OneBot由自身message_sent事件标记。
         val isSelfSent: Boolean = false,
         val isAssociatedChannelPost: Boolean = false,
-        /** 入站适配器对可选资料字段的三态观测；仅在内存投影边界生效，不参与序列化。 */
+        /** 入站适配器对可选资料字段的三态观测；归档前合并到 sender，档案只保留合并后的资料。 */
         @Transient
         val senderObservation: SenderObservation? = null,
     ) : ChatEventPayload
@@ -98,6 +98,22 @@ data class ChatUser(
 sealed interface Observed<out T> {
     data object Unknown : Observed<Nothing>
     data class Known<out T>(val value: T) : Observed<T>
+}
+
+internal fun ChatUser.mergeObservation(
+    previous: ChatUser?,
+    observation: SenderObservation?,
+): ChatUser {
+    if (observation == null) return this
+    val resolvedTag = when (val observed = observation.tag) {
+        Observed.Unknown -> previous?.tag
+        is Observed.Known -> observed.value
+    }
+    val resolvedRole = when (val observed = observation.role) {
+        Observed.Unknown -> previous?.role
+        is Observed.Known -> observed.value
+    }
+    return if (resolvedTag == tag && resolvedRole == role) this else copy(tag = resolvedTag, role = resolvedRole)
 }
 
 /** 单条入站消息对发送者可选资料字段的观测结果；未显式给出的字段默认 [Observed.Unknown]。 */

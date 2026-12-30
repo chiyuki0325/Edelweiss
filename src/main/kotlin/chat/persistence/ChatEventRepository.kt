@@ -5,6 +5,8 @@ import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.model.SenderObservation
+import ink.chyk.edelweiss.chat.model.mergeObservation
 import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.database.instantFromEpochNanos
@@ -18,6 +20,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -53,14 +56,45 @@ class ChatEventRepository(
     }
 
     inner class Write internal constructor() {
-        fun archive(event: ChatEvent) {
+        /** 归档和实时投影使用同一份发送者快照，后续资料变化只影响新事件。 */
+        fun archive(event: ChatEvent): ChatEvent {
+            val payload = when (val input = event.payload) {
+                is ChatEventPayload.Message -> input.copy(
+                    sender = normalizeSender(event.chatId, input.sender, input.senderObservation),
+                    senderObservation = null,
+                )
+                is ChatEventPayload.Edit -> input.copy(
+                    sender = normalizeSender(event.chatId, input.sender, input.senderObservation),
+                    senderObservation = null,
+                )
+                else -> input
+            }
             ChatEventsTable.insert {
                 it[chatId] = event.chatId
-                it[messageId] = event.payload.messageIdOrNull()
+                it[messageId] = payload.messageIdOrNull()
                 it[receivedAtNs] = event.receivedAt.toEpochNanos()
                 it[occurredAtNs] = event.occurredAt.toEpochNanos()
-                it[payload] = json.encodeToString<ChatEventPayload>(event.payload)
+                it[ChatEventsTable.payload] = json.encodeToString<ChatEventPayload>(payload)
             }
+            return event.copy(payload = payload)
+        }
+
+        private fun normalizeSender(id: String, sender: ChatUser?, observation: SenderObservation?): ChatUser? {
+            if (sender == null) return null
+            val previous = Users.selectAll().where {
+                (Users.chatId eq id) and (Users.userId eq sender.id)
+            }.singleOrNull()?.let(::readUser)
+            val user = sender.mergeObservation(previous, observation)
+            if (user != previous) Users.upsert {
+                it[chatId] = id
+                it[userId] = user.id
+                it[displayName] = user.displayName
+                it[username] = user.username
+                it[isBot] = user.isBot
+                it[tag] = user.tag
+                it[role] = user.role
+            }
+            return user
         }
 
         fun nextSeq(): Long = sequences.nextInTransaction()
@@ -87,17 +121,6 @@ class ChatEventRepository(
                     it[Nodes.text] = text
                 }
                 ChatTimelineFts.upsert(connection, node.seq, id, text)
-            }
-            mutation.user?.let { user ->
-                Users.upsert {
-                    it[chatId] = id
-                    it[userId] = user.id
-                    it[displayName] = user.displayName
-                    it[username] = user.username
-                    it[isBot] = user.isBot
-                    it[tag] = user.tag
-                    it[role] = user.role
-                }
             }
             mutation.title?.let { title ->
                 Chats.update({ Chats.chatId eq id }) {
@@ -126,16 +149,7 @@ class ChatEventRepository(
         val (state, members, rows) = transaction(database) {
             Chats.insertIgnore { it[Chats.chatId] = chatId }
             val state = Chats.selectAll().where { Chats.chatId eq chatId }.single()
-            val members = Users.selectAll().where { Users.chatId eq chatId }.map {
-                ChatUser(
-                    id = it[Users.userId],
-                    displayName = it[Users.displayName],
-                    isBot = it[Users.isBot],
-                    username = it[Users.username],
-                    tag = it[Users.tag],
-                    role = it[Users.role],
-                )
-            }
+            val members = Users.selectAll().where { Users.chatId eq chatId }.map(::readUser)
             val rows = Nodes.selectAll().where { (Nodes.chatId eq chatId) and (Nodes.seq greater cutoff) }
                 .orderBy(Nodes.seq).toList()
             Triple(state, members, rows)
@@ -227,3 +241,12 @@ class ChatEventRepository(
 
     //endregion
 }
+
+private fun readUser(row: ResultRow) = ChatUser(
+    id = row[Users.userId],
+    displayName = row[Users.displayName],
+    isBot = row[Users.isBot],
+    username = row[Users.username],
+    tag = row[Users.tag],
+    role = row[Users.role],
+)

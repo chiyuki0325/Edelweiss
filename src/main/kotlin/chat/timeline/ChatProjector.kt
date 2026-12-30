@@ -6,8 +6,6 @@ import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
-import ink.chyk.edelweiss.chat.model.Observed
-import ink.chyk.edelweiss.chat.model.SenderObservation
 
 class ChatProjector(private val nextSeq: () -> Long) {
     fun project(event: ChatEvent, timeline: ChatTimeline, readUpToSeq: Long): ChatMutation {
@@ -63,8 +61,8 @@ class ChatProjector(private val nextSeq: () -> Long) {
         if (original is ChatNode.BlockedMessage) return ChatMutation()
         val isSelfSent = (original as? ChatNode.Message)?.message?.isSelfSent == true
         val isMyself = (original as? ChatNode.Message)?.message?.isMyself == true
-        val (sender, profileNode, updatedUser) = projectSender(
-            event, timeline, payload.sender, payload.senderObservation,
+        val (profileNode, updatedUser) = projectSender(
+            event, timeline, payload.sender,
             isMyself = isMyself,
             isSelfSent = isSelfSent,
         )
@@ -80,7 +78,7 @@ class ChatProjector(private val nextSeq: () -> Long) {
             },
             append = {
                 ChatNode.MessageEdited(nextSeq(), event.receivedAt, event.occurredAt, payload.messageId,
-                    edited.content, edited.attachments, sender)
+                    edited.content, edited.attachments, payload.sender)
             },
         )
         return change.copy(
@@ -134,22 +132,17 @@ class ChatProjector(private val nextSeq: () -> Long) {
             else ChatMutation(replaced = listOf(original.copy(message = merged)))
         }
 
-        val (sender, profileNode, updatedUser) = projectSender(
-            event, timeline, message.sender, message.senderObservation,
+        val (profileNode, updatedUser) = projectSender(
+            event, timeline, message.sender,
             isMyself = message.isMyself,
             isSelfSent = message.isSelfSent,
         )
-        val resolvedMessage = if (sender == message.sender && message.senderObservation == null) {
-            message
-        } else {
-            message.copy(sender = sender, senderObservation = null)
-        }
         val nodes = buildList(2) {
             profileNode?.let(::add)
             add(
                 ChatNode.Message(
-                    nextSeq(), event.receivedAt, event.occurredAt, resolvedMessage,
-                    resolvedMessage.replyToMessageId?.let(timeline::currentMessage),
+                    nextSeq(), event.receivedAt, event.occurredAt, message,
+                    message.replyToMessageId?.let(timeline::currentMessage),
                 ),
             )
         }
@@ -159,13 +152,11 @@ class ChatProjector(private val nextSeq: () -> Long) {
     private fun projectSender(
         event: ChatEvent,
         timeline: ChatTimeline,
-        rawSender: ChatUser?,
-        observation: SenderObservation?,
+        sender: ChatUser?,
         isMyself: Boolean,
         isSelfSent: Boolean,
-    ): Triple<ChatUser?, ChatNode?, ChatUser?> {
-        val previous = rawSender?.let { timeline.user(it.id) }
-        val sender = rawSender?.mergeObservation(previous, observation)
+    ): Pair<ChatNode?, ChatUser?> {
+        val previous = sender?.let { timeline.user(it.id) }
         val profileNode = if (sender != null && !isSelfSent) {
             when {
                 !timeline.isUserAnnounced(sender.id) -> ChatNode.UserProfile(
@@ -180,22 +171,6 @@ class ChatProjector(private val nextSeq: () -> Long) {
             }
         } else null
         val updatedUser = sender?.takeIf { !isSelfSent && it != previous }
-        return Triple(sender, profileNode, updatedUser)
-    }
-
-    private fun ChatUser.mergeObservation(
-        previous: ChatUser?,
-        observation: SenderObservation?,
-    ): ChatUser {
-        if (observation == null) return this
-        val resolvedTag = when (val observed = observation.tag) {
-            Observed.Unknown -> previous?.tag
-            is Observed.Known -> observed.value
-        }
-        val resolvedRole = when (val observed = observation.role) {
-            Observed.Unknown -> previous?.role
-            is Observed.Known -> observed.value
-        }
-        return if (resolvedTag == tag && resolvedRole == role) this else copy(tag = resolvedTag, role = resolvedRole)
+        return profileNode to updatedUser
     }
 }
