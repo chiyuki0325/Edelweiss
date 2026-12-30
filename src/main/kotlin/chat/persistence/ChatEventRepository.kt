@@ -10,10 +10,11 @@ import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.SenderObservation
 import ink.chyk.edelweiss.chat.model.mergeObservation
 import ink.chyk.edelweiss.chat.observation.MessageSnapshot
-import ink.chyk.edelweiss.database.instantFromEpochNanos
+import ink.chyk.edelweiss.chat.observation.ChatRenderer
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatUsersTable as Users
 import ink.chyk.edelweiss.database.tables.ChatsTable as Chats
+import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -34,14 +35,24 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.upsert
 
+internal val chatJson = Json {
+    encodeDefaults = true
+    ignoreUnknownKeys = true
+}
+
+internal fun readChatEvent(row: ResultRow) = ChatEvent(
+    chatId = row[ChatEventsTable.chatId],
+    receivedAt = instantFromEpochNanos(row[ChatEventsTable.receivedAtNs]),
+    occurredAt = instantFromEpochNanos(row[ChatEventsTable.occurredAtNs]),
+    payload = chatJson.decodeFromString<ChatEventPayload>(row[ChatEventsTable.payload]),
+)
+
 class ChatEventRepository(
     private val database: Database,
     private val blocked: BlockedUserPolicy = BlockedUserPolicy(emptyMap()),
 ) {
-    private val json = Json {
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    }
+    internal fun observation(chatId: String, renderer: ChatRenderer) =
+        ChatObservation(database, chatId, blocked, renderer)
 
     //region 事件归档与投影
 
@@ -51,7 +62,7 @@ class ChatEventRepository(
     }
 
     inner class Write internal constructor() {
-        /** 归档和实时投影使用同一份发送者快照，后续资料变化只影响新事件。 */
+        /** 归档和观察使用同一份发送者快照，后续资料变化只影响新事件。 */
         fun archive(event: ChatEvent): ArchivedChatEvent {
             val payload = when (val input = event.payload) {
                 is ChatEventPayload.Message -> input.copy(
@@ -69,7 +80,7 @@ class ChatEventRepository(
                 it[messageId] = payload.messageIdOrNull()
                 it[receivedAtNs] = event.receivedAt.toEpochNanos()
                 it[occurredAtNs] = event.occurredAt.toEpochNanos()
-                it[ChatEventsTable.payload] = json.encodeToString<ChatEventPayload>(payload)
+                it[ChatEventsTable.payload] = chatJson.encodeToString<ChatEventPayload>(payload)
             }[ChatEventsTable.id]
             val title = ((payload as? ChatEventPayload.Service)?.action as? ChatServiceAction.ChatRenamed)?.newTitle
             if (title != null) Chats.upsert(onUpdateExclude = listOf(Chats.offline)) {
@@ -187,7 +198,7 @@ class ChatEventRepository(
     private fun payload(chatId: String, eventId: Long): ChatEventPayload? =
         ChatEventsTable.select(ChatEventsTable.payload).where {
             (ChatEventsTable.chatId eq chatId) and (ChatEventsTable.id eq eventId)
-        }.singleOrNull()?.let { json.decodeFromString<ChatEventPayload>(it[ChatEventsTable.payload]) }
+        }.singleOrNull()?.let { chatJson.decodeFromString<ChatEventPayload>(it[ChatEventsTable.payload]) }
 
     //endregion
 
@@ -207,14 +218,7 @@ class ChatEventRepository(
                 ChatEventsTable.id to SortOrder.ASC,
             ).toList()
         }
-        rows.map { row ->
-            ChatEvent(
-                chatId = row[ChatEventsTable.chatId],
-                receivedAt = instantFromEpochNanos(row[ChatEventsTable.receivedAtNs]),
-                occurredAt = instantFromEpochNanos(row[ChatEventsTable.occurredAtNs]),
-                payload = json.decodeFromString<ChatEventPayload>(row[ChatEventsTable.payload]),
-            )
-        }
+        rows.map(::readChatEvent)
     }
 
     suspend fun isMessageFromMyself(chatId: String, messageId: String): Boolean? = withContext(Dispatchers.IO) {

@@ -8,6 +8,8 @@
                └─ 提交后 → 新增的外部消息进入 schedulingQueue → 处理命令或通知调度器
 
 输入状态 → ChatSession.onTyping() → ChatAgentScheduler
+
+agent 发起观察 → ChatObservation → 投影与渲染 → 追加 Session 并更新观察进度
 ```
 
 | 包 | 职责 |

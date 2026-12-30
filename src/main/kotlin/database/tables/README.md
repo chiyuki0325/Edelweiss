@@ -5,6 +5,7 @@
 ## 数据约定
 
 - `session_entries` 按自增主键保存每个 agent 的原生 Item 和压缩记录。
+- `chat_observations` 按 agent 和聊天保存已观察到的事件 ID、已介绍的用户资料和最近一次观察时的压缩记录 ID。
 - `chat_messages` 保存平台消息身份、原始事件、当前正文事件和撤回事件的指针及回声标志。
 - `agent_messages` 保存信件，`runtime_events` 保存运行时事件。
 - `background_tasks` 保存后台任务的运行状态和终态摘要。

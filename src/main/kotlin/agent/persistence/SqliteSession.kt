@@ -45,6 +45,20 @@ class SqliteSession(
     override suspend fun append(items: List<ModelItem>): List<SessionRecord> =
         if (items.isEmpty()) emptyList() else inTransaction { insert(items) }
 
+    /** 来源在同一个事务里读取事件、保存接收进度并返回要追加的条目。 */
+    internal suspend fun appendObservation(
+        source: Database,
+        collect: (lastCompactionId: Long?) -> List<ModelItem>,
+    ) {
+        require(source === database) { "Observation and Session must share the same database" }
+        inTransaction {
+            val latest = Entries.select(Entries.id).where { Entries.agentId eq agentId }
+                .andWhere { Entries.type eq COMPACTED }
+                .orderBy(Entries.id to SortOrder.DESC).limit(1).singleOrNull()?.get(Entries.id)
+            insert(collect(latest))
+        }
+    }
+
     override suspend fun compact(through: Long, replacement: List<ModelItem>): SessionRecord = inTransaction {
         val entry = Compaction(through, replacement)
         val previous = latestCompaction()
