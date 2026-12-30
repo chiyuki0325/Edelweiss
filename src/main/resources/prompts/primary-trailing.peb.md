@@ -23,7 +23,3 @@ No one is replying to you. Think twice before responding.
 A message was posted by this group's associated channel.
 When responding, pass that post's message id to `reply_to`.
 {%- endif %}
-{%- if humanLikenessXml is not empty %}
-
-{{ humanLikenessXml }}
-{%- endif %}

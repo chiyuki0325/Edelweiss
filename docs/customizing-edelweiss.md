@@ -92,7 +92,7 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 
 | 文件名 | 渲染时机 | 可用变量 |
 |---|---|---|
-| `primary-trailing.peb.md` | 每次调用主模型前拼在消息列表末尾（不落盘，不影响前缀 KV 缓存） | `timeNow`（当前时间字符串）、`isInterrupted`、`isMentioned`、`isReplied`、`isReplyToOther`、`isAssociatedChannelPost`、`humanLikenessXml`。后台任务数据单独以 user 消息放在尾部指令之前，旧模板中的 `backgroundTasksXml` 为空。 |
+| `primary-trailing.peb.md` | 每次调用主模型前拼在消息列表末尾（不落盘，不影响前缀 KV 缓存） | `timeNow`（当前时间字符串）、`isInterrupted`、`isMentioned`、`isReplied`、`isReplyToOther`、`isAssociatedChannelPost`。后台任务数据单独以 user 消息放在尾部指令之前，旧模板中的 `backgroundTasksXml` 为空。 |
 | `compaction-trailing.peb.md` | 自动上下文压缩时给模型的摘要指令 | 无 |
 | `subagent-system.peb.md` | 创建子代理时的系统提示词 | `scratchpad` |
 | `image-to-text-system.peb.md`<br>`static-sticker-to-text-system.peb.md`<br>`static-emoji-to-text-system.peb.md` | 静图、静态贴纸、静态自定义表情的描述提示词 | `detail`（`"low"` / `"high"`）、`stickerSetName`、`fallbackEmoji` |
@@ -168,7 +168,7 @@ chats:
         # 发送前硬拦截（不合适会退回草稿让模型改写；本轮有受托工作时跳过，单次运行最多拦截一次）
         rejectDefensiveWriting: true   # 命中关键字时调用顶层 systemOne 审查防御性写作
 
-        # 发送后软反馈（记录最近发言，在下次尾部提示词的 <human-likeness> 中提醒）
+        # 发送后软反馈（记录最近发言，下次观察末尾以 developer 消息追加 <human-likeness> 提醒）
         trailingPeriod: true           # 句尾句号（。或单个 .，排除省略号）
         denseClausePunctuation: true   # 短句（≤32 字符）内密集分句标点
         multipleMarkdownBold: true     # 单条消息出现多处 **加粗** / __加粗__
@@ -203,7 +203,7 @@ UserScript 是一个定义了 `assess(messages)` 的 JavaScript 文件。每个�
 ```text
 send_message 成功 → 该聊天的最近发言 → JS Bridge 执行 assess
                                              ↓
-下一次模型调用的尾部提示词 ← human-likeness 收集反馈
+下次观察末尾追加 developer 消息 ← human-likeness 收集反馈
 ```
 
 先配置顶层 `jsBridge` 并启动 [JS Bridge](telegram-adapter.md#运行)。仅使用脚本时无需 Telegram 凭据。启用脚本不会关闭 System One 审查。

@@ -25,7 +25,6 @@ import ink.chyk.edelweiss.llm.RetrySignal
 import ink.chyk.edelweiss.llm.responses.ContentItem
 import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.responses.functionCall
-import ink.chyk.edelweiss.llm.responses.inputMessage
 import ink.chyk.edelweiss.util.ExecutionError
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -338,6 +337,7 @@ class AgentLoop(
             enterReasoning()
             currentCoroutineContext().ensureActive()
             observe(session)
+            for (hook in hooks) hook.afterObserve(session)
             val seq = step.toLong()
             val result = requestCompletion(seq, runId)
             val calls = result.output.mapNotNull { it.functionCall() }
@@ -591,10 +591,6 @@ class AgentLoop(
             tasks.awaitAll()
         }
 
-        for (hook in hooks) {
-            val feedback = runHook(hook, "feedback") { it.feedback() } ?: continue
-            if (feedback.isNotBlank()) session.append(ModelItem.of(inputMessage("system", feedback)))
-        }
         return more.get()
     }
 

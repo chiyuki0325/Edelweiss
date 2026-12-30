@@ -7,6 +7,9 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
+import ink.chyk.edelweiss.chat.tools.sendmessage.HumanLikenessTracker
+import ink.chyk.edelweiss.chat.tools.sendmessage.SendMessageContext
+import ink.chyk.edelweiss.config.HumanLikenessConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmJson
@@ -69,7 +72,11 @@ class SessionLoopTest {
             val agent = registry.getOrCreate("test") {
                 AgentSpec("fake", "room",
                     observe = { it.append(ModelItem.of(inputMessage("user", "note-${++observations}"))) },
-                    hooks = { listOf(object : AgentHook { override suspend fun feedback() = "feedback" }) },
+                    hooks = { listOf(object : AgentHook {
+                        override suspend fun afterObserve(session: Session) {
+                            if (observations == 2) session.append(ModelItem.of(inputMessage("developer", "feedback")))
+                        }
+                    }) },
                     tools = {
                         listOf(
                             tool("slow") {
@@ -97,8 +104,8 @@ class SessionLoopTest {
             }
             assertEquals(RunEndReason.COMPLETED, running.await().reason)
             val items = other.items()
-            assertEquals(listOf(FunctionCallOutput("a", "slow result"), inputMessage("system", "feedback"),
-                inputMessage("user", "note-2"), done), items.takeLast(4))
+            assertEquals(listOf(FunctionCallOutput("a", "slow result"), inputMessage("user", "note-2"),
+                inputMessage("developer", "feedback"), done), items.takeLast(4))
             assertEquals(JsonArray(items.dropLast(1).map { it.toJson() }), LlmJson.parseToJsonElement(requests.last()))
         }
     }
@@ -163,8 +170,7 @@ class SessionLoopTest {
             if (n == 1) listOf(call.toJson()) else listOf(done.toJson())
         }
         val send = tool("send") { throw CancellationException("tool interrupted") }
-        val feedback = object : AgentHook { override suspend fun feedback() = "feedback" }
-        newTestAgent("test", llm, tools = listOf(send), hooks = listOf(feedback)).use {
+        newTestAgent("test", llm, tools = listOf(send)).use {
             assertEquals(RunEndReason.INTERRUPTED, it.runAndAwait().reason)
             assertEquals(listOf(call), it.session.items())
             assertEquals(1, requests)
@@ -172,6 +178,39 @@ class SessionLoopTest {
             val result = it.session.items()[1] as FunctionCallOutput
             assertEquals("interrupted", result.callId)
             assertContains(result.output.toString(), "unknown whether")
+        }
+    }
+
+    @Test
+    fun `a final send leaves feedback for the next observation only`() = runBlocking {
+        val tracker = HumanLikenessTracker(HumanLikenessConfig())
+        val send = object : AgentTool {
+            override val name = "send"
+            override val parameters = buildJsonObject {}
+            override suspend fun execute(arguments: JsonElement, metadata: JsonObject): ToolOutcome {
+                tracker.afterSend(SendMessageContext("晚安。", null, false, false, false, TemporaryStates()), "42")
+                return ToolOutcome.text("sent", stillWorking = false)
+            }
+        }
+        val requests = mutableListOf<String>()
+        val llm = scriptedLlm { n, call ->
+            requests += call.input.toString()
+            if (n == 1) listOf(FunctionCall("a", "send", "{}").toJson()) else listOf(done.toJson())
+        }
+        AgentRegistry(openDatabase(file), mapOf("fake" to llm)).use { registry ->
+            var observations = 0
+            val agent = registry.getOrCreate("test") {
+                AgentSpec("fake", "room", tools = { listOf(send) }, hooks = { listOf(tracker) },
+                    observe = { it.append(ModelItem.of(inputMessage("user", "note-${++observations}"))) })
+            }
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            assertEquals(FunctionCallOutput("a", "sent"), agent.session.items().last())
+            repeat(2) { assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason) }
+            val messages = agent.session.items().filterIsInstance<ResponseItem.Message>()
+            assertEquals(listOf("user", "user", "developer", "assistant", "user", "assistant"), messages.map { it.role })
+            val feedback = messages[2]
+            assertContains((feedback.content.single() as ContentItem.InputText).text, "trailing-period")
+            assertEquals(feedback.toJson(), (LlmJson.parseToJsonElement(requests[1]) as JsonArray).last())
         }
     }
 }

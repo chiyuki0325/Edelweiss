@@ -26,7 +26,6 @@ internal fun renderPrimaryTrailingPrompt(
     isReplied: Boolean = false,
     isReplyToOther: Boolean = false,
     isAssociatedChannelPost: Boolean = false,
-    humanLikenessXml: String? = null,
 ): String {
     val timeNow = formatTrailingTime(now, zone)
     val requireStaySilent = toolChoice == ToolChoice.FORCE || toolChoice == ToolChoice.LOCAL_FORCE
@@ -41,7 +40,6 @@ internal fun renderPrimaryTrailingPrompt(
             "isReplied" to isReplied,
             "isReplyToOther" to isReplyToOther,
             "isAssociatedChannelPost" to isAssociatedChannelPost,
-            "humanLikenessXml" to humanLikenessXml.orEmpty(),
             "backgroundTasksXml" to "",
         ),
     )

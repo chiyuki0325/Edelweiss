@@ -117,7 +117,7 @@ class ChatSession(
     private val outputLimiter: ToolOutputLimiter = ToolOutputLimiter(workspaceRuntime)
     private val selfUserRefreshInFlight = AtomicBoolean(false)
 
-    /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，供工具 hook 记录和尾部提示词读取。 */
+    /** 纯内存的最近 5 条 `send_message` 拟人化软反馈追踪器，发送后记录，下次观察末尾追加到 Session。 */
     val humanLikenessTracker: HumanLikenessTracker = HumanLikenessTracker(chatConfig.humanLikeness, jsBridge = jsBridge)
 
     @Volatile

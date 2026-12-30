@@ -2,6 +2,9 @@ package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
 import ink.chyk.edelweiss.agent.AgentHook
+import ink.chyk.edelweiss.agent.session.Session
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
+import ink.chyk.edelweiss.llm.responses.inputMessage
 import ink.chyk.edelweiss.config.HumanLikenessConfig
 import ink.chyk.edelweiss.integrations.jsbridge.JsBridgeClient
 import ink.chyk.edelweiss.util.escapeXmlText
@@ -74,9 +77,7 @@ fun assessHumanLikeness(
 /**
  * 纯内存的最近 [windowSize] 条 `send_message` 拟人化软反馈追踪器。
  *
- * 通过 [SendMessageHook.afterSend]记录每次成功发送的原始文本特征与人设词频次
- * 在下次模型调用的尾部提示词中渲染 `<human-likeness>` 区块，
- * 以温和反馈引导模型说话更自然，不做硬拦截。
+ * 成功发送后记录特征，下一次观察结束时将反馈作为 developer 消息追加到 Session。
  */
 class HumanLikenessTracker(
     private val config: HumanLikenessConfig,
@@ -151,10 +152,15 @@ class HumanLikenessTracker(
         return if (config.userScripts.isEmpty()) null else recent.map { it.message }
     }
 
-    override suspend fun feedback(): String? = synchronized(this) {
-        if (!changed) return@synchronized null
-        changed = false
-        renderXml()
+    override suspend fun afterObserve(session: Session) {
+        val (last, feedback) = synchronized(this) {
+            if (!changed) return
+            recent.last() to renderXml()
+        }
+        if (feedback != null) session.append(ModelItem.of(inputMessage("developer", feedback)))
+        synchronized(this) {
+            if (recent.lastOrNull() === last) changed = false
+        }
     }
 
     private fun renderXml(): String? {

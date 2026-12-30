@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent
 
+import ink.chyk.edelweiss.agent.session.Session
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
 import ink.chyk.edelweiss.llm.responses.ResponseItem
@@ -47,6 +48,10 @@ sealed interface LlmCallDecision {
 
 interface AgentHook {
     fun onRunStart(reasons: List<RunTrigger>) {}
+
+    /** 本次观察接收完输入后按注册顺序调用。重试同一次模型请求时不会重新观察。 */
+    suspend fun afterObserve(session: Session) {}
+
     /** 在每次发起模型请求前调用（包括同一步内的重试），可以返回调整后的请求。 */
     suspend fun beforeLlmCall(call: LlmCall, attempt: Int): LlmCall = call
 
@@ -61,9 +66,6 @@ interface AgentHook {
 
     /** 按模型写出顺序提供本步通过校验的调用，此时所有泳道都还没有启动。 */
     suspend fun beforeTools(calls: List<ValidatedToolCall>) {}
-
-    /** 本批工具结果全部追加后，返回要记入 Session 的系统反馈。 */
-    suspend fun feedback(): String? = null
 
     /**
      * 一轮运行收尾时、状态切回 [AgentState.IDLE] 之前调用。
