@@ -15,7 +15,6 @@ import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
@@ -24,10 +23,9 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 
-/** 后台任务表的 DB 访问层，负责任务落库、终态更新、崩溃恢复与按完成序号加载时间线。 */
+/** 后台任务表的 DB 访问层，负责任务落库、终态更新、崩溃恢复与终态查询。 */
 class BackgroundTaskRepository(
     private val database: Database,
-    private val sequences: SequenceRepository = SequenceRepository(database),
 ) {
     /** 任务升级为后台时插入一条 RUNNING 记录，返回数据库自增 ID。 */
     suspend fun insertRunning(
@@ -39,7 +37,6 @@ class BackgroundTaskRepository(
         transaction(database) {
             BackgroundTasksTable.insert {
                 it[BackgroundTasksTable.agentId] = agentId
-                it[completedSeq] = null
                 it[BackgroundTasksTable.toolName] = toolName
                 it[BackgroundTasksTable.metadata] = metadata.toString()
                 it[status] = BackgroundTaskStatus.RUNNING.name
@@ -58,21 +55,18 @@ class BackgroundTaskRepository(
         completedAt: Instant,
         finalSummary: String,
         outputPath: String?,
-    ): Long {
+    ) {
         require(status != BackgroundTaskStatus.RUNNING) { "Terminal status must not be RUNNING" }
         return withContext(Dispatchers.IO) {
             transaction(database) {
                 // 完成通知在进入终态这一刻才进入时间线，序号与终态更新同事务提交。
-                val seq = sequences.nextInTransaction()
                 val updated = BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
-                    it[completedSeq] = seq
                     it[BackgroundTasksTable.status] = status.name
                     it[completedAtNs] = completedAt.toEpochNanos()
                     it[BackgroundTasksTable.finalSummary] = finalSummary
                     it[BackgroundTasksTable.outputPath] = outputPath
                 }
                 check(updated == 1) { "Cannot finish missing background task: id=$taskId" }
-                seq
             }
         }
     }
@@ -88,10 +82,8 @@ class BackgroundTaskRepository(
                 .orderBy(BackgroundTasksTable.id to SortOrder.ASC)
                 .map { it[BackgroundTasksTable.id] }
             for (taskId in runningIds) {
-                val seq = sequences.nextInTransaction()
                 BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
                     it[status] = BackgroundTaskStatus.INTERRUPTED.name
-                    it[completedSeq] = seq
                     it[completedAtNs] = completedAt.toEpochNanos()
                     it[finalSummary] = summary
                 }
@@ -106,16 +98,14 @@ class BackgroundTaskRepository(
      * 任务 ID 在启动时分配，完成顺序可以倒挂；完成通知在进入终态时领取自己的序号，
      * 时间线和游标都只看这个序号。
      */
-    suspend fun loadCompletedAfter(
+    suspend fun loadCompleted(
         agentId: String,
-        after: Long = 0,
     ): List<BackgroundTaskRecord> = withContext(Dispatchers.IO) {
         val rows = transaction(database) {
             BackgroundTasksTable.selectAll()
                 .where { BackgroundTasksTable.agentId eq agentId }
                 .andWhere { BackgroundTasksTable.status neq BackgroundTaskStatus.RUNNING.name }
-                .andWhere { BackgroundTasksTable.completedSeq greater after }
-                .orderBy(BackgroundTasksTable.completedSeq to SortOrder.ASC)
+                .orderBy(BackgroundTasksTable.completedAtNs to SortOrder.ASC, BackgroundTasksTable.id to SortOrder.ASC)
                 .toList()
         }
         rows.map(::toRecord)
@@ -123,9 +113,6 @@ class BackgroundTaskRepository(
 
     private fun toRecord(row: ResultRow): BackgroundTaskRecord = BackgroundTaskRecord(
         id = row[BackgroundTasksTable.id],
-        seq = checkNotNull(row[BackgroundTasksTable.completedSeq]) {
-            "Completed background task ${row[BackgroundTasksTable.id]} has no completed_seq"
-        },
         agentId = row[BackgroundTasksTable.agentId],
         toolName = row[BackgroundTasksTable.toolName],
         metadata = Json.parseToJsonElement(row[BackgroundTasksTable.metadata]).jsonObject,

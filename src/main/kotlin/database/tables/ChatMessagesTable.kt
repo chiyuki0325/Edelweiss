@@ -18,5 +18,6 @@ object ChatMessagesTable : Table("chat_messages") {
 
     init {
         uniqueIndex(chatId, platformId)
+        index(false, chatId, original)
     }
 }

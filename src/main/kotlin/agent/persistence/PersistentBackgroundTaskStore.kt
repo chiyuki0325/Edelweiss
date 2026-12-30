@@ -34,7 +34,7 @@ class PersistentBackgroundTaskStore(
         finalSummary: String,
         outputPath: String?,
     ): BackgroundTaskRecord {
-        val seq = repository.markFinished(
+        repository.markFinished(
             taskId = taskId,
             status = status,
             completedAt = completedAt,
@@ -43,7 +43,6 @@ class PersistentBackgroundTaskStore(
         )
         return BackgroundTaskRecord(
             id = taskId,
-            seq = seq,
             agentId = agentId,
             toolName = toolName,
             metadata = metadata,
@@ -55,5 +54,4 @@ class PersistentBackgroundTaskStore(
         )
     }
 
-    suspend fun loadCompleted(after: Long) = repository.loadCompletedAfter(agentId, after)
 }
