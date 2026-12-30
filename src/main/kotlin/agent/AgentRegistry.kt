@@ -212,6 +212,7 @@ class AgentRegistry(
         val loop = AgentLoop(
             session = session,
             systemPrompt = spec.systemPrompt(agent),
+            observe = spec.observe,
             hooks = hooks,
             id = id,
             llm = llm,

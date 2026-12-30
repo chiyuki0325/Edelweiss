@@ -61,6 +61,10 @@ interface AgentHook {
 
     /** 按模型写出顺序提供本步通过校验的调用，此时所有泳道都还没有启动。 */
     suspend fun beforeTools(calls: List<ValidatedToolCall>) {}
+
+    /** 本批工具结果全部追加后，返回要记入 Session 的系统反馈。 */
+    suspend fun feedback(): String? = null
+
     /**
      * 一轮运行收尾时、状态切回 [AgentState.IDLE] 之前调用。
      *

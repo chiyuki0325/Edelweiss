@@ -49,6 +49,8 @@ data class AgentSpec(
     },
     /** 返回允许写进模型上下文的 XML 片段，默认不展示工作元数据。 */
     val renderWorkMetadata: WorkMetadataRenderer = { "" },
+    /** 在尚无结果的工具调用全部补齐后接收新输入。 */
+    val observe: suspend (Session) -> Unit = {},
     val compaction: AgentCompactionSpec? = null,
 
     /** 模型的物理上下文窗口，默认沿用模型配置。 */

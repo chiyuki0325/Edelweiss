@@ -1,33 +1,36 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.agent.session.Session
-import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
+import ink.chyk.edelweiss.agent.session.Session
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolOutputLimiter
 import ink.chyk.edelweiss.agent.tool.ToolPreparation
+import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
 import ink.chyk.edelweiss.llm.LlmInputContent
-import ink.chyk.edelweiss.llm.responses.ResponseItem
+import ink.chyk.edelweiss.llm.LlmJson
 import ink.chyk.edelweiss.llm.LlmResult
 import ink.chyk.edelweiss.llm.LlmUsage
 import ink.chyk.edelweiss.llm.ModelRequest
 import ink.chyk.edelweiss.llm.RequestPurpose
 import ink.chyk.edelweiss.llm.RetrySignal
-import ink.chyk.edelweiss.llm.responses.itemType
+import ink.chyk.edelweiss.llm.responses.ContentItem
+import ink.chyk.edelweiss.llm.responses.ResponseItem
+import ink.chyk.edelweiss.llm.responses.functionCall
+import ink.chyk.edelweiss.llm.responses.inputMessage
 import ink.chyk.edelweiss.util.ExecutionError
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
@@ -41,6 +44,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -54,12 +59,15 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
 import org.slf4j.LoggerFactory
 
 class AgentLoop(
     val id: String,
     private val session: Session,
     private val systemPrompt: String,
+    private val observe: suspend (Session) -> Unit = {},
     private val llm: LlmApi,
     private val chatId: String,
     val tools: List<AgentTool>,
@@ -314,6 +322,41 @@ class AgentLoop(
         return result
     }
 
+    private suspend fun runLoop(): RunResult {
+        val runId = checkNotNull(currentCoroutineContext()[AgentRunContext]).id
+        val toolsByName = tools.associateBy { it.name }
+        val pending = session.context(llm.config.model).unfinishedCalls()
+        if (pending.isNotEmpty()) {
+            enterActing()
+            currentCoroutineContext().ensureActive()
+            executeTools(runId, 0, pending, toolsByName, recovering = true)
+        }
+
+        var step = 0
+        while (true) {
+            step++
+            enterReasoning()
+            currentCoroutineContext().ensureActive()
+            observe(session)
+            val seq = step.toLong()
+            val result = requestCompletion(seq, runId)
+            val calls = result.output.mapNotNull { it.functionCall() }
+            require(calls.all { it.callId.isNotBlank() } && calls.distinctBy { it.callId }.size == calls.size) {
+                "Expected a distinct non-empty call_id for each function call"
+            }
+
+            enterActing()
+            currentCoroutineContext().ensureActive()
+            session.appendOutput(llm.config.model, result.output)
+            val more = calls.isNotEmpty() && executeTools(runId, seq, calls, toolsByName)
+            val willContinue = more && step < maxSteps
+            emitEvent(AgentEvent.StepCompleted(step, willContinue))
+            if (!willContinue) {
+                return RunResult(result.output, if (more) RunEndReason.MAX_STEPS else RunEndReason.COMPLETED)
+            }
+        }
+    }
+
     private suspend fun requestCompletion(seq: Long, runId: String): LlmResult {
         var call = LlmCall(
             input = session.context(llm.config.model).input(),
@@ -344,17 +387,9 @@ class AgentLoop(
                         // 用异常退出 collect：这样流连同它持有的连接会被立刻取消，而不是把剩下的 token 读完。
                         if (decision is LlmEventDecision.AbortAndRetry) throw RetrySignal(decision.nextCall)
                     }
-                    when (event) {
-                        is LlmEvent.ToolCallDelta -> enterActing()
-                        is LlmEvent.Completed -> {
-                            outputTokens += event.result.usage.outputTokens
-                            if (event.result.output.any { it.itemType() == "function_call" }) {
-                                enterActing()
-                            }
-                            completed = event.result
-                        }
-
-                        else -> Unit
+                    if (event is LlmEvent.Completed) {
+                        outputTokens += event.result.usage.outputTokens
+                        completed = event.result
                     }
                 }
                 checkNotNull(completed) { "LLM stream finished without Completed event" }
@@ -456,7 +491,6 @@ class AgentLoop(
     private data class PreparedToolCall(
         val runId: String,
         val seq: Long,
-        val index: Int,
         val call: ResponseItem.FunctionCall,
         val tool: AgentTool,
         val arguments: JsonElement,
@@ -474,12 +508,14 @@ class AgentLoop(
         seq: Long,
         calls: List<ResponseItem.FunctionCall>,
         toolsByName: Map<String, AgentTool>,
-    ): List<ToolOutcome> {
-        val results = AtomicReferenceArray<ToolOutcome>(calls.size)
+        recovering: Boolean = false,
+    ): Boolean {
+        val more = AtomicBoolean(false)
         val batch = ArrayList<PreparedToolCall>(calls.size)
 
-        suspend fun reject(index: Int, call: ResponseItem.FunctionCall, message: String, cause: Throwable? = null) {
-            results.set(index, ToolOutcome.error(message))
+        suspend fun reject(call: ResponseItem.FunctionCall, message: String, cause: Throwable? = null) {
+            appendResult(call, ToolOutcome.error(message))
+            more.set(true)
             runRepository?.issue(
                 id, runId, "validation", call.name,
                 cause?.let { ExecutionError.from(it, llm.config.apiKey) }
@@ -489,11 +525,18 @@ class AgentLoop(
         }
 
         // 按模型写出顺序准备本步调用
-        for ((index, call) in calls.withIndex()) {
+        for (call in calls) {
             currentCoroutineContext().ensureActive()
             val tool = toolsByName[call.name]
             if (tool == null) {
-                reject(index, call, "Unknown tool: ${call.name}")
+                reject(call, "Unknown tool: ${call.name}")
+                continue
+            }
+
+            if (recovering && tool.recoveryPolicy == ToolRecoveryPolicy.FAIL_ON_RECOVERY) {
+                appendResult(call, ToolOutcome.error(
+                    "The previous run was interrupted. It is unknown whether ${call.name} took effect. It was not retried.",
+                ))
                 continue
             }
 
@@ -509,18 +552,17 @@ class AgentLoop(
                     call.callId,
                     error,
                 )
-                reject(index, call, "Tool ${call.name} validation failed: ${error.message ?: error::class.simpleName}", error)
+                reject(call, "Tool ${call.name} validation failed: ${error.message ?: error::class.simpleName}", error)
                 continue
             }
 
             when (preparation) {
                 is ToolPreparation.Rejected -> {
-                    reject(index, call, "Arguments do not match schema: ${preparation.errors.joinToString("; ")}")
+                    reject(call, "Arguments do not match schema: ${preparation.errors.joinToString("; ")}")
                 }
                 is ToolPreparation.Ready -> batch += PreparedToolCall(
                     runId = runId,
                     seq = seq,
-                    index = index,
                     call = call,
                     tool = tool,
                     arguments = preparation.arguments,
@@ -533,31 +575,48 @@ class AgentLoop(
             val ready = batch.map { ValidatedToolCall(it.call, it.metadata) }
             for (hook in hooks) runHook(hook, "beforeTools") { it.beforeTools(ready) }
         }
-        val (serial, parallel) = batch.partition { it.tool.lane == ToolExecutionLane.SERIAL }
-        coroutineScope {
-            launch {
-                for (item in serial) {
-                    executePrepared(item, results)
-                }
-            }
-            for (item in parallel) {
-                launch {
-                    executePrepared(item, results)
-                }
-            }
+
+        suspend fun execute(item: PreparedToolCall) {
+            val outcome = executePrepared(item)
+            appendResult(item.call, outcome)
+            if (outcome.stillWorking) more.set(true)
         }
 
-        return List(calls.size) { index -> checkNotNull(results.get(index)) }
+        val (serial, parallel) = batch.partition { it.tool.lane == ToolExecutionLane.SERIAL }
+        coroutineScope {
+            val tasks = buildList {
+                if (serial.isNotEmpty()) add(async { for (item in serial) execute(item) })
+                for (item in parallel) add(async { execute(item) })
+            }
+            tasks.awaitAll()
+        }
+
+        for (hook in hooks) {
+            val feedback = runHook(hook, "feedback") { it.feedback() } ?: continue
+            if (feedback.isNotBlank()) session.append(ModelItem.of(inputMessage("system", feedback)))
+        }
+        return more.get()
+    }
+
+    private suspend fun appendResult(call: ResponseItem.FunctionCall, outcome: ToolOutcome) {
+        val text = outcome.content.singleOrNull() as? LlmInputContent.Text
+        val output = if (text != null) JsonPrimitive(text.text) else {
+            val blocks = outcome.content.map<LlmInputContent, ContentItem> {
+                when (it) {
+                    is LlmInputContent.Text -> ContentItem.InputText(it.text)
+                    is LlmInputContent.Image -> ContentItem.InputImage(it.url, detail = it.detail?.name?.lowercase())
+                }
+            }
+            LlmJson.encodeToJsonElement(blocks)
+        }
+        session.append(ModelItem.of(ResponseItem.FunctionCallOutput(call.callId, output)))
     }
 
     //endregion
 
     //region 单工具执行与后台转入
 
-    private suspend fun executePrepared(
-        item: PreparedToolCall,
-        results: AtomicReferenceArray<ToolOutcome>,
-    ) {
+    private suspend fun executePrepared(item: PreparedToolCall): ToolOutcome {
         currentCoroutineContext().ensureActive()
         val call = item.call
         val bgManager = backgroundTasks
@@ -595,9 +654,7 @@ class AgentLoop(
             invokeTool(item)
         }
 
-        val finalOutcome = outputLimiter.limitOutcome(call.name, rawOutcome, toolOutputMaxBytes)
-
-        results.set(item.index, finalOutcome)
+        return outputLimiter.limitOutcome(call.name, rawOutcome, toolOutputMaxBytes)
     }
 
     /**
@@ -747,12 +804,11 @@ enum class AgentState {
     /** 没有正在执行，可以被调度器拉起。 */
     IDLE,
 
-    /** 正在调用模型推理，尚未收到工具调用开始，允许被打断。 */
+    /** 正在推理，尚未接受模型输出，允许被打断。 */
     REASONING,
 
-    /** 已收到工具调用开始或正在执行工具，不允许被打断。 */
+    /** 正在提交模型输出或执行工具，不允许被打断。 */
     ACTING,
-
 }
 
 //endregion

@@ -48,6 +48,9 @@ class SessionContext internal constructor(
             LlmJson.decodeFromString<ItemHeader>(item.raw).type == "reasoning"
     }
 
+    internal fun unfinishedCalls(): List<ResponseItem.FunctionCall> =
+        pendingCalls(tail).values.map { it.decode() as ResponseItem.FunctionCall }
+
     /** 只构造请求的历史部分。调用方负责确认所选协议允许续接这些条目。 */
     @OptIn(ExperimentalSerializationApi::class)
     fun input(): JsonArray = buildJsonArray {
@@ -69,20 +72,25 @@ internal fun Compaction.validate(previous: Compaction?, prefix: List<SessionReco
         "Expected one or more messages for the replacement prefix"
     }
 
-    val pending = mutableSetOf<String>()
+    val pending = pendingCalls(prefix)
+    require(pending.isEmpty()) { "Compaction would cover pending calls: ${pending.keys}" }
+}
+
+private fun pendingCalls(prefix: List<SessionRecord>): Map<String, ModelItem> {
+    val pending = linkedMapOf<String, ModelItem>()
     for (record in prefix) {
         val item = record.entry as ModelItem
         val header = LlmJson.decodeFromString<ItemHeader>(item.raw)
         when (header.type) {
-            "function_call" -> require(pending.add(requireNotNull(header.callId))) {
+            "function_call" -> require(pending.put(requireNotNull(header.callId), item) == null) {
                 "Duplicate pending call at id ${record.id}"
             }
-            "function_call_output" -> require(pending.remove(header.callId)) {
+            "function_call_output" -> require(pending.remove(header.callId) != null) {
                 "Unmatched tool result at id ${record.id}"
             }
         }
     }
-    require(pending.isEmpty()) { "Compaction would cover pending calls: $pending" }
+    return pending
 }
 
 class InMemorySession(override val agentId: String) : Session {
