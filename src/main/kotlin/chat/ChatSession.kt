@@ -203,7 +203,6 @@ class ChatSession(
                             mediaDescriber = mediaDescriber,
                             systemOneClient = systemOneClient,
                             mcpManager = mcpManager,
-                            includeChatHistory = false,
                         ).shared
                     },
                     maxSteps = config.maxSteps,

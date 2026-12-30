@@ -1,13 +1,13 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDownRegular, DocumentTextRegular, MailRegular, WrenchRegular } from '@fluentui/react-icons'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { DocumentTextRegular, MailRegular, WrenchRegular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
-import { time, title, type Item, type RequestData, type Sender } from './protocol'
+import { time, type Item } from './protocol'
 import { RunRow } from './Runs'
-import { ActivityRows, TaskRow } from './Activity'
+import { TaskRow } from './Activity'
 import { MessageText } from './MessageContent'
-import { ContextEntry, RenderedMessage } from './Conversation'
+import { RenderedMessage } from './Conversation'
 import { feed, useFeed, usePage } from './live'
-import { Block, Button, Code, Copy, Empty, Fold, Pager, Raw, Select, Spinner, Tab, TabList } from './ui'
+import { Block, Button, Code, Empty, Fold, Pager, Raw, Select, Spinner } from './ui'
 
 export function Load<T>({
   result,
@@ -85,10 +85,7 @@ function StepOutput({ node }: { node: Item }) {
 }
 
 export function useHistory(node: Item) {
-  const [opened, setOpened] = useState(false)
-  const steps = usePage(node, 'steps')
-  const runs = usePage(node, 'runs', undefined, opened)
-  return { steps, runs, openRuns: () => setOpened(true) }
+  return { runs: usePage(node, 'runs') }
 }
 
 function ArchivedSteps({ node }: { node: Item }) {
@@ -97,33 +94,17 @@ function ArchivedSteps({ node }: { node: Item }) {
 }
 
 export function Steps({ node, history }: { node: Item; history: ReturnType<typeof useHistory> }) {
-  const [view, setView] = useState<'steps' | 'runs'>('steps')
   const [pages, set] = useState<number[]>([])
-  const older = usePage(node, view, pages.at(-1), pages.length > 0)
-  const result = pages.length ? older : history[view]
+  const older = usePage(node, 'runs', pages.at(-1), pages.length > 0)
+  const result = pages.length ? older : history.runs
   return (
     <>
-      <TabList
-        size="small"
-        selectedValue={view}
-        onTabSelect={(_, d) => {
-          if (d.value === view) return
-          set([])
-          if (d.value === 'runs') history.openRuns()
-          setView(d.value === 'runs' ? 'runs' : 'steps')
-        }}
-      >
-        <Tab value="steps">按时间</Tab>
-        <Tab value="runs">按运行</Tab>
-      </TabList>
       {!pages.length && <StepOutput node={node} />}
       <Load result={result}>
         {(page) => (
           <>
             <div className="block">
-              {'steps' in page ? (
-                <ActivityRows page={page} view="history" />
-              ) : page.runs.length ? (
+              {page.runs.length ? (
                 page.runs.map((run) => <RunRow key={run.runId} run={run} />)
               ) : (
                 <Empty>暂无运行记录</Empty>
@@ -145,71 +126,6 @@ export function Steps({ node, history }: { node: Item; history: ReturnType<typeo
 
 //region 上下文
 
-function ContextPreview({ label, text, children }: { label: string; text: string; children?: ReactNode }) {
-  const [expanded, setExpanded] = useState(false)
-  return (
-    <div className="context-prompt">
-      <div className="row">
-        <button className="prompt-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <strong>{label}</strong>
-          <ChevronDownRegular />
-        </button>
-        <Copy text={text} />
-      </div>
-      <div className={expanded ? 'prompt-text' : 'prompt-text preview'}>{children ?? text}</div>
-    </div>
-  )
-}
-
-function ContextHeader({ snapshot }: { snapshot: RequestData['structured'] }) {
-  const [selected, setSelected] = useState<string>()
-  const meta = snapshot.leading.find((entry) => entry.kind === 'meta')?.data as
-    { chatId: string; chatName?: string | null } | undefined
-  const chat = useFeed(() => feed.graph.nodes.find((n) => n.kind === 'chat' && n.key === meta?.chatId))
-  const name = meta?.chatName?.trim() || (chat && title(chat))
-  const users = snapshot.leading.filter((entry) => entry.kind === 'profile').map((entry) => entry.data as Sender)
-  const user = users.find((u) => u.id === selected)
-  return (
-    <section className="context-header">
-      {snapshot.system && <ContextPreview label="系统提示词" text={snapshot.system} />}
-      {meta && (
-        <div>
-          会话：{name && name !== meta.chatId && <>{name} </>}
-          <span className="context-id">{meta.chatId}</span>
-        </div>
-      )}
-      {users.length > 0 && (
-        <div className="context-users">
-          用户：
-          {users.map((u, index) => (
-            <Fragment key={u.id}>
-              {index > 0 && '、'}
-              <button
-                aria-expanded={selected === u.id}
-                onClick={() => setSelected(selected === u.id ? undefined : u.id)}
-              >
-                {u.displayName || u.username || u.id}
-              </button>
-            </Fragment>
-          ))}
-        </div>
-      )}
-      {user && (
-        <div className="profile-info">
-          <strong>{user.displayName}</strong>
-          {user.username && <span>@{user.username}</span>}
-          <span className="context-id">{user.id}</span>
-          {user.role && (
-            <span>{user.role === 'owner' ? '群主' : user.role === 'admin' ? '管理员' : user.role}</span>
-          )}
-          {user.tag && <span>{user.tag}</span>}
-          {user.isBot && <span>机器人</span>}
-        </div>
-      )}
-    </section>
-  )
-}
-
 function Windowed<T>({ items, render }: { items: T[]; render: (v: T, index: number) => ReactNode }) {
   const [limit, setLimit] = useState(50)
   const start = Math.max(0, items.length - limit)
@@ -230,31 +146,26 @@ const chatLayout = () => localStorage.getItem('inspector.chatLayout') ?? 'auto'
 export function Context({ node }: { node: Item }) {
   const [layout, setLayout] = useState(chatLayout)
   useEffect(() => setLayout(chatLayout()), [])
-  const [mode, setMode] = useState('structured')
   const result = usePage(node, 'context')
   const options = useRef<HTMLDivElement>(null)
   const positioned = useRef<string>(null)
   const loaded = result.data != null
   useLayoutEffect(() => {
-    if (!loaded || positioned.current === mode) return
+    if (!loaded || positioned.current === node.key) return
     const panel = options.current?.closest<HTMLElement>('.panel-body')
     if (!panel) return
     panel.scrollTop = panel.scrollHeight
-    positioned.current = mode
-  }, [loaded, mode])
+    positioned.current = node.key
+  }, [loaded, node.key])
 
   return (
     <Load result={result}>
       {(request) => {
         if (!request) return <Empty>此实例尚未发起推理请求</Empty>
-        const { structured: s, rendered: r } = request
+        const { rendered: r } = request
         return (
           <>
             <div ref={options} className="row context-options">
-              <TabList size="small" selectedValue={mode} onTabSelect={(_, d) => setMode(String(d.value))}>
-                <Tab value="structured">框架维护的上下文</Tab>
-                <Tab value="rendered">模型收到的上下文</Tab>
-              </TabList>
               <Select
                 size="small"
                 aria-label="消息布局"
@@ -269,22 +180,6 @@ export function Context({ node }: { node: Item }) {
                 <option value="split">左右分列</option>
               </Select>
             </div>
-            {mode === 'structured' ? (
-              <>
-                <ContextHeader snapshot={s} />
-                {s.checkpoint && (
-                  <ContextPreview label="压缩纪要" text={s.checkpoint.summary}>
-                    <MessageText text={s.checkpoint.summary} />
-                  </ContextPreview>
-                )}
-                <div className="conversation" data-layout={layout} key="structured">
-                  <Windowed items={s.entries} render={(e) => <ContextEntry node={node} key={e.seq} entry={e} />} />
-                </div>
-                {s.trailingData && <ContextPreview label="尾部数据" text={s.trailingData} />}
-                {s.trailingPrompt && <ContextPreview label="尾部提示词" text={s.trailingPrompt} />}
-              </>
-            ) : (
-              <>
                 <div className="settings-list">
                   <SettingsExpander header="System" icon={<DocumentTextRegular />}>
                     <Code value={r.system} />
@@ -299,12 +194,7 @@ export function Context({ node }: { node: Item }) {
                     render={(item, i) => <RenderedMessage key={i} item={item} />}
                   />
                 </div>
-              </>
-            )}
-            <Raw
-              label={mode === 'structured' ? '完整快照 JSON' : '完整 LlmCall JSON'}
-              value={mode === 'structured' ? s : r}
-            />
+            <Raw label="完整 LlmCall JSON" value={r} />
           </>
         )
       }}

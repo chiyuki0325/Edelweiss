@@ -7,7 +7,6 @@ import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.persistence.AgentError
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
-import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.llm.persistence.RequestRecord
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -33,7 +32,6 @@ internal data class InspectorEvent(
     val state: AgentState? = null,
     val event: AgentEvent? = null,
     val parentId: String? = null,
-    val mutation: ChatMutation? = null,
     val scheduler: ChatAgentScheduler.ChatSnapshot? = null,
     val request: RequestRecord? = null,
     val issue: AgentError? = null,
@@ -54,10 +52,6 @@ internal data class InspectorEvent(
         if (type == "created") put("parentId", parentId)
         put("event", when {
             event != null -> event.toJson(detailed)
-            detailed && mutation != null -> buildJsonObject {
-                put("type", "chatUpdated")
-                put("mutation", json(mutation))
-            }
             detailed && scheduler != null -> buildJsonObject {
                 put("type", "schedulerChanged")
                 put("scheduler", scheduler.toJson())
@@ -169,10 +163,6 @@ internal class InspectorEvents(private val app: EdelweissApp) {
     }
 
     fun observe(session: ChatSession, scope: CoroutineScope) {
-        val unsubscribe = session.addTimelineListener { mutation ->
-            broadcast(InspectorEvent("timeline", session.chatId, mutation = mutation))
-        }
-        scope.coroutineContext.job.invokeOnCompletion { unsubscribe() }
         val scheduler = session.scheduler ?: return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             scheduler.changes.collect {

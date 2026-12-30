@@ -1,35 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import {
-  CalendarClockRegular,
-  ChevronRightRegular,
-  DatabaseRegular,
-  FlashRegular,
-  ClockRegular,
-  LayerRegular,
-  Memory16Regular,
-} from '@fluentui/react-icons'
+import { CalendarClockRegular, ChevronRightRegular, DatabaseRegular, FlashRegular, ClockRegular, LayerRegular, Memory16Regular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
 import { ModelIcon } from './ModelIcon'
-import { RunFailure, runStatus } from './Runs'
+import { RunRow, RunFailure, runStatus } from './Runs'
 import { RequestFailure } from './ModelRequests'
-import { ActivityRows } from './Activity'
+
 import { ToolIcon } from './tools'
 import { feed, useFeed, usePage, type PageResult } from './live'
-import {
-  adapterNames,
-  capabilityNames,
-  kindNames,
-  platformNames,
-  primaryChat,
-  num,
-  time,
-  title,
-  triggerLabels,
-  percent,
-  type AgentInfo,
-  type Graph,
-  type Item,
-} from './protocol'
+import { adapterNames, capabilityNames, kindNames, platformNames, primaryChat, num, time, title, triggerLabels, percent, type AgentInfo, type Graph, type Item } from './protocol'
 import { Block, Code, Copy, Empty, Field, Glyph, Raw, Section, Status, Tab, TabList } from './ui'
 import { Context, Load, Mailbox, Steps, Tasks, useHistory } from './History'
 
@@ -64,7 +42,7 @@ function Overview({
   node: Item
   info: AgentInfo
   steps: () => void
-  recent: PageResult<'steps'>
+  recent: PageResult<'runs'>
   related: ReactNode
 }) {
   const latest = info.cacheUsage.latest
@@ -140,7 +118,7 @@ function Overview({
           </button>
         }
       >
-        <Load result={recent}>{(page) => <ActivityRows page={page} view="recent" />}</Load>
+        <Load result={recent}>{(page) => page.runs.slice(0, 3).map((run) => <RunRow key={run.runId} run={run} />)}</Load>
       </Block>
       <Section name="可用工具" action={<small>{info.tools.length} 个</small>}>
         <div className="settings-list">
@@ -189,7 +167,7 @@ function AgentPanel({
   if (tab === 'mailbox') return <Mailbox node={node} pick={pick} />
   return (
     <Load result={info}>
-      {(data) => <Overview node={node} info={data} related={related} steps={() => go('steps')} recent={history.steps} />}
+      {(data) => <Overview node={node} info={data} related={related} steps={() => go('steps')} recent={history.runs} />}
     </Load>
   )
 }

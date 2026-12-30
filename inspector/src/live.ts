@@ -258,15 +258,10 @@ const changes: Changes = {
     if (u.records && 'failure' in u.records) next.failure = u.records.failure ?? null
     if (e?.request) {
       next.attempt = e.request.attempt
-      next.lastRequestSeq = e.request.structured.seq
-      next.readUpToSeq = e.request.structured.readUpToSeq
+      next.lastRequestSeq = e.request.seq
     }
     if (e?.cacheUsage) next.cacheUsage = e.cacheUsage
     if (e?.type === 'requestCompleted' || e?.type === 'compactionCompleted') next.failure = null
-    if (e?.step) {
-      next.lastCompletedStepId = e.step.id
-      next.hasUnfinishedToolLoop = e.step.entries.some((entry) => entry.type === 'tool_result' && entry.stillWorking)
-    }
     if (e?.task) next.activeTasks = tasks(data.activeTasks, e.task, e.type === 'taskStarted')
     if (e?.type === 'compactionStarted') next.compacting = true
     if (
@@ -276,7 +271,6 @@ const changes: Changes = {
     )
       next.compacting = false
     if (e?.type === 'runStarted' || e?.type === 'runEnded') next.lastActiveAt = u.at
-    if (e?.handledUpToSeq != null) next.handledUpToSeq = e.handledUpToSeq
     return next
   },
   chat(data, u) {
@@ -284,37 +278,6 @@ const changes: Changes = {
       ...data,
       scheduler: u.event?.scheduler ?? data.scheduler,
       title: u.event?.mutation?.title ?? data.title,
-    }
-  },
-  steps(data, u) {
-    const records = u.records
-    const step = u.event?.step ?? records?.abortedStep
-    if (!step && !records) return data
-    const run = records?.run
-    const abnormal = run?.endReason && run.endReason !== 'COMPLETED' && run.failedRequestId == null
-    const issues = records?.requests?.filter((r) => ['FAILED', 'RETRIED', 'INTERRUPTED'].includes(r.status)) ?? []
-    if (records?.discardPending && run?.endedAt) {
-      const start = Date.parse(run.startedAt)
-      const end = Date.parse(run.endedAt)
-      const steps = data.steps.filter((s) => {
-        const at = Date.parse(s.stepStartedAt)
-        return s.status !== 'PENDING' || at < start || at > end
-      })
-      data = { ...data, steps }
-    }
-    if (!step && !abnormal && !issues.length && !records?.errors?.length) return data
-    const rows = step
-      ? [step, ...data.steps.filter((s) => s.seq !== step.seq)].sort((a, b) => b.seq - a.seq)
-      : data.steps
-    const nextBefore = rows.length > 25 ? rows[24].seq : data.nextBefore
-    const boundary = nextBefore == null ? undefined : rows.find((s) => s.seq === nextBefore)
-    const from = boundary ? Date.parse(boundary.stepStartedAt) : -Infinity
-    return {
-      steps: rows.slice(0, 25),
-      nextBefore,
-      issues: mergeRows(data.issues, issues).filter((r) => Date.parse(r.startedAt) >= from).slice(0, 25),
-      errors: mergeRows(data.errors, records?.errors ?? []).filter((e) => Date.parse(e.at) >= from).slice(0, 25),
-      runs: mergeRows(data.runs, abnormal ? [run] : []).filter((r) => Date.parse(r.endedAt ?? r.startedAt) >= from).slice(0, 25),
     }
   },
   runs(data, u) {
@@ -391,7 +354,7 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number, en
     const off = feed.listen((u) => {
       if (before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
-      if (u.records?.unavailable && (page === 'info' || page === 'steps' || page === 'runs')) {
+      if (u.records?.unavailable && (page === 'info' || page === 'runs')) {
         setRetry((i) => i + 1)
         return
       }

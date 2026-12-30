@@ -43,7 +43,6 @@ import ink.chyk.edelweiss.config.MediaCacheConfig
 import ink.chyk.edelweiss.config.ModelConfig
 import ink.chyk.edelweiss.config.OneBotConfig
 import ink.chyk.edelweiss.database.openDatabase
-import ink.chyk.edelweiss.history.HistoryQueryEnvironment
 import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.LlmMessage
 import ink.chyk.edelweiss.llm.LlmOutputContent
@@ -308,12 +307,7 @@ class ChatTimelineTest {
         assertEquals(raw, ids.platformId("m1", restored))
         assertNull(ids.platformId("m3", restored))
         assertNull(MessageIdMapper("qqbot:group:other").platformId("m1", restored))
-        HistoryQueryEnvironment(Path.of(path), "chat:$chat", chat, emptyList(), ZoneId.of("UTC")).use { env ->
-            val result = env.query("SELECT message_id, reply_to_message_id FROM chat_timeline WHERE message_id IS NOT NULL ORDER BY seq")
-            assertEquals(listOf("m1", "m2", "m1"), result.rows.map { it.first().jsonPrimitive.content })
-            assertEquals(result.rows[0][0], result.rows[1][1])
-            assertFailsWith<java.sql.SQLException> { env.query("SELECT id FROM main.chat_messages") }
-        }
+
     }
 
     private val chatId = "onebot:123"

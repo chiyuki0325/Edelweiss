@@ -87,17 +87,6 @@ export function mergeAdapters(graph: Graph): Graph {
 
 //region 节点数据
 
-export interface Step {
-  id: number
-  seq: number
-  status: string
-  stepStartedAt: string
-  committedAt: string | null
-  inputTokens: number
-  outputTokens: number
-  modelName: string
-  entries: { type: string; content: Content[]; callId?: string; stillWorking?: boolean }[]
-}
 export interface Content {
   index?: number
   type: string
@@ -150,45 +139,6 @@ export interface Attachment {
   path?: string
   fallbackEmoji?: string
   altText?: string
-}
-interface ChatText {
-  content: Content[]
-  sender?: Sender
-}
-type ServiceAction =
-  | { type: 'members_joined'; members: Sender[] }
-  | { type: 'member_left'; member: Sender }
-  | { type: 'mute_changed'; member?: Sender | null; muted: boolean; durationSeconds?: number | null }
-  | { type: 'member_role_changed'; member: Sender; role: string }
-  | { type: 'chat_renamed'; newTitle: string }
-  | { type: 'chat_photo_changed' | 'chat_photo_deleted' }
-  | { type: 'message_pinned'; messageId: string }
-
-export interface ChatRecord {
-  seq: number
-  type: string
-  receivedAt: string
-  occurredAt: string
-  deletedAt?: string | null
-  user?: Sender
-  previousUser?: Sender
-  currentUser?: Sender
-  message?: ChatText & {
-    messageId: string
-    isMyself: boolean
-    attachments: (Attachment | null)[]
-    replyToMessageId?: string
-    replyQuoteText?: string
-    forwardInfo?: { sender?: Sender; senderName?: string }
-  }
-  replyTarget?: ChatText
-  messageId?: string
-  sender?: Sender
-  content?: Content[]
-  attachments?: (Attachment | null)[]
-  service?: { actor?: Sender; action: ServiceAction }
-  pinnedMessage?: ChatText
-  reaction?: { sender?: Sender; messageId: string; emoji: string; count: number }
 }
 export interface Usage {
   inputTokens: number
@@ -263,29 +213,15 @@ export interface AgentInfo {
   evictable: boolean
   persistJournal: boolean
   compacting: boolean
-  lastCompletedStepId: number | null
   lastRequestSeq: number | null
   attempt: number | null
   hasUnfinishedToolLoop: boolean
-  readUpToSeq: number
-  handledUpToSeq: number
   activeTasks: Task[]
   tools: { name: string; description: string; parameters: unknown }[]
 }
 export interface RequestData {
   attempt: number
-  structured: {
-    seq: number
-    startedAt: string
-    estimatedTokens: number
-    readUpToSeq: number
-    system: string
-    leading: Entry[]
-    checkpoint: { summary: string; cutoffSeq: number } | null
-    entries: Entry[]
-    trailingData: string | null
-    trailingPrompt: string | null
-  }
+  seq: number
   rendered: {
     system: string
     input: (
@@ -296,11 +232,6 @@ export interface RequestData {
     )[]
     tools: AgentInfo['tools']
   }
-}
-export interface Entry {
-  seq: number
-  kind: string
-  data: unknown
 }
 export interface Scheduler {
   holds: string[]
@@ -323,13 +254,6 @@ export interface Pages {
   chat: ChatInfo
   client: { platform: string; running: boolean; connected: boolean; chatIds: string[] }
   adapter: { platform: string; adapter: string; chatId: string; capabilities: string[] }
-  steps: {
-    steps: Step[]
-    issues: RequestRecord[]
-    errors: AgentError[]
-    runs: RunRecord[]
-    nextBefore: number | null
-  }
   runs: { runs: RunDetails[]; nextBefore: number | null }
   context: RequestData | null
   tasks: { active: Task[]; completed: Task[] }
@@ -350,14 +274,12 @@ export interface RuntimeEvent {
   cacheUsage?: CacheUsage
   request?: RequestData
   delta?: { type: string; text?: string; index?: number; name?: string; argumentsDelta?: string }
-  step?: Step
   taskId?: number
   task?: Task
   message?: Mail
   scheduler?: Scheduler
   mutation?: { title: string | null }
   cutoffSeq?: number
-  handledUpToSeq?: number
   toolName?: string
   callId?: string
   arguments?: unknown
@@ -378,8 +300,6 @@ export interface Update {
   state?: string
   records?: {
     run?: RunRecord
-    abortedStep?: Step
-    discardPending?: boolean
     unavailable?: boolean
     failure?: RequestRecord | null
     requests?: RequestRecord[]

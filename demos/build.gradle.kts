@@ -57,12 +57,6 @@ registerDemo(
 )
 
 registerDemo(
-    name = "ftsSearch",
-    descriptionText = "在数据库副本上建立 chat_timeline FTS5 索引并进入控制台搜索",
-    mainClassName = "ink.chyk.edelweiss.demo.FtsSearchDemoKt",
-)
-
-registerDemo(
     name = "animationToText",
     descriptionText = "传入本地动图/视频/TGS，通过抽帧 + Pebble + 临时 Agent 输出动图文字描述",
     mainClassName = "ink.chyk.edelweiss.demo.AnimationToTextDemoKt",

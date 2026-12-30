@@ -5,7 +5,6 @@ import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.RunEndReason
-import ink.chyk.edelweiss.agent.timeline.StepStatus
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
@@ -267,7 +266,6 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         put("compacting", agent.isCompacting)
         put("readUpToSeq", agent.readUpToSeq)
         put("handledUpToSeq", agent.handledUpToSeq)
-        put("lastCompletedStepId", agent.lastCompletedStepId)
         put("hasUnfinishedToolLoop", agent.hasUnfinishedToolLoop)
         val request = agent.lastRequest
         put("lastRequestSeq", request?.snapshot?.seq)
@@ -290,15 +288,6 @@ internal class InspectorQueries(private val app: EdelweissApp) {
                 is AgentEvent.RunEnded -> {
                     val run = app.agentRuns.latest(id, limit = 1, runId = event.runId).firstOrNull() ?: return null
                     put("run", json(run))
-                    if (event.reason == RunEndReason.INTERRUPTED) {
-                        if (app.agentRegistry.find(id)?.persistJournal == false) {
-                            put("discardPending", true)
-                        } else {
-                            val step = app.agentSteps.latest(id, before = null, limit = 1).firstOrNull()
-                            if (step?.status == StepStatus.ABORTED && step.stepStartedAt >= run.startedAt)
-                                put("abortedStep", json(step))
-                        }
-                    }
                 }
                 is AgentEvent.RequestRetried -> requestRecord(id, event.seq, event.attempt)
                 is AgentEvent.RequestFailed, is AgentEvent.CompactionFailed -> Unit
@@ -312,34 +301,6 @@ internal class InspectorQueries(private val app: EdelweissApp) {
 
     private suspend fun JsonObjectBuilder.requestRecord(id: String, seq: Long, attempt: Int) {
         put("requests", json(app.modelRequests.latest(agentId = id, seq = seq, attempt = attempt, limit = 1)))
-    }
-
-    suspend fun steps(id: String, before: Long?, limit: Int): JsonObject? {
-        val agent = app.agentRegistry.find(id)
-        val rows = if (agent != null && !agent.persistJournal) {
-            agent.recentSteps().asReversed().asSequence()
-                .filter { before == null || it.seq <= before }.take(limit + 2).toList()
-        } else {
-            app.agentSteps.latest(id, before?.takeIf { it < Long.MAX_VALUE }?.plus(1), limit + 2)
-        }
-        val boundary = rows.firstOrNull { it.seq == before }
-        val page = if (boundary != null) rows.drop(1) else rows
-        val next = page.getOrNull(limit - 1)?.takeIf { page.size > limit }
-        val issues = app.modelRequests.latest(
-            agentId = id, from = next?.stepStartedAt, until = boundary?.stepStartedAt, issuesOnly = true, limit = limit,
-        )
-        val errors = app.agentRuns.errors(id, from = next?.stepStartedAt, until = boundary?.stepStartedAt, limit = limit)
-        val runs = app.agentRuns.latest(
-            id, from = next?.stepStartedAt, until = boundary?.stepStartedAt, limit = limit, abnormalOnly = true,
-        )
-        if (agent == null && page.isEmpty() && issues.isEmpty() && errors.isEmpty() && runs.isEmpty() && before == null) return null
-        return buildJsonObject {
-            put("steps", json(page.take(limit)))
-            put("issues", json(issues))
-            put("errors", json(errors))
-            put("runs", json(runs))
-            put("nextBefore", next?.seq)
-        }
     }
 
     suspend fun runs(id: String, before: Long?, limit: Int): JsonObject {

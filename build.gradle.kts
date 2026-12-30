@@ -35,13 +35,10 @@ fun hostPlatform(): String {
     return "$os-$arch"
 }
 
-val sqliteExtensionDirs = mapOf(
-    "linux-x64" to "linux-x86_64",
-    "linux-arm64" to "linux-aarch64",
-)
+val targets = setOf("linux-x64", "linux-arm64")
 val targetPlatform = providers.gradleProperty("target").orNull?.also {
-    require(it in sqliteExtensionDirs) {
-        "Unsupported -Ptarget=$it. Expected one of: ${sqliteExtensionDirs.keys.joinToString()}"
+    require(it in targets) {
+        "Unsupported -Ptarget=$it. Expected one of: ${targets.joinToString()}"
     }
 } ?: hostPlatform()
 
@@ -70,13 +67,6 @@ val buildInspector by tasks.registering(Exec::class) {
 tasks.processResources {
     from(buildInspector) { into("inspector") }
 
-    for ((platform, dir) in sqliteExtensionDirs) {
-        if (platform == targetPlatform) {
-            inputs.file("src/main/resources/native/$dir/libedelweiss_sqlite_ext.so")
-        } else {
-            exclude("native/$dir/**")
-        }
-    }
 }
 
 dependencies {
@@ -146,14 +136,4 @@ tasks.register<JavaExec>("qqBotOpenId") {
     description = "连接 QQ 官方机器人网关，显示收到消息的群聊和私聊 OpenID"
     classpath = sourceSets["main"].runtimeClasspath
     mainClass = "ink.chyk.edelweiss.cli.QQBotOpenIdCliKt"
-}
-
-tasks.register<JavaExec>("clearContext") {
-    group = "application"
-    description = "离线推进指定聊天的时间线游标，在不删除历史数据的前提下强制清空模型上下文"
-    dependsOn(tasks.named("classes"))
-    classpath = sourceSets["main"].runtimeClasspath
-    mainClass = "ink.chyk.edelweiss.cli.ClearContextCliKt"
-    standardInput = System.`in`
-    workingDir = projectDir
 }

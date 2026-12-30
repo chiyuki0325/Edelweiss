@@ -82,10 +82,6 @@ internal class InspectorServer(
                     if (!call.session.permits(call.id)) return@get call.respond(HttpStatusCode.Forbidden)
                     call.reply(app.chatSessionRegistry.find(call.id)?.let(queries::chat))
                 }
-                get("/chats/{id}/timeline") {
-                    if (!call.session.permits(call.id)) return@get call.respond(HttpStatusCode.Forbidden)
-                    call.reply(app.chatSessionRegistry.find(call.id)?.let { json(it.recentHistory()) })
-                }
                 suspend fun ApplicationCall.history(read: suspend (String, Long?, Int) -> JsonElement?) {
                     val chat = session.chatId
                     if (chat != null && app.agentRegistry.find(id)?.chatId != chat &&
@@ -100,7 +96,6 @@ internal class InspectorServer(
                     reply(read(id, before, limit))
                 }
                 get("/agents/{id}/runs") { call.history(queries::runs) }
-                get("/agents/{id}/steps") { call.history(queries::steps) }
                 route("/agents/{id}") {
                     fun Route.detail(path: String, read: suspend (Agent) -> JsonElement) {
                         get(path) {
