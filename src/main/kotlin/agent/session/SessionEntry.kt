@@ -1,0 +1,33 @@
+package ink.chyk.edelweiss.agent.session
+
+import ink.chyk.edelweiss.llm.LlmJson
+import ink.chyk.edelweiss.llm.responses.ResponseItem
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+sealed interface SessionEntry {
+    /** 一条完整的协议记录。只有业务代码访问字段时才解码，回传时保留未建模的字段。 */
+    class ModelItem private constructor(val raw: String) : SessionEntry {
+        fun decode(): ResponseItem = LlmJson.decodeFromString<ResponseItem>(raw)
+
+        companion object {
+            fun of(item: ResponseItem): ModelItem =
+                ModelItem(LlmJson.encodeToString<ResponseItem>(item))
+
+            fun fromJson(item: JsonObject): ModelItem {
+                val type = item["type"] as? JsonPrimitive
+                require(type != null && type.isString && type.content.isNotBlank()) {
+                    "Response item requires a non-empty string type"
+                }
+                return ModelItem(item.toString())
+            }
+
+            internal fun restore(raw: String): ModelItem = ModelItem(raw)
+        }
+    }
+
+    /** [through] 是摘要覆盖的最后一个条目位置，摘要可在保留的尾部之后才写入。 */
+    data class Compaction(val through: Long, val summary: ModelItem) : SessionEntry
+}
+
+data class SessionRecord(val id: Long, val entry: SessionEntry)

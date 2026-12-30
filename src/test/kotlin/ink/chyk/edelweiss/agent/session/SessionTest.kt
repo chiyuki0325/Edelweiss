@@ -1,0 +1,97 @@
+package ink.chyk.edelweiss.agent.session
+
+import ink.chyk.edelweiss.agent.persistence.SqliteSession
+import ink.chyk.edelweiss.agent.session.SessionEntry.Compaction
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
+import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.llm.LlmJson
+import ink.chyk.edelweiss.llm.responses.ContentItem
+import ink.chyk.edelweiss.llm.responses.ResponseItem
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.io.TempDir
+
+class SessionTest {
+    @TempDir
+    lateinit var directory: Path
+    private val file get() = directory.resolve("history.db").toString()
+
+    private fun message(text: String) =
+        ModelItem.of(ResponseItem.Message("user", listOf(ContentItem.InputText(text))))
+
+    private fun parse(raw: String) = ModelItem.fromJson(LlmJson.parseToJsonElement(raw).jsonObject)
+
+    private fun SessionContext.wireInput() = LlmJson.parseToJsonElement(input().toString())
+
+    @Test
+    fun `restart preserves calls without results and unmodeled response fields`() = runBlocking {
+        val first = SqliteSession("a", openDatabase(file))
+        val message = parse("""{"type":"message","role":"assistant","phase":null,"content":[{"type":"output_text","text":"OK","new":[1,null]}]}""")
+        val future = parse("""{"type":"future_item","data":{"nested":true}}""")
+        val call = ResponseItem.FunctionCall("call_1", "search", """{ "q": "hello" }""")
+        val output = listOf(message, future, ModelItem.of(call))
+        val batch = first.append(output)
+
+        val db = openDatabase(file)
+        val restored = SqliteSession("a", db)
+        val other = SqliteSession(agentId = "b", database = db)
+        val foreign = other.append(message("other agent"))
+        assertTrue(foreign.id > batch.last().id)
+        other.compact(foreign.id, message("other summary"))
+        assertEquals(2, other.history().size)
+        val items = restored.history().map { it.entry as ModelItem }
+        assertEquals("assistant", (items.first().decode() as ResponseItem.Message).role)
+        assertEquals(call, items.last().decode())
+        assertEquals(output.map { it.raw }, items.map { it.raw })
+        assertEquals(JsonArray(output.map { LlmJson.parseToJsonElement(it.raw) }), restored.context().wireInput())
+
+        val result = ResponseItem.FunctionCallOutput("call_1", """ok"}, {"type":"message"}""")
+        val saved = restored.append(ModelItem.of(result))
+        assertTrue(saved.id > foreign.id)
+        assertFailsWith<IllegalArgumentException> { restored.compact(foreign.id, message("wrong agent")) }
+        val history = first.history(after = batch[1].id)
+        assertEquals(listOf(batch.last().id, saved.id), history.map { it.id })
+        assertEquals(result, (history.last().entry as ModelItem).decode())
+        assertEquals(4, (first.context().wireInput() as JsonArray).size)
+    }
+
+    @Test
+    fun `a cutoff cannot strand a parallel call or hide one awaiting recovery`() = runBlocking {
+        val session = SqliteSession("a", openDatabase(file))
+        val summary = message("summary")
+        session.append(listOf("a", "b").map { ModelItem.of(ResponseItem.FunctionCall(it, "test", "{}")) })
+        session.append(ModelItem.of(ResponseItem.FunctionCallOutput("b", "ok")))
+        assertFailsWith<IllegalArgumentException> { session.compact(3, summary) }
+        session.append(ModelItem.of(ResponseItem.FunctionCallOutput("a", "ok")))
+        assertFailsWith<IllegalArgumentException> { session.compact(3, summary) }
+        session.compact(4, summary)
+        assertTrue(session.context().tail.isEmpty())
+    }
+
+    @Test
+    fun `compaction keeps the original tail and replaces the prior summary`() = runBlocking {
+        for (session in listOf(InMemorySession("a"), SqliteSession("a", openDatabase(file)))) {
+            val batch = session.append(listOf(message("a"), message("b"), message("c")))
+            session.compact(batch.first().id, message("summary 1"))
+            session.append(message("d"))
+            session.compact(batch[1].id, message("summary 2"))
+            val restored = if (session is SqliteSession) SqliteSession("a", openDatabase(file)) else session
+            val context = restored.context()
+            assertEquals(listOf(3L, 5L), context.tail.map { it.id })
+            val expected = listOf("summary 2", "c", "d").map { LlmJson.parseToJsonElement(message(it).raw) }
+            assertEquals(JsonArray(expected), context.wireInput())
+            assertEquals(3, restored.history(through = 3).size)
+            assertEquals(2, restored.history().count { it.entry is Compaction })
+            for (invalid in listOf(1L, 2L, 4L, 7L)) {
+                assertFailsWith<IllegalArgumentException> { restored.compact(invalid, message("invalid")) }
+            }
+            assertEquals(6, restored.history().size)
+        }
+    }
+}

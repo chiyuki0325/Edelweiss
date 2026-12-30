@@ -1,0 +1,106 @@
+package ink.chyk.edelweiss.agent.session
+
+import ink.chyk.edelweiss.agent.session.SessionEntry.Compaction
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
+import ink.chyk.edelweiss.llm.LlmJson
+import ink.chyk.edelweiss.llm.responses.ResponseItem
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonUnquotedLiteral
+import kotlinx.serialization.json.buildJsonArray
+
+/** [history] 按写入顺序回查， [context] 只取最新摘要和未被覆盖的条目。 */
+interface Session {
+    val agentId: String
+
+    suspend fun append(items: List<ModelItem>): List<SessionRecord>
+
+    suspend fun append(item: ModelItem): SessionRecord = append(listOf(item)).single()
+
+    suspend fun compact(through: Long, summary: ModelItem): SessionRecord
+
+    /** 读取 (after, through] 内的所有记录，包括已被压缩的原文。 */
+    suspend fun history(after: Long = 0, through: Long = Long.MAX_VALUE): List<SessionRecord>
+
+    suspend fun context(): SessionContext
+}
+
+/** 保留尾部条目的原始位置，供下一次选择压缩切点。 */
+class SessionContext internal constructor(
+    val compaction: Compaction?,
+    val tail: List<SessionRecord>,
+) {
+    /** 只构造请求的历史部分。调用方负责确认所选协议允许续接这些条目。 */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun input(): JsonArray = buildJsonArray {
+        compaction?.let { add(JsonUnquotedLiteral(it.summary.raw)) }
+        for (record in tail) {
+            add(JsonUnquotedLiteral((record.entry as ModelItem).raw))
+        }
+    }
+}
+
+@Serializable
+private data class CallHeader(val type: String, @SerialName("call_id") val callId: String? = null)
+
+/** 压缩不能掩盖仍待恢复的调用，也不能把调用和结果分到切点两侧。 */
+internal fun Compaction.validate(previous: Compaction?, prefix: List<SessionRecord>) {
+    require(through > (previous?.through ?: 0)) { "Compaction must advance the cutoff" }
+    require(prefix.lastOrNull()?.id == through) { "No model item at id $through" }
+    require(summary.decode() is ResponseItem.Message) { "Expected a summary message" }
+
+    val pending = mutableSetOf<String>()
+    for (record in prefix) {
+        val item = record.entry as ModelItem
+        val header = LlmJson.decodeFromString<CallHeader>(item.raw)
+        when (header.type) {
+            "function_call" -> require(pending.add(requireNotNull(header.callId))) {
+                "Duplicate pending call at id ${record.id}"
+            }
+            "function_call_output" -> require(pending.remove(header.callId)) {
+                "Unmatched tool result at id ${record.id}"
+            }
+        }
+    }
+    require(pending.isEmpty()) { "Compaction would cover pending calls: $pending" }
+}
+
+class InMemorySession(override val agentId: String) : Session {
+    private val mutex = Mutex()
+    private val records = mutableListOf<SessionRecord>()
+    private var latest: Compaction? = null
+
+    override suspend fun append(items: List<ModelItem>): List<SessionRecord> = mutex.withLock {
+        val batch = items.mapIndexed { index, item ->
+            SessionRecord(records.size.toLong() + index + 1, item)
+        }
+        records.addAll(batch)
+        batch
+    }
+
+    override suspend fun compact(through: Long, summary: ModelItem): SessionRecord = mutex.withLock {
+        val entry = Compaction(through, summary)
+        entry.validate(latest, modelItems(through))
+        val record = SessionRecord(records.size + 1L, entry)
+        records.add(record)
+        latest = entry
+        record
+    }
+
+    override suspend fun history(after: Long, through: Long) = mutex.withLock {
+        records.filter { it.id > after && it.id <= through }
+    }
+
+    override suspend fun context() = mutex.withLock {
+        SessionContext(latest, modelItems(Long.MAX_VALUE))
+    }
+
+    private fun modelItems(through: Long): List<SessionRecord> {
+        val cutoff = latest?.through ?: 0L
+        return records.filter { it.id > cutoff && it.id <= through && it.entry is ModelItem }
+    }
+}
