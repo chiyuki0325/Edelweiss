@@ -11,7 +11,9 @@ import ink.chyk.edelweiss.database.tables.SessionEntriesTable as Entries
 import ink.chyk.edelweiss.llm.LlmJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -43,8 +45,8 @@ class SqliteSession(
     override suspend fun append(items: List<ModelItem>): List<SessionRecord> =
         if (items.isEmpty()) emptyList() else inTransaction { insert(items) }
 
-    override suspend fun compact(through: Long, summary: ModelItem): SessionRecord = inTransaction {
-        val entry = Compaction(through, summary)
+    override suspend fun compact(through: Long, replacement: List<ModelItem>): SessionRecord = inTransaction {
+        val entry = Compaction(through, replacement)
         val previous = latestCompaction()
         entry.validate(previous, read(previous?.through ?: 0L, through, onlyModelItems = true))
         insert(listOf(entry)).single()
@@ -63,7 +65,7 @@ class SqliteSession(
                     row[Entries.type] = COMPACTED
                     row[Entries.payload] = buildJsonObject {
                         put("through", entry.through)
-                        put("summary", LlmJson.parseToJsonElement(entry.summary.raw))
+                        put("replacement", JsonArray(entry.replacement.map { LlmJson.parseToJsonElement(it.raw) }))
                     }.toString()
                 }
             }
@@ -110,7 +112,7 @@ class SqliteSession(
         val data = LlmJson.parseToJsonElement(payload).jsonObject
         return Compaction(
             data.getValue("through").jsonPrimitive.long,
-            ModelItem.fromJson(data.getValue("summary").jsonObject),
+            data.getValue("replacement").jsonArray.map { ModelItem.fromJson(it.jsonObject) },
         )
     }
 

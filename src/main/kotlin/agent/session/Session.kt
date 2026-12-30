@@ -28,7 +28,7 @@ interface Session {
         return append(output.map { ModelItem.fromJson(it, modelName) })
     }
 
-    suspend fun compact(through: Long, summary: ModelItem): SessionRecord
+    suspend fun compact(through: Long, replacement: List<ModelItem>): SessionRecord
 
     /** 读取 (after, through] 内的所有记录，包括已被压缩的原文。 */
     suspend fun history(after: Long = 0, through: Long = Long.MAX_VALUE): List<SessionRecord>
@@ -51,7 +51,7 @@ class SessionContext internal constructor(
     /** 只构造请求的历史部分。调用方负责确认所选协议允许续接这些条目。 */
     @OptIn(ExperimentalSerializationApi::class)
     fun input(): JsonArray = buildJsonArray {
-        compaction?.let { add(JsonUnquotedLiteral(it.summary.raw)) }
+        compaction?.replacement?.forEach { add(JsonUnquotedLiteral(it.raw)) }
         for (record in tail) {
             add(JsonUnquotedLiteral((record.entry as ModelItem).raw))
         }
@@ -65,7 +65,9 @@ private data class ItemHeader(val type: String, @SerialName("call_id") val callI
 internal fun Compaction.validate(previous: Compaction?, prefix: List<SessionRecord>) {
     require(through > (previous?.through ?: 0)) { "Compaction must advance the cutoff" }
     require(prefix.lastOrNull()?.id == through) { "No model item at id $through" }
-    require(summary.decode() is ResponseItem.Message) { "Expected a summary message" }
+    require(replacement.isNotEmpty() && replacement.all { it.decode() is ResponseItem.Message }) {
+        "Expected one or more messages for the replacement prefix"
+    }
 
     val pending = mutableSetOf<String>()
     for (record in prefix) {
@@ -96,8 +98,8 @@ class InMemorySession(override val agentId: String) : Session {
         batch
     }
 
-    override suspend fun compact(through: Long, summary: ModelItem): SessionRecord = mutex.withLock {
-        val entry = Compaction(through, summary)
+    override suspend fun compact(through: Long, replacement: List<ModelItem>): SessionRecord = mutex.withLock {
+        val entry = Compaction(through, replacement)
         entry.validate(latest, modelItems(through))
         val record = SessionRecord(records.size + 1L, entry)
         records.add(record)

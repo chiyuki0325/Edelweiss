@@ -32,7 +32,9 @@ sealed interface SessionEntry {
     }
 
     /** [through] 是摘要覆盖的最后一个条目位置，摘要可在保留的尾部之后才写入。 */
-    data class Compaction(val through: Long, val summary: ModelItem) : SessionEntry
+    class Compaction(val through: Long, replacement: List<ModelItem>) : SessionEntry {
+        val replacement = replacement.toList()
+    }
 }
 
 data class SessionRecord(val id: Long, val entry: SessionEntry)

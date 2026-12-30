@@ -43,7 +43,7 @@ class SessionTest {
         val other = SqliteSession(agentId = "b", database = db)
         val foreign = other.append(message("other agent"))
         assertTrue(foreign.id > batch.last().id)
-        other.compact(foreign.id, message("other summary"))
+        other.compact(foreign.id, listOf(message("other summary")))
         assertEquals(2, other.history().size)
         val items = restored.history().map { it.entry as ModelItem }
         assertEquals("assistant", (items.first().decode() as ResponseItem.Message).role)
@@ -54,7 +54,7 @@ class SessionTest {
         val result = ResponseItem.FunctionCallOutput("call_1", """ok"}, {"type":"message"}""")
         val saved = restored.append(ModelItem.of(result))
         assertTrue(saved.id > foreign.id)
-        assertFailsWith<IllegalArgumentException> { restored.compact(foreign.id, message("wrong agent")) }
+        assertFailsWith<IllegalArgumentException> { restored.compact(foreign.id, listOf(message("wrong agent"))) }
         val history = first.history(after = batch[1].id)
         assertEquals(listOf(batch.last().id, saved.id), history.map { it.id })
         assertEquals(result, (history.last().entry as ModelItem).decode())
@@ -89,10 +89,10 @@ class SessionTest {
         val summary = message("summary")
         session.append(listOf("a", "b").map { ModelItem.of(ResponseItem.FunctionCall(it, "test", "{}")) })
         session.append(ModelItem.of(ResponseItem.FunctionCallOutput("b", "ok")))
-        assertFailsWith<IllegalArgumentException> { session.compact(3, summary) }
+        assertFailsWith<IllegalArgumentException> { session.compact(3, listOf(summary)) }
         session.append(ModelItem.of(ResponseItem.FunctionCallOutput("a", "ok")))
-        assertFailsWith<IllegalArgumentException> { session.compact(3, summary) }
-        session.compact(4, summary)
+        assertFailsWith<IllegalArgumentException> { session.compact(3, listOf(summary)) }
+        session.compact(4, listOf(summary))
         assertTrue(session.context("test").tail.isEmpty())
     }
 
@@ -100,18 +100,18 @@ class SessionTest {
     fun `compaction keeps the original tail and replaces the prior summary`() = runBlocking {
         for (session in listOf(InMemorySession("a"), SqliteSession("a", openDatabase(file)))) {
             val batch = session.append(listOf(message("a"), message("b"), message("c")))
-            session.compact(batch.first().id, message("summary 1"))
+            session.compact(batch.first().id, listOf(message("summary 1")))
             session.append(message("d"))
-            session.compact(batch[1].id, message("summary 2"))
+            session.compact(batch[1].id, listOf(message("meta"), message("summary 2")))
             val restored = if (session is SqliteSession) SqliteSession("a", openDatabase(file)) else session
             val context = restored.context("test")
             assertEquals(listOf(3L, 5L), context.tail.map { it.id })
-            val expected = listOf("summary 2", "c", "d").map { LlmJson.parseToJsonElement(message(it).raw) }
+            val expected = listOf("meta", "summary 2", "c", "d").map { LlmJson.parseToJsonElement(message(it).raw) }
             assertEquals(JsonArray(expected), context.wireInput())
             assertEquals(3, restored.history(through = 3).size)
             assertEquals(2, restored.history().count { it.entry is Compaction })
             for (invalid in listOf(1L, 2L, 4L, 7L)) {
-                assertFailsWith<IllegalArgumentException> { restored.compact(invalid, message("invalid")) }
+                assertFailsWith<IllegalArgumentException> { restored.compact(invalid, listOf(message("invalid"))) }
             }
             assertEquals(6, restored.history().size)
         }
