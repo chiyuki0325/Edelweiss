@@ -348,7 +348,7 @@ data class SendMessageToolConfig(
 /**
  * 聊天的拟人化写作控制配置。
  *
- * 发送后滑动窗口启发式与 `<human-likeness>` 尾部提示词反馈出自
+ * 发送后滑动窗口启发式与 `<human-likeness>` 软反馈出自
  * https://github.com/Menci/Cahciua （旧 Edelweiss 的上游）；
  * 防御性写作审查在本轮有受托工作时跳过，单次运行最多拦截一次。
  */
@@ -544,7 +544,6 @@ data class ModelConfig(
     val apiKey: String,
     val model: String,
     val apiFormat: ModelApiFormat = ModelApiFormat.RESPONSES,
-    val useDeveloperRole: Boolean = true,
     val maxImagesAllowed: Int? = null,
     val timeoutSec: Long? = null,
     val maxConcurrency: Int? = null,
@@ -576,7 +575,6 @@ data class ModelConfig(
                 "apiBaseUrl=$apiBaseUrl, " +
                 "apiKey=***, " +
                 "model=$model, " +
-                "useDeveloperRole=$useDeveloperRole, " +
                 "maxImagesAllowed=$maxImagesAllowed, " +
                 "timeoutSec=$timeoutSec, " +
                 "maxConcurrency=$maxConcurrency, " +

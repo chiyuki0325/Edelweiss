@@ -237,7 +237,6 @@ models:
     openai:
       apiBaseUrl: "https://api.openai.com/v1"
       apiKey: "${OPENAI_API_KEY}"
-      # useDeveloperRole: true  # 关闭时以 user 角色发送 developer 指令。
       timeoutSec: 120  # 不写则永不超时
       maxConcurrency: 3
 

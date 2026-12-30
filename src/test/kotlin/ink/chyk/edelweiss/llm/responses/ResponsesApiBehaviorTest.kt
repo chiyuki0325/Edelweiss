@@ -594,19 +594,15 @@ class ResponsesApiBehaviorTest {
     }
 
     @Test
-    fun `developer instructions respect the model setting without changing user roles`() {
-        for ((override, expected) in listOf(null to "developer", false to "user")) {
-            withResponsesApi(completeRefusal("ok"), override) { api, bodies ->
-                api.execute(LlmCall(JsonArray(listOf(user("question"), inputMessage("developer", "instruction").toJson())))).toList()
-                val messages = bodies.single().getValue("input").jsonArray
-                assertEquals(listOf("user", expected), messages.map { it.jsonObject.getValue("role").jsonPrimitive.content })
-            }
+    fun `developer instructions retain their role and position after user input`() =
+        withResponsesApi(completeRefusal("ok")) { api, bodies ->
+            val input = JsonArray(listOf(user("question"), inputMessage("developer", "instruction").toJson()))
+            api.execute(LlmCall(input)).toList()
+            assertEquals(input, bodies.single().getValue("input").jsonArray)
         }
-    }
 
     private fun withResponsesApi(
         response: String,
-        developerRole: Boolean? = null,
         toolChoice: ToolChoice? = null,
         block: suspend (ResponsesApi, List<JsonObject>) -> Unit,
     ) {
@@ -630,8 +626,8 @@ class ResponsesApiBehaviorTest {
                     apiBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
                     apiKey = "test-key",
                     model = "test-model",
-                ).let { if (developerRole == null) it else it.copy(useDeveloperRole = developerRole) }
-                    .copy(toolChoice = toolChoice),
+                    toolChoice = toolChoice,
+                ),
                 transport = SseHttpTransport(client),
                 json = json,
             )

@@ -161,7 +161,7 @@ class ResponsesApi(
         if (model.extraBody?.containsKey("store") != true) {
             put("store", false)
         }
-        put("input", if (model.useDeveloperRole) call.input else userInstructions(call.input))
+        put("input", call.input)
         call.system?.let { put("instructions", it) }
         if (call.tools.isNotEmpty()) {
             put("tools", toolsAsResponsesJson(call.tools))
@@ -172,17 +172,6 @@ class ResponsesApi(
             else -> Unit
         }
         put("stream", true)
-    }
-
-    private fun userInstructions(input: JsonArray): JsonArray = buildJsonArray {
-        for (element in input) {
-            val item = element as? JsonObject ?: json.parseToJsonElement(element.jsonPrimitive.content).jsonObject
-            if (item.string("role") == "developer") {
-                add(JsonObject(item + ("role" to JsonPrimitive("user"))))
-            } else {
-                add(element)
-            }
-        }
     }
 }
 
