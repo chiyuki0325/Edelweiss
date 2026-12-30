@@ -98,17 +98,7 @@ class ChatTimeline(
     }
 
     private fun put(node: ChatNode) {
-        val targetId = when (node) {
-            is ChatNode.Message -> node.message.replyToMessageId
-            is ChatNode.MessageEdited -> node.messageId
-            is ChatNode.MessageDeleted -> node.messageId
-            is ChatNode.Reaction -> node.reaction.messageId
-            is ChatNode.Service -> (node.service.action as? ChatServiceAction.MessagePinned)?.messageId
-            else -> null
-        }
-        // 条目在历史锁外渲染，引用目标可能已经被压缩。
-        val targetSeq = targetId?.let(originals::get)
-        nodes[node.seq] = Entry(node, renderer, messageIds, targetSeq)
+        nodes[node.seq] = Entry(node, renderer, messageIds)
         when (node) {
             is ChatNode.Message -> originals[node.message.messageId] = node.seq
             is ChatNode.BlockedMessage -> originals[node.messageId] = node.seq
@@ -219,9 +209,8 @@ class ChatTimeline(
         val node: ChatNode,
         private val renderer: ChatRenderer,
         private val messageIds: MessageIdMapper,
-        private val targetSeq: Long?,
     ) : TimelineEntry {
         override val seq = node.seq
-        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOfNotNull(renderer.render(node, messageIds, targetSeq))
+        override fun toMessages(renderMetadata: WorkMetadataRenderer): List<LlmMessage> = listOfNotNull(renderer.render(node, messageIds))
     }
 }

@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.database.tables.AgentRunsTable
 import ink.chyk.edelweiss.database.tables.AgentStepsTable
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
+import ink.chyk.edelweiss.database.tables.ChatMessagesTable
 import ink.chyk.edelweiss.database.tables.ChatTimelineTable
 import ink.chyk.edelweiss.database.tables.ChatUsersTable
 import ink.chyk.edelweiss.database.tables.ChatsTable
@@ -53,6 +54,7 @@ fun openDatabase(
         SchemaUtils.create(
             ClockTable,
             ChatEventsTable,
+            ChatMessagesTable,
             ChatsTable,
             ChatUsersTable,
             ChatTimelineTable,

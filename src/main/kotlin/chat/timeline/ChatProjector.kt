@@ -1,33 +1,40 @@
 package ink.chyk.edelweiss.chat.timeline
 
-import ink.chyk.edelweiss.chat.model.ChatAttachment
-import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.persistence.ArchivedChatEvent
 
 class ChatProjector(private val nextSeq: () -> Long) {
-    fun project(event: ChatEvent, timeline: ChatTimeline, readUpToSeq: Long): ChatMutation {
+    fun project(archive: ArchivedChatEvent, timeline: ChatTimeline, readUpToSeq: Long): ChatMutation =
+        project(archive.event, timeline, readUpToSeq, archive)
+
+    fun project(
+        event: ChatEvent, timeline: ChatTimeline, readUpToSeq: Long,
+        archive: ArchivedChatEvent? = null,
+    ): ChatMutation {
         require(event.chatId == timeline.chatId)
         val at = event.receivedAt
         val time = event.occurredAt
         return when (val payload = event.payload) {
-            is ChatEventPayload.Message -> message(event, timeline, payload)
+            is ChatEventPayload.Message -> message(event, timeline, payload, archive)
             is ChatEventPayload.BlockedMessage ->
                 if (timeline.original(payload.messageId) != null) ChatMutation()
-                else ChatMutation(listOf(ChatNode.BlockedMessage(nextSeq(), at, time, payload.messageId)))
-            is ChatEventPayload.Edit -> edit(event, timeline, payload, readUpToSeq)
+                else ChatMutation(listOf(ChatNode.BlockedMessage(nextSeq(), at, time, payload.messageId, archive?.messageRowId)))
+            is ChatEventPayload.Edit -> edit(event, timeline, payload, readUpToSeq, archive)
             is ChatEventPayload.Delete -> change(timeline, payload.messageId, readUpToSeq,
                 replace = { it.copy(deletedAt = it.deletedAt ?: time) },
-                append = { ChatNode.MessageDeleted(nextSeq(), at, time, payload.messageId) },
+                append = { ChatNode.MessageDeleted(nextSeq(), at, time, payload.messageId, archive?.messageRowId) },
             )
-            is ChatEventPayload.Reaction -> ChatMutation(listOf(ChatNode.Reaction(nextSeq(), at, time, payload)))
+            is ChatEventPayload.Reaction -> ChatMutation(listOf(ChatNode.Reaction(nextSeq(), at, time, payload, archive?.targetRowId)))
             is ChatEventPayload.Service -> {
                 val action = payload.action
-                val pinned = (action as? ChatServiceAction.MessagePinned)?.let { timeline.currentMessage(it.messageId) }
+                val pinned = if (archive != null) archive.preview else {
+                    (action as? ChatServiceAction.MessagePinned)?.let { timeline.currentMessage(it.messageId) }
+                }
                 ChatMutation(
-                    appended = listOf(ChatNode.Service(nextSeq(), at, time, payload, pinned)),
+                    appended = listOf(ChatNode.Service(nextSeq(), at, time, payload, pinned, archive?.targetRowId)),
                     title = (action as? ChatServiceAction.ChatRenamed)?.newTitle,
                 )
             }
@@ -56,6 +63,7 @@ class ChatProjector(private val nextSeq: () -> Long) {
         timeline: ChatTimeline,
         payload: ChatEventPayload.Edit,
         readUpToSeq: Long,
+        archive: ArchivedChatEvent?,
     ): ChatMutation {
         val original = timeline.original(payload.messageId)
         if (original is ChatNode.BlockedMessage) return ChatMutation()
@@ -66,19 +74,16 @@ class ChatProjector(private val nextSeq: () -> Long) {
             isMyself = isMyself,
             isSelfSent = isSelfSent,
         )
-        val previous = when (val latest = timeline.latestChange(payload.messageId)) {
-            is ChatNode.MessageEdited -> latest.attachments
-            null -> (original as? ChatNode.Message)?.message?.attachments
-            else -> null
-        }
-        val edited = payload.keepAttachmentSlots(previous)
         val change = change(timeline, payload.messageId, readUpToSeq,
             replace = { node ->
-                node.copy(message = node.message.copy(content = edited.content, attachments = edited.attachments))
+                node.copy(
+                    message = node.message.copy(content = payload.content, attachments = payload.attachments),
+                    contentEventId = archive?.eventId,
+                )
             },
             append = {
                 ChatNode.MessageEdited(nextSeq(), event.receivedAt, event.occurredAt, payload.messageId,
-                    edited.content, edited.attachments, payload.sender)
+                    payload.content, payload.attachments, payload.sender, archive?.eventId, archive?.messageRowId)
             },
         )
         return change.copy(
@@ -87,36 +92,11 @@ class ChatProjector(private val nextSeq: () -> Long) {
         )
     }
 
-    // 正文按新版本排版，已展示给模型的 file-id 仍指向原来的媒体。删除留下的空位不再分配。
-    private fun ChatEventPayload.Edit.keepAttachmentSlots(previous: List<ChatAttachment?>?): ChatEventPayload.Edit {
-        if (previous.isNullOrEmpty()) return this
-        if (previous.none { it == null || it.mediaKey != null } && attachments.none { it?.mediaKey != null }) return this
-
-        val slots = MutableList<ChatAttachment?>(previous.size) { null }
-        val indices = attachments.map { attachment ->
-            val key = attachment?.mediaKey
-            // 同一张图可能出现多次，每个旧位置只能匹配一次。
-            val old = if (key == null) null else previous.indices.firstOrNull { i ->
-                slots[i] == null && previous[i]?.mediaKey == key
-            }
-            if (old != null) {
-                slots[old] = attachment
-                old
-            } else {
-                slots.add(attachment)
-                slots.lastIndex
-            }
-        }
-        val rewritten = content.map { node ->
-            if (node is ChatContent.AttachmentRef) node.copy(index = indices[node.index]) else node
-        }
-        return copy(content = rewritten, attachments = slots)
-    }
-
     private fun message(
         event: ChatEvent,
         timeline: ChatTimeline,
         message: ChatEventPayload.Message,
+        archive: ArchivedChatEvent?,
     ): ChatMutation {
         val original = timeline.original(message.messageId)
         if (original != null) {
@@ -142,7 +122,9 @@ class ChatProjector(private val nextSeq: () -> Long) {
             add(
                 ChatNode.Message(
                     nextSeq(), event.receivedAt, event.occurredAt, message,
-                    message.replyToMessageId?.let(timeline::currentMessage),
+                    if (archive != null) archive.preview else message.replyToMessageId?.let(timeline::currentMessage),
+                    messageRowId = archive?.messageRowId, contentEventId = archive?.eventId,
+                    targetRowId = archive?.targetRowId,
                 ),
             )
         }

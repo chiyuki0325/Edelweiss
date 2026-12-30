@@ -6,13 +6,13 @@
 
 ![入站归档与事后取回](images/download-attachment-sequence.svg)
 
-上半段是入站当下：平台 client 按自己的归档范围下载附件字节并写进 `MediaCache`，再把带 `mediaId` 的事件入库；不归档的附件保留平台引用。下半段是模型事后调用 `download_attachment`：先按 `(chatId, messageId)` 从事件库取出附件记录，先按 `mediaId` 从缓存捞原始 blob，捞不回再按 `fileRef` 去平台现取。
+上半段是入站当下：平台 client 按自己的归档范围下载附件字节并写进 `MediaCache`，再把带 `mediaId` 的事件入库；不归档的附件保留平台引用。下半段是模型事后调用 `download_attachment`：按 `(chatId, eventId)` 从事件库取出附件记录，再按 `mediaId` 从缓存捞原始 blob，捞不回再按 `fileRef` 去平台现取。
 
 ## 术语
 
 **FileId**
 
-模型看到的附件标识，也是 `download_attachment` 的 `file_id` 入参。形态是 `messageId:index`，指向消息当前投影中下标为 `index` 的附件。它不带 chatId，只在当前会话的 chat 内有意义。
+模型看到的附件标识，也是 `download_attachment` 的 `file_id` 入参。形态是 `eventId:index`。`eventId` 是提供这版正文的 `chat_events.id`，`index` 是该事件中从零开始的附件下标。编辑和撤回后，原标识仍指向当时的附件。它不带 chatId，只在当前会话的 chat 内有意义。
 
 **messageId**
 
@@ -20,7 +20,7 @@
 
 **fileRef**
 
-平台下载引用，随附件记录一起持久化。它是一个 `JsonObject`，平台适配器负责解析下载坐标。投影器只比较可选的 `mediaKey`，用它识别编辑前后保留的媒体。为 null 表示没有可用的平台引用。
+平台下载引用，随附件记录一起持久化。它是一个 `JsonObject`，平台适配器负责解析下载坐标。Telegram 用 `mediaKey` 核对平台媒体身份。为 null 表示没有可用的平台引用。
 
 **mediaId**
 
@@ -49,16 +49,16 @@
 
 ```json
 // Telegram，chatId 是不带 telegram: 前缀的原始值
-{"chatId": "-100123", "messageId": "456", "fileSize": 12345}
+{"chatId": "-100123", "messageId": "456", "mediaKey": "document:123", "fileSize": 12345}
 // Telegram 富消息中的照片
 {"chatId": "-100123", "messageId": "789", "mediaKey": "photo:123456", "fileSize": 12345}
 // OneBot
 {"file": "…", "url": "…", "messageId": "…", "fileSize": "…"}
 ```
 
-Telegram 普通消息按聊天和消息 ID 回取。富消息中图片的位置可以变化，回取时还要匹配媒体本身的 ID。`fileSize` 是桥接端从 Bot API 的 `file_size` 或 Teleproto 的 `size` 带过来的，只用来判断入站要不要归档。OneBot 的四个字段各有用处：`file` 是 NapCat 进程内的句柄，`url` 是入站解析消息时当场签的地址，两者都留着，句柄在 NapCat 没重启时能让 QQ 内核重新下载，url 在没过期时能直接下；`messageId` 用来在句柄失效后重新解析这条消息，`fileSize` 用来在重新解析出来的段里认出这个附件，也用来判断入站要不要归档。所有类型共用这一个形状。
+Telegram 普通附件和富文本内嵌附件都按媒体标识回取。`fileSize` 是桥接端从 Bot API 的 `file_size` 或 Teleproto 的 `size` 带过来的，只用来判断入站要不要归档。OneBot 的四个字段各有用处：`file` 是 NapCat 进程内的句柄，`url` 是入站解析消息时当场签的地址，两者都留着，句柄在 NapCat 没重启时能让 QQ 内核重新下载，url 在没过期时能直接下；`messageId` 用来在句柄失效后重新解析这条消息，`fileSize` 用来在重新解析出来的段里认出这个附件，也用来判断入站要不要归档。所有类型共用这一个形状。
 
-群里发的文件除了 `group_upload` notice，还会作为普通 message 事件到达，所以照样有 `messageId:index` 句柄。
+群里发的文件除了 `group_upload` notice，还会作为普通 message 事件到达，所以照样有 `eventId:index` 句柄。
 
 `ChatAttachment` 因此不需要为每个平台加一列。代价是 `fileRef` 没有编译期结构，形状不对时到下载那一刻才报错。
 
@@ -80,7 +80,7 @@ QQ 的平台回退全都压在 NapCat 进程内的两张表上。一张管消息
 - 归档由 `InboundMediaProcessor` 承担，与识图解耦：不依赖 chat 的识图配置，也不限图片和动图。`ChatAttachment.imageId` 改名 `mediaId`，因为归档范围不再只有图片。
 - 归档范围由各平台 client 声明的 `archive` 谓词决定，因为「事后还取不取得到」是平台性质：
   - OneBot 归档全部类型：图片、贴纸、动图、语音、视频、文件，含群文件。群文件的平台回退同样依赖 NapCat 进程内的句柄，重启后没有路。入站只归档不超过 20M 的附件：归档要等 NapCat 把文件下到它自己的机器上再分块推回来，而入站是同步等着的，更大的留到模型要的时候按需取。拿不到大小的附件照常归档。归档整段回退最多等 5 分钟，超时按归档失败处理，不阻塞入站。
-  - Telegram 归档图片系（`PHOTO` / `STICKER` / `ANIMATION`），同样不超过 20M，拿不到大小的照常归档；视频、语音和附件在服务端持久保存，事后按消息回取即可，入站不再下载一遍。
+  - Telegram 归档图片系（`PHOTO` / `STICKER` / `ANIMATION`），同样不超过 20M，拿不到大小的照常归档；视频、语音和文档留待使用时向平台请求。
 - 视频入站不抽帧描述：抽帧只服务动图和动态贴纸，视频要原文件时由 `download_attachment` 取回。
 - 归档成功后不清 `fileRef`：归档本质上是临时的，字节按 TTL 清理，`fileRef` 是长期的平台坐标，缓存被清理后还要靠它回平台再取一次。
 - 归档失败不阻塞入站：事件照常入库，附件没有 `mediaId`，`fileRef` 保留。归档影响的是将来的可取回性，不是模型现在读到的内容，不值得为它丢掉整条消息；保留引用是因为之后 `download_attachment` 还能拿它再试一次。
@@ -89,7 +89,7 @@ QQ 的平台回退全都压在 NapCat 进程内的两张表上。一张管消息
 
 归档完成后事件入库，附件记录随 `ChatEventPayload` 一起存在 `chat_events.payload` 里。`ChatEventsTable` 已有 `chat_id` 列和 `(chat_id, message_id)` 复合索引。
 
-`ChatRenderer` 只在 `mediaId != null || fileRef != null` 时渲染 `file-id="messageId:index"`，`index` 是该消息附件列表里的下标。两者都为空说明这个附件入站时既没归档成功、也没有可用的平台引用（比如 OneBot 只给了 `base64://`），模型看到附件存在但拿不到句柄，不会去下载一个注定失败的东西。
+`ChatRenderer` 只在 `mediaId != null || fileRef != null` 时渲染 `file-id="eventId:index"`，`index` 是该消息附件列表里的下标。两者都为空说明这个附件入站时既没归档成功、也没有可用的平台引用（比如 OneBot 只给了 `base64://`），模型看到附件存在但拿不到句柄，不会去下载一个注定失败的东西。
 
 `fileRef` 本身不进上下文：它体积不可控（OneBot 的 `base64://…` 是整段），可能带凭据（带 `rkey` 的 URL），而且 OneBot 的引用本身不可靠。
 
@@ -103,13 +103,11 @@ file_id   string  必填  "The file-id of an attachment in the chat."
 path      string  必填  "Destination file path in the workspace."
 ```
 
-校验：按最后一个 `:` 切分，`messageId` 非空，`index` 是不小于 0 的整数。
+`eventId` 必须是正整数，`index` 必须是非负整数。
 
 ### 2. 解析
 
-`ChatEventRepository.loadMessageAttachments(chatId, messageId)`：读取该消息最新投影的附件列表。工具按 `index` 取附件，消息已撤回、下标越界或该位置已清空时返回错误。
-
-查询带 chatId，因为 `messageId` 跨 chat 可能重复。
+`ChatEventRepository.attachment(chatId, eventId, index)` 从当前聊天的原消息或编辑事件中读取指定附件。其他聊天的事件、已拉黑用户的附件和越界下标均不可用。
 
 解析只查我们自己的事件库，不向平台按 id 重取消息，原因见「归档」一节。平台回退里的「重解析消息」是取字节那一步的事，不影响这里。
 
@@ -133,7 +131,7 @@ ChatAttachment
 
 缓存捞不回时按 `fileRef` 去平台现取：
 
-- **Telegram**：取 `chatId` 和 `messageId` 调桥接端。桥接端先试 Bot fileId，再回退 userbot 按消息回取。富消息的两条路径都按 `mediaKey` 匹配，找不到目标就报错。
+- **Telegram**：取 `chatId` 和 `messageId` 调桥接端。桥接端先试 Bot fileId，再回退 userbot 按消息回取。两条路径都按 `mediaKey` 匹配。已知内容哈希时校验回取的字节。旧记录既无媒体标识也无哈希时，拒绝按消息 ID 回取。
 - **OneBot**，三步，按顺序试：
   1. **句柄**。用 `fileRef` 里的 `file` 调 `download_file_stream`；语音用 `download_file_record_stream` 并带 `out_format=mp3`，不在 Edelweiss 里解析 silk。流式 action（`download_file_stream` / `_record_stream` / `_image_stream`）的解析逻辑和 `get_file` 一样，只是把 NapCat 下到的文件按 base64 分块推回来。NapCat 和 Edelweiss 默认不在同一台机器，所以不走它返回的本机路径。传输层按 echo 收集分片：`data.type` 是 `stream` 时先攒着，是 `response` 时才结案，并核对分片总字节数。
   2. **重解析消息**。调 `get_msg(message_id)` 把消息捞回来重新解析，拿到新的句柄和 url，回到第 1 步。图片和文件按 `file` 认出是哪一段，语音和视频按段类型和 `file_size` 认，命中 0 段或多段都放弃这一步。句柄被挤掉或过期时它还能救；NapCat 重启后它和第 1 步一起断。
@@ -157,7 +155,7 @@ HTTP 下载逻辑抽成 `downloadUrl(url)`，各路线共用。失败的异常�
 
 | 旧花 | 本设计 |
 |---|---|
-| file-id 三种形态：Telegram `messageId:index`、OneBot `ob:`+base64、`telegram://` Instant View 图片 | 统一 `messageId:index` |
+| file-id 三种形态：Telegram `messageId:index`、OneBot `ob:`+base64、`telegram://` Instant View 图片 | 统一 `eventId:index` |
 | 平台引用是字符串，靠前缀约定和正则解析 | 平台引用是 `JsonObject`，结构由 adapter 定义 |
 | 查库拿附件后直接向平台下载 | 先向 `MediaCache` 捞，捞不回再向平台现取 |
 | OneBot 引用过期后彻底失败 | 入站归档；事后先读本地缓存，捞不回再按 `fileRef` 回平台 |

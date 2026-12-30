@@ -168,12 +168,12 @@ class HistoryQueryEnvironment(
     }
 
     private fun registerFunctions(connection: Connection) {
-        if (messageIds != null && messageIds.usesSequence) {
+        if (messageIds != null && messageIds.usesShortIds) {
             Function.create(connection, "_ed_message_id", object : Function() {
                 override fun xFunc() {
                     if (value_type(0) == SQLITE_NULL) return result()
-                    val seq = if (value_type(1) == SQLITE_NULL) null else value_long(1)
-                    result(messageIds.modelVisibleId(value_text(0), seq))
+                    val rowId = if (value_type(1) == SQLITE_NULL) null else value_long(1)
+                    result(messageIds.modelVisibleId(value_text(0), rowId))
                 }
             }, 2)
         }
@@ -270,6 +270,9 @@ class HistoryQueryEnvironment(
             val chatInner = randomName()
             val usersInner = randomName()
             mappings += ViewMapping("chat_timeline", chatInner, "chat_timeline")
+            if (messageIds?.usesShortIds == true) {
+                mappings += ViewMapping("chat_timeline", chatInner, "chat_messages")
+            }
             mappings += ViewMapping("chat_users", usersInner, "chat_users")
             executeDdl(connection, "CREATE TEMP VIEW \"$chatInner\" AS ${chatTimelineInnerSql(currentChatId)}")
             executeDdl(connection, "CREATE TEMP VIEW \"$usersInner\" AS ${chatUsersInnerSql(currentChatId)}")
@@ -366,20 +369,15 @@ class HistoryQueryEnvironment(
     }
 
     private fun chatTimelineInnerSql(chatId: String): String {
-        val short = messageIds?.usesSequence == true
+        val short = messageIds?.usesShortIds == true
         fun visibleId(column: String): String {
             if (!short) return column
-            val original = """
-                (SELECT o.seq FROM main.chat_timeline o
-                 WHERE o.chat_id = main.chat_timeline.chat_id
-                   AND o.message_id = main.chat_timeline.$column
-                   AND o.kind IN ('message', 'blocked_message') AND o.seq < main.chat_timeline.seq
-                 ORDER BY o.seq DESC LIMIT 1)
+            val rowId = """
+                (SELECT m.id FROM main.chat_messages m
+                 WHERE m.chat_id = main.chat_timeline.chat_id
+                   AND m.platform_message_id = main.chat_timeline.$column)
             """.trimIndent()
-            val seq = if (column == "message_id") {
-                "CASE WHEN kind IN ('message', 'blocked_message') THEN seq ELSE $original END"
-            } else original
-            return "CASE WHEN $column IS NOT NULL THEN _ed_message_id($column, $seq) END AS $column"
+            return "CASE WHEN $column IS NOT NULL THEN _ed_message_id($column, $rowId) END AS $column"
         }
         return "SELECT seq, kind, occurred_at_ns, ${visibleId("message_id")}, sender_id, sender_name, " +
             "sender_username, sender_is_bot, ${visibleId("reply_to_message_id")}, text, ext FROM main.chat_timeline " +

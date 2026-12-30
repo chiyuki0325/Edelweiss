@@ -43,23 +43,24 @@ class ChatRenderer(
         return LlmMessage.User(listOf(LlmInputContent.Text("<user-profile ${attrs.joinToString(" ")}/>")))
     }
 
-    fun render(node: ChatNode, ids: MessageIdMapper, targetSeq: Long?): LlmMessage.User? {
-        fun targetId(id: String) = ids.modelVisibleId(id, targetSeq)
+    fun render(node: ChatNode, ids: MessageIdMapper): LlmMessage.User? {
+        val targetRowId = node.targetRowId
+        fun targetId(id: String) = ids.modelVisibleId(id, targetRowId)
         fun text(value: String) = listOf(LlmInputContent.Text(value))
         val content = when (node) {
             is ChatNode.Message -> {
                 if (node.message.isSelfSent) return null
                 renderMessage(
                     node,
-                    ids.modelVisibleId(node.message.messageId, node.seq),
+                    ids.modelVisibleId(node.message.messageId, node.messageRowId),
                     node.message.replyToMessageId?.let(::targetId),
                 )
             }
             is ChatNode.MessageEdited -> renderEdited(node, targetId(node.messageId))
             is ChatNode.MessageDeleted -> text(renderDeleted(node, targetId(node.messageId)))
-            is ChatNode.BlockedMessage -> text(renderBlocked(node, ids.modelVisibleId(node.messageId, node.seq)))
+            is ChatNode.BlockedMessage -> text(renderBlocked(node, ids.modelVisibleId(node.messageId, node.messageRowId)))
             is ChatNode.Reaction -> text(renderReaction(node, targetId(node.reaction.messageId)))
-            is ChatNode.Service -> text(renderService(node, ids, targetSeq))
+            is ChatNode.Service -> text(renderService(node, ids, targetRowId))
             is ChatNode.UserProfile -> return renderUserProfile(node.user, node.occurredAt)
             is ChatNode.UserUpdated -> listOfNotNull(renderUserUpdated(node)?.let(LlmInputContent::Text))
         }
@@ -87,7 +88,7 @@ class ChatRenderer(
 
         val parts = buildList {
             addReplyPreview(message, node.replyTarget, replyId)?.let { add(it) }
-            addBody(id, message.content, message.attachments)
+            addBody(node.contentEventId, message.content, message.attachments)
         }
         val text = "<message ${attrs.joinToString(" ")}>\n${parts.joinToString("\n")}\n</message>"
         return listOf(LlmInputContent.Text(text))
@@ -112,7 +113,7 @@ class ChatRenderer(
             add("t=\"${formatTimestamp(node.occurredAt)}\"")
         }
         val parts = buildList {
-            addBody(id, node.content, node.attachments)
+            addBody(node.contentEventId, node.content, node.attachments)
         }
         val text = if (parts.isEmpty()) {
             "<message-edited ${attrs.joinToString(" ")}/>"
@@ -145,7 +146,7 @@ class ChatRenderer(
     }
 
     private fun MutableList<String>.addBody(
-        messageId: String,
+        eventId: Long?,
         content: List<ChatContent>,
         attachments: List<ChatAttachment?>,
     ) {
@@ -155,7 +156,7 @@ class ChatRenderer(
                 is ChatContent.LinkPreview -> ""
                 is ChatContent.AttachmentRef -> {
                     referenced.add(node.index)
-                    attachments.getOrNull(node.index)?.let { renderAttachment(it, messageId, node.index) }
+                    attachments.getOrNull(node.index)?.let { renderAttachment(it, eventId, node.index) }
                         ?: "[Attachment unavailable]"
                 }
                 else -> renderContentNode(node)
@@ -169,7 +170,7 @@ class ChatRenderer(
             }
         }
         for ((index, attachment) in attachments.withIndex()) {
-            if (attachment != null && index !in referenced) add(renderAttachment(attachment, messageId, index))
+            if (attachment != null && index !in referenced) add(renderAttachment(attachment, eventId, index))
         }
     }
 
@@ -189,7 +190,7 @@ class ChatRenderer(
         return "<reaction-added ${attrs.joinToString(" ")}/>"
     }
 
-    private fun renderService(node: ChatNode.Service, ids: MessageIdMapper, targetSeq: Long?): String {
+    private fun renderService(node: ChatNode.Service, ids: MessageIdMapper, targetRowId: Long?): String {
         val action = node.service.action
         val t = formatTimestamp(node.occurredAt)
         val actor = node.service.actor
@@ -228,7 +229,7 @@ class ChatRenderer(
 
             is ChatServiceAction.MessagePinned -> {
                 val head = "<message-pinned t=\"$t\"$actor " +
-                        "message_id=\"${escapeXmlAttr(ids.modelVisibleId(action.messageId, targetSeq))}\""
+                        "message_id=\"${escapeXmlAttr(ids.modelVisibleId(action.messageId, targetRowId))}\""
                 val preview = node.pinnedMessage?.let { message ->
                     val rendered = renderContent(message.content.filterNot { it is ChatContent.LinkPreview })
                     if (rendered.isEmpty()) null else ">$rendered</message-pinned>"
@@ -345,7 +346,7 @@ class ChatRenderer(
 
     //region 附件
 
-    private fun renderAttachment(attachment: ChatAttachment, messageId: String, index: Int): String {
+    private fun renderAttachment(attachment: ChatAttachment, eventId: Long?, index: Int): String {
         val attrs = buildList {
             add("type=\"${attachment.type.xmlName}\"")
             attachment.mimeType?.let { add("mime=\"${escapeXmlAttr(it)}\"") }
@@ -356,8 +357,8 @@ class ChatRenderer(
             attachment.duration?.let { add("duration=\"${it.inWholeSeconds}\"") }
             attachment.stickerSetName?.let { add("pack=\"${escapeXmlAttr(it)}\"") }
             // 两样都没有说明入站时既没归档成功、平台引用也没留下，这个附件没有可下载的句柄。
-            if (attachment.mediaId != null || attachment.fileRef != null) {
-                add("file-id=\"${escapeXmlAttr("$messageId:$index")}\"")
+            if (eventId != null && (attachment.mediaId != null || attachment.fileRef != null)) {
+                add("file-id=\"${escapeXmlAttr("$eventId:$index")}\"")
             }
             if (attachment.hasSpoiler) add("spoiler=\"true\"")
         }

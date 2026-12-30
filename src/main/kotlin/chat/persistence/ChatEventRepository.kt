@@ -1,14 +1,18 @@
 package ink.chyk.edelweiss.chat.persistence
 
+import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.agent.persistence.SequenceRepository
+import ink.chyk.edelweiss.database.tables.ChatMessagesTable as Messages
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
+import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.model.SenderObservation
 import ink.chyk.edelweiss.chat.model.mergeObservation
 import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.chat.timeline.ChatNode
+import ink.chyk.edelweiss.chat.timeline.MessageSnapshot
 import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatTimelineTable as Nodes
@@ -26,7 +30,6 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
-import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -42,6 +45,7 @@ import org.jetbrains.exposed.v1.jdbc.upsert
 class ChatEventRepository(
     private val database: Database,
     private val sequences: SequenceRepository = SequenceRepository(database),
+    private val blocked: BlockedUserPolicy = BlockedUserPolicy(emptyMap()),
 ) {
     private val json = Json {
         encodeDefaults = true
@@ -57,7 +61,7 @@ class ChatEventRepository(
 
     inner class Write internal constructor() {
         /** 归档和实时投影使用同一份发送者快照，后续资料变化只影响新事件。 */
-        fun archive(event: ChatEvent): ChatEvent {
+        fun archive(event: ChatEvent): ArchivedChatEvent {
             val payload = when (val input = event.payload) {
                 is ChatEventPayload.Message -> input.copy(
                     sender = normalizeSender(event.chatId, input.sender, input.senderObservation),
@@ -69,14 +73,43 @@ class ChatEventRepository(
                 )
                 else -> input
             }
-            ChatEventsTable.insert {
+            val eventId = ChatEventsTable.insert {
                 it[chatId] = event.chatId
                 it[messageId] = payload.messageIdOrNull()
                 it[receivedAtNs] = event.receivedAt.toEpochNanos()
                 it[occurredAtNs] = event.occurredAt.toEpochNanos()
                 it[ChatEventsTable.payload] = json.encodeToString<ChatEventPayload>(payload)
+            }[ChatEventsTable.id]
+            val normalized = event.copy(payload = payload)
+            val rowId = indexMessage(normalized, eventId)
+            val target = when (payload) {
+                is ChatEventPayload.Message -> payload.replyToMessageId
+                is ChatEventPayload.Service -> (payload.action as? ChatServiceAction.MessagePinned)?.messageId
+                is ChatEventPayload.Reaction -> payload.messageId
+                else -> null
             }
-            return event.copy(payload = payload)
+            val row = target?.let { id ->
+                Messages.selectAll().where {
+                    (Messages.chatId eq event.chatId) and (Messages.platformId eq id)
+                }.singleOrNull()
+            }
+            val preview = if (row != null && payload !is ChatEventPayload.Reaction) snapshot(row) else null
+            return ArchivedChatEvent(normalized, eventId, rowId, row?.get(Messages.id), preview)
+        }
+
+        private fun snapshot(row: ResultRow): MessageSnapshot? {
+            if (row[Messages.deleted] != null) return null
+            val chatId = row[Messages.chatId]
+            val origin = row[Messages.original] ?: return null
+            val message = payload(chatId, origin) as? ChatEventPayload.Message ?: return null
+            if (blocked.isBlocked(chatId, message.sender?.id)) return null
+            val contentId = row[Messages.content] ?: return null
+            val content = if (contentId == origin) message.content else {
+                val edit = payload(chatId, contentId) as? ChatEventPayload.Edit ?: return null
+                if (blocked.isBlocked(chatId, edit.sender?.id)) return null
+                edit.content
+            }
+            return MessageSnapshot(message.sender, content)
         }
 
         private fun normalizeSender(id: String, sender: ChatUser?, observation: SenderObservation?): ChatUser? {
@@ -162,36 +195,40 @@ class ChatEventRepository(
         )
     }
 
-    suspend fun findMessageId(chatId: String, seq: Long): String? = withContext(Dispatchers.IO) {
+    suspend fun findMessageId(chatId: String, id: Long): String? = withContext(Dispatchers.IO) {
         transaction(database) {
-            Nodes.select(Nodes.messageId).where {
-                (Nodes.chatId eq chatId) and (Nodes.seq eq seq) and (Nodes.kind eq "message")
-            }.singleOrNull()?.get(Nodes.messageId)
+            Messages.select(Messages.platformId).where {
+                (Messages.chatId eq chatId) and (Messages.id eq id)
+            }.singleOrNull()?.get(Messages.platformId)
         }
     }
 
-    /** file-id 指向当前投影中的附件。重复投递可能只更新原消息标志，事件入库顺序无法表示附件版本。 */
-    suspend fun loadMessageAttachments(
-        chatId: String,
-        messageId: String,
-    ): List<ChatAttachment?>? = withContext(Dispatchers.IO) {
-        val row = transaction(database) {
-            Nodes.selectAll()
-                .where {
-                    (Nodes.chatId eq chatId) and (Nodes.messageId eq messageId) and
-                        (Nodes.kind inList listOf("message", "message_edited", "message_deleted", "blocked_message"))
+    suspend fun attachment(chatId: String, eventId: Long, index: Int): ChatAttachment? = withContext(Dispatchers.IO) {
+        transaction(database) {
+            val payload = payload(chatId, eventId) ?: return@transaction null
+            when (payload) {
+                is ChatEventPayload.Message -> payload.attachments.getOrNull(index)
+                    ?.takeUnless { blocked.isBlocked(chatId, payload.sender?.id) }
+                is ChatEventPayload.Edit -> {
+                    if (blocked.isBlocked(chatId, payload.sender?.id)) return@transaction null
+                    val originalId = Messages.select(Messages.original).where {
+                        (Messages.chatId eq chatId) and (Messages.platformId eq payload.messageId)
+                    }.singleOrNull()?.get(Messages.original)
+                    val original = originalId?.let { payload(chatId, it) }
+                    if (original is ChatEventPayload.BlockedMessage ||
+                        original is ChatEventPayload.Message && blocked.isBlocked(chatId, original.sender?.id)
+                    ) return@transaction null
+                    payload.attachments.getOrNull(index)
                 }
-                .orderBy(Nodes.seq to SortOrder.DESC)
-                .limit(1)
-                .singleOrNull()
-        } ?: return@withContext null
-
-        when (val node = ChatNodeMapping.read(row)) {
-            is ChatNode.Message -> node.message.attachments.takeIf { node.deletedAt == null }
-            is ChatNode.MessageEdited -> node.attachments
-            else -> null
+                else -> null
+            }
         }
     }
+
+    private fun payload(chatId: String, eventId: Long): ChatEventPayload? =
+        ChatEventsTable.select(ChatEventsTable.payload).where {
+            (ChatEventsTable.chatId eq chatId) and (ChatEventsTable.id eq eventId)
+        }.singleOrNull()?.let { json.decodeFromString<ChatEventPayload>(it[ChatEventsTable.payload]) }
 
     //endregion
 
@@ -221,21 +258,11 @@ class ChatEventRepository(
         }
     }
 
-    /** 按 `(chat_id, message_id)` 索引查询指定消息是否为当前账号自身发出，用于压缩后仍能识别回复自己的老消息。 */
-    suspend fun isMessageFromMyself(
-        chatId: String,
-        messageId: String,
-    ): Boolean? = withContext(Dispatchers.IO) {
-        val payloads = transaction(database) {
-            ChatEventsTable.selectAll()
-                .where {
-                    (ChatEventsTable.chatId eq chatId) and
-                        (ChatEventsTable.messageId eq messageId)
-                }
-                .map { it[ChatEventsTable.payload] }
-        }
-        payloads.firstNotNullOfOrNull { raw ->
-            (json.decodeFromString<ChatEventPayload>(raw) as? ChatEventPayload.Message)?.isMyself
+    suspend fun isMessageFromMyself(chatId: String, messageId: String): Boolean? = withContext(Dispatchers.IO) {
+        transaction(database) {
+            Messages.select(Messages.original, Messages.isMyself).where {
+                (Messages.chatId eq chatId) and (Messages.platformId eq messageId)
+            }.singleOrNull()?.takeIf { it[Messages.original] != null }?.get(Messages.isMyself)
         }
     }
 

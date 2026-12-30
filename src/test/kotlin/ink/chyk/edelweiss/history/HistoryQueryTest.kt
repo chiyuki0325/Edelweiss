@@ -13,6 +13,7 @@ import ink.chyk.edelweiss.agent.timeline.StepStatus
 import ink.chyk.edelweiss.agent.tool.ToolPreparation
 import ink.chyk.edelweiss.chat.ChatWorkTool
 import ink.chyk.edelweiss.chat.model.ChatContent
+import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
@@ -82,6 +83,8 @@ class HistoryQueryTest {
 
         val chatRepo = ChatEventRepository(db)
         chatRepo.write {
+            archive(ChatEvent("chat:1", time, time, ChatEventPayload.Message("m1", listOf(ChatContent.Text("搜索设计")), alice)))
+            archive(ChatEvent("chat:1", time, time, ChatEventPayload.Message("m2", emptyList(), blocked)))
             apply(
                 "chat:1",
                 ChatMutation(
@@ -122,7 +125,6 @@ class HistoryQueryTest {
                             reaction = ChatEventPayload.Reaction("m1", "👍", 1, sender = null),
                         ),
                     ),
-                    user = alice,
                 ),
                 stableTitle = null,
             )

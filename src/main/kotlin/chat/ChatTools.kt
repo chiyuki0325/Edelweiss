@@ -146,7 +146,7 @@ fun chatToolGroups(
             add(platformApiTool(adapter))
         }
 
-        add(downloadAttachmentTool(session.messageIds, session.adapter, session.events, mediaCache, workspaceRuntime))
+        add(downloadAttachmentTool(session.chatId, session.adapter, session.events, mediaCache, workspaceRuntime))
 
         // 两个读图工具只在 chat 配置了 imageToText 时装配；视觉模型名与像素预算都取自同一份配置。
         session.chatConfig.imageToText?.let { imageConfig ->
@@ -154,7 +154,7 @@ fun chatToolGroups(
                 "mediaDescriber is required when chat '${session.chatId}' configures imageToText"
             }
             val imageLoader = ChatImageLoader(
-                messageIds = session.messageIds,
+                chatId = session.chatId,
                 adapter = session.adapter,
                 events = session.events,
                 mediaCache = mediaCache,

@@ -57,7 +57,7 @@ WHERE chat_id = ? AND message_id = ?
 ORDER BY seq;
 ```
 
-`isMessageFromMyself` 查询 `chat_events` 判定消息是否由当前账号发出；`loadMessageAttachments` 查询 `chat_timeline` 中该消息最新一条状态记录的附件列表。回复和置顶预览只读取当前聊天时间线中的目标。
+`chat_messages` 以聊天和平台消息 ID 定位一条消息。它保存原消息、当前正文和撤回事件的指针，以及从多路投递合并的身份标志。QQ Bot 的短 ID 使用该表主键。`isMessageFromMyself` 读取合并后的标志。附件按当前聊天、归档事件 ID 和附件下标从 `chat_events` 读取。
 
 ## `ColumnMapping` 与纳秒时间
 

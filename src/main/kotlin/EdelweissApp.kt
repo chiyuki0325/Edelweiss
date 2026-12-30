@@ -82,7 +82,10 @@ class EdelweissApp(
         legacyAppendOnly = config.chats.filterValues { !it.projectionEnabled }.keys,
     )
     val sequences: SequenceRepository = SequenceRepository(database)
-    val chatEvents: ChatEventRepository = ChatEventRepository(database, sequences)
+    private val blockedUsers = BlockedUserPolicy(
+        config.chats.mapValues { (_, chat) -> chat.blockedUserIds },
+    )
+    val chatEvents: ChatEventRepository = ChatEventRepository(database, sequences, blockedUsers)
     val chatModes: ChatModeRepository = ChatModeRepository(database)
     val agentSteps: AgentStepRepository = AgentStepRepository(database)
     val agentProgress: AgentProgressRepository = AgentProgressRepository(database, sequences)
@@ -112,9 +115,6 @@ class EdelweissApp(
     val visionAgentRunner: VisionAgentRunner
     val mediaDescriber: MediaDescriber
     val inboundMediaProcessor: InboundMediaProcessor
-    private val blockedUsers = BlockedUserPolicy(
-        config.chats.mapValues { (_, chat) -> chat.blockedUserIds },
-    )
     val platformClients: List<PlatformClient>
     val adapters: Map<String, Adapter>
 

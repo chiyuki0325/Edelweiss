@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.EdelweissApp
+import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.agent.AgentContext
 import ink.chyk.edelweiss.agent.compaction.CompactionCheckpoint
 import ink.chyk.edelweiss.agent.persistence.AgentCompactionRepository
@@ -30,7 +31,6 @@ import ink.chyk.edelweiss.chat.model.SenderObservation
 import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
-import ink.chyk.edelweiss.chat.timeline.ChatMutation
 import ink.chyk.edelweiss.chat.timeline.ChatNode
 import ink.chyk.edelweiss.chat.timeline.ChatProjector
 import ink.chyk.edelweiss.chat.timeline.ChatRenderer
@@ -285,30 +285,34 @@ class ChatTimelineTest {
         val timeline = ChatTimeline(chat)
         val ids = timeline.messageIds
         val photo = ChatAttachment(type = ChatAttachmentType.PHOTO, mediaId = "photo")
-        val nodes = listOf(
-            ChatNode.Message(1, now, now, msg(raw, "photo").copy(attachments = listOf(photo))),
-            ChatNode.Message(2, now, now, msg("second", "reply").copy(replyToMessageId = raw)),
-            ChatNode.Reaction(3, now, now, ChatEventPayload.Reaction(raw, "👍", 1, alice)),
-            ChatNode.MessageDeleted(4, now, now, "unknown"),
-        )
-        val mutation = ChatMutation(nodes)
-        repo.write { apply(chat, mutation, null) }
-        timeline.apply(mutation)
+        repo.write {
+            archive(ChatEvent("another", now, now, ChatEventPayload.Reaction("r", "👍", 1)))
+            for (payload in listOf(
+                msg(raw, "photo").copy(attachments = listOf(photo)),
+                msg("second", "reply").copy(replyToMessageId = raw),
+                ChatEventPayload.Reaction(raw, "👍", 1, alice),
+            )) {
+                val archived = archive(ChatEvent(chat, now, now, payload))
+                val mutation = ChatProjector(::nextSeq).project(archived, timeline, 0)
+                apply(chat, mutation, null)
+                timeline.apply(mutation)
+            }
+        }
         fun rendered() = timeline.entries().flatMap { it.toMessages() }.filterIsInstance<LlmMessage.User>()
             .flatMap { it.content }.filterIsInstance<LlmInputContent.Text>().joinToString { it.text }
-        assertContains(rendered(), """file-id="m1:0"""")
-        timeline.compact(1)
+        assertContains(rendered(), """file-id="2:0"""")
+        timeline.compact(2)
         assertContains(rendered(), """<in-reply-to id="m1"""")
         assertContains(rendered(), """message_id="m1"""")
-        assertContains(rendered(), """<message-deleted id="unknown"""")
         val restored = ChatEventRepository(openDatabase(path))
         assertEquals(raw, ids.platformId("m1", restored))
         assertNull(ids.platformId("m3", restored))
         assertNull(MessageIdMapper("qqbot:group:other").platformId("m1", restored))
         HistoryQueryEnvironment(Path.of(path), "chat:$chat", chat, emptyList(), ZoneId.of("UTC")).use { env ->
-            val result = env.query("SELECT message_id, reply_to_message_id FROM chat_timeline ORDER BY seq")
-            assertEquals(listOf("m1", "m2", "m1", "unknown"), result.rows.map { it.first().jsonPrimitive.content })
+            val result = env.query("SELECT message_id, reply_to_message_id FROM chat_timeline WHERE message_id IS NOT NULL ORDER BY seq")
+            assertEquals(listOf("m1", "m2", "m1"), result.rows.map { it.first().jsonPrimitive.content })
             assertEquals(result.rows[0][0], result.rows[1][1])
+            assertFailsWith<java.sql.SQLException> { env.query("SELECT id FROM main.chat_messages") }
         }
     }
 
@@ -384,7 +388,7 @@ class ChatTimelineTest {
     }
 
     @Test
-    fun `inline media keep file ids through insertion removal and reordering until the last version leaves context`(): Unit = runBlocking {
+    fun `file ids address the original event across edits compaction and restart`(): Unit = runBlocking {
         val s = Session()
         fun photo(name: String) = ChatAttachment(
             ChatAttachmentType.PHOTO, altText = name, fileRef = buildJsonObject { put("mediaKey", "photo:$name") },
@@ -403,23 +407,20 @@ class ChatTimelineTest {
 
         s.post(update("x", "a", "b"))
         val inserted = assertIs<ChatNode.MessageEdited>(s.nodes().last())
-        assertEquals(listOf(2, 0, 1).map(::AttachmentRef), inserted.content)
-        assertEquals(listOf("a", "b", "x").map(::photo), s.events.loadMessageAttachments("room", "A"))
-        s.context.snapshot()
+        assertEquals(listOf(0, 1, 2).map(::AttachmentRef), inserted.content)
+        assertContains(s.context.snapshot().text(), """file-id="2:0"""")
         s.context.applyCompaction(CompactionCheckpoint("chat:room", initial.readUpToSeq, "summary", now))
         s.post(update("b", "x"))
-        assertEquals(listOf(null, photo("b"), photo("x")), s.events.loadMessageAttachments("room", "A"))
-        HistoryQueryEnvironment(Path.of(path), "chat:room", "room", emptyList(), ZoneId.of("UTC")).use { env ->
-            val result = env.query("SELECT attachment_count FROM chat_timeline ORDER BY seq DESC LIMIT 1")
-            assertEquals("2", result.rows.single().single().jsonPrimitive.content)
-        }
         s.post(update("x", "b", "y"))
-        assertEquals(listOf(null, photo("b"), photo("x"), photo("y")), s.events.loadMessageAttachments("room", "A"))
         val rendered = s.context.snapshot().text().substringAfterLast("<message-edited")
-        assertEquals(listOf("2", "1", "3"), Regex("file-id=\"A:(\\d+)").findAll(rendered).map { it.groupValues[1] }.toList())
-        s.context.applyCompaction(CompactionCheckpoint("chat:room", s.context.readUpToSeq, "summary", now))
-        s.post(update("y"))
-        assertEquals(listOf(photo("y")), s.events.loadMessageAttachments("room", "A"))
+        assertContains(rendered, """file-id="4:2"""")
+        val repo = ChatEventRepository(openDatabase(path))
+        assertEquals(photo("a"), repo.attachment("room", 1, 0))
+        assertEquals(photo("x"), repo.attachment("room", 2, 0))
+        assertEquals(photo("b"), repo.attachment("room", 3, 0))
+        assertEquals(photo("y"), repo.attachment("room", 4, 2))
+        assertNull(repo.attachment("another-room", 1, 0))
+        assertNull(repo.attachment("room", 1, 2))
     }
 
     @Test
@@ -439,46 +440,43 @@ class ChatTimelineTest {
             val path = dir.resolve("download")
             val download = session.tools.single { it.name == "download_attachment" }
             val result = download.execute(buildJsonObject {
-                put("file_id", "A:0")
+                put("file_id", "2:0")
                 put("path", path.toString())
             })
             assertFalse(result.isError)
             assertEquals("edited", path.readText())
 
             val loader = ChatImageLoader(
-                session.messageIds, session.adapter, app.chatEvents, app.mediaCache, session.workspaceRuntime,
+                session.chatId, session.adapter, app.chatEvents, app.mediaCache, session.workspaceRuntime,
                 instantView = null, instantViewImages = app.instantViewImages,
             )
-            val image = loader.load("A:0", null, null)
+            assertEquals("first", loader.load("1:0", null, null).readBytes().decodeToString())
+            val image = loader.load("2:0", null, null)
             assertEquals(replacement.mediaId, image.sha256())
             assertEquals("edited", image.readBytes().decodeToString())
         }
     }
 
     @Test
-    fun `attachment lookup follows the projected version across reads and compaction`(): Unit = runBlocking {
+    fun `an unread edit changes the file id without changing the message identity`(): Unit = runBlocking {
         val s = Session()
-        val original = ChatAttachment(ChatAttachmentType.DOCUMENT, fileName = "original")
-        val edited = original.copy(fileName = "edited")
-        val message = msg("A", "file").copy(attachments = listOf(original))
-        s.post(message)
-        assertEquals(listOf(original), s.events.loadMessageAttachments("room", "A"))
-        s.context.snapshot()
-        s.post(edit("changed").copy(attachments = listOf(edited)))
-        s.post(message.copy(isMyself = true))
-        assertEquals(listOf(edited), s.events.loadMessageAttachments("room", "A"))
-        assertNull(s.events.loadMessageAttachments("another-room", "A"))
-
-        val read = s.context.snapshot()
-        s.context.applyCompaction(CompactionCheckpoint("chat:room", read.readUpToSeq, "summary", now))
-        assertTrue(s.nodes().isEmpty())
-        assertEquals(listOf(edited), s.events.loadMessageAttachments("room", "A"))
-        s.post(edit("no attachments"))
-        assertEquals(emptyList(), s.events.loadMessageAttachments("room", "A"))
+        val file = ChatAttachment(ChatAttachmentType.DOCUMENT, mediaId = "file")
+        s.post(msg("A", "file").copy(attachments = listOf(file)))
+        s.post(edit("changed").copy(attachments = listOf(file.copy(mediaId = "new"))))
+        s.post(msg("A", "file").copy(isMyself = true))
+        assertContains(s.context.snapshot().text(), """file-id="2:0"""")
+        assertEquals(true, s.events.isMessageFromMyself("room", "A"))
+        assertEquals("new", s.events.attachment("room", 2, 0)?.mediaId)
+        s.context.applyCompaction(CompactionCheckpoint("chat:room", s.context.readUpToSeq, "summary", now))
+        s.post(msg("B", "reply").copy(replyToMessageId = "A"))
+        val reply = assertIs<ChatNode.Message>(s.nodes().last())
+        assertEquals(listOf(Text("changed")), reply.replyTarget?.content)
+        s.post(edit("later"))
+        assertEquals(listOf(Text("changed")), reply.replyTarget?.content)
     }
 
     @Test
-    fun `withdrawn attachments are unavailable on both sides of the read boundary`(): Unit = runBlocking {
+    fun `withdrawal preserves attachments but a new block prevents access`(): Unit = runBlocking {
         val s = Session()
         val files = listOf(ChatAttachment(ChatAttachmentType.PHOTO, fileName = "photo"))
         s.post(msg("A", "read").copy(attachments = files))
@@ -486,8 +484,10 @@ class ChatTimelineTest {
         s.post(msg("B", "unread").copy(attachments = files))
         s.post(Delete("A"))
         s.post(Delete("B"))
-        assertNull(s.events.loadMessageAttachments("room", "A"))
-        assertNull(s.events.loadMessageAttachments("room", "B"))
+        assertEquals(files.single(), s.events.attachment("room", 1, 0))
+        assertEquals(files.single(), s.events.attachment("room", 2, 0))
+        val blocked = BlockedUserPolicy(mapOf("room" to listOf(alice.id)))
+        assertNull(ChatEventRepository(s.db, blocked = blocked).attachment("room", 1, 0))
     }
 
     @Test
@@ -513,7 +513,7 @@ class ChatTimelineTest {
             val history = session.recentHistory()
             assertEquals(listOf(1L, 2L, 3L), history.map { it.seq })
             val renderer = ChatRenderer()
-            val rendered = history.mapNotNull { renderer.render(it, session.messageIds, null) }.flatMap { it.content }
+            val rendered = history.mapNotNull { renderer.render(it, session.messageIds) }.flatMap { it.content }
                 .filterIsInstance<LlmInputContent.Text>().joinToString { it.text }
             assertContains(rendered, "上海")
             assertFalse("北京" in rendered)
@@ -576,10 +576,10 @@ class ChatTimelineTest {
         val summaryIndex = nextText.indexOf("<conversation-summary>")
         assertTrue(metaIndex >= 0 && summaryIndex > metaIndex)
         assertFalse("chat-name=\"C\"" in nextText)
-        assertFalse("旧正文" in nextText)
+        assertContains(nextText, """quoted="true">旧正文</in-reply-to>""")
         assertContains(nextText, "补充")
         assertContains(nextText, "summary")
-        assertContains(next.text(), "<in-reply-to id=\"A\"/>")
+        assertContains(nextText, """<in-reply-to id="A"""")
     }
 
     @Test

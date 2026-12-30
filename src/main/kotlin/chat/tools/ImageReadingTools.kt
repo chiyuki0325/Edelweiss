@@ -7,7 +7,6 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
@@ -53,7 +52,7 @@ private data class AskAboutImageArgs(
 private fun validateImageSource(fileId: String?, imageId: String?, path: String?): List<String> = buildList {
     if (listOfNotNull(fileId, imageId, path).size != 1)
         add("Give exactly one of file_id, image_id, and path.")
-    if (fileId != null && parseFileId(fileId) == null) add("file_id must look like messageId:index.")
+    if (fileId != null && parseFileId(fileId) == null) add("file_id must look like eventId:index.")
     if (imageId != null && parseImageId(imageId) == null)
         add("image_id must be a positive integer from a web_fetch result.")
     if (path != null && path.isBlank()) add("path must not be blank.")
@@ -209,7 +208,7 @@ private val ImageDetail.jsonName: String
  * 失败均以 [ImageReadingException] 携带运行时事实抛出，原样交给模型。
  */
 class ChatImageLoader(
-    private val messageIds: MessageIdMapper,
+    val chatId: String,
     private val adapter: Adapter,
     private val events: ChatEventRepository,
     private val mediaCache: MediaCache,
@@ -217,7 +216,6 @@ class ChatImageLoader(
     private val instantView: InstantViewAdapter?,
     private val instantViewImages: TelegramInstantViewImageRepository,
 ) {
-    val chatId get() = messageIds.chatId
     private val logger = LoggerFactory.getLogger(javaClass)
 
     /** 解析 `file_id` / `image_id` / `path` 三选一，返回可读取字节与内容哈希的 [ImageSource]。 */
@@ -257,16 +255,12 @@ class ChatImageLoader(
 
     private suspend fun loadAttachment(fileId: String): ChatAttachment {
         val (id, index) = parseFileId(fileId)
-            ?: throw ImageReadingException("file_id must look like messageId:index.")
-        val attachments = messageIds.platformId(id, events)?.let { events.loadMessageAttachments(chatId, it) }
-            ?: throw ImageReadingException("Message $id is unavailable in this chat.")
-        val attachment = attachments.getOrNull(index)
-            ?: throw ImageReadingException(
-                "Attachment $index is unavailable in message $id.",
-            )
+            ?: throw ImageReadingException("file_id must look like eventId:index.")
+        val attachment = events.attachment(chatId, id, index)
+            ?: throw ImageReadingException("Attachment $fileId is unavailable in this chat.")
         if (attachment.type !in VISUAL_TYPES) {
             throw ImageReadingException(
-                "Attachment $index of message $id is a ${attachment.type.name.lowercase()}, " +
+                "Attachment $fileId is a ${attachment.type.name.lowercase()}, " +
                     "not an image.",
             )
         }

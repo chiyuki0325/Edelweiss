@@ -5,7 +5,6 @@ import ink.chyk.edelweiss.agent.tool.AgentTool
 import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
-import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.media.MediaCache
@@ -42,7 +41,7 @@ private data class DownloadAttachmentArgs(
  * 平台一侧的失败细节会引着模型去试探平台所在的那台机器，而这件事没有路可绕。
  */
 fun downloadAttachmentTool(
-    messageIds: MessageIdMapper,
+    chatId: String,
     adapter: Adapter,
     events: ChatEventRepository,
     mediaCache: MediaCache,
@@ -70,20 +69,13 @@ fun downloadAttachmentTool(
     validate = { args ->
         buildList {
             if (args.path.isBlank()) add("path must not be blank")
-            if (parseFileId(args.fileId) == null) add("file_id must look like messageId:index")
+            if (parseFileId(args.fileId) == null) add("file_id must look like eventId:index")
         }
     },
 ) { args ->
-    val chatId = messageIds.chatId
-    val (id, index) = requireNotNull(parseFileId(args.fileId)) { "file_id must look like messageId:index" }
-    val messageId = messageIds.platformId(id, events)
-        ?: return@workTool ToolOutcome.error("Message $id is unavailable in this chat.")
-    val attachments = events.loadMessageAttachments(chatId, messageId)
-        ?: return@workTool ToolOutcome.error("Message $id is unavailable in this chat.")
-    val attachment = attachments.getOrNull(index)
-        ?: return@workTool ToolOutcome.error(
-            "Attachment $index is unavailable in message $id.",
-        )
+    val (eventId, index) = requireNotNull(parseFileId(args.fileId)) { "file_id must look like eventId:index" }
+    val attachment = events.attachment(chatId, eventId, index)
+        ?: return@workTool ToolOutcome.error("Attachment ${args.fileId} is unavailable in this chat.")
 
     when (val bytes = fetchBytes(chatId, attachment, adapter, mediaCache)) {
         is FetchResult.Bytes -> {
@@ -98,8 +90,8 @@ fun downloadAttachmentTool(
                 )
             }
             logger.info(
-                "download_attachment called: chatId={} messageId={} index={} size={}",
-                chatId, messageId, index, bytes.value.size,
+                "download_attachment called: chatId={} eventId={} index={} size={}",
+                chatId, eventId, index, bytes.value.size,
             )
             ToolOutcome.json(
                 element = buildJsonObject {
@@ -111,8 +103,8 @@ fun downloadAttachmentTool(
 
         is FetchResult.Failed -> {
             logger.warn(
-                "download_attachment failed: chatId={} messageId={} index={} mediaId={} hasFileRef={} reason={}",
-                chatId, messageId, index, attachment.mediaId, attachment.fileRef != null, bytes.reason,
+                "download_attachment failed: chatId={} eventId={} index={} mediaId={} hasFileRef={} reason={}",
+                chatId, eventId, index, attachment.mediaId, attachment.fileRef != null, bytes.reason,
             )
             ToolOutcome.error("This attachment is no longer retrievable.")
         }
@@ -168,13 +160,12 @@ private suspend fun fetchBytes(
     return FetchResult.Failed("$localState Downloading from the platform also failed: $platformError")
 }
 
-/** 校验并拆分 `messageId:index`；`index` 取最后一个冒号之后的部分。 */
-internal fun parseFileId(fileId: String): Pair<String, Int>? {
-    val separator = fileId.lastIndexOf(':')
+internal fun parseFileId(fileId: String): Pair<Long, Int>? {
+    val separator = fileId.indexOf(':')
     if (separator <= 0) return null
+    val eventId = fileId.substring(0, separator).toLongOrNull() ?: return null
     val index = fileId.substring(separator + 1).toIntOrNull() ?: return null
-    if (index < 0) return null
-    return fileId.substring(0, separator) to index
+    return if (eventId > 0 && index >= 0) eventId to index else null
 }
 
 private fun Throwable.describe(): String = message ?: javaClass.simpleName

@@ -7,7 +7,7 @@ import ink.chyk.edelweiss.chat.timeline.ChatNode
 internal fun BlockedUserPolicy.redact(chatId: String, node: ChatNode): ChatNode? = when (node) {
     is ChatNode.Message -> when {
         isBlocked(chatId, node.message.sender?.id) ->
-            ChatNode.BlockedMessage(node.seq, node.receivedAt, node.occurredAt, node.message.messageId)
+            ChatNode.BlockedMessage(node.seq, node.receivedAt, node.occurredAt, node.message.messageId, node.messageRowId)
         isBlocked(chatId, node.replyTarget?.sender?.id) -> node.copy(replyTarget = null)
         else -> node
     }

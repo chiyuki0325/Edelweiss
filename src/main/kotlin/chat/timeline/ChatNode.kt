@@ -20,6 +20,7 @@ sealed interface ChatNode {
     val seq: Long
     val receivedAt: Instant
     val occurredAt: Instant
+    val targetRowId: Long? get() = null
 
     @Serializable
     @SerialName("message")
@@ -30,6 +31,9 @@ sealed interface ChatNode {
         val message: ChatEventPayload.Message,
         val replyTarget: MessageSnapshot? = null,
         val deletedAt: Instant? = null,
+        val messageRowId: Long? = null,
+        val contentEventId: Long? = null,
+        override val targetRowId: Long? = null,
     ) : ChatNode
 
     @Serializable
@@ -42,6 +46,8 @@ sealed interface ChatNode {
         val content: List<ChatContent>,
         val attachments: List<ChatAttachment?>,
         val sender: ChatUser?,
+        val contentEventId: Long? = null,
+        override val targetRowId: Long? = null,
     ) : ChatNode
 
     @Serializable
@@ -51,6 +57,7 @@ sealed interface ChatNode {
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
+        override val targetRowId: Long? = null,
     ) : ChatNode
 
     @Serializable
@@ -60,6 +67,7 @@ sealed interface ChatNode {
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val messageId: String,
+        val messageRowId: Long? = null,
     ) : ChatNode
 
     @Serializable
@@ -69,6 +77,7 @@ sealed interface ChatNode {
         override val receivedAt: Instant,
         override val occurredAt: Instant,
         val reaction: ChatEventPayload.Reaction,
+        override val targetRowId: Long? = null,
     ) : ChatNode
 
     @Serializable
@@ -79,6 +88,7 @@ sealed interface ChatNode {
         override val occurredAt: Instant,
         val service: ChatEventPayload.Service,
         val pinnedMessage: MessageSnapshot? = null,
+        override val targetRowId: Long? = null,
     ) : ChatNode
 
     @Serializable
