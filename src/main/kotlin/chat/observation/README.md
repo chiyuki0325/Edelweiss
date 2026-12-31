@@ -38,7 +38,7 @@ ChatNode → ChatItemProjection → Session 中的 JSON → ChatRenderer → XML
 
 编辑和撤回不改变已有附件引用。回复和置顶预览使用收到引用时的消息版本，和 agent 的压缩进度无关。
 
-正文按 Markdown 交给模型。普通文本只做 XML 转义，不额外转义 Markdown 语法（平台客户端已经把用户手打的格式解析成内容树）。消息包在`<message>`里，服务事件和反应用各自的标签，如 `<members-joined>` 和 `<reaction-added>`。时间戳保留到秒并携带 UTC 偏移量。回复的 `<in-reply-to>` 优先显示选中的引用片段并标记 `quoted="true"`，没有选中片段时显示原消息预览。两种预览在 XML 转义前最多保留 100 个 Unicode 码点，超长时附加省略号。
+正文按 Markdown 交给模型。普通文本只做 XML 转义，不额外转义 Markdown 语法（平台客户端已经把用户手打的格式解析成内容树）。消息包在`<message>`里，服务事件和反应用各自的标签，如 `<members-joined>` 和 `<reaction-added>`。时间戳保留到秒并携带 UTC 偏移量。Session JSON 使用扩展格式 `2026-12-30T21:13:17+08:00`，XML 使用基本格式 `20261230T211317+0800`。回复的 `<in-reply-to>` 优先显示选中的引用片段并标记 `quoted="true"`，没有选中片段时显示原消息预览。两种预览在 XML 转义前最多保留 100 个 Unicode 码点，超长时附加省略号。XML 在引用元素后加一个换行分隔正文，保留正文自带的换行。
 
 `BlockedMessage`渲染成带`id`和`time`、`deleted="true"`的空`<message/>`占位，不输出发送者、正文和附件。
 

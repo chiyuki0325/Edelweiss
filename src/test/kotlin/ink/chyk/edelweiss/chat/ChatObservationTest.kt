@@ -132,7 +132,8 @@ class ChatObservationTest {
         assertEquals("收到", json.getValue("text").jsonPrimitive.content)
         assertEquals("2026-11-01T01:59:59-04:00", json.getValue("time").jsonPrimitive.content)
         assertContains(restored.texts().first(), """timezone="America/New_York"""")
-        assertContains(restored.texts().last(), """time="2026-11-01T01:00:00-05:00"""")
+        assertContains(restored.texts()[2], """time="20261101T015959-0400"""")
+        assertContains(restored.texts().last(), """time="20261101T010000-0500"""")
         assertEquals(before, restored.context("fake").input(ChatRenderer))
         val replacement = listOf(history.first().entry as ApplicationItem, ModelItem.of(inputMessage("user", "summary")))
         restored.compact(history[2].id, replacement)
@@ -149,7 +150,7 @@ class ChatObservationTest {
         val file = ChatAttachment(ChatAttachmentType.PHOTO, mediaId = "secret", altText = "a < b")
         post(message("2", "").copy(
             replyToMessageId = "1",
-            content = listOf(Text("a\n</message>"), AttachmentRef(0), Text("b")),
+            content = listOf(Text("\na\n</message>"), AttachmentRef(0), Text("b")),
             attachments = listOf(file),
         ))
         archive.observation(ids, ChatItemProjection()).observe(session)
@@ -159,7 +160,7 @@ class ChatObservationTest {
         val root = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(xml.byteInputStream()).documentElement
         assertEquals(prefix + "…", root.firstChild.textContent)
-        assertEquals("a\n</message>", root.childNodes.item(1).textContent)
+        assertEquals("\n\na\n</message>", root.childNodes.item(1).textContent)
         assertEquals("a < b", root.childNodes.item(2).textContent)
         assertEquals("b", root.lastChild.textContent)
     }
@@ -190,7 +191,7 @@ class ChatObservationTest {
         assertEquals(first, later.take(first.size))
         assertEquals(7, later.size)
         assertContains(later[4], """<in-reply-to id="m1"""")
-        assertContains(later[4], ">middle</in-reply-to>")
+        assertContains(later[4], ">middle</in-reply-to>\nreply</message>")
         assertContains(later[5], ">middle</message-pinned>")
         assertContains(later[6], """<message-edited id="m1"""")
         val folded = asleep.texts()
@@ -244,7 +245,7 @@ class ChatObservationTest {
         val tail = texts.drop(prefix.size)
         assertEquals(3, tail.size)
         assertContains(tail[0], "Bob")
-        assertContains(tail[1], """<in-reply-to id="m1"/>""")
+        assertContains(tail[1], "<in-reply-to id=\"m1\"/>\nreply</message>")
         assertContains(tail[2], """deleted="true"""")
         assertFalse(tail.any { "private" in it || "hidden" in it || "Alice" in it })
         archive.observation(ids, ChatItemProjection()).observe(session)

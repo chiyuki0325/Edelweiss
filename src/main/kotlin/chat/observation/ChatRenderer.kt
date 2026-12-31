@@ -6,6 +6,8 @@ import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.responses.inputMessage
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -21,6 +23,7 @@ internal object ChatRenderer : ItemRenderer {
         return inputMessage("user", buildString { element(payload) })
     }
 
+    private val timestamp = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmssXX")
     private val name = Regex("[a-z][a-z0-9_]*")
 
     private fun xmlName(key: String): String {
@@ -36,7 +39,8 @@ internal object ChatRenderer : ItemRenderer {
                 "media_type" -> "type"
                 else -> xmlName(key)
             }
-            val escaped = escapeXmlAttr(value.jsonPrimitive.content)
+            val raw = value.jsonPrimitive.content
+            val escaped = escapeXmlAttr(if (key == "time") timestamp.format(OffsetDateTime.parse(raw)) else raw)
                 .replace("\n", "&#10;").replace("\r", "&#13;").replace("\t", "&#9;")
             append(' ').append(attr).append("=\"").append(escaped).append('"')
         }
@@ -48,7 +52,10 @@ internal object ChatRenderer : ItemRenderer {
             return
         }
         append('>')
-        if (reply != null) element(reply.jsonObject, "in-reply-to")
+        if (reply != null) {
+            element(reply.jsonObject, "in-reply-to")
+            append('\n')
+        }
         if (text != null) appendText(text.jsonPrimitive.content)
         content?.jsonArray?.forEach { part ->
             if (part is JsonPrimitive) appendText(part.content) else element(part.jsonObject)
