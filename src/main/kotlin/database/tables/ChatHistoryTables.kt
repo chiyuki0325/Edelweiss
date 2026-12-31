@@ -10,6 +10,7 @@ object ChatsTable : Table("chats") {
 }
 
 object ChatUsersTable : Table("chat_users") {
+    val id = long("id").autoIncrement()
     val chatId = text("chat_id")
     val userId = text("user_id")
     val displayName = text("display_name")
@@ -17,5 +18,9 @@ object ChatUsersTable : Table("chat_users") {
     val isBot = bool("is_bot")
     val tag = text("tag").nullable()
     val role = text("role").nullable()
-    override val primaryKey = PrimaryKey(chatId, userId)
+    override val primaryKey = PrimaryKey(id)
+
+    init {
+        uniqueIndex(chatId, userId)
+    }
 }

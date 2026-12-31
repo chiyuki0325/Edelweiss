@@ -14,6 +14,7 @@ import ink.chyk.edelweiss.database.tables.ChatEventsTable as Events
 import ink.chyk.edelweiss.database.tables.ChatMessagesTable as Messages
 import ink.chyk.edelweiss.database.tables.ChatObservationsTable as Observations
 import ink.chyk.edelweiss.database.tables.ChatsTable as Chats
+import ink.chyk.edelweiss.database.tables.ChatUsersTable as Users
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
@@ -29,11 +30,11 @@ import org.jetbrains.exposed.v1.jdbc.upsert
 
 internal class ChatObservation(
     private val database: Database,
-    private val chatId: String,
+    private val ids: MessageIdMapper,
     private val blocked: BlockedUserPolicy,
     private val items: ChatItemProjection,
 ) {
-    private val ids = MessageIdMapper(chatId)
+    private val chatId = ids.chatId
 
     suspend fun observe(session: Session) {
         require(session is SqliteSession) { "Chat observation requires a persistent Session" }
@@ -52,7 +53,9 @@ internal class ChatObservation(
             } else emptyMap()
 
             val (prior, rowIds) = references(incoming, cursor)
-            val projection = projectChat(prior + incoming, cursor, seen, rowIds, blocked)
+            val records = prior + incoming
+            val projection = projectChat(records, cursor, seen, rowIds, blocked)
+            val projector = if (ids.usesShortIds) items.withShortIds(userIds(records)) else items
             val batch = buildList {
                 if (state == null) {
                     val title = Chats.select(Chats.currentTitle).where { Chats.chatId eq chatId }
@@ -60,7 +63,7 @@ internal class ChatObservation(
                     add(items.meta(chatId, title))
                 }
                 for (node in projection.nodes) {
-                    items.project(node, ids)?.let { add(it) }
+                    projector.project(node, ids)?.let { add(it) }
                 }
             }
             Observations.upsert {
@@ -71,6 +74,15 @@ internal class ChatObservation(
                 it[seenUsers] = chatJson.encodeToString(projection.seenUsers)
             }
             batch
+        }
+    }
+
+    private fun userIds(records: List<ChatRecord>): Map<String, String> = buildMap {
+        val users = records.flatMapTo(mutableSetOf()) { record -> record.event.payload.participants().map { it.id } }
+        for (chunk in users.chunked(500)) {
+            Users.select(Users.userId, Users.id).where {
+                (Users.chatId eq chatId) and (Users.userId inList chunk)
+            }.forEach { put(it[Users.userId], "u${it[Users.id]}") }
         }
     }
 
@@ -114,4 +126,22 @@ internal class ChatObservation(
         prior.sortBy { it.id }
         return prior to rowIds
     }
+}
+
+internal fun ChatEventPayload.participants(): List<ChatUser> = when (this) {
+    is ChatEventPayload.Message -> listOfNotNull(sender)
+    is ChatEventPayload.Edit -> listOfNotNull(sender)
+    is ChatEventPayload.Reaction -> listOfNotNull(sender)
+    is ChatEventPayload.Service -> buildList {
+        actor?.let(::add)
+        when (val event = action) {
+            is ChatServiceAction.MembersJoined -> addAll(event.members)
+            is ChatServiceAction.MemberLeft -> add(event.member)
+            is ChatServiceAction.MuteChanged -> event.member?.let(::add)
+            is ChatServiceAction.MemberRoleChanged -> add(event.member)
+            is ChatServiceAction.ChatRenamed, is ChatServiceAction.MessagePinned,
+            ChatServiceAction.ChatPhotoChanged, ChatServiceAction.ChatPhotoDeleted -> Unit
+        }
+    }
+    is ChatEventPayload.Delete, is ChatEventPayload.BlockedMessage -> emptyList()
 }

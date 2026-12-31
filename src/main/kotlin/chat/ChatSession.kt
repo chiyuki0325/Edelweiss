@@ -29,6 +29,7 @@ import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
+import ink.chyk.edelweiss.adapter.PlatformApiAdapter
 import ink.chyk.edelweiss.chat.observation.ChatNode
 import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.chat.observation.ChatRenderer
@@ -132,7 +133,7 @@ class ChatSession(
     var title: String? = null
         private set
 
-    internal val messageIds = MessageIdMapper(adapter.chatId)
+    internal val messageIds = MessageIdMapper(adapter.chatId, usesShortIds = adapter !is PlatformApiAdapter)
 
     internal suspend fun reviewMessages(replyToMessageId: String?, limit: Int): List<MessageSnapshot> =
         repository.review(chatId, replyToMessageId, limit)
@@ -196,7 +197,7 @@ class ChatSession(
                 AgentSpec(
                     kind = AgentKind.CHAT,
                     itemRenderer = ChatRenderer,
-                    observe = repository.observation(chatId, ChatItemProjection(zone, chatConfig.nicknameOverride))::observe,
+                    observe = repository.observation(messageIds, ChatItemProjection(zone, chatConfig.nicknameOverride))::observe,
                     renderWorkMetadata = ::renderChatWorkMetadata,
                     hooks = { listOf(AssignedWorkHook(it), humanLikenessTracker) },
                     model = chatConfig.model,

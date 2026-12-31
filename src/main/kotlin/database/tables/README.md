@@ -10,7 +10,7 @@
 - `agent_messages` 保存信件，`runtime_events` 保存运行时事件。
 - `background_tasks` 保存后台任务的运行状态和终态摘要。
 - `chat_events` 按本地记录 ID 保存原始事件，同一消息可有多条事件。
-- `chats` 按聊天保存离线开关、当前群名。`chat_users` 以聊天 ID 和用户 ID 联合定位成员，含可选 `tag` 与 `role`。
+- `chats` 按聊天保存离线开关、当前群名。`chat_users` 以自增主键为成员编号，聊天 ID 和平台用户 ID 的组合唯一，含可选 `tag` 与 `role`。
 - `onebot_inbox`：尚未完成转换的原始事件。保存接收时间、下次重试时间、失败次数和最近异常类名，成功交接后删除。
 - `media_descriptions`：媒体转文字描述永久表。`id`按类型带前缀（`img_`、`sticker_`、`animation_`、`emoji_`），保存`alt_text`、可选`sticker_set_name`和`updated_at_ns`。
 - `agent_runs`：每次运行的唤醒原因、开始和结束时间、结束原因及未捕获的异常。通过 `run_id` 关联模型请求。

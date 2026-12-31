@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat.persistence
 
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
 import ink.chyk.edelweiss.database.tables.ChatMessagesTable as Messages
+import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatEvent
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
@@ -30,6 +31,7 @@ import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -51,8 +53,8 @@ class ChatEventRepository(
     private val database: Database,
     private val blocked: BlockedUserPolicy = BlockedUserPolicy(emptyMap()),
 ) {
-    internal fun observation(chatId: String, items: ChatItemProjection) =
-        ChatObservation(database, chatId, blocked, items)
+    internal fun observation(ids: MessageIdMapper, items: ChatItemProjection) =
+        ChatObservation(database, ids, blocked, items)
 
     //region 事件归档与投影
 
@@ -74,6 +76,15 @@ class ChatEventRepository(
                     senderObservation = null,
                 )
                 else -> input
+            }
+            // 仅有入群、管理操作或表情记录的人也需要稳定的编号。此类事件的资料可能只有 ID。
+            if (payload is ChatEventPayload.Service || payload is ChatEventPayload.Reaction) {
+                for (user in payload.participants()) Users.insertIgnore {
+                    it[chatId] = event.chatId
+                    it[userId] = user.id
+                    it[displayName] = user.displayName
+                    it[isBot] = user.isBot
+                }
             }
             val eventId = ChatEventsTable.insert {
                 it[chatId] = event.chatId
@@ -125,7 +136,7 @@ class ChatEventRepository(
                 (Users.chatId eq id) and (Users.userId eq sender.id)
             }.singleOrNull()?.let(::readUser)
             val user = sender.mergeObservation(previous, observation)
-            if (user != previous) Users.upsert {
+            if (user != previous) Users.upsert(Users.chatId, Users.userId) {
                 it[chatId] = id
                 it[userId] = user.id
                 it[displayName] = user.displayName

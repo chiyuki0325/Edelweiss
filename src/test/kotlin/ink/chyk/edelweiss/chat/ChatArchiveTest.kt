@@ -183,7 +183,7 @@ class ChatArchiveTest {
     fun `edits move the content pointer while references and attachments retain their versions`() = runBlocking {
         val repo = ChatEventRepository(openDatabase(path))
         val chat = "qqbot:group:first"
-        val ids = MessageIdMapper(chat)
+        val ids = MessageIdMapper(chat, usesShortIds = true)
         val file = ChatAttachment(ChatAttachmentType.PHOTO, mediaId = "first")
         val original = msg("A", "first").copy(attachments = listOf(file))
         val edited = edit("second").copy(attachments = listOf(file.copy(mediaId = "second")))
@@ -209,7 +209,7 @@ class ChatArchiveTest {
         assertTrue(restored.review(chat, "A", 1).isEmpty())
         val short = ids.modelVisibleId("A", first.messageRowId)
         assertEquals("A", ids.platformId(short, restored))
-        assertNull(MessageIdMapper("qqbot:other").platformId(short, restored))
+        assertNull(MessageIdMapper("qqbot:other", usesShortIds = true).platformId(short, restored))
         assertEquals("first", restored.attachment(chat, first.eventId, 0)?.mediaId)
         assertEquals("second", restored.attachment(chat, second.eventId, 0)?.mediaId)
         assertNull(restored.attachment("another", first.eventId, 0))

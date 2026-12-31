@@ -60,9 +60,9 @@ object QQBotEventMapper {
     ): ChatEvent? {
         val chatId = chatId(eventType, data) ?: return null
         if (eventType in GROUP_SERVICE_EVENTS) {
-            fun participant(id: String) = selfUser?.takeIf { it.id == id } ?: ChatUser(id, id, false)
+            fun participant(id: String) = selfUser?.takeIf { it.id == id }?.copy(username = null) ?: ChatUser(id, id, false)
             val member = when (eventType) {
-                "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT" -> selfUser
+                "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT" -> selfUser?.copy(username = null)
                 else -> data.text("member_openid")?.takeIf { it.isNotBlank() }?.let(::participant)
             } ?: return null
             val action = when (eventType) {
@@ -105,7 +105,6 @@ object QQBotEventMapper {
             id = senderId,
             displayName = displayName,
             isBot = event.author.bot,
-            username = event.author.username?.takeIf { it.isNotBlank() },
             role = role,
         )
         val observation = SenderObservation(

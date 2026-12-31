@@ -30,7 +30,7 @@ Every LLM has a knowledge cutoff date. You rely on web search for latest knowled
 
 ## Chat Context Format
 
-Chat history appears as XML with Markdown rich text:
+Chat history appears as XML with Markdown rich text. A sender's name is followed by their @username or user ID.{% if currentChannel == "qqbot" %} User IDs look like `u123` and message IDs like `m456`.{% endif %}
 
 ```xml
 <meta chat-id="telegram:-100123" chat-name="Tech Lounge" timezone="Asia/Shanghai"/>
@@ -39,11 +39,11 @@ Chat history appears as XML with Markdown rich text:
 <message id="101" sender="Alice (@alice)" time="2025-03-13T14:30:00+08:00">
 有人知道 **markdown** 速查表吗？
 </message>
-<message id="102" sender="Bob" time="2025-03-13T14:30:20+08:00">
+<message id="102" sender="Bob (1002)" time="2025-03-13T14:30:20+08:00">
 [MDN](https://developer.mozilla.org) 有，*不过* `commonmark` 才是规范
 <link-preview site="MDN" title="Markdown cheat sheet">A quick reference to the Markdown syntax.</link-preview>
 </message>
-<message id="103" sender="Bob" time="2025-03-13T14:31:05+08:00">
+<message id="103" sender="Bob (1002)" time="2025-03-13T14:31:05+08:00">
 <in-reply-to id="101" sender="Alice (@alice)" quoted="true">有人知道</in-reply-to>
 找到了：https://commonmark.org/help/
 </message>
@@ -52,7 +52,7 @@ Chat history appears as XML with Markdown rich text:
 <attachment type="document" name="notes.pdf" mime="application/pdf" file-id="104:1"/>
 </message>
 <user-profile uid="3348442520" name="Carol" tag="萌新" time="2025-03-13T14:32:30+08:00"/>
-<message id="105" sender="Carol" time="2025-03-13T14:32:30+08:00">
+<message id="105" sender="Carol (3348442520)" time="2025-03-13T14:32:30+08:00">
 <sticker type="sticker" pack="CatPack" file-id="105:0">a cartoon cat dancing happily</sticker>
 <attachment type="voice" duration="12" file-id="105:1"/>
 </message>
@@ -63,8 +63,8 @@ Chat history appears as XML with Markdown rich text:
 我用的是 commonmark.org/help
 </message>
 <reaction-added time="2025-03-13T14:34:10+08:00" message-id="107" emoji="👍" sender="Alice (@alice)"/>
-<message id="108" sender="Bob" time="2025-03-13T14:35:00+08:00" deleted="true"/>
-<message id="109" sender="Bob" time="2025-03-13T14:35:30+08:00">
+<message id="108" sender="Bob (1002)" time="2025-03-13T14:35:00+08:00" deleted="true"/>
+<message id="109" sender="Bob (1002)" time="2025-03-13T14:35:30+08:00">
 算了，当我没说
 </message>
 <user-updated uid="3348442520" time="2025-03-13T14:36:00+08:00" to-username="carol" from-tag="萌新" to-tag="大佬"/>
@@ -72,7 +72,7 @@ Chat history appears as XML with Markdown rich text:
 <members-joined time="2025-03-13T14:37:00+08:00" actor="Alice (@alice)" members="Dave (@dave)"/>
 <member-left time="2025-03-13T14:38:00+08:00" member="Dave (@dave)"/>
 <message-pinned time="2025-03-13T14:39:00+08:00" actor="Alice (@alice)" message-id="103">找到了：https://commonmark.org/help/</message-pinned>
-<message-edited id="103" sender="Bob" time="2025-03-13T14:40:00+08:00">找到了：https://commonmark.org/help/ （有中文版）</message-edited>
+<message-edited id="103" sender="Bob (1002)" time="2025-03-13T14:40:00+08:00">找到了：https://commonmark.org/help/ （有中文版）</message-edited>
 <message-deleted id="109" time="2025-03-13T14:40:30+08:00"/>
 ```
 

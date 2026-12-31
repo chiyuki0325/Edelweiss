@@ -19,8 +19,11 @@ internal const val CHAT_ITEM = "chat_item"
 internal class ChatItemProjection(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val nicknameOverride: Map<String, String> = emptyMap(),
+    private val shortIds: Map<String, String>? = null,
 ) {
     private val timestamp = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssXXX").withZone(zone)
+
+    fun withShortIds(ids: Map<String, String>) = ChatItemProjection(zone, nicknameOverride, ids)
 
     fun meta(chatId: String, title: String?) = item("meta") {
         put("chat_id", chatId)
@@ -79,7 +82,7 @@ internal class ChatItemProjection(
             }
             is ChatNode.Service -> service(node, time, ::target)
             is ChatNode.UserProfile -> item("user_profile") {
-                put("uid", node.user.id)
+                put("uid", uid(node.user))
                 for ((key, value) in fields(node.user)) value?.let { put(key, it) }
                 put("time", time)
             }
@@ -87,7 +90,7 @@ internal class ChatItemProjection(
                 val changes = fields(node.previousUser).zip(fields(node.currentUser)).filter { it.first != it.second }
                 if (changes.isEmpty()) return null
                 item("user_updated") {
-                    put("uid", node.currentUser.id)
+                    put("uid", uid(node.currentUser))
                     put("time", time)
                     for ((before, after) in changes) {
                         before.second?.let { put("from_${before.first}", it) }
@@ -112,20 +115,31 @@ internal class ChatItemProjection(
         if (preview.isNotEmpty()) put("text", if (end == preview.length) preview else preview.take(end) + "…")
     }
 
-    private fun name(user: ChatUser) =
-        nicknameOverride[user.id] ?: user.displayName.ifEmpty { user.username ?: user.id }
+    private fun uid(user: ChatUser) = shortIds?.getValue(user.id) ?: user.id
+
+    private fun name(user: ChatUser) = nicknameOverride[user.id]
+        ?: user.displayName.takeUnless { it.isBlank() || it == user.id }
+        ?: user.username.nonBlank() ?: uid(user)
 
     private fun fields(user: ChatUser) = user.profileFields(name(user)).attributes()
 
     private fun sender(user: ChatUser): String {
         val name = name(user)
-        val username = user.username.nonBlank()
-        return if (username == null || username == name) name else "$name (@$username)"
+        val identity = user.username.nonBlank()?.let { "@$it" } ?: uid(user)
+        return if (name == identity) name else "$name ($identity)"
     }
 
-    private fun forwardSource(info: ChatForwardInfo) =
-        info.sender?.let(::sender) ?: info.senderName ?: info.fromUserId?.let { "user:$it" }
-        ?: info.fromChatId?.let { "chat:$it" } ?: "unknown"
+    private fun forwardSource(info: ChatForwardInfo): String {
+        val user = info.sender
+        if (user != null) {
+            if (shortIds == null) return sender(user)
+            nicknameOverride[user.id]?.let { return it }
+            user.displayName.takeUnless { it.isBlank() || it == user.id }?.let { return it }
+        }
+        info.senderName?.let { return it }
+        if (shortIds != null) return "unknown"
+        return info.fromUserId?.let { "user:$it" } ?: info.fromChatId?.let { "chat:$it" } ?: "unknown"
+    }
 
     //endregion
 

@@ -52,4 +52,8 @@ ChatNode → ChatItemProjection → Session 中的 JSON → ChatRenderer → XML
 
 ### 昵称覆盖
 
-构造参数里的`nicknameOverride`是平台用户ID -> 昵称的映射，启动时读取一次，在观察时覆盖发送者显示名。事件里保存的名字不变。映射覆盖消息发送者、回复预览、反应、服务事件，以及合并转发子消息里带`senderId`的发送者。`sender` 直接保存昵称或“昵称 (@username)”。用户 ID 随资料介绍。
+构造参数里的`nicknameOverride`是平台用户ID -> 昵称的映射，启动时读取一次，在观察时覆盖发送者显示名。事件里保存的名字不变。映射覆盖消息发送者、回复预览、反应、服务事件，以及合并转发子消息里带`senderId`的发送者。`sender` 保存“昵称 (@username)”，没有用户名时保存“昵称 (用户 ID)”。只有 ID 时直接显示 ID。
+
+### 用户 ID
+
+支持原生平台 API 的适配器使用平台用户 ID，关闭 `call_platform_api` 后仍然沿用同一份标识。QQ Bot 用 `chat_users.id` 生成 `u123` 形式的短 ID。同一聊天里的资料介绍、资料变更、发言、引用、表情和服务事件使用同一编号。

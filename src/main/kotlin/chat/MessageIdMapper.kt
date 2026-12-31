@@ -2,9 +2,8 @@ package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 
-/** QQ 官方 Bot 用原消息的本地消息主键缩短模型看到的 ID，缺少原消息时仍可使用平台 ID。 */
-class MessageIdMapper(val chatId: String) {
-    val usesShortIds = chatId.startsWith("qqbot:")
+/** 支持原生 API 的适配器始终使用平台 ID，工具开关不影响历史引用。 */
+class MessageIdMapper(val chatId: String, val usesShortIds: Boolean) {
 
     fun modelVisibleId(messageId: String, rowId: Long? = null): String = when {
         !usesShortIds -> messageId
