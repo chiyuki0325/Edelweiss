@@ -46,11 +46,13 @@ sealed interface LlmCallDecision {
     data class Retry(val nextCall: LlmCall) : LlmCallDecision
 }
 
+enum class ObserveDecision { CONTINUE, STOP }
+
 interface AgentHook {
     fun onRunStart(reasons: List<RunTrigger>) {}
 
     /** 本次观察接收完输入后按注册顺序调用。重试同一次模型请求时不会重新观察。 */
-    suspend fun afterObserve(session: Session) {}
+    suspend fun afterObserve(session: Session): ObserveDecision = ObserveDecision.CONTINUE
 
     /** 在每次发起模型请求前调用（包括同一步内的重试），可以返回调整后的请求。 */
     suspend fun beforeLlmCall(call: LlmCall, attempt: Int): LlmCall = call

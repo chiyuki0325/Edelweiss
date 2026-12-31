@@ -33,6 +33,7 @@ import ink.chyk.edelweiss.adapter.PlatformApiAdapter
 import ink.chyk.edelweiss.chat.observation.ChatNode
 import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.chat.observation.ChatRenderer
+import ink.chyk.edelweiss.chat.observation.chatSummaryPrefix
 import ink.chyk.edelweiss.chat.observation.MessageSnapshot
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_REASON_ARGUMENT
 import ink.chyk.edelweiss.chat.tools.STAY_SILENT_TOOL_NAME
@@ -237,6 +238,7 @@ class ChatSession(
                         maxContextTokens = chatConfig.compaction.maxContextTokens,
                         workingWindowTokens = chatConfig.compaction.workingWindowTokens,
                         instructionPrompt = { prompts.render(COMPACTION_PROMPT_TEMPLATE) },
+                        summaryPrefix = ::chatSummaryPrefix,
                         forcedSummaryTool = ForcedSummaryTool(STAY_SILENT_TOOL_NAME, STAY_SILENT_REASON_ARGUMENT),
                     ),
                     evictable = false,

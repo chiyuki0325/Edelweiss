@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent.compaction
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.session.SessionEntry.Item
 import ink.chyk.edelweiss.config.ToolChoice
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -31,6 +32,8 @@ data class AgentCompactionSpec(
      * ，所以只能借用调用方工具列表里已有的工具。FORCE 下组装时校验工具和参数，其他模式忽略此项。
      */
     val forcedSummaryTool: ForcedSummaryTool? = null,
+    /** 从上次替代前缀和本次覆盖的记录中提取放在摘要前的应用信息。 */
+    val summaryPrefix: (List<Item>) -> List<Item> = { emptyList() },
     /** 压缩失败时的最大尝试次数（含首次）；用完后本轮 run 不再重试。 */
     val maxAttempts: Int = 3,
     /** 两次重试之间的等待时间。 */

@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat.observation
 
 import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
+import ink.chyk.edelweiss.agent.session.SessionEntry.Item
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatContent
 import ink.chyk.edelweiss.chat.model.ChatForwardInfo
@@ -8,7 +9,10 @@ import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -188,4 +192,27 @@ internal class ChatItemProjection(
             put("type", type)
             body()
         }.toString())
+}
+
+/** 压缩切点以后的改名仍在原文中。群名只使用本次覆盖范围内最后一次改名，时区沿用原 meta。 */
+internal fun chatSummaryPrefix(covered: List<Item>): List<Item> {
+    var meta: JsonObject? = null
+    var title: String? = null
+    for (item in covered) {
+        if (item !is ApplicationItem || item.type != CHAT_ITEM) continue
+        val data = Json.parseToJsonElement(item.raw).jsonObject
+        when (data.getValue("type").jsonPrimitive.content) {
+            "meta" -> {
+                meta = data
+                title = data["chat_name"]?.jsonPrimitive?.content
+            }
+            "chat_renamed" -> title = data.getValue("to").jsonPrimitive.content
+        }
+    }
+    val original = meta ?: return emptyList()
+    val updated = buildJsonObject {
+        original.forEach { (key, value) -> if (key != "chat_name") put(key, value) }
+        if (!title.isNullOrBlank()) put("chat_name", title)
+    }
+    return listOf(ApplicationItem(CHAT_ITEM, updated.toString()))
 }

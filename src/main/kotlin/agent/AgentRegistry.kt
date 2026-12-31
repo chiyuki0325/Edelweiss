@@ -3,6 +3,8 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.InMemoryBackgroundTaskStore
 import ink.chyk.edelweiss.agent.background.KILL_TASK_TOOL_NAME
+import ink.chyk.edelweiss.agent.compaction.CompactionHook
+import ink.chyk.edelweiss.agent.compaction.safeContextWindow
 import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
 import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
 import ink.chyk.edelweiss.agent.session.InMemorySession
@@ -147,7 +149,10 @@ class AgentRegistry(
     private fun createAgent(id: String, spec: AgentSpec, parentMailbox: AgentMailbox?): Agent {
         val llm = requireNotNull(llms[spec.model]) { "Unknown model: ${spec.model}" }
         val contextWindowTokens = spec.contextWindowTokens ?: llm.config.contextWindowTokens
-        val agent = Agent(id, spec, contextWindowTokens, parentMailbox)
+        val agent = Agent(id, spec, contextWindowTokens, parentMailbox) { instance ->
+            agents.remove(id, instance)
+            instance.close()
+        }
         val session = if (spec.persistent) SqliteSession(id, database) else InMemorySession(id)
         val runtimeEvents = RuntimeEventPublisher(
             agentId = id,
@@ -208,12 +213,14 @@ class AgentRegistry(
         val hooks = buildList {
             addAll(spec.hooks(agent))
             if (parentMailbox != null) add(SubagentResultHook(agent.id, parentMailbox, spec.maxSteps))
+            spec.compaction?.let { add(CompactionHook(agent, llm, it)) }
         }
         val loop = AgentLoop(
             session = session,
             systemPrompt = spec.systemPrompt(agent),
             observe = spec.observe,
             itemRenderer = spec.itemRenderer,
+            inputLimit = if (spec.compaction == null) contextWindowTokens else safeContextWindow(contextWindowTokens),
             hooks = hooks,
             id = id,
             llm = llm,

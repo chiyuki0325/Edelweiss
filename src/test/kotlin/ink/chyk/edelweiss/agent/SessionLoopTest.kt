@@ -73,8 +73,9 @@ class SessionLoopTest {
                 AgentSpec("fake", "room",
                     observe = { it.append(ModelItem.of(inputMessage("user", "note-${++observations}"))) },
                     hooks = { listOf(object : AgentHook {
-                        override suspend fun afterObserve(session: Session) {
+                        override suspend fun afterObserve(session: Session): ObserveDecision {
                             if (observations == 2) session.append(ModelItem.of(inputMessage("developer", "feedback")))
+                            return ObserveDecision.CONTINUE
                         }
                     }) },
                     tools = {

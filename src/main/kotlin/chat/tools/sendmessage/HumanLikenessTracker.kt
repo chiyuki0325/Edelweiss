@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat.tools.sendmessage
 
 import ink.chyk.edelweiss.adapter.MessageId
 import ink.chyk.edelweiss.agent.AgentHook
+import ink.chyk.edelweiss.agent.ObserveDecision
 import ink.chyk.edelweiss.agent.session.Session
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.llm.responses.inputMessage
@@ -152,15 +153,16 @@ class HumanLikenessTracker(
         return if (config.userScripts.isEmpty()) null else recent.map { it.message }
     }
 
-    override suspend fun afterObserve(session: Session) {
+    override suspend fun afterObserve(session: Session): ObserveDecision {
         val (last, feedback) = synchronized(this) {
-            if (!changed) return
+            if (!changed) return ObserveDecision.CONTINUE
             recent.last() to renderXml()
         }
         if (feedback != null) session.append(ModelItem.of(inputMessage("developer", feedback)))
         synchronized(this) {
             if (recent.lastOrNull() === last) changed = false
         }
+        return ObserveDecision.CONTINUE
     }
 
     private fun renderXml(): String? {

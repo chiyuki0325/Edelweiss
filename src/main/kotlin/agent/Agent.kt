@@ -144,6 +144,7 @@ class Agent internal constructor(
     val contextWindowTokens: Long,
     /** 父代理的信箱；顶层 agent 为 null。 */
     val parentMailbox: AgentMailbox? = null,
+    private val retire: (Agent) -> Unit = { it.close() },
 ) : AutoCloseable {
     init {
         require(id.isNotBlank()) { "agentId must not be blank" }
@@ -241,6 +242,17 @@ class Agent internal constructor(
         this.tools = tools
         this.backgroundTasks = backgroundTasks
         this.runtimePublisher = runtimeEvents
+    }
+
+    internal val requests get() = loop.requests
+
+    /** 禁止新运行，当前运行完成结算后关闭。空闲时立即关闭。 */
+    fun requestClose() {
+        synchronized(closeLock) {
+            if (isClosing) return
+            isClosing = true
+            loop.closeAfterRun { retire(this) }
+        }
     }
 
     val state: StateFlow<AgentState> get() = loop.state

@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
+import ink.chyk.edelweiss.agent.session.SessionRequests
 import ink.chyk.edelweiss.agent.session.ItemRenderer
 import ink.chyk.edelweiss.agent.session.Session
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
@@ -66,9 +67,9 @@ import org.slf4j.LoggerFactory
 class AgentLoop(
     val id: String,
     private val session: Session,
-    private val systemPrompt: String,
+    systemPrompt: String,
     private val observe: suspend (Session) -> Unit = {},
-    private val itemRenderer: ItemRenderer? = null,
+    itemRenderer: ItemRenderer? = null,
     private val llm: LlmApi,
     private val chatId: String,
     val tools: List<AgentTool>,
@@ -82,8 +83,12 @@ class AgentLoop(
     private val backgroundThreshold: Duration? = null,
     maxConcurrentToolCalls: Int = AgentSpec.DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
     private val runRepository: AgentRunRepository? = null,
+    private val inputLimit: Long = llm.config.contextWindowTokens,
 ) : AutoCloseable {
     private val toolCallLimiter: Semaphore
+    internal val requests = SessionRequests(
+        session, llm.config.model, systemPrompt, tools.map { it.toLlmTool() }, itemRenderer,
+    )
 
     init {
         require(session.agentId == id) {
@@ -103,6 +108,18 @@ class AgentLoop(
     @Volatile private var closed = false
     @Volatile private var closing = false
     private var run: Job? = null
+    private var afterRun: (() -> Unit)? = null
+
+    internal fun closeAfterRun(close: () -> Unit) {
+        synchronized(lifecycleLock) {
+            closing = true
+            if (run != null) {
+                afterRun = close
+                return
+            }
+        }
+        close()
+    }
 
     private val _state = MutableStateFlow<AgentState>(AgentState.IDLE)
 
@@ -208,6 +225,7 @@ class AgentLoop(
             closed = true
             lastRequest = null
             scope.cancel()
+            requests.clear()
         }
     }
 
@@ -257,7 +275,7 @@ class AgentLoop(
         // 会导致状态卡死在 REASONING、runAndAwait() 永久挂起
         // 这里用 invokeOnCompletion 作为兜底，让 ctrl+c 退出程序的时候能正常结束，不卡死
         job.invokeOnCompletion {
-            synchronized(lifecycleLock) {
+            val close = synchronized(lifecycleLock) {
                 if (run === job) run = null
                 lastActiveAt = clock.now()
                 val previous = _state.value
@@ -265,6 +283,7 @@ class AgentLoop(
                 if (previous != AgentState.IDLE) {
                     logger.info("Agent state: agentId={} {} -> {}", id, previous, AgentState.IDLE)
                 }
+                afterRun.also { afterRun = null }
             }
             val loopResult = lastResult.get()
             val result = when {
@@ -274,7 +293,11 @@ class AgentLoop(
             }
             // 锁已经释放，监听器里可以直接调 start() / interrupt()。
             emitEvent(AgentEvent.RunEnded(result.reason, result.error?.toString(), execution.id))
-            completion.complete(result)
+            try {
+                close?.invoke()
+            } finally {
+                completion.complete(result)
+            }
         }
         run = job
         notifyRunStart(reasons, startErrors)
@@ -339,7 +362,9 @@ class AgentLoop(
             enterReasoning()
             currentCoroutineContext().ensureActive()
             observe(session)
-            for (hook in hooks) hook.afterObserve(session)
+            for (hook in hooks) {
+                if (hook.afterObserve(session) == ObserveDecision.STOP) return RunResult(null, RunEndReason.STOPPED)
+            }
             val seq = step.toLong()
             val result = requestCompletion(seq, runId)
             val calls = result.output.mapNotNull { it.functionCall() }
@@ -360,11 +385,8 @@ class AgentLoop(
     }
 
     private suspend fun requestCompletion(seq: Long, runId: String): LlmResult {
-        var call = LlmCall(
-            input = session.context(llm.config.model).input(itemRenderer),
-            system = systemPrompt,
-            tools = tools.map { it.toLlmTool() },
-        )
+        val prepared = requests.snapshot()
+        var call = prepared.call
         var attempt = 0
         var outputTokens = 0L
         while (true) {
@@ -373,6 +395,8 @@ class AgentLoop(
                 call = runHook(hook, "beforeLlmCall") { it.beforeLlmCall(call, attempt) } ?: continue
             }
 
+            val tokens = if (call === prepared.call) prepared.tokens else TokenEstimator.estimateCall(call)
+            check(tokens <= inputLimit) { "Estimated input of $tokens tokens exceeds the $inputLimit token budget" }
             val invocation = ModelRequest(chatId, id, runId, seq, attempt, RequestPurpose.AGENT)
             val request = AgentRequest(seq, call, attempt)
             synchronized(lifecycleLock) {

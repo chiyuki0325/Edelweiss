@@ -55,20 +55,16 @@ class SessionContext internal constructor(
         pendingCalls(tail).values.map { it.decode() as ResponseItem.FunctionCall }
 
     /** 只构造请求的历史部分。调用方负责确认所选协议允许续接这些条目。 */
-    @OptIn(ExperimentalSerializationApi::class)
     fun input(renderer: ItemRenderer? = null): JsonArray = buildJsonArray {
-        fun appendItem(item: Item) {
-            when (item) {
-                is ModelItem -> add(JsonUnquotedLiteral(item.raw))
-                is ApplicationItem -> {
-                    val message = checkNotNull(renderer) { "Missing renderer for ${item.type}" }.render(item)
-                    add(message.toJson())
-                }
-            }
-        }
-        compaction?.replacement?.forEach(::appendItem)
-        for (record in tail) appendItem(record.entry as Item)
+        compaction?.replacement?.forEach { add(it.render(renderer)) }
+        for (record in tail) add((record.entry as Item).render(renderer))
     }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+internal fun Item.render(renderer: ItemRenderer?) = when (this) {
+    is ModelItem -> JsonUnquotedLiteral(raw)
+    is ApplicationItem -> checkNotNull(renderer) { "Missing renderer for $type" }.render(this).toJson()
 }
 
 @Serializable
@@ -86,10 +82,22 @@ internal fun Compaction.validate(previous: Compaction?, prefix: List<SessionReco
     require(pending.isEmpty()) { "Compaction would cover pending calls: ${pending.keys}" }
 }
 
-private fun pendingCalls(prefix: List<SessionRecord>): Map<String, ModelItem> {
+/** reasoning 和接下来的输出一起保留，工具调用要等所有结果齐全后才能切开。 */
+internal fun completePrefixes(records: List<SessionRecord>): List<Int> = buildList {
+    pendingCalls(records) { count -> add(count) }
+}
+
+private fun pendingCalls(
+    prefix: List<SessionRecord>,
+    onComplete: ((Int) -> Unit)? = null,
+): Map<String, ModelItem> {
     val pending = linkedMapOf<String, ModelItem>()
-    for (record in prefix) {
-        val item = record.entry as? ModelItem ?: continue
+    for ((index, record) in prefix.withIndex()) {
+        val item = record.entry as? ModelItem
+        if (item == null) {
+            if (pending.isEmpty()) onComplete?.invoke(index + 1)
+            continue
+        }
         val header = LlmJson.decodeFromString<ItemHeader>(item.raw)
         when (header.type) {
             "function_call" -> require(pending.put(requireNotNull(header.callId), item) == null) {
@@ -99,6 +107,7 @@ private fun pendingCalls(prefix: List<SessionRecord>): Map<String, ModelItem> {
                 "Unmatched tool result at id ${record.id}"
             }
         }
+        if (pending.isEmpty() && header.type != "reasoning") onComplete?.invoke(index + 1)
     }
     return pending
 }

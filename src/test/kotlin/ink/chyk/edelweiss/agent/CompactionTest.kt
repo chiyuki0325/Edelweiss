@@ -1,0 +1,209 @@
+package ink.chyk.edelweiss.agent
+
+import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
+import ink.chyk.edelweiss.agent.compaction.DestroyOnOverflowHook
+import ink.chyk.edelweiss.agent.session.ItemRenderer
+import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
+import ink.chyk.edelweiss.agent.session.SessionEntry.Compaction
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
+import ink.chyk.edelweiss.chat.observation.ChatRenderer
+import ink.chyk.edelweiss.chat.observation.chatSummaryPrefix
+import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.llm.LlmApi
+import ink.chyk.edelweiss.llm.responses.ContentItem.OutputText
+import ink.chyk.edelweiss.llm.responses.ResponseItem
+import ink.chyk.edelweiss.llm.responses.inputMessage
+import ink.chyk.edelweiss.llm.responses.toJson
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.io.TempDir
+
+class CompactionTest {
+    @TempDir lateinit var dir: Path
+    private fun registry(llm: LlmApi) =
+        AgentRegistry(openDatabase(dir.resolve("db").toString()), mapOf("fake" to llm))
+
+    private fun answer(text: String) = listOf(ResponseItem.Message("assistant", listOf(OutputText(text))).toJson())
+    private fun note(text: String) = ModelItem.of(inputMessage("user", text))
+    private val spec = AgentCompactionSpec(480, 100, instructionPrompt = { "SUMMARIZE" }, maxAttempts = 1)
+
+    @Test
+    fun `requesting retirement leaves the current run and its replacement intact`() = runBlocking {
+        registry(scriptedLlm { _, _ -> answer("finished") }).use { registry ->
+            val spec = AgentSpec("fake", "room", persistent = false)
+            val first = registry.getOrCreate("same") {
+                spec.copy(hooks = { agent -> listOf(object : AgentHook {
+                    override suspend fun onRunEnd(result: RunResult) = agent.requestClose()
+                }) })
+            }
+            lateinit var replacement: Agent
+            first.addCloseListener { replacement = registry.getOrCreate("same") { spec } }
+            assertEquals(RunEndReason.COMPLETED, first.runAndAwait().reason)
+            assertEquals(1, first.session.history().size)
+            first.requestClose()
+            assertSame(replacement, registry.find("same"))
+            assertFalse(replacement.isClosing)
+            replacement.requestClose()
+            assertNull(registry.find("same"))
+        }
+    }
+
+    @Test
+    fun `only explicit overflow policy retires the instance after run settlement`() = runBlocking {
+        var requests = 0
+        registry(scriptedLlm { _, _ -> requests++; answer("ok") }).use { registry ->
+            val ordinary = AgentSpec("fake", "room", contextWindowTokens = 100, persistent = false)
+            val agent = registry.getOrCreate("vision") {
+                ordinary.copy(hooks = { listOf(DestroyOnOverflowHook(it)) })
+            }
+            val events = mutableListOf<String>()
+            agent.addEventListener { if (it is AgentEvent.RunEnded) events.add("ended") }
+            agent.addCloseListener { events.add("closed") }
+            agent.session.append(note("x".repeat(900)))
+            assertEquals(RunEndReason.STOPPED, agent.runAndAwait().reason)
+            assertEquals(listOf("ended", "closed"), events)
+            assertFalse(agent.start())
+            assertNull(registry.find("vision"))
+            val next = registry.getOrCreate("vision") { ordinary }
+            assertTrue(next.session.history().isEmpty())
+            next.session.append(note("x".repeat(900)))
+            assertEquals(RunEndReason.FAILED, next.runAndAwait().reason)
+            assertSame(next, registry.find("vision"))
+            assertEquals(0, requests)
+        }
+    }
+
+    @Test
+    fun `async summary survives a run and the next overflow waits without repeating observation`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val summaries = AtomicInteger()
+        val renders = AtomicInteger()
+        val llm = scriptedLlm { _, call ->
+            if ("SUMMARIZE" in call.input.last().toString()) {
+                summaries.incrementAndGet()
+                started.complete(Unit)
+                release.await()
+                answer("summary")
+            } else answer("accepted")
+        }
+        registry(llm).use { registry ->
+            var observations = 0
+            val second = CompletableDeferred<Unit>()
+            val agent = registry.getOrCreate("test") {
+                AgentSpec("fake", "room", contextWindowTokens = 1000, compaction = spec,
+                    itemRenderer = ItemRenderer { renders.incrementAndGet(); inputMessage("user", it.raw) },
+                    observe = {
+                        if (++observations == 1) {
+                            it.append(ApplicationItem("note", "x".repeat(2020)))
+                            it.append(note("tail"))
+                        } else {
+                            it.append(note("later" + "a".repeat(1000)))
+                            second.complete(Unit)
+                        }
+                    })
+            }
+            withTimeout(5000) {
+                assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+                started.await()
+                val next = async { agent.runAndAwait() }
+                second.await()
+                assertFalse(next.isCompleted)
+                release.complete(Unit)
+                assertEquals(RunEndReason.COMPLETED, next.await().reason)
+            }
+            assertEquals(2, observations)
+            assertEquals(1, summaries.get())
+            assertEquals(1, renders.get())
+            val input = agent.lastRequest!!.call.input.toString()
+            for (word in listOf("summary", "tail", "accepted", "later")) assertContains(input, word)
+            assertFalse("xxxx" in input)
+        }
+    }
+
+    @Test
+    fun `long backlog rolls summaries forward without skipping original items or moving a later rename into meta`() = runBlocking {
+        val covered = mutableListOf<String>()
+        val llm = scriptedLlm { _, call ->
+            check(TokenEstimator.estimateCall(call) <= 800)
+            val input = call.input.toString()
+            covered += Regex("record[0-9]+").findAll(input).map { it.value }
+            if ("SUMMARIZE" in input) answer("handoff") else answer("ok")
+        }
+        registry(llm).use { registry ->
+            val agent = registry.getOrCreate("chat") {
+                AgentSpec("fake", "room", contextWindowTokens = 1000, itemRenderer = ChatRenderer,
+                    compaction = spec.copy(maxContextTokens = 800, summaryPrefix = ::chatSummaryPrefix))
+            }
+            agent.session.append(ApplicationItem("chat_item", """{"type":"meta","chat_id":"a","timezone":"UTC"}"""))
+            agent.session.append(ApplicationItem("chat_item", """{"type":"chat_renamed","to":"first"}"""))
+            for (i in 1..17) agent.session.append(note("record$i " + "b".repeat(600)))
+            agent.session.append(ApplicationItem("chat_item", """{"type":"chat_renamed","to":"last"}"""))
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            assertEquals((1..17).map { "record$it" }, covered)
+            val entries = agent.session.history()
+            assertTrue(entries.count { it.entry is Compaction } >= 3)
+            val input = agent.lastRequest!!.call.input
+            assertContains(input.first().toString(), "first")
+            assertContains(input.first().toString(), "UTC")
+            assertContains(input[1].toString(), "handoff")
+            assertContains(input.last().toString(), "last")
+        }
+    }
+
+    @Test
+    fun `invalid summaries exhaust retries without advancing the cutoff and a new run can recover`() = runBlocking {
+        var attempts = 0
+        val llm = scriptedLlm { _, call ->
+            if ("SUMMARIZE" !in call.input.last().toString()) answer("ok")
+            else when (++attempts) {
+                1 -> answer("")
+                2 -> answer("x".repeat(3000))
+                else -> answer("valid")
+            }
+        }
+        registry(llm).use { registry ->
+            val agent = registry.getOrCreate("retry") {
+                AgentSpec("fake", "room", contextWindowTokens = 1000,
+                    compaction = spec.copy(maxAttempts = 2, retryDelay = Duration.ZERO))
+            }
+            agent.session.append(listOf(note("x".repeat(2100)), note("y".repeat(1200))))
+            assertEquals(RunEndReason.FAILED, agent.runAndAwait().reason)
+            assertEquals(2, attempts)
+            assertNull(agent.session.context("fake").compaction)
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            assertEquals(3, attempts)
+            assertContains(agent.lastRequest!!.call.input.toString(), "valid")
+        }
+    }
+
+    @Test
+    fun `a tool group too large for even the summary request stays intact`() = runBlocking {
+        var calls = 0
+        registry(scriptedLlm { _, _ -> calls++; answer("unexpected") }).use { registry ->
+            val agent = registry.getOrCreate("tool") {
+                AgentSpec("fake", "room", contextWindowTokens = 1000, compaction = spec)
+            }
+            val session = agent.session
+            session.append(ModelItem.of(ResponseItem.FunctionCall("a", "test", "{}")))
+            session.append(ModelItem.of(ResponseItem.FunctionCall("b", "test", "{}")))
+            for (id in listOf("b", "a")) session.append(ModelItem.of(ResponseItem.FunctionCallOutput(id, "x".repeat(1700))))
+            assertEquals(RunEndReason.FAILED, agent.runAndAwait().reason)
+            assertEquals(0, calls)
+            assertEquals(4, session.history().size)
+            assertSame(agent, registry.find("tool"))
+        }
+    }
+}

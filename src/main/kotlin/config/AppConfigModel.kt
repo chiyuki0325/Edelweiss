@@ -553,7 +553,7 @@ data class ModelConfig(
      * 模型的物理上下文窗口（token 数）。
      *
      * 未配置压缩的 agent 用它判定「上下文已用满」；配置了压缩的 agent 用它的 80% 作为
-     * 发请求前同步压缩红线与超窗掐头裁剪上限。
+     * 主请求与压缩请求的安全输入上限。
      */
     val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
     val proxy: Proxy? = null,

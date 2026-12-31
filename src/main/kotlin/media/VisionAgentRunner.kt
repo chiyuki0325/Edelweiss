@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.media
 
 import ink.chyk.edelweiss.agent.Agent
+import ink.chyk.edelweiss.agent.compaction.DestroyOnOverflowHook
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.responses.inputMessage
@@ -31,10 +32,10 @@ class VisionAnswer(
  * 视觉 agent 的唯一运行入口：按调用方给的稳定 id 跑视觉模型，跑完决定留不留会话。
  *
  * 会话是 [AgentRegistry] 里的普通可淘汰 [Agent]：`maxSteps = 1`、无工具、不落盘、不压缩。
- * 种子和后续追问共用一条时间线，模型的回答由 step journal 记录。每次取快照时按序号归并成多轮对话。
+ * 种子、追问和模型回答依次追加到同一份内存 Session。
  *
  * 留会话是为了让后续追问接着原图和前面的问答继续；不留的就是一次性识图（动图、贴纸、表情），
- * 跑完即从注册表摘除。留着的会话会被 LRU 淘汰、超窗时由 `ContextBudgetHook` 摘除，重启也会消失，
+ * 跑完即从注册表摘除。留着的会话会被 LRU 淘汰、超窗时由 `DestroyOnOverflowHook` 摘除，重启也会消失，
  * 这些情况下下一次追问按种子重建。
  *
  * 同一个 id 的运行按序执行：稳定 id 意味着并发请求会撞在同一条会话上，摘旧、建新、丢弃都必须互斥。
@@ -44,8 +45,6 @@ class VisionAgentRunner(
 ) {
     /** 按会话 id 分片的锁；定长，不随图片数量增长。 */
     private val locks = Array(LOCK_STRIPES) { Mutex() }
-
-    /** 每条在册会话追加的追问；会话不在册时这里也没有对应条目。 */
 
     /**
      * 新建一条干净会话跑一轮描述，返回模型给出的文字。
@@ -101,6 +100,7 @@ class VisionAgentRunner(
                 chatId = chatId,
                 systemPrompt = { seed.systemPrompt },
                 tools = { emptyList() },
+                hooks = { listOf(DestroyOnOverflowHook(it)) },
                 maxSteps = 1,
                 evictable = true,
                 persistent = false,
@@ -120,10 +120,10 @@ class VisionAgentRunner(
                     "The vision model returned no text (run ended: ${result.reason.describe()}).",
                 )
         } catch (error: Throwable) {
-            agentRegistry.remove(agent.id)
+            agent.requestClose()
             throw error
         }
-        if (!retain) agentRegistry.remove(agent.id)
+        if (!retain) agent.requestClose()
         return text
     }
 
