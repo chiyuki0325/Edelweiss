@@ -210,17 +210,22 @@ class AgentRegistry(
         }
         agent.attachTools(tools)
 
+        val inputLimit = if (spec.compaction == null) {
+            contextWindowTokens
+        } else {
+            safeContextWindow(contextWindowTokens, llm.config.effectiveContextWindowPercent)
+        }
         val hooks = buildList {
             addAll(spec.hooks(agent))
             if (parentMailbox != null) add(SubagentResultHook(agent.id, parentMailbox, spec.maxSteps))
-            spec.compaction?.let { add(CompactionHook(agent, llm, it)) }
+            spec.compaction?.let { add(CompactionHook(agent, llm, it, inputLimit)) }
         }
         val loop = AgentLoop(
             session = session,
             systemPrompt = spec.systemPrompt(agent),
             observe = spec.observe,
             itemRenderer = spec.itemRenderer,
-            inputLimit = if (spec.compaction == null) contextWindowTokens else safeContextWindow(contextWindowTokens),
+            inputLimit = inputLimit,
             hooks = hooks,
             id = id,
             llm = llm,

@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.agent
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.RunOrBackgroundResult
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
+import ink.chyk.edelweiss.agent.session.RequestSnapshot
 import ink.chyk.edelweiss.agent.session.SessionRequests
 import ink.chyk.edelweiss.agent.session.ItemRenderer
 import ink.chyk.edelweiss.agent.session.Session
@@ -366,7 +367,8 @@ class AgentLoop(
                 if (hook.afterObserve(session) == ObserveDecision.STOP) return RunResult(null, RunEndReason.STOPPED)
             }
             val seq = step.toLong()
-            val result = requestCompletion(seq, runId)
+            val prepared = requests.snapshot()
+            val result = requestCompletion(seq, runId, prepared)
             val calls = result.output.mapNotNull { it.functionCall() }
             require(calls.all { it.callId.isNotBlank() } && calls.distinctBy { it.callId }.size == calls.size) {
                 "Expected a distinct non-empty call_id for each function call"
@@ -374,7 +376,8 @@ class AgentLoop(
 
             enterActing()
             currentCoroutineContext().ensureActive()
-            session.appendOutput(llm.config.model, result.output)
+            val saved = session.appendOutput(llm.config.model, result.output)
+            requests.recordUsage(prepared, saved, result.usage)
             val more = calls.isNotEmpty() && executeTools(runId, seq, calls, toolsByName)
             val willContinue = more && step < maxSteps
             emitEvent(AgentEvent.StepCompleted(step, willContinue))
@@ -384,18 +387,18 @@ class AgentLoop(
         }
     }
 
-    private suspend fun requestCompletion(seq: Long, runId: String): LlmResult {
-        val prepared = requests.snapshot()
+    private data class AcceptedOutput(val output: List<JsonObject>, val usage: LlmUsage?)
+
+    private suspend fun requestCompletion(seq: Long, runId: String, prepared: RequestSnapshot): AcceptedOutput {
         var call = prepared.call
         var attempt = 0
-        var outputTokens = 0L
         while (true) {
             currentCoroutineContext().ensureActive()
             for (hook in hooks) {
                 call = runHook(hook, "beforeLlmCall") { it.beforeLlmCall(call, attempt) } ?: continue
             }
 
-            val tokens = if (call === prepared.call) prepared.tokens else TokenEstimator.estimateCall(call)
+            val tokens = if (call == prepared.call) prepared.tokens else TokenEstimator.estimateCall(call)
             check(tokens <= inputLimit) { "Estimated input of $tokens tokens exceeds the $inputLimit token budget" }
             val invocation = ModelRequest(chatId, id, runId, seq, attempt, RequestPurpose.AGENT)
             val request = AgentRequest(seq, call, attempt)
@@ -413,10 +416,7 @@ class AgentLoop(
                         // 用异常退出 collect：这样流连同它持有的连接会被立刻取消，而不是把剩下的 token 读完。
                         if (decision is LlmEventDecision.AbortAndRetry) throw RetrySignal(decision.nextCall)
                     }
-                    if (event is LlmEvent.Completed) {
-                        outputTokens += event.result.usage.outputTokens
-                        completed = event.result
-                    }
+                    if (event is LlmEvent.Completed) completed = event.result
                 }
                 checkNotNull(completed) { "LLM stream finished without Completed event" }
             } catch (signal: RetrySignal) {
@@ -454,7 +454,9 @@ class AgentLoop(
                 attempt++
                 continue
             }
-            return accepted.copy(usage = accepted.usage.copy(outputTokens = outputTokens))
+            // 每次尝试都单独记账，只有与落盘历史一致的那次用量可用于下一步。
+            val usage = result.usage.takeIf { call == prepared.call && accepted.output == result.output }
+            return AcceptedOutput(accepted.output, usage)
         }
     }
 

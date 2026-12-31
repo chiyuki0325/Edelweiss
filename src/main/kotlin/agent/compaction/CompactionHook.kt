@@ -41,9 +41,9 @@ internal class CompactionHook(
     private val agent: Agent,
     private val llm: LlmApi,
     private val spec: AgentCompactionSpec,
+    private val limit: Long,
 ) : AgentHook {
     private val logger = LoggerFactory.getLogger(javaClass)
-    private val limit = safeContextWindow(agent.contextWindowTokens)
     private val carrier = if (llm.config.toolChoice == ToolChoice.FORCE) {
         val tool = requireNotNull(spec.forcedSummaryTool) { "Forced tool choice requires a summary tool" }
         val schema = agent.tools.single { it.name == tool.name }.parameters
@@ -108,27 +108,26 @@ internal class CompactionHook(
         val context = snapshot.context
         val previous = context.compaction?.replacement.orEmpty()
         val prefixSize = previous.size
-        val costs = snapshot.costs
-        val available = limit - snapshot.overhead - TokenEstimator.estimateItem(prompt)
-        val sums = LongArray(costs.size + 1)
-        for (i in costs.indices) sums[i + 1] = sums[i] + costs[i]
+        val available = limit - TokenEstimator.estimateItem(prompt)
 
         // 一次放不下全部积压时只覆盖最早的一段，下一次从该摘要继续。
         val cuts = completePrefixes(context.tail)
-        val last = cuts.lastOrNull { sums[prefixSize + it] <= available }
+        val last = cuts.lastOrNull { snapshot.inputTokens(prefixSize + it) <= available }
         if (last == null) {
             check(!blocking) {
                 "No complete prefix fits the compaction request (budget=$limit, first item=${context.tail.firstOrNull()?.id})"
             }
             return
         }
-        val target = sums.last() - spec.workingWindowTokens
-        val count = minOf(last, cuts.firstOrNull { sums[prefixSize + it] >= target } ?: last)
+        val count = cuts.firstOrNull {
+            snapshot.retainedTokens(prefixSize + it) <= spec.workingWindowTokens &&
+                snapshot.inputTokens(prefixSize + it) <= available
+        } ?: last
         val through = context.tail[count - 1].id
         val covered = previous + context.tail.take(count).map { it.entry as Item }
         val prefix = spec.summaryPrefix(covered)
         val call = snapshot.call.copy(input = JsonArray(snapshot.call.input.take(prefixSize + count) + prompt))
-        val replacement = summarize(call, runId, context.compaction, through, prefix, sums[prefixSize + count])
+        val replacement = summarize(call, runId, context.compaction, through, prefix, snapshot.localTokens(prefixSize + count))
         currentCoroutineContext().ensureActive()
         val saved = agent.session.compact(through, replacement)
         agent.emitEvent(AgentEvent.CompactionCompleted(saved.entry as Compaction))

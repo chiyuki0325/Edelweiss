@@ -6,9 +6,9 @@ import ink.chyk.edelweiss.agent.ObserveDecision
 import ink.chyk.edelweiss.agent.session.Session
 import org.slf4j.LoggerFactory
 
-/** 压缩与主请求都留出 20% 给本地估算误差和模型输出。 */
-internal fun safeContextWindow(contextWindowTokens: Long): Long =
-    (contextWindowTokens * 0.8).toLong().coerceAtLeast(1L)
+/** 给本地估算误差和模型输出预留空间。 */
+internal fun safeContextWindow(window: Long, percent: Int): Long =
+    (window / 100 * percent + window % 100 * percent / 100).coerceAtLeast(1L)
 
 class DestroyOnOverflowHook(private val agent: Agent) : AgentHook {
     override suspend fun afterObserve(session: Session): ObserveDecision {

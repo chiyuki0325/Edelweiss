@@ -10,6 +10,9 @@ import ink.chyk.edelweiss.chat.observation.ChatRenderer
 import ink.chyk.edelweiss.chat.observation.chatSummaryPrefix
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.LlmApi
+import ink.chyk.edelweiss.llm.LlmCall
+import ink.chyk.edelweiss.llm.LlmResult
+import ink.chyk.edelweiss.llm.LlmUsage
 import ink.chyk.edelweiss.llm.responses.ContentItem.OutputText
 import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.responses.inputMessage
@@ -38,6 +41,88 @@ class CompactionTest {
     private fun answer(text: String) = listOf(ResponseItem.Message("assistant", listOf(OutputText(text))).toJson())
     private fun note(text: String) = ModelItem.of(inputMessage("user", text))
     private val spec = AgentCompactionSpec(480, 100, instructionPrompt = { "SUMMARIZE" }, maxAttempts = 1)
+
+    @Test
+    fun `only the accepted attempt calibrates the prefix and only new records add to it`() = runBlocking {
+        val llm = scriptedLlm(usage = { n ->
+            if (n == 1) LlmUsage(500, 200) else LlmUsage(600, 31, cacheReadTokens = 500)
+        }) { _, _ -> answer("accepted") }
+        registry(llm).use { registry ->
+            val agent = registry.getOrCreate("measured") {
+                AgentSpec("fake", "room", hooks = { listOf(object : AgentHook {
+                    override suspend fun afterLlmCall(call: LlmCall, result: LlmResult, attempt: Int) =
+                        if (attempt == 0) LlmCallDecision.Retry(call) else LlmCallDecision.Accept(result)
+                }) })
+            }
+            val start = agent.session.append(note("initial"))
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            assertEquals(631L, agent.requests.snapshot().tokens)
+            agent.session.append(note("more"))
+            val next = agent.requests.snapshot()
+            assertEquals(631L + TokenEstimator.estimateItem(next.call.input.last()), next.tokens)
+            agent.session.compact(start.id, listOf(note("summary")))
+            val changed = agent.requests.snapshot()
+            assertEquals(TokenEstimator.estimateCall(changed.call), changed.tokens)
+        }
+    }
+
+    @Test
+    fun `input only usage leaves the output unmeasured and a hook changed request falls back to local counts`() = runBlocking {
+        val llm = scriptedLlm(usage = { LlmUsage(inputTokens = 650) }) { _, _ -> answer("reply") }
+        registry(llm).use { registry ->
+            var modify = false
+            val agent = registry.getOrCreate("partial") {
+                AgentSpec("fake", "room", hooks = { listOf(object : AgentHook {
+                    override suspend fun beforeLlmCall(call: LlmCall, attempt: Int) =
+                        if (modify) call.copy(system = "one request only") else call
+                }) })
+            }
+            agent.session.append(note("initial"))
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            val first = agent.requests.snapshot()
+            assertEquals(650L + TokenEstimator.estimateItem(first.call.input.last()), first.tokens)
+            modify = true
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            val second = agent.requests.snapshot()
+            assertEquals(TokenEstimator.estimateCall(second.call), second.tokens)
+        }
+    }
+
+    @Test
+    fun `a late model response cannot reapply usage after a concurrent compaction`() = runBlocking {
+        lateinit var agent: Agent
+        val llm = scriptedLlm(usage = { LlmUsage(900, 31) }) { _, _ ->
+            agent.session.compact(1, listOf(note("summary")))
+            answer("late")
+        }
+        registry(llm).use { registry ->
+            agent = registry.getOrCreate("race") { AgentSpec("fake", "room") }
+            agent.session.append(note("old"))
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            val snapshot = agent.requests.snapshot()
+            assertContains(snapshot.call.input.toString(), "late")
+            assertEquals(TokenEstimator.estimateCall(snapshot.call), snapshot.tokens)
+        }
+    }
+
+    @Test
+    fun `custom safety limit and calibrated usage trigger blocking compaction before the next request`() = runBlocking {
+        val llm = scriptedLlm(usage = { LlmUsage(550, 55) }, effectiveContextWindowPercent = 60) { _, call ->
+            check(TokenEstimator.estimateCall(call) <= 600)
+            if ("SUMMARIZE" in call.input.last().toString()) answer("handoff") else answer("ok")
+        }
+        registry(llm).use { registry ->
+            val agent = registry.getOrCreate("adjusted") {
+                AgentSpec("fake", "room", contextWindowTokens = 1000, compaction = spec.copy(maxContextTokens = 900))
+            }
+            agent.session.append(note("x".repeat(900)))
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            assertEquals(605L, agent.requests.snapshot().tokens)
+            assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
+            assertContains(agent.lastRequest!!.call.input.toString(), "handoff")
+            assertFalse("xxxx" in agent.lastRequest!!.call.input.toString())
+        }
+    }
 
     @Test
     fun `requesting retirement leaves the current run and its replacement intact`() = runBlocking {

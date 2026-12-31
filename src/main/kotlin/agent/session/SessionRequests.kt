@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.agent.TokenEstimator
 import ink.chyk.edelweiss.agent.session.SessionEntry.Item
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmTool
+import ink.chyk.edelweiss.llm.LlmUsage
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 
@@ -17,6 +18,37 @@ internal class SessionRequests(
 ) {
     private val template = LlmCall(JsonArray(emptyList()), system, tools)
     private val overhead = TokenEstimator.estimateCall(template)
+
+    /** 同一个 Session 内，压缩切点和已计量尾部的最后一条 ID 共同确定有效前缀。 */
+    private data class Measurement(
+        val through: Long?,
+        val tailSize: Int,
+        val lastId: Long?,
+        val tokens: Long,
+    ) {
+        fun matches(context: SessionContext): Boolean =
+            through == context.compaction?.through && context.tail.getOrNull(tailSize - 1)?.id == lastId
+    }
+
+    private var measurement: Measurement? = null
+
+    fun recordUsage(snapshot: RequestSnapshot, saved: List<SessionRecord>, usage: LlmUsage?) {
+        if (usage == null || usage.inputTokens <= 0 || usage.outputTokens < 0 ||
+            usage.inputTokens > Long.MAX_VALUE - usage.outputTokens) {
+            measurement = null
+            return
+        }
+        val context = snapshot.context
+        // 没有输出计量时只锚定已上报的输入，落盘输出与后续工具结果一起估算。
+        val includeOutput = saved.isNotEmpty() && usage.outputTokens > 0
+        measurement = Measurement(
+            through = context.compaction?.through,
+            tailSize = context.tail.size + if (includeOutput) saved.size else 0,
+            lastId = if (includeOutput) saved.last().id else context.tail.lastOrNull()?.id,
+            tokens = usage.inputTokens + if (includeOutput) usage.outputTokens else 0,
+        )
+    }
+
     private class Cache(
         val through: Long? = null,
         val prefix: List<Rendered> = emptyList(),
@@ -47,15 +79,37 @@ internal class SessionRequests(
         synchronized(this) { if (cached != null) cached = Cache(through, prefix, tail) }
         val inputs = prefix + tail.values
         val call = template.copy(input = JsonArray(inputs.map { it.input }))
-        return RequestSnapshot(context, call, overhead, inputs.map { it.tokens })
+        val measured = measurement?.takeIf { it.matches(context) }
+        return RequestSnapshot(
+            context, call, overhead, inputs.map { it.tokens },
+            measuredCount = measured?.let { prefix.size + it.tailSize } ?: 0,
+            measuredTokens = measured?.tokens ?: overhead,
+        )
     }
 }
 
 internal class RequestSnapshot(
     val context: SessionContext,
     val call: LlmCall,
-    val overhead: Long,
-    val costs: List<Long>,
+    private val overhead: Long,
+    costs: List<Long>,
+    private val measuredCount: Int,
+    private val measuredTokens: Long,
 ) {
-    val tokens = overhead + costs.sum()
+    private val sums = LongArray(costs.size + 1).apply {
+        for (i in costs.indices) this[i + 1] = this[i] + costs[i]
+    }
+
+    val tokens = inputTokens(costs.size)
+
+    /** 只有包含整个已计量前缀的请求才能沿用上游用量。切进前缀时仍需本地估算。 */
+    fun inputTokens(count: Int): Long {
+        if (count < measuredCount) return overhead + sums[count]
+        val extra = sums[count] - sums[measuredCount]
+        return measuredTokens.coerceAtMost(Long.MAX_VALUE - extra) + extra
+    }
+
+    fun retainedTokens(count: Int): Long = sums.last() - sums[count]
+
+    fun localTokens(count: Int): Long = sums[count]
 }

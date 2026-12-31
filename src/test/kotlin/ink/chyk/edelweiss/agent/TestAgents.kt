@@ -11,6 +11,7 @@ import ink.chyk.edelweiss.llm.LlmApi
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmEvent
 import ink.chyk.edelweiss.llm.LlmResult
+import ink.chyk.edelweiss.llm.LlmUsage
 import ink.chyk.edelweiss.llm.transport.SseHttpTransport
 import io.ktor.client.HttpClient
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,17 +42,22 @@ internal class GatedLlm : LlmApi(
 /** 按调用次数（从 1 起）返回脚本化输出的假模型。 */
 internal fun scriptedLlm(
     toolChoice: ToolChoice? = null,
+    usage: (Int) -> LlmUsage = { LlmUsage() },
+    effectiveContextWindowPercent: Int = 80,
     block: suspend (step: Int, call: LlmCall) -> List<JsonObject>,
 ): LlmApi {
     val count = AtomicInteger(0)
     return object : LlmApi(
-        config = ModelConfig(apiBaseUrl = "http://localhost", apiKey = "test", model = "fake", toolChoice = toolChoice),
+        config = ModelConfig(
+            apiBaseUrl = "http://localhost", apiKey = "test", model = "fake", toolChoice = toolChoice,
+            effectiveContextWindowPercent = effectiveContextWindowPercent,
+        ),
         transport = SseHttpTransport(HttpClient()),
         json = Json,
     ) {
         override fun stream(call: LlmCall): Flow<LlmEvent> = flow {
             val n = count.incrementAndGet()
-            emit(LlmEvent.Completed(LlmResult(block(n, call))))
+            emit(LlmEvent.Completed(LlmResult(block(n, call), usage(n))))
         }
     }
 }

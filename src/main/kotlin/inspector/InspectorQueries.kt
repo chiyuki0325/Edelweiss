@@ -197,6 +197,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
                 put("name", config.model)
                 put("format", config.apiFormat.name)
                 put("contextWindowTokens", config.contextWindowTokens)
+                put("effectiveContextWindowPercent", config.effectiveContextWindowPercent)
             }
         }
     }

@@ -549,14 +549,11 @@ data class ModelConfig(
     val maxConcurrency: Int? = null,
     val extraBody: JsonObject? = null,
     val toolChoice: ToolChoice? = null,
-    /**
-     * 模型的物理上下文窗口（token 数）。
-     *
-     * 未配置压缩的 agent 用它判定「上下文已用满」；配置了压缩的 agent 用它的 80% 作为
-     * 主请求与压缩请求的安全输入上限。
-     */
+    /** 模型的物理上下文窗口（token 数）。 */
     val contextWindowTokens: Long = DEFAULT_CONTEXT_WINDOW_TOKENS,
     val proxy: Proxy? = null,
+    /** 启用压缩时，主请求和摘要请求可用的物理窗口百分比。 */
+    val effectiveContextWindowPercent: Int = 80,
 ) {
     init {
         require(apiFormat == ModelApiFormat.RESPONSES) {
@@ -567,6 +564,9 @@ data class ModelConfig(
         }
         require(contextWindowTokens > 0) {
             "contextWindowTokens 必须为正数"
+        }
+        require(effectiveContextWindowPercent in 1..100) {
+            "effectiveContextWindowPercent 必须在 1..100 之间"
         }
     }
 
@@ -580,7 +580,8 @@ data class ModelConfig(
                 "maxConcurrency=$maxConcurrency, " +
                 "extraBodyKeys=${extraBody?.keys}, " +
                 "toolChoice=$toolChoice, " +
-                "contextWindowTokens=$contextWindowTokens" +
+                "contextWindowTokens=$contextWindowTokens, " +
+                "effectiveContextWindowPercent=$effectiveContextWindowPercent" +
                 ")"
 
     companion object {
