@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { DocumentTextRegular, MailRegular, WrenchRegular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
-import { time, type Item } from './protocol'
+import { time, type Item, type SessionEntry } from './protocol'
 import { RunRow } from './Runs'
 import { TaskRow } from './Activity'
 import { MessageText } from './MessageContent'
 import { RenderedMessage } from './Conversation'
 import { feed, useFeed, usePage } from './live'
-import { Block, Button, Code, Empty, Fold, Pager, Raw, Select, Spinner } from './ui'
+import { Block, Button, Code, Empty, Fold, Input, Pager, Raw, Select, Spinner } from './ui'
 
 export function Load<T>({
   result,
@@ -115,6 +115,118 @@ export function Steps({ node, history }: { node: Item; history: ReturnType<typeo
               previous={pages.length ? () => set(pages.slice(0, -1)) : undefined}
               next={page.nextBefore ? () => set([...pages, page.nextBefore!]) : undefined}
             />
+          </>
+        )}
+      </Load>
+    </>
+  )
+}
+
+//endregion
+
+//region 会话历史
+
+const entryNames: Record<string, string> = {
+  meta: '聊天信息',
+  user_profile: '用户资料',
+  user_updated: '资料变更',
+  message: '消息',
+  message_deleted: '撤回消息',
+  message_edited: '编辑消息',
+  reaction_added: '表情回应',
+  chat_renamed: '群名变更',
+  reasoning: '推理',
+  function_call: '工具调用',
+  function_call_output: '工具结果',
+  compacted: '上下文压缩',
+}
+
+function itemText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(itemText).join('')
+  if (!value || typeof value !== 'object') return ''
+  const part = value as Record<string, unknown>
+  return itemText(part.text ?? part.refusal ?? part.description ?? part.content)
+}
+
+function EntryRow({ entry, jump }: { entry: SessionEntry; jump: (id: number) => void }) {
+  const { id, type, itemType, sourceModel, payload: p } = entry
+  const kind = itemType ?? type
+  const compacted = type === 'compacted'
+  const through = Number(p.through)
+  const summary = compacted && Array.isArray(p.replacement)
+    ? p.replacement.map((r) => itemText(r.payload)).filter(Boolean).join('\n')
+    : ''
+  const name = itemText(p.sender ?? p.name ?? p.role ?? p.actor ?? p.chat_name ?? p.uid)
+  const messageId = type === 'chat_item' ? itemText(p.id ?? p.message_id) : ''
+  const detail = compacted ? '覆盖至 #' + through : name || itemText(p.call_id)
+  const text = summary || itemText(p.text ?? p.content ?? p.output ?? p.arguments ?? p.summary ?? p.emoji ?? p.to)
+  const at = typeof p.time === 'string' ? p.time : undefined
+  return (
+    <Fold
+      title={<><span className="entry-id">#{id}</span>{entryNames[kind] ?? kind}{detail && ' · ' + detail}</>}
+      sub={text.slice(0, 240).replace(/\s+/g, ' ') || sourceModel || type}
+      tag={at ? <small title={at}>{time(at)}</small> : undefined}
+    >
+      <div className="row entry-meta">
+        <span>{[type, itemType, sourceModel].filter(Boolean).join(' / ')}</span>
+        {messageId && <span>消息 #{messageId}</span>}
+        {kind === 'function_call' && <span>{itemText(p.call_id)}</span>}
+        {compacted && <button className="link" onClick={() => jump(through)}>查看切点 #{through}</button>}
+      </div>
+      {text && <Code value={text} />}
+      <Raw label="条目 JSON" value={entry} />
+    </Fold>
+  )
+}
+
+export function SessionHistory({ node }: { node: Item }) {
+  const [pages, setPages] = useState<number[]>([])
+  const [target, setTarget] = useState('')
+  const before = pages.at(-1)
+  const result = usePage(node, 'history', before)
+  const toolbar = useRef<HTMLFormElement>(null)
+  const valid = /^[1-9]\d*$/.test(target) && Number.isSafeInteger(Number(target) + 1)
+  useLayoutEffect(() => {
+    toolbar.current?.closest('.panel-body')?.scrollTo(0, 0)
+  }, [before])
+  function jump(id: number) {
+    setPages([...pages, id + 1])
+    setTarget('')
+  }
+  return (
+    <>
+      <form
+        className="row entry-controls"
+        ref={toolbar}
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (valid) jump(Number(target))
+        }}
+      >
+        <Input size="small" placeholder="条目 ID" aria-label="条目 ID" value={target}
+          onChange={(_, d) => setTarget(d.value)} />
+        <Button type="submit" size="small" disabled={!valid}>
+          定位
+        </Button>
+        <Button type="button" size="small" onClick={() => before ? setPages([]) : result.reload()}>
+          {before ? '回到最新' : '刷新'}
+        </Button>
+      </form>
+      <Load result={result}>
+        {({ entries, nextBefore }) => (
+          <>
+            <div className="row entry-nav">
+              <Button size="small" disabled={!before} onClick={() => setPages(pages.slice(0, -1))}>返回</Button>
+              <small>{entries.length ? '#' + entries[0].id + ' → #' + entries.at(-1)!.id : '无记录'}</small>
+              <Button size="small" disabled={!nextBefore} onClick={() => nextBefore && setPages([...pages, nextBefore])}>更早</Button>
+            </div>
+            {entries.length ? (
+              <div className="block session-entries">
+                {entries.map((entry) => <EntryRow key={entry.id} entry={entry} jump={jump} />)}
+              </div>
+            ) : <Empty>{before ? '此位置及之前没有记录' : '暂无会话记录'}</Empty>}
+            {nextBefore && <button className="link more" onClick={() => setPages([...pages, nextBefore])}>更早的记录</button>}
           </>
         )}
       </Load>
@@ -241,13 +353,17 @@ export function Tasks({ node }: { node: Item }) {
 export function Mailbox({ node, pick }: { node: Item; pick: (id: string) => void }) {
   const graph = useFeed(() => feed.graph)
   const result = usePage(node, 'mailbox')
-  const [archive, set] = useState<string>()
+  const [archive, set] = useState<{ id: string; history: boolean }>()
   if (archive)
     return (
       <>
         <Button onClick={() => set(undefined)}>返回信箱</Button>
-        <h3>{archive}</h3>
-        <ArchivedSteps key={archive} node={{ ...node, key: archive }} />
+        <h3>{archive.id} · {archive.history ? '会话历史' : '活动轨迹'}</h3>
+        {archive.history ? (
+          <SessionHistory key={archive.id} node={{ ...node, key: archive.id }} />
+        ) : (
+          <ArchivedSteps key={archive.id} node={{ ...node, key: archive.id }} />
+        )}
       </>
     )
   return (
@@ -260,7 +376,10 @@ export function Mailbox({ node, pick }: { node: Item; pick: (id: string) => void
                 <div className="field" key={id}>
                   <span>{id}</span>
                   <div>
-                    <button className="link" onClick={() => set(id)}>
+                    <button className="link" onClick={() => set({ id, history: true })}>
+                      会话历史
+                    </button>{' '}
+                    <button className="link" onClick={() => set({ id, history: false })}>
                       活动轨迹
                     </button>
                     {graph.nodes.some((n) => n.id === 'agent:' + id) && (

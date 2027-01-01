@@ -348,12 +348,16 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number, en
     const resource = page === 'client' || page === 'adapter' || page === 'chat' ? page + 's' : 'agents'
     const subpath = ['client', 'adapter', 'chat', 'info'].includes(page) ? '' : '/' + page
     const path = 'api/' + resource + '/' + encodeURIComponent(key) + subpath + (before ? '?before=' + before : '')
+    let refresh: number | undefined
     const apply = changes[page]
     const pending: Update[] = []
     let loaded = false
     const off = feed.listen((u) => {
       if (before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
+      if (page === 'history' && ['requestStarted', 'toolCallStarted', 'stepCompleted', 'compactionCompleted', 'runEnded'].includes(u.event?.type ?? '')) {
+        refresh ??= window.setTimeout(() => setRetry((i) => i + 1), 250)
+      }
       if (u.records?.unavailable && (page === 'info' || page === 'runs')) {
         setRetry((i) => i + 1)
         return
@@ -384,6 +388,7 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number, en
         if (!controller.signal.aborted) setResult({ error: err.message })
       })
     return () => {
+      window.clearTimeout(refresh)
       off()
       controller.abort()
     }

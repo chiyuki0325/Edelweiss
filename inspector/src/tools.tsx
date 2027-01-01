@@ -4,7 +4,6 @@ import {
   BotAddRegular,
   ChatArrowBackRegular,
   ChatOffRegular,
-  DatabaseSearchRegular,
   DismissCircleRegular,
   DocumentArrowDownRegular,
   EmojiAddRegular,
@@ -24,7 +23,7 @@ const icons = new Map<string, FluentIcon>([
   ['bash', WindowConsoleRegular],
   ['web_search', SearchRegular],
   ['web_fetch', GlobeRegular],
-  ['query_history', DatabaseSearchRegular],
+  ['export_history', DocumentArrowDownRegular],
   ['send_message', SendRegular],
   ['react_message', EmojiAddRegular],
   ['call_platform_api', PlugConnectedRegular],
@@ -58,8 +57,8 @@ function preview(name: string, args: Record<string, unknown>) {
     }
     case 'bash':
       return text(args.command)
-    case 'query_history':
-      return text(args.sql)
+    case 'export_history':
+      return '导出会话历史'
     case 'web_search':
       return text(args.query)
     case 'web_fetch':
@@ -100,5 +99,5 @@ export function describeCall(call: Content) {
   const notes = [
     ...new Set([args.reason, args.original_motivation, args.intention].map(text).filter((v) => v && v !== body)),
   ]
-  return { name, body, notes, monospace: name === 'bash' || name === 'query_history' }
+  return { name, body, notes, monospace: name === 'bash' }
 }

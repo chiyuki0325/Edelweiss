@@ -77,7 +77,7 @@ export function TaskRow({ task, call, open }: { task: Task; call?: RuntimeEvent;
           name={task.toolName}
           body={input?.body || result || task.outputPath || ''}
           notes={notes}
-          monospace={task.toolName === 'bash' || task.toolName === 'query_history'}
+          monospace={task.toolName === 'bash'}
         />
       </summary>
       {expanded && (

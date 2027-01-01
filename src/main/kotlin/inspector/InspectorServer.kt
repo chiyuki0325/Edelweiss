@@ -95,6 +95,7 @@ internal class InspectorServer(
                     }
                     reply(read(id, before, limit))
                 }
+                get("/agents/{id}/history") { call.history(queries::history) }
                 get("/agents/{id}/runs") { call.history(queries::runs) }
                 route("/agents/{id}") {
                     fun Route.detail(path: String, read: suspend (Agent) -> JsonElement) {

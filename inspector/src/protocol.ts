@@ -252,7 +252,15 @@ export interface ChatInfo {
   agentId: string
   scheduler: Scheduler
 }
+export interface SessionEntry {
+  id: number
+  type: string
+  itemType?: string | null
+  sourceModel?: string | null
+  payload: Record<string, unknown>
+}
 export interface Pages {
+  history: { entries: SessionEntry[]; nextBefore: number | null }
   info: AgentInfo
   chat: ChatInfo
   client: { platform: string; running: boolean; connected: boolean; chatIds: string[] }

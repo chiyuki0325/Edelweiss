@@ -27,6 +27,7 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.neq
@@ -40,6 +41,16 @@ import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
 internal fun Entries.excludingReasoning() = (type neq RESPONSE_ITEM) or (itemType neq "reasoning")
+
+internal fun Compaction.toPayload() = buildJsonObject {
+    put("through", through)
+    put("replacement", JsonArray(replacement.map { item ->
+        buildJsonObject {
+            put("item_type", item.type)
+            put("payload", LlmJson.parseToJsonElement(item.raw))
+        }
+    }))
+}
 
 class SqliteSession(
     override val agentId: String,
@@ -89,15 +100,7 @@ class SqliteSession(
                 }
                 is Compaction -> {
                     row[Entries.type] = COMPACTED
-                    row[Entries.payload] = buildJsonObject {
-                        put("through", entry.through)
-                        put("replacement", JsonArray(entry.replacement.map { item ->
-                            buildJsonObject {
-                                put("item_type", item.type)
-                                put("payload", LlmJson.parseToJsonElement(item.raw))
-                            }
-                        }))
-                    }.toString()
+                    row[Entries.payload] = entry.toPayload().toString()
                 }
             }
         }[Entries.id]
@@ -110,6 +113,14 @@ class SqliteSession(
 
     override suspend fun history(after: Long, through: Long) = inTransaction {
         read(after, through, onlyItems = false)
+    }
+
+    override suspend fun latest(before: Long?, limit: Int) = inTransaction {
+        val query = Entries.selectAll().where { Entries.agentId eq agentId }
+        if (before != null) query.andWhere { Entries.id less before }
+        query.orderBy(Entries.id to SortOrder.DESC).limit(limit).map { row ->
+            SessionRecord(row[Entries.id], decode(row))
+        }
     }
 
     override suspend fun context(modelName: String) = inTransaction {

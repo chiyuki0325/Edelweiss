@@ -9,7 +9,7 @@ import { ToolIcon } from './tools'
 import { feed, useFeed, usePage, type PageResult } from './live'
 import { adapterNames, capabilityNames, kindNames, platformNames, primaryChat, num, time, title, triggerLabels, percent, type AgentInfo, type Graph, type Item } from './protocol'
 import { Block, Code, Copy, Empty, Field, Glyph, Raw, Section, Status, Tab, TabList } from './ui'
-import { Context, Load, Mailbox, Steps, Tasks, useHistory } from './History'
+import { Context, Load, Mailbox, SessionHistory, Steps, Tasks, useHistory } from './History'
 
 //region Agent 概览
 
@@ -142,6 +142,7 @@ function Overview({
 const labels: Record<string, string> = {
   overview: '概览',
   context: '上下文',
+  history: '会话历史',
   steps: '活动轨迹',
   tasks: '后台任务',
   mailbox: '信箱',
@@ -162,6 +163,7 @@ function AgentPanel({
   const info = usePage(node, 'info')
   const history = useHistory(node)
   if (tab === 'context') return <Context node={node} />
+  if (tab === 'history') return <SessionHistory key={node.key} node={node} />
   if (tab === 'steps') return <Steps node={node} history={history} />
   if (tab === 'tasks') return <Tasks node={node} />
   if (tab === 'mailbox') return <Mailbox node={node} pick={pick} />
@@ -289,7 +291,7 @@ export function Inspector({ node, chart, pick }: Props) {
   const body = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => body.current?.scrollTo(0, 0), [tab])
   const heading = title(primaryChat(node, chart) ?? node)
-  const tabs = node.kind === 'agent' ? ['overview', 'context', 'steps', 'tasks', 'mailbox'] : ['overview']
+  const tabs = node.kind === 'agent' ? ['overview', 'context', 'history', 'steps', 'tasks', 'mailbox'] : ['overview']
   const status = useFeed(() => feed.status)
   return (
     <section className="inspector" aria-label={heading + ' 详情'}>

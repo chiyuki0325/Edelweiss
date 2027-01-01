@@ -71,6 +71,9 @@ class SessionTest {
         val result = ResponseItem.FunctionCallOutput("call_1", """ok"}, {"type":"message"}""")
         val saved = restored.append(ModelItem.of(result))
         assertTrue(saved.id > foreign.id)
+        val newest = restored.latest(before = null, limit = 2)
+        assertEquals(listOf(saved.id, batch.last().id), newest.map { it.id })
+        assertEquals(batch.take(2).map { it.id }.reversed(), restored.latest(newest.last().id, 2).map { it.id })
         assertFailsWith<IllegalArgumentException> { restored.compact(foreign.id, listOf(message("wrong agent"))) }
         val history = first.history(after = batch[1].id)
         assertEquals(listOf(batch.last().id, saved.id), history.map { it.id })

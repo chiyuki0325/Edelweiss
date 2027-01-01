@@ -5,6 +5,10 @@ import ink.chyk.edelweiss.adapter.*
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.RunEndReason
+import ink.chyk.edelweiss.agent.persistence.SqliteSession
+import ink.chyk.edelweiss.agent.persistence.toPayload
+import ink.chyk.edelweiss.agent.session.COMPACTED
+import ink.chyk.edelweiss.agent.session.SessionEntry
 import ink.chyk.edelweiss.agent.tool.toLlmTool
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import ink.chyk.edelweiss.chat.ChatSession
@@ -295,6 +299,31 @@ internal class InspectorQueries(private val app: EdelweissApp) {
 
     private suspend fun JsonObjectBuilder.requestRecord(id: String, seq: Long, attempt: Int) {
         put("requests", json(app.modelRequests.latest(agentId = id, seq = seq, attempt = attempt, limit = 1)))
+    }
+
+    suspend fun history(id: String, before: Long?, limit: Int): JsonObject {
+        val session = app.agentRegistry.find(id)?.session ?: SqliteSession(id, app.database)
+        val rows = session.latest(before, limit + 1)
+        return buildJsonObject {
+            putJsonArray("entries") {
+                for (row in rows.take(limit)) addJsonObject {
+                    put("id", row.id)
+                    when (val entry = row.entry) {
+                        is SessionEntry.Item -> {
+                            put("type", entry.type)
+                            put("itemType", entry.itemType)
+                            put("sourceModel", (entry as? SessionEntry.ModelItem)?.sourceModel)
+                            put("payload", Json.parseToJsonElement(entry.raw))
+                        }
+                        is SessionEntry.Compaction -> {
+                            put("type", COMPACTED)
+                            put("payload", entry.toPayload())
+                        }
+                    }
+                }
+            }
+            put("nextBefore", if (rows.size > limit) rows[limit - 1].id else null)
+        }
     }
 
     suspend fun runs(id: String, before: Long?, limit: Int): JsonObject {

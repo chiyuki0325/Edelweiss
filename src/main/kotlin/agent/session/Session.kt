@@ -39,6 +39,8 @@ interface Session {
     /** 读取 (after, through] 内的所有记录，包括已被压缩的原文。 */
     suspend fun history(after: Long = 0, through: Long = Long.MAX_VALUE): List<SessionRecord>
 
+    suspend fun latest(before: Long?, limit: Int): List<SessionRecord>
+
     suspend fun context(modelName: String): SessionContext
 }
 
@@ -146,6 +148,11 @@ class InMemorySession(override val agentId: String) : Session {
 
     override suspend fun history(after: Long, through: Long) = mutex.withLock {
         records.filter { it.id > after && it.id <= through }
+    }
+
+    override suspend fun latest(before: Long?, limit: Int) = mutex.withLock {
+        val end = before?.minus(1)?.coerceIn(0, records.size.toLong())?.toInt() ?: records.size
+        records.subList((end - limit).coerceAtLeast(0), end).asReversed().toList()
     }
 
     override suspend fun context(modelName: String) = mutex.withLock {

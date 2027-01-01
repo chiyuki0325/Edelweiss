@@ -93,3 +93,22 @@
 .app .prompt-text .markdown :is(h1, h2, h3, h4, h5, h6, strong) {
   color: inherit;
 }
+
+.entry-controls .fui-Input {
+  min-width: 0;
+  flex: 1;
+}
+.entry-id {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  margin-right: 10px;
+}
+.entry-meta {
+  color: var(--muted);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.session-entries .fold > summary > small {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
