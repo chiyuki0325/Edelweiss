@@ -6,7 +6,7 @@ import ink.chyk.edelweiss.agent.RunTrigger
 import ink.chyk.edelweiss.agent.ValidatedToolCall
 
 internal class AssignedWorkHook(private val agent: Agent) : AgentHook {
-    override fun onRunStart(reasons: List<RunTrigger>) {
+    override fun onStepStart(reasons: List<RunTrigger>) {
         if (reasons.any { it.metadata.taskBasis == TaskBasis.ASSIGNED }) agent.tempStates[ASSIGNED_WORK] = true
     }
 

@@ -54,6 +54,7 @@ sealed interface AgentEvent {
     data class StepCompleted(
         val stepNumber: Int,
         val willContinue: Boolean,
+        val discarded: Boolean = false,
     ) : AgentEvent
 
     data class CompactionStarted(

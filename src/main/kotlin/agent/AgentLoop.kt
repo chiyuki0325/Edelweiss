@@ -30,6 +30,7 @@ import ink.chyk.edelweiss.llm.responses.ResponseItem
 import ink.chyk.edelweiss.llm.responses.functionCall
 import ink.chyk.edelweiss.util.ExecutionError
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -69,7 +70,7 @@ class AgentLoop(
     val id: String,
     private val session: Session,
     systemPrompt: String,
-    private val observe: suspend (Session) -> Unit = {},
+    observe: suspend (Session) -> Unit = {},
     itemRenderer: ItemRenderer? = null,
     private val llm: LlmApi,
     private val chatId: String,
@@ -87,6 +88,7 @@ class AgentLoop(
     private val inputLimit: Long = llm.config.contextWindowTokens,
 ) : AutoCloseable {
     private val toolCallLimiter: Semaphore
+    internal val sources = ObservationSources().apply { mount("primary", observe) }
     internal val requests = SessionRequests(
         session, llm.config.model, systemPrompt, tools.map { it.toLlmTool() }, itemRenderer,
     )
@@ -154,6 +156,9 @@ class AgentLoop(
      * IDLE -> REASONING 的切换和协程启动都在这里完成；协程收尾时自己把状态改回 IDLE。
      */
     fun start(reasons: List<RunTrigger> = emptyList()): Boolean = startInternal(reasons) != null
+
+    internal fun startScheduled(reasons: List<RunTrigger>, next: (List<RunTrigger>) -> List<RunTrigger>) =
+        startInternal(reasons, next) != null
 
     /**
      * 启动一次运行并等待本次运行结束。
@@ -241,7 +246,10 @@ class AgentLoop(
 
     // 写所有synchronized(同一个对象)的代码块都会被强制顺序执行，防止并发启动/关闭/打断导致状态混乱。
 
-    private fun startInternal(reasons: List<RunTrigger> = emptyList()): ActiveRun? = synchronized(lifecycleLock) {
+    private fun startInternal(
+        reasons: List<RunTrigger> = emptyList(),
+        next: (List<RunTrigger>) -> List<RunTrigger> = { it },
+    ): ActiveRun? = synchronized(lifecycleLock) {
         if (closed || closing) return null
         if (!_state.compareAndSet(AgentState.IDLE, AgentState.REASONING)) return null
         logger.info("Agent state: agentId={} {} -> {}", id, AgentState.IDLE, AgentState.REASONING)
@@ -249,7 +257,7 @@ class AgentLoop(
         lastActiveAt = clock.now()
         val completion = CompletableDeferred<RunResult>()
         val lastResult = AtomicReference<RunResult?>(null) // 暂存本次运行的收尾结果
-        val execution = AgentRunContext()
+        val execution = AgentRunContext(reasons, next)
         val startedAt = lastActiveAt
         val startErrors = mutableListOf<Pair<AgentHook, Throwable>>()
         val job = scope.launch(execution, start = CoroutineStart.LAZY) {
@@ -348,7 +356,9 @@ class AgentLoop(
     }
 
     private suspend fun runLoop(): RunResult {
-        val runId = checkNotNull(currentCoroutineContext()[AgentRunContext]).id
+        val execution = checkNotNull(currentCoroutineContext()[AgentRunContext])
+        val runId = execution.id
+        var reasons = execution.reasons
         val toolsByName = tools.associateBy { it.name }
         val pending = session.context(llm.config.model).unfinishedCalls()
         if (pending.isNotEmpty()) {
@@ -362,34 +372,38 @@ class AgentLoop(
             step++
             enterReasoning()
             currentCoroutineContext().ensureActive()
-            observe(session)
+            for (hook in hooks) hook.onStepStart(reasons)
+            sources.observe(session)
             for (hook in hooks) {
                 if (hook.afterObserve(session) == ObserveDecision.STOP) return RunResult(null, RunEndReason.STOPPED)
             }
             val seq = step.toLong()
             val prepared = requests.snapshot()
             val result = requestCompletion(seq, runId, prepared)
-            val calls = result.output.mapNotNull { it.functionCall() }
-            require(calls.all { it.callId.isNotBlank() } && calls.distinctBy { it.callId }.size == calls.size) {
-                "Expected a distinct non-empty call_id for each function call"
-            }
+            val more = if (result != null) {
+                val calls = result.output.mapNotNull { it.functionCall() }
+                require(calls.all { it.callId.isNotBlank() } && calls.distinctBy { it.callId }.size == calls.size) {
+                    "Expected a distinct non-empty call_id for each function call"
+                }
+                enterActing()
+                currentCoroutineContext().ensureActive()
+                val saved = session.appendOutput(llm.config.model, result.output)
+                requests.recordUsage(prepared, saved, result.usage)
+                if (calls.isEmpty()) emptyList() else executeTools(runId, seq, calls, toolsByName)
+            } else emptyList()
 
-            enterActing()
-            currentCoroutineContext().ensureActive()
-            val saved = session.appendOutput(llm.config.model, result.output)
-            requests.recordUsage(prepared, saved, result.usage)
-            val more = calls.isNotEmpty() && executeTools(runId, seq, calls, toolsByName)
-            val willContinue = more && step < maxSteps
-            emitEvent(AgentEvent.StepCompleted(step, willContinue))
-            if (!willContinue) {
-                return RunResult(result.output, if (more) RunEndReason.MAX_STEPS else RunEndReason.COMPLETED)
+            reasons = if (step < maxSteps) execution.next(more) else emptyList()
+            emitEvent(AgentEvent.StepCompleted(step, reasons.isNotEmpty(), discarded = result == null))
+            if (reasons.isEmpty()) {
+                val end = if (more.isNotEmpty()) RunEndReason.MAX_STEPS else RunEndReason.COMPLETED
+                return RunResult(result?.output, end)
             }
         }
     }
 
     private data class AcceptedOutput(val output: List<JsonObject>, val usage: LlmUsage?)
 
-    private suspend fun requestCompletion(seq: Long, runId: String, prepared: RequestSnapshot): AcceptedOutput {
+    private suspend fun requestCompletion(seq: Long, runId: String, prepared: RequestSnapshot): AcceptedOutput? {
         var call = prepared.call
         var attempt = 0
         while (true) {
@@ -441,6 +455,7 @@ class AgentLoop(
             for (hook in hooks) {
                 when (val decision = runHook(hook, "afterLlmCall") { it.afterLlmCall(call, result, attempt) } ?: continue) {
                     is LlmCallDecision.Accept -> accepted = decision.result
+                    LlmCallDecision.Discard -> return null
                     is LlmCallDecision.Retry -> {
                         retry = decision.nextCall
                         break
@@ -537,13 +552,13 @@ class AgentLoop(
         calls: List<ResponseItem.FunctionCall>,
         toolsByName: Map<String, AgentTool>,
         recovering: Boolean = false,
-    ): Boolean {
-        val more = AtomicBoolean(false)
+    ): List<ToolContinuation> {
+        val more = ConcurrentHashMap.newKeySet<String>()
         val batch = ArrayList<PreparedToolCall>(calls.size)
 
         suspend fun reject(call: ResponseItem.FunctionCall, message: String, cause: Throwable? = null) {
             appendResult(call, ToolOutcome.error(message))
-            more.set(true)
+            more.add(call.callId)
             runRepository?.issue(
                 id, runId, "validation", call.name,
                 cause?.let { ExecutionError.from(it, llm.config.apiKey) }
@@ -607,7 +622,7 @@ class AgentLoop(
         suspend fun execute(item: PreparedToolCall) {
             val outcome = executePrepared(item)
             appendResult(item.call, outcome)
-            if (outcome.stillWorking) more.set(true)
+            if (outcome.stillWorking) more.add(item.call.callId)
         }
 
         val (serial, parallel) = batch.partition { it.tool.lane == ToolExecutionLane.SERIAL }
@@ -619,7 +634,7 @@ class AgentLoop(
             tasks.awaitAll()
         }
 
-        return more.get()
+        return calls.filter { it.callId in more }.map { ToolContinuation(it.name, it.callId) }
     }
 
     private suspend fun appendResult(call: ResponseItem.FunctionCall, outcome: ToolOutcome) {
@@ -784,7 +799,10 @@ class AgentLoop(
 
 }
 
-internal class AgentRunContext : AbstractCoroutineContextElement(Key) {
+internal class AgentRunContext(
+    val reasons: List<RunTrigger>,
+    val next: (List<RunTrigger>) -> List<RunTrigger>,
+) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<AgentRunContext>
     val id = UUID.randomUUID().toString()
     val failedStreamHooks = mutableSetOf<String>()

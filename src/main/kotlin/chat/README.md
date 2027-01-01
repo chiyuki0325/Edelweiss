@@ -7,10 +7,14 @@
                ├─ 数据库事务 → 更新用户资料、归档事件、更新消息指针
                └─ 提交后 → 新增的外部消息进入 schedulingQueue → 处理命令或通知调度器
 
-输入状态 → ChatSession.onTyping() → ChatAgentScheduler
+输入状态 → ChatSession.onTyping() → ChatWakeSource → AgentScheduler
 
 agent 发起观察 → ChatObservation → 投影为 chat_item → 追加 Session 并更新观察进度
 ```
+
+聊天在数据面和控制面分别以 `chat` 挂载。观察事务提交后，Chat 按已接收的事件 ID 清除唤醒需求。防抖可以与推理同时进行。
+
+普通新消息不会取消进行中的模型请求。启用 `interruptInFlight` 时，模型返回后检查待发送的闲聊回复是否过时。放弃的整批输出不会追加到 Session 或执行工具。受托工作继续执行。
 
 | 包 | 职责 |
 |---|---|

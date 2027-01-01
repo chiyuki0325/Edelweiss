@@ -37,6 +37,11 @@ internal class ChatObservation(
     private val chatId = ids.chatId
 
     suspend fun observe(session: Session) {
+        observeThrough(session)
+    }
+
+    suspend fun observeThrough(session: Session): Long {
+        var through = 0L
         require(session is SqliteSession) { "Chat observation requires a persistent Session" }
         session.appendObservation(database) { compactionId ->
             val state = Observations.selectAll().where {
@@ -45,6 +50,7 @@ internal class ChatObservation(
             val cursor = state?.get(Observations.cursor) ?: 0L
             val incoming = Events.selectAll().where { (Events.chatId eq chatId) and (Events.id greater cursor) }
                 .orderBy(Events.id to SortOrder.ASC).map(::record)
+            through = incoming.lastOrNull()?.id ?: cursor
             if (incoming.isEmpty() && state != null && state[Observations.lastCompactionId] == compactionId) {
                 return@appendObservation emptyList()
             }
@@ -69,12 +75,13 @@ internal class ChatObservation(
             Observations.upsert {
                 it[agentId] = session.agentId
                 it[Observations.chatId] = this@ChatObservation.chatId
-                it[Observations.cursor] = incoming.lastOrNull()?.id ?: cursor
+                it[Observations.cursor] = through
                 it[lastCompactionId] = compactionId
                 it[seenUsers] = chatJson.encodeToString(projection.seenUsers)
             }
             batch
         }
+        return through
     }
 
     private fun userIds(records: List<ChatRecord>): Map<String, String> = buildMap {

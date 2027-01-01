@@ -22,6 +22,7 @@ export interface Item {
 }
 export type Trigger = { eventId?: number | null } & (
   | { kind: 'message'; isMentioned: boolean; isReplied: boolean; isAssociatedChannelPost: boolean }
+  | { kind: 'tool'; name: string; callId: string }
   | { kind: 'taskCompleted'; taskId: number }
   | { kind: 'mail'; messageId: number }
   | { kind: 'runtime'; type: string }
@@ -38,6 +39,9 @@ export function triggerLabels(triggers: Trigger[]) {
         if (trigger.isReplied) labels.add('被回复')
         if (trigger.isAssociatedChannelPost) labels.add('关联频道帖')
         if (!trigger.isMentioned && !trigger.isReplied && !trigger.isAssociatedChannelPost) labels.add('新消息')
+        break
+      case 'tool':
+        labels.add(trigger.name + ' 要求继续')
         break
       case 'taskCompleted':
         labels.add('任务完成')
@@ -238,8 +242,8 @@ export interface Scheduler {
   debounceWaiting: boolean
   pending: Trigger[]
   runTriggers: Trigger[]
-  active: Trigger[]
-  carriedOver: Trigger[]
+  stepTriggers: Trigger[]
+  sources: Record<string, { state: 'idle' | 'waiting' | 'ready'; reasons?: Trigger[]; sinceMs?: number; untilMs?: number }>
 }
 export interface ChatInfo {
   chatId: string

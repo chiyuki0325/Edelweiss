@@ -282,7 +282,18 @@ class Agent internal constructor(
             .publish(payload)
 
     fun start(): Boolean = loop.start()
-    internal fun start(reasons: List<RunTrigger>): Boolean = loop.start(reasons)
+    internal fun start(reasons: List<RunTrigger>, next: (List<RunTrigger>) -> List<RunTrigger>) =
+        loop.startScheduled(reasons, next)
+
+    fun mountObservation(name: String, source: ObservationSource): AutoCloseable {
+        check(!isClosing) { "Agent $id is closing" }
+        return loop.sources.mount(name, source)
+    }
+
+    fun unmountObservation(name: String): Boolean = loop.sources.unmount(name)
+
+    internal fun observing(name: String, source: ObservationSource) = loop.sources.mounted(name, source)
+
     internal fun emitEvent(event: AgentEvent) = loop.emitEvent(event)
 
     fun interrupt(): Boolean = loop.interrupt()

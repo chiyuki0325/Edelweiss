@@ -1,6 +1,24 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.agent.AgentEvent
+import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.AgentSpec
+import ink.chyk.edelweiss.agent.LlmCallDecision
+import ink.chyk.edelweiss.agent.ObservationSource
+import ink.chyk.edelweiss.llm.LlmCall
+import ink.chyk.edelweiss.llm.LlmResult
+import kotlinx.serialization.json.JsonArray
+import ink.chyk.edelweiss.agent.WakeState
+import ink.chyk.edelweiss.agent.scriptedLlm
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
+import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.llm.responses.ResponseItem
+import ink.chyk.edelweiss.llm.responses.inputMessage
+import ink.chyk.edelweiss.llm.responses.toJson
+import java.nio.file.Path
+import org.junit.jupiter.api.io.TempDir
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.GatedLlm
 import ink.chyk.edelweiss.agent.RunEndReason
@@ -16,12 +34,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
-/**
- * 聊天调度器的防抖时序。
- *
- * 守的是最容易退化的一条：推理中被普通消息打断后，必须等防抖到期才重跑，
- * 而不是结算那一瞬间就拉起下一轮。
- */
 class ChatAgentSchedulerTest {
     private val schedulers = CopyOnWriteArrayList<ChatAgentScheduler>()
     private val agents = CopyOnWriteArrayList<ink.chyk.edelweiss.agent.Agent>()
@@ -39,77 +51,125 @@ class ChatAgentSchedulerTest {
         var nowMs = 100_000L
         val agent = newTestAgent("chat-agent", GatedLlm()).also { agents += it }
         val config = DebounceConfig(initialDelayMs = 5_000, typingExtendMs = 4_000, maxDelayMs = 8_000)
-        val scheduler = ChatAgentScheduler(agent, config, now = { nowMs }).also { schedulers += it }
-        scheduler.onMessage()
+        val scheduler = ChatAgentScheduler(agent, ChatWakeSource(config, now = { nowMs })).also { schedulers += it }
+        scheduler.onMessage(ChatTrigger.Message(eventId = 1))
         assertEquals(ChatAgentScheduler.DebounceWindow(100_000, 105_000), scheduler.debounceWindow)
         nowMs += 4_500
-        scheduler.onTyping()
+        scheduler.onTyping(null)
         assertEquals(ChatAgentScheduler.DebounceWindow(104_500, 108_000), scheduler.debounceWindow)
         scheduler.goOffline()
         assertEquals(null, scheduler.debounceWindow)
     }
 
+    @TempDir lateinit var dir: Path
+
     @Test
-    fun `interrupting a run does not restart the max debounce deadline`() = runBlocking {
-        val llm = GatedLlm()
-        val agent = newTestAgent("chat-agent", llm).also { agents += it }
-        var nowMs = 100_000L
-        val scheduler = ChatAgentScheduler(agent, debounce, now = { nowMs }).also { schedulers += it }
-        val ends = CopyOnWriteArrayList<Unit>()
-        agent.addEventListener { if (it is AgentEvent.RunEnded) ends += Unit }
-
-        // 第一条消息定下 105000 的批次上限，防抖到期后拉起第一轮。
-        scheduler.onMessage()
-        withTimeout(5_000) { while (agent.state.value != AgentState.REASONING) delay(5.milliseconds) }
-
-        // 推理期间（未到上限）来消息：掐断第一轮，但上限仍是最初的 105000。
-        nowMs = 101_000
-        scheduler.onMessage()
-        withTimeout(5_000) { while (ends.isEmpty()) delay(5.milliseconds) }
-
-        // 第二轮在防抖到期后启动；越过原上限后，新消息不该再掐断它。
-        withTimeout(5_000) { while (agent.state.value != AgentState.REASONING) delay(5.milliseconds) }
-        nowMs = 106_000
-        scheduler.onMessage()
-        delay(200.milliseconds)
-        assertEquals(1, ends.size)
-        assertEquals(AgentState.REASONING, agent.state.value)
+    fun `a late notification does not wake an observed event or reset the deadline`() {
+        var now = 1000L
+        ChatWakeSource(debounce, now = { now }).use { source ->
+            source.onMessage(ChatTrigger.Message(eventId = 11))
+            source.observedThrough(11)
+            source.onMessage(ChatTrigger.Message(eventId = 11))
+            assertEquals(WakeState.Idle, source.state.value)
+            now = 2000
+            source.onMessage(ChatTrigger.Message(eventId = 12))
+            assertTrue(source.shouldDiscard())
+            now = 6001
+            assertFalse(source.shouldDiscard())
+        }
     }
 
     @Test
-    fun `message during reasoning interrupts but waits for the debounce`() = runBlocking {
-        val llm = GatedLlm()
-        val agent = newTestAgent("chat-agent", llm).also { agents += it }
-        val scheduler = ChatAgentScheduler(agent, debounce).also { schedulers += it }
-        val ends = CopyOnWriteArrayList<Unit>()
-        agent.addEventListener { if (it is AgentEvent.RunEnded) ends += Unit }
+    fun `debounce runs during inference and a ready message continues the same run without saving a stale call`() = runBlocking {
+        val wake = ChatWakeSource(debounce)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val llm = scriptedLlm { step, _ ->
+            if (step == 1) {
+                entered.complete(Unit)
+                release.await()
+                listOf(ResponseItem.FunctionCall("stale", "send_message", "{}").toJson())
+            } else {
+                second.complete(Unit)
+                finish.await()
+                listOf(inputMessage("assistant", "fresh").toJson())
+            }
+        }
+        AgentRegistry(openDatabase(dir.resolve("chat.db").toString()), mapOf("fake" to llm)).use { registry ->
+            var cursor = 0L
+            val agent = registry.getOrCreate("chat") {
+                AgentSpec("fake", "chat", hooks = { listOf(StaleReplyHook(it, wake)) },
+                    observe = {
+                        it.append(ModelItem.of(inputMessage("user", "event-${++cursor}")))
+                        wake.observedThrough(cursor)
+                    })
+            }
+            val ended = CompletableDeferred<AgentEvent.RunEnded>()
+            val runs = CopyOnWriteArrayList<AgentEvent.RunStarted>()
+            agent.addEventListener {
+                if (it is AgentEvent.RunEnded) ended.complete(it)
+                if (it is AgentEvent.RunStarted) runs.add(it)
+            }
+            ChatAgentScheduler(agent, wake).use { chat ->
+                withTimeout(5000) {
+                    val first = ChatTrigger.Message(isMentioned = true, eventId = 1)
+                    val next = ChatTrigger.Message(eventId = 2)
+                    chat.onMessage(first)
+                    entered.await()
+                    chat.onMessage(next)
+                    assertTrue(wake.state.value is WakeState.Waiting)
+                    while (wake.state.value !is WakeState.Ready) delay(5)
+                    assertFalse(ended.isCompleted)
+                    assertEquals(listOf(first), chat.control.snapshot().stepTriggers)
+                    release.complete(Unit)
+                    second.await()
+                    assertEquals(listOf(first), chat.control.snapshot().runTriggers)
+                    assertEquals(listOf(next), chat.control.snapshot().stepTriggers)
+                    finish.complete(Unit)
+                    assertEquals(RunEndReason.COMPLETED, ended.await().reason)
+                    assertEquals(1, runs.size)
+                    val items = agent.session.history().map { (it.entry as ModelItem).raw }
+                    assertEquals(3, items.size)
+                    assertFalse(items.any { "stale" in it })
+                }
+            }
+        }
+    }
 
-        scheduler.onMessage()
-        withTimeout(5_000) { while (agent.state.value != AgentState.REASONING) delay(5.milliseconds) }
-        assertEquals(0, ends.size)
-
-        // 推理期间来了一条普通消息：应该掐断这一轮，但不要马上重跑。
-        scheduler.onMessage()
-        withTimeout(5_000) { while (ends.isEmpty()) delay(5.milliseconds) }
-        assertEquals(1, ends.size)
-        // 防抖窗口内不能重启。
-        delay(40.milliseconds)
-        assertEquals(1, ends.size)
-        assertEquals(AgentState.IDLE, agent.state.value)
-
-        // 防抖到期后才拉起下一轮。
-        withTimeout(5_000) { while (agent.state.value != AgentState.REASONING) delay(5.milliseconds) }
+    @Test
+    fun `only attached chat sources can reject casual replies and assigned work remains valid`() = runBlocking {
+        val agent = newTestAgent("chat", GatedLlm()).also { agents += it }
+        val wake = ChatWakeSource(debounce.copy(initialDelayMs = 5000))
+        val observation = ObservationSource { }
+        ChatAgentScheduler(agent, wake, observation).use { chat ->
+            val hook = StaleReplyHook(agent, wake, chat::chatActive)
+            val send = ResponseItem.FunctionCall("a", "send_message", "{}").toJson()
+            suspend fun decide() = hook.afterLlmCall(LlmCall(JsonArray(emptyList())), LlmResult(listOf(send)), 0)
+            chat.onMessage(ChatTrigger.Message(eventId = 10))
+            assertEquals(LlmCallDecision.Discard, decide())
+            assertTrue(chat.control.unmountWakeSource("chat"))
+            assertTrue(decide() is LlmCallDecision.Accept)
+            chat.control.mountWakeSource("chat", wake)
+            assertTrue(agent.unmountObservation("chat"))
+            assertTrue(decide() is LlmCallDecision.Accept)
+            agent.mountObservation("chat", observation)
+            assertEquals(LlmCallDecision.Discard, decide())
+            agent.tempStates[ASSIGNED_WORK] = true
+            assertTrue(decide() is LlmCallDecision.Accept)
+        }
     }
 
     @Test
     fun `going offline cancels the pending debounce and coming back resumes it`() = runBlocking {
         val llm = GatedLlm()
         val agent = newTestAgent("chat-agent", llm).also { agents += it }
-        val scheduler = ChatAgentScheduler(agent, debounce).also { schedulers += it }
+        val scheduler = ChatAgentScheduler(agent, ChatWakeSource(debounce)).also { schedulers += it }
         val ends = CopyOnWriteArrayList<Unit>()
         agent.addEventListener { if (it is AgentEvent.RunEnded) ends += Unit }
 
-        scheduler.onMessage()
+        scheduler.onMessage(ChatTrigger.Message(eventId = 1))
         // 防抖还没到期就切离线：已经在途的定时器必须被撤掉，不能到点后照样拉起。
         scheduler.goOffline()
         delay(300.milliseconds)
@@ -124,7 +184,7 @@ class ChatAgentSchedulerTest {
     @Test
     fun `offline stops a chat reply when the timer has already fired`() = runBlocking {
         val agent = newTestAgent("chat-agent", GatedLlm()).also { agents += it }
-        val scheduler = ChatAgentScheduler(agent, debounce).also { schedulers += it }
+        val scheduler = ChatAgentScheduler(agent, ChatWakeSource(debounce)).also { schedulers += it }
         val started = CompletableDeferred<Unit>()
         val ended = CompletableDeferred<AgentEvent.RunEnded>()
         agent.addEventListener {
@@ -132,7 +192,7 @@ class ChatAgentSchedulerTest {
             if (it is AgentEvent.RunEnded) ended.complete(it)
         }
 
-        scheduler.onMessage()
+        scheduler.onMessage(ChatTrigger.Message(eventId = 1))
         withTimeout(5_000) { started.await() }
         scheduler.goOffline()
         assertEquals(RunEndReason.INTERRUPTED, withTimeout(5_000) { ended.await() }.reason)

@@ -218,6 +218,24 @@ function ChatPanel({ node }: { node: Item }) {
                   <Code value={info.scheduler.runTriggers} />
                 </SettingsExpander>
                 <SettingsExpander
+                  header="当前步骤原因"
+                  icon={<FlashRegular />}
+                  description={triggerLabels(info.scheduler.stepTriggers).join('、') || '无'}
+                >
+                  <Code value={info.scheduler.stepTriggers} />
+                </SettingsExpander>
+                {Object.entries(info.scheduler.sources).map(([name, source]) => (
+                  <SettingsExpander
+                    key={name}
+                    header={'唤醒源 · ' + name}
+                    icon={<ClockRegular />}
+                    description={[{ idle: '空闲', waiting: '等待中', ready: '已就绪' }[source.state],
+                      ...triggerLabels(source.reasons ?? [])].join(' · ')}
+                  >
+                    <Code value={source} />
+                  </SettingsExpander>
+                ))}
+                <SettingsExpander
                   header="待处理触发"
                   icon={<ClockRegular />}
                   description={triggerLabels(info.scheduler.pending).join('、') || '无'}

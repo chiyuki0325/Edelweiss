@@ -2,11 +2,12 @@ package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentScheduler
-import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.HoldReason
+import ink.chyk.edelweiss.agent.ObservationSource
 import ink.chyk.edelweiss.agent.RunTrigger
+import ink.chyk.edelweiss.agent.WakeSource
+import ink.chyk.edelweiss.agent.WakeState
 import ink.chyk.edelweiss.config.DebounceConfig
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,21 +15,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.slf4j.LoggerFactory
 
-//region 触发原因
-
-/**
- * 聊天专属的触发原因。
- *
- * 一次运行被拉起时，[AgentScheduler.activeRunReasons] 里的聊天原因就是
- * 「模型为什么现在开口」，拼进尾部提示词；后台任务这类通用原因不属于这里。
- */
 sealed interface ChatTrigger : RunTrigger {
     /** 收到新消息：被 @、被回复、关联频道帖，或普通发言攒够了一批。 */
     data class Message(
@@ -49,291 +42,161 @@ sealed interface ChatTrigger : RunTrigger {
     }
 }
 
-//endregion
-
-/**
- * 聊天用的调度器：[AgentScheduler] 的防抖子类，等人类把话说完再提交运行。
- *
- * 防抖状态全在子类里，计时器也只在这里，并且一律在父类锁内读写：
- * - 普通消息按 `initialDelayMs` 起等，`typing` 时按 `typingExtendMs` 顺延，整批不超过 `maxDelayMs`；
- * - 最近 [TYPING_VALIDITY_MS] 内有 `typing` 就继续等；
- * - 被 @、被回复、关联频道帖绕过防抖；
- * - 正在推理时来了普通消息，可以掐断这一轮，但掐断后先继续防抖，等人类说完再重跑。
- *
- * 无论这一轮是谁拉起的，[onRunStarted] 都会把已经随 `snapshot()` 进入本轮的消息所对应的防抖等待收掉；
- * 整批的 `maxDelayMs` 上限会跨过被掐断的运行，只在未被掐断的结算后清空。
- */
-class ChatAgentScheduler(
-    agent: Agent,
+/** 普通消息在防抖结束后就绪。等待和模型推理并行，观察事务提交后才收掉对应消息。 */
+class ChatWakeSource(
     private val debounce: DebounceConfig = DebounceConfig(),
-    private val interruptInFlight: Boolean = true,
-    /** 防抖等待状态变化时回调；调用方持有调度器锁，回调必须立即返回。 */
     private val onDebounceStateChange: (Boolean) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
-) : AgentScheduler(agent) {
-    // 以下字段只在 withLock 内读写。
-    private var debounceWaiting = false
-    private var batchDeadlineMs: Long? = null
-    private var extendNextWait = false
-    private var lastTypingAtMs = 0L
+) : WakeSource, AutoCloseable {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val status = MutableStateFlow<WakeState>(WakeState.Idle)
+    override val state: StateFlow<WakeState> get() = status
+    private var observed = 0L
+    private var pending: ChatTrigger.Message? = null
+    private var deadline: Long? = null
+    private var lastTyping: Long? = null
     private var timer: Job? = null
+    private var offline = false
+    private var closed = false
 
-    /** 当前这一次等待的起止时间。输入信号续期后会更新，结束时间最多到整批消息的上限。 */
+    @Synchronized
+    fun onMessage(trigger: ChatTrigger.Message) {
+        if (closed || (trigger.eventId != null && trigger.eventId <= observed)) return
+        val old = pending
+        val merged = trigger.copy(
+            isMentioned = trigger.isMentioned || old?.isMentioned == true,
+            isReplied = trigger.isReplied || old?.isReplied == true,
+            isAssociatedChannelPost = trigger.isAssociatedChannelPost || old?.isAssociatedChannelPost == true,
+            isReplyToOther = trigger.isReplyToOther || old?.isReplyToOther == true,
+            eventId = listOfNotNull(trigger.eventId, old?.eventId).maxOrNull(),
+        )
+        pending = merged
+        if (deadline == null) deadline = now() + debounce.maxDelayMs
+        if (merged.isMentioned || merged.isReplied || merged.isAssociatedChannelPost || status.value is WakeState.Ready) {
+            update(WakeState.Ready(listOf(merged)))
+        } else if (!offline) waitForTyping(old != null)
+    }
+
+    @Synchronized
+    fun onTyping(userId: String?) {
+        if (closed || userId in debounce.typingExemptUsers) return
+        lastTyping = now()
+        if (status.value is WakeState.Waiting) waitForTyping(true)
+    }
+
+    @Synchronized
+    fun observedThrough(eventId: Long) {
+        observed = maxOf(observed, eventId)
+        val message = pending ?: return
+        if (message.eventId != null && message.eventId > observed) return
+        pending = null
+        update(WakeState.Idle)
+    }
+
+    @Synchronized
+    internal fun shouldDiscard(): Boolean =
+        !closed && pending != null && (deadline?.let { now() < it } == true)
+
+    @Synchronized
+    internal fun accepted() {
+        deadline = if (pending == null) null else now() + debounce.maxDelayMs
+    }
+
+    @Synchronized
+    internal fun setOffline(value: Boolean) {
+        offline = value
+        if (value && status.value is WakeState.Waiting) update(WakeState.Idle)
+        if (!value && pending != null && status.value is WakeState.Idle) waitForTyping(true)
+    }
+
+    private fun waitForTyping(extend: Boolean) {
+        val message = pending ?: return
+        val start = now()
+        val end = minOf(checkNotNull(deadline), start + if (extend) debounce.typingExtendMs else debounce.initialDelayMs)
+        if (end <= start) {
+            update(WakeState.Ready(listOf(message)))
+            return
+        }
+        val waiting = WakeState.Waiting(listOf(message), start, end)
+        update(waiting)
+        timer = scope.launch {
+            delay(end - start)
+            synchronized(this@ChatWakeSource) {
+                if (timer !== coroutineContext[Job]) return@synchronized
+                val time = now()
+                val typing = lastTyping?.let { time - it in 0 until 6000L } == true
+                if (typing && time < checkNotNull(deadline)) waitForTyping(true)
+                else update(WakeState.Ready(listOf(message)))
+            }
+        }
+    }
+
+    private fun update(next: WakeState) {
+        timer?.cancel()
+        timer = null
+        val wasWaiting = status.value is WakeState.Waiting
+        status.value = next
+        if (wasWaiting != (next is WakeState.Waiting)) onDebounceStateChange(!wasWaiting)
+    }
+
+    @Synchronized
+    override fun close() {
+        closed = true
+        pending = null
+        update(WakeState.Idle)
+        scope.cancel()
+    }
+}
+
+class ChatAgentScheduler(
+    private val agent: Agent,
+    val chat: ChatWakeSource = ChatWakeSource(),
+    val observation: ObservationSource? = null,
+) : AutoCloseable {
+    private val dataMount = observation?.let { agent.mountObservation("chat", it) }
+    val control = AgentScheduler(agent)
+    private val wakeMount = control.mountWakeSource("chat", chat)
+
+    internal fun chatActive() = control.mounted("chat", chat) &&
+        (observation == null || agent.observing("chat", observation))
+
     @Serializable
     internal data class DebounceWindow(val startMs: Long, val endMs: Long)
 
-    @Volatile
-    internal var debounceWindow: DebounceWindow? = null
-        private set
-
-    /**
-     * 定时器代际。协程在 `delay` 结束后可能已经不再持有当前代际（被取消、或被新定时器取代），
-     * 进锁后要校验，否则会把别人排好的新定时器当成自己的处理掉。
-     */
-    private var timerGeneration = 0L
-
-    /** 计时器自己跑在父类作用域里，[close] 时先取消计时器再取消作用域。 */
-    private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    private val logger = LoggerFactory.getLogger(javaClass)
-
-    /** 等待防抖结束的普通消息。 */
-    private var pendingDebounce: ChatTrigger.Message? = null
-
-    //region 聊天入口
-
-    /**
-     * 收到一条值得回复的消息。[trigger] 带着「被 @ / 被回复 / 关联频道帖」这些标记，供尾部提示词使用。
-     *
-     * 即时消息绕过防抖直接提交；普通消息先攒批。正在推理时交给父类按 [interruptInFlight] 决定掐不掐断，
-     * 掐断后仍然继续防抖。
-     */
-    fun onMessage(trigger: ChatTrigger.Message = ChatTrigger.Message()): Unit = updateState {
-        if (isClosed) return@updateState
-        logger.info(
-            "Scheduler message: agentId={} mentioned={} replied={} associatedChannelPost={} state={} offline={}",
-            agent.id, trigger.isMentioned, trigger.isReplied, trigger.isAssociatedChannelPost,
-            agent.state.value, isHeld(HoldReason.OFFLINE),
-        )
-        val immediate = trigger.isMentioned || trigger.isReplied || trigger.isAssociatedChannelPost
-        val batch = pendingDebounce?.let { pending ->
-            trigger.copy(
-                eventId = listOfNotNull(pending.eventId, trigger.eventId).maxOrNull(),
-                isReplyToOther = pending.isReplyToOther || trigger.isReplyToOther,
-            )
-        } ?: trigger
-        cancelTimer()
-        if (immediate) {
-            pendingDebounce = null
-            stopWaitingLocked()
-            requestRun(batch, interrupt = interruptInFlight)
-            return@updateState
-        }
-        pendingDebounce = batch
-        val nowMs = now()
-        // 批次从第一条普通消息开始计时，之后无论是中断还是延后，都不能超过 maxDelayMs。
-        val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs).also { batchDeadlineMs = it }
-        if (agent.state.value > AgentState.IDLE) {
-            // 正在运行：只考虑掐断，不提交运行请求。这一轮的消息已经在上下文里，
-            // 提交请求会让它在结算时立刻重跑，把防抖整个跳过。
-            // 不打断时（ACTING / 受托工作 / 已过批次上限）什么都不做，结算后由 onRunSettled 续上防抖。
-            if (interruptInFlight && nowMs < deadlineMs) interrupt()
-        } else {
-            scheduleWaitLocked(extend = extendNextWait || debounceWaiting)
-        }
-    }
-
-    /** 收到正在输入信号。只延长等待窗口，不单独拉起运行。 */
-    fun onTyping(userId: String? = null): Unit = updateState {
-        if (isClosed) return@updateState
-        if (userId != null && userId in debounce.typingExemptUsers) return@updateState
-        lastTypingAtMs = now()
-        if (batchDeadlineMs != null || timer != null) scheduleWaitLocked(extend = true)
-    }
-
-    //endregion
-
-    //region 扩展点实现
-
-    /** 本轮有受托工作时，聊天消息不再掐断推理。 */
-    override fun canInterrupt(): Boolean = agent.tempStates[ASSIGNED_WORK] != true
-
-    /**
-     * 这一轮启动时，把已经随 `snapshot()` 进入本轮的消息所对应的防抖态收掉。
-     *
-     * 消息是否真的进了上下文由聊天层保证：入站事件先投影、再进调度器，
-     * 所以这里看到的攒批消息一定已经在时间线里。不打乱 [`activeRunReasons`]：
-     * 聊天原因只在这一轮本来就由聊天消息拉起时才存在。
-     */
-    override fun onRunStarted() {
-        if (pendingDebounce != null) {
-            pendingDebounce = null
-            stopWaitingLocked()
-        }
-    }
-
-    override fun onRunSettled(interruptedBySelf: Boolean) {
-        if (interruptedBySelf) {
-            // 被自己掐断的那批还没兑现完：保留下限 deadline，下一次等待直接按 typingExtendMs 走。
-            extendNextWait = true
-            if (timer == null && batchDeadlineMs != null && agent.state.value == AgentState.IDLE) {
-                scheduleWaitLocked(extend = true)
-            }
-        } else {
-            clearBatch()
-            // 防抖状态在运行期间被暂停过（例如运行时来的消息未被本轮读完），这里续上。
-            if (pendingDebounce != null && agent.state.value == AgentState.IDLE) scheduleWaitLocked(extend = true)
-        }
-    }
-
-    override fun onHeld(reason: HoldReason) {
-        // 只要进入任一阻断就撤掉待命中的防抖定时器；批次状态留着，解除后再续上。
-        cancelTimer()
-        setDebounceWaiting(false)
-        if (reason == HoldReason.OFFLINE && runTriggers.any { it is ChatTrigger.Message }) {
-            agent.interrupt()
-        }
-    }
-
-    override fun onReleased(reason: HoldReason) {
-        // 全部阻断都解除后，把阻断期间攒下的普通消息重新接回防抖。
-        if (!hasAnyHold && pendingDebounce != null && agent.state.value == AgentState.IDLE && timer == null) {
-            scheduleWaitLocked(extend = true)
-        }
-    }
-
-    override fun close() {
-        withLock {
-            cancelTimer()
-            setDebounceWaiting(false)
-        }
-        timerScope.cancel()
-        super.close()
-    }
-
-    //endregion
-
-    //region 防抖计时
-
-    /** 排下一次判断，调用方持有锁。 */
-    private fun scheduleWaitLocked(extend: Boolean) {
-        if (isClosed || hasAnyHold || agent.state.value > AgentState.IDLE) {
-            logger.info(
-                "Debounce wait skipped: agentId={} closed={} held={} state={}",
-                agent.id, isClosed, hasAnyHold, agent.state.value,
-            )
-            setDebounceWaiting(false)
-            return
-        }
-        val nowMs = now()
-        val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs)
-        val preferred = if (extend || debounceWaiting) debounce.typingExtendMs else debounce.initialDelayMs
-        val delayMs = minOf(preferred, maxOf(0, deadlineMs - nowMs))
-        logger.info(
-            "Debounce wait scheduled: agentId={} delayMs={} deadlineInMs={} extend={}",
-            agent.id, delayMs, deadlineMs - nowMs, extend || debounceWaiting,
-        )
-        batchDeadlineMs = deadlineMs
-        setDebounceWaiting(true)
-        extendNextWait = false
-        cancelTimer()
-        debounceWindow = DebounceWindow(nowMs, nowMs + delayMs)
-        val generation = ++timerGeneration
-        timer = timerScope.launch {
-            delay(delayMs.milliseconds)
-            onTimer(generation)
-        }
-    }
-
-    private fun onTimer(generation: Long): Unit = updateState {
-        if (isClosed || generation != timerGeneration) return@updateState
-        timer = null
-        debounceWindow = null
-        if (hasAnyHold || agent.state.value > AgentState.IDLE) return@updateState
-        val nowMs = now()
-        val deadlineMs = batchDeadlineMs ?: (nowMs + debounce.maxDelayMs)
-        val typingIsRecent = nowMs - lastTypingAtMs < TYPING_VALIDITY_MS
-        if (typingIsRecent && nowMs < deadlineMs) {
-            logger.info("Debounce timer extended by typing: agentId={} deadlineInMs={}", agent.id, deadlineMs - nowMs)
-            scheduleWaitLocked(extend = true)
-            return@updateState
-        }
-        logger.info("Debounce timer fired: agentId={} requesting run", agent.id)
-        val batched = pendingDebounce ?: ChatTrigger.Message()
-        pendingDebounce = null
-        stopWaitingLocked()
-        requestRun(batched)
-    }
-
-    /**
-     * 收掉当前等待，但保留 `batchDeadlineMs`。
-     *
-     * 批次上限只在整批正常结算后清空；等待被运行启动或强制提交打断时，
-     * 这批消息还没结束，后续再被打断要沿用最初的上限。
-     */
-    private fun stopWaitingLocked() {
-        cancelTimer()
-        setDebounceWaiting(false)
-    }
-
-    private fun clearBatch() {
-        batchDeadlineMs = null
-        setDebounceWaiting(false)
-        extendNextWait = false
-    }
-
-    private fun setDebounceWaiting(waiting: Boolean) {
-        if (debounceWaiting == waiting) return
-        debounceWaiting = waiting
-        onDebounceStateChange(waiting)
-    }
-
-    private fun cancelTimer() {
-        timer?.cancel()
-        timer = null
-        debounceWindow = null
-        // 让已经在途、正准备进锁的旧协程看到自己已经作废。
-        timerGeneration++
-    }
-
-    //endregion
-
     internal data class ChatSnapshot(
-        val scheduler: Snapshot,
-        val debounceWaiting: Boolean,
+        val scheduler: AgentScheduler.Snapshot,
         val debounceWindow: DebounceWindow?,
-        val runTriggers: List<RunTrigger>,
-        val batchDeadlineMs: Long?,
-        val pendingDebounceEventId: Long?,
-
     )
 
-    private val stateChanges = MutableStateFlow<ChatSnapshot?>(null)
-    internal val changes = stateChanges.filterNotNull()
+    internal val runTriggers get() = control.changes.value.runTriggers
+    internal val debounceWindow: DebounceWindow? get() {
+        if (!control.mounted("chat", chat)) return null
+        val waiting = chat.state.value as? WakeState.Waiting ?: return null
+        return DebounceWindow(waiting.sinceMs, waiting.untilMs ?: return null)
+    }
+    internal val changes = combine(control.changes, chat.state) { _, _ -> chatSnapshot() }
+    internal fun chatSnapshot() = ChatSnapshot(control.snapshot(), debounceWindow)
 
-    override fun onStateChanged() {
-        if (stateChanges.subscriptionCount.value > 0) stateChanges.value = chatSnapshot()
+    val isOffline get() = control.isHeld(HoldReason.OFFLINE)
+
+    fun goOffline() {
+        control.hold(HoldReason.OFFLINE)
+        chat.setOffline(true)
+        if (runTriggers.any { it is ChatTrigger.Message }) agent.interrupt()
     }
 
-    internal fun chatSnapshot(): ChatSnapshot = withLock {
-        ChatSnapshot(
-            snapshot(), debounceWaiting, debounceWindow, runTriggers, batchDeadlineMs,
-            pendingDebounce?.eventId,
-        )
+    fun goOnline() {
+        chat.setOffline(false)
+        control.release(HoldReason.OFFLINE)
     }
 
-    fun goOffline() = hold(HoldReason.OFFLINE)
+    fun onMessage(trigger: ChatTrigger.Message) = chat.onMessage(trigger)
+    fun onTyping(userId: String?) = chat.onTyping(userId)
 
-    /** 回到在线：解除离线阻断后立刻重新评估。 */
-    fun goOnline() = release(HoldReason.OFFLINE)
-
-    val isOffline: Boolean get() = isHeld(HoldReason.OFFLINE)
-
-    private companion object {
-        /**
-         * typing 在这段时间内仍算「正在输入」。6000ms 的来源是 tg 一次 typing 事件间隔大约 5s，
-         * 留 1s 跨 DC 同步延迟。
-         */
-        const val TYPING_VALIDITY_MS = 6_000L
+    override fun close() {
+        wakeMount.close()
+        dataMount?.close()
+        control.close()
+        chat.close()
     }
 }

@@ -49,6 +49,12 @@ AgentRegistry ── Agent ── Session ─┬─ InMemorySession
 
 视觉 agent 使用 `DestroyOnOverflowHook`。超窗时结束运行并请求关闭，下一次追问从原始种子重建。没有装配这两种策略的 agent 超窗时报告错误。
 
+## 观察与唤醒
+
+数据面通过 `agent.mountObservation(name, source)` 挂载观察来源。每个 Step 开始观察时取得一份挂载列表，依次调用来源。控制面通过 `scheduler.mountWakeSource(name, source)` 订阅唤醒状态。两边都可以关闭返回的句柄或调用对应的 `unmountObservation`、`unmountWakeSource`。卸载不修改已经进入 Session 的记录。
+
+运行原因在启动时确定。每步结束时，调度器汇总要求继续的工具和已经就绪的外部来源，作为下一步的原因。只有等待中的来源时，当前运行可以结束，等来源就绪后再启动。Inspector 分开展示初始原因、当前步骤原因和各来源的实时状态。
+
 ## 外部事件
 
 聊天档案、子代理信件、运行时事件和后台任务各自独立保存。外部记录的 ID 只在来源内部使用。

@@ -42,6 +42,9 @@ sealed interface LlmEventDecision {
 sealed interface LlmCallDecision {
     data class Accept(val result: LlmResult) : LlmCallDecision
 
+    /** 丢弃整个模型输出，由正常的步末调度决定是否继续。 */
+    data object Discard : LlmCallDecision
+
     /** 丢弃本次输出，带上 [nextCall] 在当前 step 内重新请求。 */
     data class Retry(val nextCall: LlmCall) : LlmCallDecision
 }
@@ -50,6 +53,8 @@ enum class ObserveDecision { CONTINUE, STOP }
 
 interface AgentHook {
     fun onRunStart(reasons: List<RunTrigger>) {}
+
+    fun onStepStart(reasons: List<RunTrigger>) {}
 
     /** 本次观察接收完输入后按注册顺序调用。重试同一次模型请求时不会重新观察。 */
     suspend fun afterObserve(session: Session): ObserveDecision = ObserveDecision.CONTINUE

@@ -10,6 +10,7 @@ import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageR
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentKind
+import ink.chyk.edelweiss.agent.ObservationSource
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
@@ -194,13 +195,19 @@ class ChatSession(
                 )
             }
 
+            val wake = ChatWakeSource(chatConfig.debounce, onDebounceStateChange = { waiting ->
+                (adapter as? TypingPollAdapter)?.setTypingPoll(waiting)
+            })
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     kind = AgentKind.CHAT,
                     itemRenderer = ChatRenderer,
-                    observe = repository.observation(messageIds, ChatItemProjection(zone, chatConfig.nicknameOverride))::observe,
                     renderWorkMetadata = ::renderChatWorkMetadata,
-                    hooks = { listOf(AssignedWorkHook(it), humanLikenessTracker) },
+                    hooks = { owner ->
+                        listOf(AssignedWorkHook(owner), humanLikenessTracker, StaleReplyHook(owner, wake) {
+                            chatConfig.interruptInFlight && scheduler?.chatActive() == true
+                        })
+                    },
                     model = chatConfig.model,
                     chatId = chatId,
                     systemPrompt = { agent ->
@@ -246,7 +253,9 @@ class ChatSession(
                     subagents = subagentSpec,
                 )
             }
-            val running = createRunningState(agent)
+            val observation = repository.observation(messageIds, ChatItemProjection(zone, chatConfig.nicknameOverride))
+            val source = ObservationSource { wake.observedThrough(observation.observeThrough(it)) }
+            val running = createRunningState(agent, ChatAgentScheduler(agent, wake, source))
             state = running
             if (offline) running.scheduler.goOffline()
         }
@@ -276,13 +285,7 @@ class ChatSession(
         tearDown(running)
     }
 
-    private fun createRunningState(agent: Agent): RunningState {
-        val scheduler = ChatAgentScheduler(
-            agent = agent,
-            debounce = chatConfig.debounce,
-            interruptInFlight = chatConfig.interruptInFlight,
-            onDebounceStateChange = { waiting -> (adapter as? TypingPollAdapter)?.setTypingPoll(waiting) },
-        )
+    private fun createRunningState(agent: Agent, scheduler: ChatAgentScheduler): RunningState {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val typingIndicator = (adapter as? TypingAdapter)?.let { WorkingTypingIndicator(it, scope) }
         val removeAgentEventListener = if (typingIndicator == null) {

@@ -94,6 +94,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
             put("type", "stepCompleted")
             put("stepNumber", event.stepNumber)
             put("willContinue", event.willContinue)
+            put("discarded", event.discarded)
         }
         is AgentEvent.CompactionStarted -> {
             put("type", "compactionStarted")

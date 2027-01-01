@@ -110,7 +110,7 @@ chats:
 
       eventQueueCapacity: 256
 
-      # true: 推理阶段（尚未开始调工具）收到新消息会打断重来；false: 等待当前运行结束后再处理新消息
+      # 收到新消息时允许丢弃过时的闲聊回复，推理请求照常完成。
       interruptInFlight: true
 
       # 入站消息防抖（单位毫秒）

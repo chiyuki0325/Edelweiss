@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.inspector
 
 import ink.chyk.edelweiss.agent.AgentRequest
+import ink.chyk.edelweiss.agent.WakeState
 import ink.chyk.edelweiss.chat.ChatAgentScheduler
 import kotlinx.serialization.json.*
 
@@ -16,13 +17,27 @@ internal fun AgentRequest.toJson() = buildJsonObject {
 
 internal fun ChatAgentScheduler.ChatSnapshot.toJson() = buildJsonObject {
     put("holds", json(scheduler.holds))
-    put("runInFlight", scheduler.runInFlight)
+    put("runInFlight", scheduler.runTriggers.isNotEmpty())
     put("pending", JsonArray(scheduler.pending.map { it.toTriggerJson() }))
-    put("active", JsonArray(scheduler.active.map { it.toTriggerJson() }))
-    put("carriedOver", JsonArray(scheduler.carriedOver.map { it.toTriggerJson() }))
-    put("debounceWaiting", debounceWaiting)
+    put("debounceWaiting", debounceWindow != null)
     put("debounceWindow", json(debounceWindow))
-    put("runTriggers", JsonArray(runTriggers.map { it.toTriggerJson() }))
-    put("batchDeadlineMs", batchDeadlineMs)
-    put("pendingDebounceEventId", pendingDebounceEventId)
+    put("runTriggers", JsonArray(scheduler.runTriggers.map { it.toTriggerJson() }))
+    put("stepTriggers", JsonArray(scheduler.stepTriggers.map { it.toTriggerJson() }))
+    putJsonObject("sources") {
+        for ((name, source) in scheduler.sources) putJsonObject(name) {
+            when (source) {
+                WakeState.Idle -> put("state", "idle")
+                is WakeState.Waiting -> {
+                    put("state", "waiting")
+                    put("sinceMs", source.sinceMs)
+                    put("untilMs", source.untilMs)
+                    put("reasons", JsonArray(source.reasons.map { it.toTriggerJson() }))
+                }
+                is WakeState.Ready -> {
+                    put("state", "ready")
+                    put("reasons", JsonArray(source.reasons.map { it.toTriggerJson() }))
+                }
+            }
+        }
+    }
 }
