@@ -86,6 +86,7 @@ class AgentLoop(
     maxConcurrentToolCalls: Int = AgentSpec.DEFAULT_MAX_CONCURRENT_TOOL_CALLS,
     private val runRepository: AgentRunRepository? = null,
     private val inputLimit: Long = llm.config.contextWindowTokens,
+    private val trailingPrompt: ((List<RunTrigger>, Instant) -> String)? = null,
 ) : AutoCloseable {
     private val toolCallLimiter: Semaphore
     internal val sources = ObservationSources().apply { if (observe != null) mount("primary", observe) }
@@ -374,11 +375,12 @@ class AgentLoop(
             currentCoroutineContext().ensureActive()
             for (hook in hooks) hook.onStepStart(reasons)
             sources.observe(session)
+            execution.trailingPrompt = trailingPrompt?.invoke(reasons, clock.now())
             for (hook in hooks) {
                 if (hook.afterObserve(session) == ObserveDecision.STOP) return RunResult(null, RunEndReason.STOPPED)
             }
             val seq = step.toLong()
-            val prepared = requests.snapshot()
+            val prepared = requests.snapshot(execution.trailingPrompt)
             val result = requestCompletion(seq, runId, prepared)
             val more = if (result != null) {
                 val calls = result.output.mapNotNull { it.functionCall() }
@@ -805,6 +807,7 @@ internal class AgentRunContext(
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<AgentRunContext>
     val id = UUID.randomUUID().toString()
+    var trailingPrompt: String? = null
     val failedStreamHooks = mutableSetOf<String>()
 }
 

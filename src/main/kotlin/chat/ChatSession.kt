@@ -29,6 +29,7 @@ import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
+import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
 import ink.chyk.edelweiss.adapter.PlatformApiAdapter
 import ink.chyk.edelweiss.chat.observation.ChatNode
 import ink.chyk.edelweiss.chat.observation.ChatItemProjection
@@ -201,6 +202,7 @@ class ChatSession(
                 AgentSpec(
                     kind = AgentKind.CHAT,
                     itemRenderer = ChatRenderer,
+                    trailingPrompt = { reasons, now -> renderPrimaryTrailingPrompt(prompts, reasons, now) },
                     renderWorkMetadata = ::renderChatWorkMetadata,
                     hooks = { owner ->
                         listOf(AssignedWorkHook(owner), humanLikenessTracker, StaleReplyHook(owner, wake) {

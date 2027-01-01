@@ -5,6 +5,8 @@ import ink.chyk.edelweiss.agent.session.SessionEntry.Item
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmTool
 import ink.chyk.edelweiss.llm.LlmUsage
+import ink.chyk.edelweiss.llm.responses.inputMessage
+import ink.chyk.edelweiss.llm.responses.toJson
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 
@@ -45,7 +47,8 @@ internal class SessionRequests(
             through = context.compaction?.through,
             tailSize = context.tail.size + if (includeOutput) saved.size else 0,
             lastId = if (includeOutput) saved.last().id else context.tail.lastOrNull()?.id,
-            tokens = usage.inputTokens + if (includeOutput) usage.outputTokens else 0,
+            tokens = (usage.inputTokens - snapshot.trailingTokens).coerceAtLeast(0) +
+                if (includeOutput) usage.outputTokens else 0,
         )
     }
 
@@ -66,7 +69,7 @@ internal class SessionRequests(
         val tokens = TokenEstimator.estimateItem(input)
     }
 
-    suspend fun snapshot(): RequestSnapshot {
+    suspend fun snapshot(trailingPrompt: String? = null): RequestSnapshot {
         val context = session.context(model)
         val prior = cached ?: error("Agent closed")
         val through = context.compaction?.through
@@ -78,10 +81,14 @@ internal class SessionRequests(
         }
         synchronized(this) { if (cached != null) cached = Cache(through, prefix, tail) }
         val inputs = prefix + tail.values
-        val call = template.copy(input = JsonArray(inputs.map { it.input }))
+        val trailing = trailingPrompt?.let { Rendered(inputMessage("developer", it).toJson()) }
+        val input = inputs.mapTo(ArrayList<JsonElement>(inputs.size + 1)) { it.input }
+        if (trailing != null) input.add(trailing.input)
+        val call = template.copy(input = JsonArray(input))
         val measured = measurement?.takeIf { it.matches(context) }
         return RequestSnapshot(
             context, call, overhead, inputs.map { it.tokens },
+            trailingTokens = trailing?.tokens ?: 0,
             measuredCount = measured?.let { prefix.size + it.tailSize } ?: 0,
             measuredTokens = measured?.tokens ?: overhead,
         )
@@ -93,6 +100,7 @@ internal class RequestSnapshot(
     val call: LlmCall,
     private val overhead: Long,
     costs: List<Long>,
+    val trailingTokens: Long,
     private val measuredCount: Int,
     private val measuredTokens: Long,
 ) {
@@ -100,7 +108,7 @@ internal class RequestSnapshot(
         for (i in costs.indices) this[i + 1] = this[i] + costs[i]
     }
 
-    val tokens = inputTokens(costs.size)
+    val tokens = inputTokens(costs.size).coerceAtMost(Long.MAX_VALUE - trailingTokens) + trailingTokens
 
     /** 只有包含整个已计量前缀的请求才能沿用上游用量。切进前缀时仍需本地估算。 */
     fun inputTokens(count: Int): Long {

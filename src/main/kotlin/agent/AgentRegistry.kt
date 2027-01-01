@@ -226,6 +226,7 @@ class AgentRegistry(
             systemPrompt = spec.systemPrompt(agent),
             observe = spec.observe,
             itemRenderer = spec.itemRenderer,
+            trailingPrompt = spec.trailingPrompt,
             inputLimit = inputLimit,
             hooks = hooks,
             id = id,

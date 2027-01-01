@@ -53,6 +53,8 @@ data class AgentSpec(
     /** 在尚无结果的工具调用全部补齐后接收新输入。 */
     val observe: ObservationSource? = null,
     val itemRenderer: ItemRenderer? = null,
+    /** 仅在本步请求末尾展示，既不写入 Session，也不交给摘要模型。 */
+    val trailingPrompt: ((List<RunTrigger>, Instant) -> String)? = null,
     val compaction: AgentCompactionSpec? = null,
 
     /** 模型的物理上下文窗口，默认沿用模型配置。 */

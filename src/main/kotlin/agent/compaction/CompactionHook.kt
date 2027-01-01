@@ -60,11 +60,12 @@ internal class CompactionHook(
     @Volatile private var failedRun: String? = null
 
     override suspend fun afterObserve(session: Session): ObserveDecision {
-        val runId = checkNotNull(currentCoroutineContext()[AgentRunContext]).id
+        val execution = checkNotNull(currentCoroutineContext()[AgentRunContext])
+        val runId = execution.id
         while (true) {
             currentCoroutineContext().ensureActive()
             val pending = active?.takeUnless { it.isCompleted }
-            val snapshot = agent.requests.snapshot()
+            val snapshot = agent.requests.snapshot(execution.trailingPrompt)
             val blocking = snapshot.tokens > limit
             if (!blocking && snapshot.tokens <= spec.maxContextTokens) break
             if (pending != null) {

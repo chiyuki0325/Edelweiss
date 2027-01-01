@@ -1,8 +1,11 @@
 package ink.chyk.edelweiss.chat.prompt
 
-import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
+import ink.chyk.edelweiss.agent.BackgroundTaskCompleted
+import ink.chyk.edelweiss.agent.RunTrigger
 import ink.chyk.edelweiss.agent.WorkMetadataRenderer
-import ink.chyk.edelweiss.config.ToolChoice
+import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
+import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
+import ink.chyk.edelweiss.chat.ChatTrigger
 import ink.chyk.edelweiss.prompt.PromptRenderer
 import ink.chyk.edelweiss.util.escapeXmlAttr
 import ink.chyk.edelweiss.util.escapeXmlText
@@ -10,37 +13,22 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
 
-/**
- * 渲染主聊天 agent 每次 step 末尾追加的尾部提示词（`primary-trailing.peb.md`）。
- *
- * 仅在每次 `snapshot()` 时动态拼在消息列表末尾，
- * 不落盘也不破坏前方上下文的 KV 缓存。
- */
 internal fun renderPrimaryTrailingPrompt(
     prompts: PromptRenderer,
+    reasons: List<RunTrigger>,
     now: Instant,
     zone: ZoneId = ZoneId.systemDefault(),
-    toolChoice: ToolChoice? = null,
-    isInterrupted: Boolean = false,
-    isMentioned: Boolean = false,
-    isReplied: Boolean = false,
-    isReplyToOther: Boolean = false,
-    isAssociatedChannelPost: Boolean = false,
 ): String {
-    val timeNow = formatTrailingTime(now, zone)
-    val requireStaySilent = toolChoice == ToolChoice.FORCE || toolChoice == ToolChoice.LOCAL_FORCE
-
-    return prompts.render(
-        templateName = PRIMARY_TRAILING_TEMPLATE,
+    // TODO: 引入 Gate In 后，重新评估本步同类唤醒原因只提示一次、隐去具体 ID 的做法，
+    // 以及是否需要把唤醒原因写入 Session。
+    return prompts.renderVerbatim(
+        templateName = "primary-trailing.peb.md",
         variables = mapOf(
-            "timeNow" to timeNow,
-            "requireStaySilent" to requireStaySilent,
-            "isInterrupted" to isInterrupted,
-            "isMentioned" to isMentioned,
-            "isReplied" to isReplied,
-            "isReplyToOther" to isReplyToOther,
-            "isAssociatedChannelPost" to isAssociatedChannelPost,
-            "backgroundTasksXml" to "",
+            "timeNow" to formatTrailingTime(now, zone),
+            "isMentioned" to reasons.any { it is ChatTrigger.Message && it.isMentioned },
+            "isReplied" to reasons.any { it is ChatTrigger.Message && it.isReplied },
+            "taskCompleted" to reasons.any { it is BackgroundTaskCompleted },
+            "mailReceived" to reasons.any { it is AgentMessageArrived },
         ),
     )
 }
@@ -77,5 +65,4 @@ private fun formatTrailingTime(instant: Instant, zone: ZoneId): String {
     return TRAILING_TIMESTAMP_FORMAT.format(javaInstant.atZone(zone))
 }
 
-private const val PRIMARY_TRAILING_TEMPLATE = "primary-trailing.peb.md"
-private val TRAILING_TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+private val TRAILING_TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss xxx")
