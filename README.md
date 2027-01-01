@@ -4,6 +4,8 @@ Edelweiss（雪绒花）是一个用 Kotlin 编写的群聊 AI agent 框架，�
 
 **2026 年 12 月 29 日，我决定把这个项目 archive 掉。这篇 README 作为后记。**
 
+> 本文记录多路时间线版本。当前分支的实现见[会话、观察与调度](docs/session.md)。
+
 ## 电子群友能不能自己改变形态？
 
 最初的最初，我有一个幻想。
@@ -94,7 +96,7 @@ Edelweiss（雪绒花）是一个用 Kotlin 编写的群聊 AI agent 框架，�
 
 ## 留在这里的东西
 
-想看看当初那张草图，可以打开 [Edelweiss Next 初步架构设想](docs/Edelweiss-Next%20初步架构设想.excalidraw)。实现细节见[聊天时间线](docs/chat-timeline.md)、[调度与防抖](docs/agent-scheduling.md)和[上下文与压缩](docs/context-and-compaction.md)。
+想看看当初那张草图，可以打开 [Edelweiss Next 初步架构设想](docs/Edelweiss-Next%20初步架构设想.excalidraw)。旧版实现细节见[聊天时间线](docs/chat-timeline.md)、[调度与防抖](docs/agent-scheduling.md)和[上下文与压缩](docs/context-and-compaction.md)。
 
 想自己跑起来看看，可以从[部署](docs/deploying-edelweiss.md)和[自定义配置](docs/customizing-edelweiss.md)开始。仓库里还保留着 Inspector，可以用它查看各个 agent 之间的关系、模型每次收到的上下文和工具执行记录。
 

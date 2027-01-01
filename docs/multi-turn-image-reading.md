@@ -1,4 +1,6 @@
-# 读图工具与多轮读图
+# 读图工具与多轮读图（旧版）
+
+> 本文保留多路时间线版本的设计与配图。当前分支的运行流程、数据归属和压缩规则见[会话、观察与调度](session.md)。
 
 > 本文记录 Edelweiss Next 中多轮读图的动机、架构取舍、工具契约与会话生命周期。关于附件归档与取回字节的底层细节，见 [download-attachment.md](download-attachment.md)；关于通用 `Agent` / `AgentRegistry` 与未配置压缩 agent 的摘除机制，见 [context-and-compaction.md](context-and-compaction.md)。
 

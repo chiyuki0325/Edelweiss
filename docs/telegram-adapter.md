@@ -8,7 +8,7 @@ Node 端通过 grammY 接入 Bot API，通过 Teleproto 接入 MTProto。它负�
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
-`TelegramClient`管理 Telegram 模块的启停和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession` 在主 agent 的历史锁内更新 `ChatTimeline`，启动时从 SQLite 恢复。
+`TelegramClient`管理 Telegram 模块的启停和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession` 将事件归档，主 agent 在[观察](session.md)时接收增量。
 
 ## 运行
 

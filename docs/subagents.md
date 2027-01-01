@@ -1,4 +1,6 @@
-# 子代理
+# 子代理（旧版）
+
+> 本文保留多路时间线版本的设计与配图。当前分支的运行流程、数据归属和压缩规则见[会话、观察与调度](session.md)。
 
 > 本文记录 Edelweiss Next 子代理的设计：子代理是什么、谁持有信箱、两边各自看到什么、子代理住在哪里、怎么结束。通用 `Agent` / `AgentRegistry` / `AgentScheduler` 见 [agent-scheduling.md](agent-scheduling.md) 与 `agent` 包 README；上下文压缩见 [context-and-compaction.md](context-and-compaction.md)；同构的能力「后台任务」见 [background-tasks.md](background-tasks.md)。
 
