@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.agent.RunTrigger
 import ink.chyk.edelweiss.agent.WakeSource
 import ink.chyk.edelweiss.agent.WakeState
 import ink.chyk.edelweiss.config.DebounceConfig
+import java.util.TreeMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,12 +26,14 @@ import kotlinx.serialization.json.put
 sealed interface ChatTrigger : RunTrigger {
     /** 收到新消息：被 @、被回复、关联频道帖，或普通发言攒够了一批。 */
     data class Message(
+        val eventId: Long,
         val isMentioned: Boolean = false,
         val isReplied: Boolean = false,
         val isAssociatedChannelPost: Boolean = false,
-        val eventId: Long? = null,
         val isReplyToOther: Boolean = false,
     ) : ChatTrigger {
+        internal val immediate get() = isMentioned || isReplied || isAssociatedChannelPost
+
         override fun toTriggerJson() = buildJsonObject {
             put("eventId", eventId)
             put("kind", "message")
@@ -51,8 +54,9 @@ class ChatWakeSource(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val status = MutableStateFlow<WakeState>(WakeState.Idle)
     override val state: StateFlow<WakeState> get() = status
-    private var observed = 0L
-    private var pending: ChatTrigger.Message? = null
+    private var committedCursor = 0L
+    private val pending = TreeMap<Long, ChatTrigger.Message>()
+    private var debounced = false
     private var deadline: Long? = null
     private var lastTyping: Long? = null
     private var timer: Job? = null
@@ -60,21 +64,35 @@ class ChatWakeSource(
     private var closed = false
 
     @Synchronized
-    fun onMessage(trigger: ChatTrigger.Message) {
-        if (closed || (trigger.eventId != null && trigger.eventId <= observed)) return
-        val old = pending
-        val merged = trigger.copy(
-            isMentioned = trigger.isMentioned || old?.isMentioned == true,
-            isReplied = trigger.isReplied || old?.isReplied == true,
-            isAssociatedChannelPost = trigger.isAssociatedChannelPost || old?.isAssociatedChannelPost == true,
-            isReplyToOther = trigger.isReplyToOther || old?.isReplyToOther == true,
-            eventId = listOfNotNull(trigger.eventId, old?.eventId).maxOrNull(),
-        )
-        pending = merged
+    fun onMessage(trigger: ChatTrigger.Message): Boolean {
+        if (closed || trigger.eventId <= committedCursor) return false
+        if (pending.putIfAbsent(trigger.eventId, trigger) != null) return false
         if (deadline == null) deadline = now() + debounce.maxDelayMs
-        if (merged.isMentioned || merged.isReplied || merged.isAssociatedChannelPost || status.value is WakeState.Ready) {
-            update(WakeState.Ready(listOf(merged)))
-        } else if (!offline) waitForTyping(old != null)
+        if (!offline || trigger.immediate || status.value is WakeState.Ready) refresh(extend = pending.size > 1)
+        return true
+    }
+
+    private fun reason(): ChatTrigger.Message = ChatTrigger.Message(
+        eventId = pending.lastKey(),
+        isMentioned = pending.values.any { it.isMentioned },
+        isReplied = pending.values.any { it.isReplied },
+        isAssociatedChannelPost = pending.values.any { it.isAssociatedChannelPost },
+        isReplyToOther = pending.values.any { it.isReplyToOther },
+    )
+
+    private fun refresh(extend: Boolean) {
+        if (pending.isEmpty()) {
+            debounced = false
+            update(WakeState.Idle)
+            return
+        }
+        val message = reason()
+        when {
+            debounced || message.immediate ->
+                update(WakeState.Ready(listOf(message)))
+            offline -> update(WakeState.Idle)
+            else -> waitForTyping(extend, message)
+        }
     }
 
     @Synchronized
@@ -86,35 +104,39 @@ class ChatWakeSource(
 
     @Synchronized
     fun observedThrough(eventId: Long) {
-        observed = maxOf(observed, eventId)
-        val message = pending ?: return
-        if (message.eventId != null && message.eventId > observed) return
-        pending = null
-        update(WakeState.Idle)
+        if (eventId <= committedCursor) return
+        committedCursor = eventId
+        val covered = pending.headMap(eventId, true)
+        if (covered.isEmpty()) return
+        covered.clear()
+        // 部分观察只改变剩余通知的内容，不能推迟正在进行的防抖。
+        val waiting = status.value as? WakeState.Waiting
+        if (waiting != null && pending.isNotEmpty()) {
+            status.value = waiting.copy(reasons = listOf(reason()))
+        } else refresh(extend = false)
     }
 
     @Synchronized
     internal fun shouldDiscard(): Boolean =
-        !closed && pending != null && (deadline?.let { now() < it } == true)
+        !closed && pending.isNotEmpty() && (deadline?.let { now() < it } == true)
 
     @Synchronized
     internal fun accepted() {
-        deadline = if (pending == null) null else now() + debounce.maxDelayMs
+        deadline = if (pending.isEmpty()) null else now() + debounce.maxDelayMs
     }
 
     @Synchronized
     internal fun setOffline(value: Boolean) {
         offline = value
         if (value && status.value is WakeState.Waiting) update(WakeState.Idle)
-        if (!value && pending != null && status.value is WakeState.Idle) waitForTyping(true)
+        if (!value && pending.isNotEmpty() && status.value is WakeState.Idle) waitForTyping(true)
     }
 
-    private fun waitForTyping(extend: Boolean) {
-        val message = pending ?: return
+    private fun waitForTyping(extend: Boolean, message: ChatTrigger.Message = reason()) {
         val start = now()
         val end = minOf(checkNotNull(deadline), start + if (extend) debounce.typingExtendMs else debounce.initialDelayMs)
         if (end <= start) {
-            update(WakeState.Ready(listOf(message)))
+            finishDebounce()
             return
         }
         val waiting = WakeState.Waiting(listOf(message), start, end)
@@ -126,9 +148,14 @@ class ChatWakeSource(
                 val time = now()
                 val typing = lastTyping?.let { time - it in 0 until 6000L } == true
                 if (typing && time < checkNotNull(deadline)) waitForTyping(true)
-                else update(WakeState.Ready(listOf(message)))
+                else finishDebounce()
             }
         }
+    }
+
+    private fun finishDebounce() {
+        debounced = true
+        update(WakeState.Ready(listOf(reason())))
     }
 
     private fun update(next: WakeState) {
@@ -142,7 +169,7 @@ class ChatWakeSource(
     @Synchronized
     override fun close() {
         closed = true
-        pending = null
+        pending.clear()
         update(WakeState.Idle)
         scope.cancel()
     }

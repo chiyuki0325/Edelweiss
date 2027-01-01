@@ -198,6 +198,7 @@ class ChatSession(
             val wake = ChatWakeSource(chatConfig.debounce, onDebounceStateChange = { waiting ->
                 (adapter as? TypingPollAdapter)?.setTypingPoll(waiting)
             })
+            wake.observedThrough(repository.observationCursor(agentId, chatId))
             val agent = agentRegistry.getOrCreate(agentId) {
                 AgentSpec(
                     kind = AgentKind.CHAT,
@@ -466,11 +467,11 @@ class ChatSession(
             chatId, payload.messageId, triggers.isMentioned, triggers.isReplied,
             triggers.isAssociatedChannelPost, running.scheduler.isOffline,
         )
-        // 离线时只有被 @ 或被回复才唤醒：先回到在线，再照常拉起这一轮
+        if (!running.scheduler.onMessage(triggers)) return
+        // 离线期间先登记通知，恢复在线后才允许调度。
         if (running.scheduler.isOffline && (triggers.isMentioned || triggers.isReplied)) {
             setOffline(running, offline = false)
         }
-        running.scheduler.onMessage(triggers)
     }
 
     /**

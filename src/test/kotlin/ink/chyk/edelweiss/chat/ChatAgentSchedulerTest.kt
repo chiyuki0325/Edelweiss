@@ -82,6 +82,43 @@ class ChatAgentSchedulerTest {
     }
 
     @Test
+    fun `partial observation removes only the covered wake reasons`() {
+        val mention = ChatTrigger.Message(eventId = 101, isMentioned = true)
+        val reply = ChatTrigger.Message(eventId = 102, isReplied = true)
+        val ordinary = ChatTrigger.Message(eventId = 103)
+        ChatWakeSource(debounce.copy(initialDelayMs = 5000)).use { wake ->
+            wake.onMessage(reply)
+            wake.onMessage(mention)
+            wake.onMessage(ordinary)
+            wake.observedThrough(101)
+            assertEquals(WakeState.Ready(listOf(ordinary.copy(isReplied = true))), wake.state.value)
+            wake.observedThrough(102)
+            val waiting = wake.state.value as WakeState.Waiting
+            assertEquals(listOf(ordinary), waiting.reasons)
+            wake.onMessage(mention)
+            assertEquals(waiting, wake.state.value)
+            wake.observedThrough(103)
+            assertEquals(WakeState.Idle, wake.state.value)
+        }
+    }
+
+    @Test
+    fun `partial observation keeps the timer but drops old reasons when it fires`() = runBlocking {
+        var now = 1000L
+        ChatWakeSource(debounce, now = { now }).use { wake ->
+            wake.onMessage(ChatTrigger.Message(eventId = 1, isReplyToOther = true))
+            val last = ChatTrigger.Message(eventId = 2)
+            wake.onMessage(last)
+            val waiting = wake.state.value as WakeState.Waiting
+            now += 50
+            wake.observedThrough(1)
+            assertEquals(waiting.copy(reasons = listOf(last)), wake.state.value)
+            withTimeout(5000) { while (wake.state.value is WakeState.Waiting) delay(5) }
+            assertEquals(WakeState.Ready(listOf(last)), wake.state.value)
+        }
+    }
+
+    @Test
     fun `debounce runs during inference and a ready message continues the same run without saving a stale call`() = runBlocking {
         val wake = ChatWakeSource(debounce)
         val entered = CompletableDeferred<Unit>()

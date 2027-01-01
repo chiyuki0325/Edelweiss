@@ -13,6 +13,7 @@ import ink.chyk.edelweiss.chat.model.mergeObservation
 import ink.chyk.edelweiss.chat.observation.MessageSnapshot
 import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
+import ink.chyk.edelweiss.database.tables.ChatObservationsTable as Observations
 import ink.chyk.edelweiss.database.tables.ChatUsersTable as Users
 import ink.chyk.edelweiss.database.tables.ChatsTable as Chats
 import ink.chyk.edelweiss.database.instantFromEpochNanos
@@ -53,6 +54,14 @@ class ChatEventRepository(
     private val database: Database,
     private val blocked: BlockedUserPolicy = BlockedUserPolicy(emptyMap()),
 ) {
+    internal suspend fun observationCursor(agentId: String, chatId: String): Long = withContext(Dispatchers.IO) {
+        transaction(database) {
+            Observations.select(Observations.cursor).where {
+                (Observations.agentId eq agentId) and (Observations.chatId eq chatId)
+            }.singleOrNull()?.get(Observations.cursor) ?: 0L
+        }
+    }
+
     internal fun observation(ids: MessageIdMapper, items: ChatItemProjection, onObserved: (Long) -> Unit = {}) =
         ChatObservation(database, ids, blocked, items, onObserved)
 
