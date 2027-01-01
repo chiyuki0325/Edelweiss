@@ -4,11 +4,11 @@
 
 Node 端通过 grammY 接入 Bot API，通过 Teleproto 接入 MTProto。它负责登录、实体解析、双入口去重和平台调用。Kotlin 应用持有与 Node 之间的 JS Bridge 连接。Telegram 模块通过这条连接传递事件和 RPC。Kotlin 将入站事件转换为统一的 `ChatEvent`，交给对应会话。
 
-会话提交投影、更新内存并释放历史锁后，只将新增的外部普通消息投到自己的队列。模型取快照时从同一份内存时间线读取聊天记录。详见[聊天时间线与已读回执](chat-timeline.md)。
+会话归档事件后，只将新增的外部普通消息投到调度队列。主 agent 在观察时接收聊天增量，详见[会话、观察与调度](session.md)。
 
 WS升级请求只校验`Authorization: Bearer <key>`，不维护协议版本、握手协议、能力协商或跨版本兼容。两端一起维护、一起升级。一个Node实例接一个Kotlin客户端；第二个连接返回409，不抢占现有连接。
 
-`TelegramClient`管理 Telegram 模块的启停和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。`ChatSession` 将事件归档，主 agent 在[观察](session.md)时接收增量。
+`TelegramClient`管理 Telegram 模块的启停和事件处理，多个chat共用一个Client。每个`TelegramAdapter`绑定一个chat，实现公共`Adapter`接口。`EdelweissApp`根据配置创建启用平台的Client与各chat的Adapter，并由`ChatSessionRegistry`管理各chat的`ChatSession`。
 
 ## 运行
 
@@ -61,7 +61,7 @@ Kotlin进程需要单独设置`JS_BRIDGE_KEY`环境变量；它不会读取Node�
 ./gradlew run
 ```
 
-配置 `jsBridge` 后，应用会建立共享连接。只有 `chats` 中引用 Telegram 时，应用才会启动 TelegramClient，对应原始 chat ID 也需要列入 Node 的 `TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（恢复历史并准备好会话队列），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。TelegramClient 在每次连接成功后调用 Telegram 模块的 `start`，此时 Node 才读取 Telegram 凭据、连接 UserBot 并开始 Bot 长轮询。调用 `stop` 或断开连接时，Node 停止二者。Telegram 启动失败时，其他模块仍可使用共享连接。
+配置 `jsBridge` 后，应用会建立共享连接。只有 `chats` 中引用 Telegram 时，应用才会启动 TelegramClient，对应原始 chat ID 也需要列入 Node 的 `TELEGRAM_CHAT_IDS`。`EdelweissApp`显式控制启停顺序：启动时先启动`ChatSessionRegistry`（加载聊天资料并准备好会话队列），再启动各平台Client建立连接；关闭时先停止平台Client，再排空各会话消费队列并释放资源。Node进程独立启动和管理，不由Kotlin自动拉起。TelegramClient 在每次连接成功后调用 Telegram 模块的 `start`，此时 Node 才读取 Telegram 凭据、连接 UserBot 并开始 Bot 长轮询。调用 `stop` 或断开连接时，Node 停止二者。Telegram 启动失败时，其他模块仍可使用共享连接。
 
 跨机器运行时，在Node前配置支持WebSocket和HTTP上传的TLS反向代理，Kotlin使用`wss://`，附件上传使用同一地址对应的`https://`。代理的上传大小和超时配置也会影响文件发送。不要直接把明文WS、HTTP和key暴露到公网。
 
@@ -73,8 +73,8 @@ Kotlin进程需要单独设置`JS_BRIDGE_KEY`环境变量；它不会读取Node�
 - 首个到达的入口立即发布消息。UserBot 后到并补全链接预览时，桥接端补发一条带预览的 `edit` 事件。网页仍在生成预览时，桥接端会回查原消息。
 - Bot发送成功后，由Node发布带`isMyself`、`isSelfSent`的消息事件，再返回RPC结果。UserBot看到自身Bot的消息时不再次发布。调用方不要根据RPC结果再次写入消息事件。
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
-- Kotlin在WS接收入口记录`receivedAt`，消息原始时间或编辑时间转换为`occurredAt`。转换和媒体处理完成后，由会话在同一个事务里保存事件和投影。每个新增条目单独领号。
-- `EdelweissApp` 按 `chatId` 从 `ChatSessionRegistry` 找到会话，调用 `ChatSession.accept()`。会话启动时通过 `ChatEventRepository.loadHistory()` 读取投影，按当前屏蔽名单脱敏后恢复聊天时间线。
+- Kotlin 在 WebSocket 接收入口记录 `receivedAt`，将消息原始时间或编辑时间转换为 `occurredAt`。
+- `EdelweissApp` 按 `chatId` 找到会话，调用 `ChatSession.accept()`。会话在同一个事务中归档事件、更新用户资料和消息索引。重启后按观察游标继续接收。屏蔽名单影响后续观察和档案查询，已经进入 Session 的记录保持原样。
 - 每个会话从调度队列 `schedulingQueue` 中按顺序取出 `ChatNode.Message`，处理命令和触发条件。编辑、撤回、反应、服务事件、屏蔽占位、已判重的投递和自身消息都跳过队列。队列默认容量为 256，可通过聊天配置的 `eventQueueCapacity` 调整。队列满可能丢失通知，历史仍然可见。
 - `TelegramClient` 将 typing 信号经回调交给对应的 `ChatSession.onTyping()`。输入状态只影响防抖，跳过事件表和调度队列。
 - 机器人运行期间，会话在第一个 step 之后若循环还会继续，就通过 `TypingAdapter.sendTyping` 每 5 秒续一次 `typing`；`send_message` 开始执行时暂停发送，带 `still_working` 结束时恢复，运行结束或会话关闭时停止。Telegram 服务端一次 typing 驻留 5 秒，桥接端只负责转发 `sendTyping`，无需高频调用。桥接端不把机器人自己的 typing 更新转发为入站 typing 信号，避免聊天防抖把机器人自己当成对方仍在输入。

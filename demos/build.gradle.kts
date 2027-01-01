@@ -46,7 +46,7 @@ registerDemo(
 
 registerDemo(
     name = "agentWeather",
-    descriptionText = "用 config.yaml 的默认模型运行 AgentContext + AgentLoop 天气工具 Demo",
+    descriptionText = "用 config.yaml 的默认模型运行天气工具，演示 agent 如何通过 Session 接收输入",
     mainClassName = "ink.chyk.edelweiss.demo.AgentWeatherDemoKt",
 )
 

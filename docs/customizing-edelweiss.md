@@ -93,7 +93,7 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 | 文件名 | 渲染时机 | 可用变量 |
 |---|---|---|
 | `primary-trailing.peb.md` | 每次调用主模型前拼在消息列表末尾（不落盘，不影响前缀 KV 缓存） | `timeNow`（当前时间字符串）、`isInterrupted`、`isMentioned`、`isReplied`、`isReplyToOther`、`isAssociatedChannelPost`。后台任务数据单独以 user 消息放在尾部指令之前，旧模板中的 `backgroundTasksXml` 为空。 |
-| `compaction-trailing.peb.md` | 自动上下文压缩时给模型的摘要指令 | 无 |
+| `compaction-trailing.peb.md` | 手动和自动压缩共用的摘要指令 | 无 |
 | `subagent-system.peb.md` | 创建子代理时的系统提示词 | `scratchpad` |
 | `image-to-text-system.peb.md`<br>`static-sticker-to-text-system.peb.md`<br>`static-emoji-to-text-system.peb.md` | 静图、静态贴纸、静态自定义表情的描述提示词 | `detail`（`"low"` / `"high"`）、`stickerSetName`、`fallbackEmoji` |
 | `animation-to-text-system.peb.md`<br>`animated-sticker-to-text-system.peb.md`<br>`animated-emoji-to-text-system.peb.md` | 动图、动态贴纸、动态自定义表情的描述提示词 | `frameCount`、`duration`、`frameTimestamps`、`stickerSetName`、`fallbackEmoji` |
@@ -263,12 +263,23 @@ chats:
 
 ### 对话节奏与上下文管理
 
-这几项都在 `chat` 下配置，按群聊活跃度和模型窗口调整：
+聊天配置决定何时唤醒 agent、是否采纳过时回复，以及保留多少近期原文。模型配置决定请求的安全输入上限。
 
-- **`debounce`**（入站防抖）：首条消息到达后等待 `initialDelayMs`（默认 `5_000` ms）；等待期间有新消息或对方正在输入时按 `typingExtendMs`（默认 `5_000` ms）顺延；整批最晚不超过 `maxDelayMs`（默认 `30_000` ms）触发一次运行。可以通过 `typingExemptUsers` 排除某些总是挂着输入状态的成员。
-- **`interruptInFlight`**（默认 `true`）：agent 仍在推理阶段、尚未开始调用工具时如果收到新消息，是否打断当前推理重来；设为 `false` 则等本轮结束后再处理新消息。
-- **`compaction`**（上下文自动压缩）：输入 token 超过 `maxContextTokens`（默认 `200_000`）时，后台把旧历史压成摘要，尾部保留 `workingWindowTokens`（默认 `8_000`）原文。压缩是异步进行的，设置 `maxContextTokens` 时要给压缩期间继续到达的新消息留出余量，不要卡着模型的 `contextWindowTokens` 上限。
-- **`trimStaleSteps`**（默认 `false`）：开启后会裁剪历史中较旧的 agent 活动轨迹以节省 token，但会在历史中段改动上下文前缀，导致后续缓存失效，通常保持关闭。
+| 聊天配置 | 默认值 | 作用 |
+| --- | --- | --- |
+| `debounce.initialDelayMs` | 5,000 | 收到第一条普通消息后等待的毫秒数 |
+| `debounce.typingExtendMs` | 5,000 | 等待期间有新消息或输入活动时延长等待 |
+| `debounce.maxDelayMs` | 30,000 | 这一批消息最多等待的毫秒数 |
+| `debounce.typingExemptUsers` | 空列表 | 忽略指定用户的输入状态 |
+| `interruptInFlight` | `true` | 收到新消息后，允许放弃已经过时的闲聊回复 |
+| `compaction.maxContextTokens` | 200,000 | 整次请求的逻辑窗口，超过时启动后台压缩 |
+| `compaction.workingWindowTokens` | 8,000 | 压缩时为近期原文保留的预算 |
+
+在线时，提及机器人、回复机器人和关联频道发帖会直接就绪。普通新消息到达时，正在执行的模型请求会继续。若返回后决定放弃本批输出，系统跳过这批输出的写入和工具调用。受托工作继续执行。
+
+启用压缩时，模型的 `contextWindowTokens` 乘以 `effectiveContextWindowPercent`（默认 80%）得到安全输入上限。超过上限后，主请求等待压缩完成并重新检查预算。主请求和摘要请求共用这个上限。
+
+例如，物理窗口为 1,000,000、逻辑窗口为 128,000 时，输入达到 150,000 可以边推理边压缩。输入达到 810,000 时则先等待压缩。想提前整理已观察的历史，可以在聊天里发送 [`/compact`](session.md#手动压缩)。
 
 ---
 

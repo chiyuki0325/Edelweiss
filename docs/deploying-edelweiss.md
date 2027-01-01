@@ -228,6 +228,19 @@ OneBot 11 使用 **Universal 反向 WebSocket**：由 Edelweiss 监听端口，N
 
 ## 5. 启动、验证与常驻运行
 
+### 从 v13 快照迁移
+
+当前版本使用 v17 数据库。已有 v13 数据时，先停机并保留原库。在源码目录运行以下命令，路径以实际部署为准。
+
+```sh
+sqlite3 ./data/edelweiss.db ".backup './data/v13-snapshot.db'"
+./gradlew migrateV13 --args="./data/v13-snapshot.db ./data/v17.db"
+```
+
+迁移器只读打开独立快照，目标文件必须尚未存在。它要求旧库的运行和工具已经结束，信件、聊天和后台完成事件已观察，OneBot 收件箱为空。若检查失败，按报错核对原库的待处理工作，保留原始记录。
+
+迁移会舍弃旧 Chat Completions 的推理内容和 opaque 字段，按旧顺序生成会话条目并恢复压缩切点。迁移器重新打开新库验证历史后才发布目标文件。确认成功后，将部署配置中的 `database.path` 指向新库。若运行目录不同，请使用绝对路径。
+
 ### 启动与验证
 
 准备好 `config.yaml` 和环境变量后启动主程序（如果配置了 jsBridge，先确认 `js-bridge` 已经在运行）：
@@ -240,7 +253,7 @@ export JS_BRIDGE_KEY="..."   # 配置 jsBridge 时
 
 观察启动日志：
 
-- 首次启动会自动创建 `./data/edelweiss.db` 并执行建表迁移，同时在 `./data/media_cache/` 下建立媒体缓存目录（默认保留最近 30 天内访问过的附件）。
+- 首次启动使用默认路径时会创建 `./data/edelweiss.db` 和当前版本的表，同时在 `./data/media_cache/` 下建立媒体缓存目录（默认保留最近 30 天内访问过的附件）。
 - Telegram 连接成功会出现 `Telegram bridge connected`；OneBot 会打印监听端口并在 NapCat 连入后记录连接；QQ 官方机器人会完成网关 `IDENTIFY`。
 - 在目标群里发一条消息或 `@` 机器人，确认能收到回复。
 
