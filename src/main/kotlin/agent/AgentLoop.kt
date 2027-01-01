@@ -70,7 +70,7 @@ class AgentLoop(
     val id: String,
     private val session: Session,
     systemPrompt: String,
-    observe: suspend (Session) -> Unit = {},
+    observe: ObservationSource? = null,
     itemRenderer: ItemRenderer? = null,
     private val llm: LlmApi,
     private val chatId: String,
@@ -88,7 +88,7 @@ class AgentLoop(
     private val inputLimit: Long = llm.config.contextWindowTokens,
 ) : AutoCloseable {
     private val toolCallLimiter: Semaphore
-    internal val sources = ObservationSources().apply { mount("primary", observe) }
+    internal val sources = ObservationSources().apply { if (observe != null) mount("primary", observe) }
     internal val requests = SessionRequests(
         session, llm.config.model, systemPrompt, tools.map { it.toLlmTool() }, itemRenderer,
     )

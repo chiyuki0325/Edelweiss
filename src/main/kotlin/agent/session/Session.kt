@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.session
 
+import ink.chyk.edelweiss.agent.ObservationContext
 import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
 import ink.chyk.edelweiss.agent.session.SessionEntry.Compaction
 import ink.chyk.edelweiss.agent.session.SessionEntry.Item
@@ -22,6 +23,8 @@ interface Session {
     val agentId: String
 
     suspend fun append(items: List<Item>): List<SessionRecord>
+
+    suspend fun appendObservation(collect: suspend (ObservationContext) -> List<Item>)
 
     suspend fun append(item: Item): SessionRecord = append(listOf(item)).single()
 
@@ -116,13 +119,25 @@ class InMemorySession(override val agentId: String) : Session {
     private val mutex = Mutex()
     private val records = mutableListOf<SessionRecord>()
     private var latest: Compaction? = null
+    private var lastCompactionId: Long? = null
 
-    override suspend fun append(items: List<Item>): List<SessionRecord> = mutex.withLock {
+    override suspend fun append(items: List<Item>) = mutex.withLock { insert(items) }
+
+    override suspend fun appendObservation(collect: suspend (ObservationContext) -> List<Item>) {
+        val context = mutex.withLock {
+            val scope = ObservationContext(agentId, lastCompactionId)
+            insert(collect(scope))
+            scope
+        }
+        context.committed()
+    }
+
+    private fun insert(items: List<Item>): List<SessionRecord> {
         val batch = items.mapIndexed { index, item ->
             SessionRecord(records.size.toLong() + index + 1, item)
         }
         records.addAll(batch)
-        batch
+        return batch
     }
 
     override suspend fun compact(through: Long, replacement: List<Item>): SessionRecord = mutex.withLock {
@@ -131,6 +146,7 @@ class InMemorySession(override val agentId: String) : Session {
         val record = SessionRecord(records.size + 1L, entry)
         records.add(record)
         latest = entry
+        lastCompactionId = record.id
         record
     }
 

@@ -21,6 +21,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.test.Test
+import kotlin.time.Instant
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -192,11 +193,13 @@ class CompactionTest {
                     itemRenderer = ItemRenderer { renders.incrementAndGet(); inputMessage("user", it.raw) },
                     observe = {
                         if (++observations == 1) {
-                            it.append(ApplicationItem("note", "x".repeat(2020)))
-                            it.append(note("tail"))
+                            listOf(
+                                Observation(Instant.DISTANT_PAST, ApplicationItem("note", "x".repeat(2020))),
+                                Observation(Instant.DISTANT_PAST, note("tail")),
+                            )
                         } else {
-                            it.append(note("later" + "a".repeat(1000)))
-                            second.complete(Unit)
+                            it.afterCommit { second.complete(Unit) }
+                            listOf(Observation(Instant.DISTANT_PAST, note("later" + "a".repeat(1000))))
                         }
                     })
             }

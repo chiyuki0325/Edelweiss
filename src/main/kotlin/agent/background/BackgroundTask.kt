@@ -33,14 +33,15 @@ data class BackgroundTaskRecord(
     val toolName: String,
     val status: BackgroundTaskStatus,
     val startedAt: Instant,
-    val completedAt: Instant? = null,
+    val completionId: Long,
+    val completedAt: Instant,
     val finalSummary: String? = null,
     val outputPath: String? = null,
     val metadata: JsonObject = EMPTY_METADATA,
 ) {
 
     internal fun renderCompletionXml(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {
-        val timestamp = formatTimestamp(completedAt ?: startedAt, zone)
+        val timestamp = formatTimestamp(completedAt, zone)
         val eventType = when (status) {
             BackgroundTaskStatus.COMPLETED -> "task_completed"
             BackgroundTaskStatus.FAILED -> "task_failed"

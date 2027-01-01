@@ -4,7 +4,9 @@ import ink.chyk.edelweiss.config.DatabaseConfig
 import ink.chyk.edelweiss.database.tables.AgentErrorsTable
 import ink.chyk.edelweiss.database.tables.AgentMessagesTable
 import ink.chyk.edelweiss.database.tables.AgentRunsTable
+import ink.chyk.edelweiss.database.tables.BackgroundTaskCompletionsTable
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
+import ink.chyk.edelweiss.database.tables.ObservationCursorsTable
 import ink.chyk.edelweiss.database.tables.ChatEventsTable
 import ink.chyk.edelweiss.database.tables.ChatMessagesTable
 import ink.chyk.edelweiss.database.tables.ChatObservationsTable
@@ -23,7 +25,7 @@ import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
-private const val SCHEMA_VERSION = 15
+private const val SCHEMA_VERSION = 16
 
 fun openDatabase(config: DatabaseConfig): Database = openDatabase(config.path)
 
@@ -58,6 +60,8 @@ fun openDatabase(path: String): Database {
             MediaDescriptionsTable,
             ModelRequestsTable,
             BackgroundTasksTable,
+            BackgroundTaskCompletionsTable,
+            ObservationCursorsTable,
             AgentMessagesTable,
             RuntimeEventsTable,
             SessionEntriesTable,

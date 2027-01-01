@@ -9,6 +9,10 @@ import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
 import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
 import ink.chyk.edelweiss.agent.session.InMemorySession
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
+import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
+import ink.chyk.edelweiss.agent.persistence.EventObservation
+import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
+import ink.chyk.edelweiss.llm.responses.inputMessage
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
 import ink.chyk.edelweiss.agent.persistence.PersistentBackgroundTaskStore
@@ -154,21 +158,18 @@ class AgentRegistry(
             instance.close()
         }
         val session = if (spec.persistent) SqliteSession(id, database) else InMemorySession(id)
-        val runtimeEvents = RuntimeEventPublisher(
-            agentId = id,
-            store = if (spec.persistent && runtimeEventRepository != null) {
-                runtimeEventRepository
-            } else {
-                InMemoryRuntimeEventStore()
-            },
-        )
+        val runtimeStore = if (spec.persistent && runtimeEventRepository != null) {
+            runtimeEventRepository
+        } else InMemoryRuntimeEventStore()
+        val runtimeEvents = RuntimeEventPublisher(agentId = id, store = runtimeStore)
         val persistentTasks = if (spec.backgroundThreshold != null && spec.persistent) {
             backgroundTaskRepository?.let { PersistentBackgroundTaskStore(agentId = id, repository = it) }
         } else null
-        val backgroundTasks = if (spec.backgroundThreshold != null) {
+        val taskStore = spec.backgroundThreshold?.let { persistentTasks ?: InMemoryBackgroundTaskStore(id) }
+        val backgroundTasks = if (taskStore != null) {
             BackgroundTaskManager(
                 owner = agent,
-                store = persistentTasks ?: InMemoryBackgroundTaskStore(agentId = id),
+                store = taskStore,
                 outputLimiter = spec.outputLimiter,
                 runtimeEvents = runtimeEvents,
                 heartbeatConfig = spec.backgroundHeartbeat,
@@ -243,6 +244,32 @@ class AgentRegistry(
 
         // getting everything together... Bang!
         agent.assemble(session, loop, tools, backgroundTasks, runtimeEvents)
+
+        val render = spec.renderWorkMetadata
+        fun message(xml: String) = ModelItem.of(inputMessage("user", xml))
+        agent.mountObservation("runtime", EventObservation(
+            name = "runtime",
+            persistent = runtimeStore is RuntimeEventRepository,
+            load = { runtimeStore.loadAfter(id, it) },
+            id = { it.id },
+            project = { Observation(it.at, message(it.renderXml(render))) },
+        ))
+        if (taskStore != null) agent.mountObservation("background", EventObservation(
+            name = "background",
+            persistent = persistentTasks != null,
+            load = taskStore::completedAfter,
+            id = { it.completionId },
+            project = { Observation(it.completedAt, message(it.renderCompletionXml(render))) },
+        ))
+        agent.inbox?.let { store ->
+            agent.mountObservation("mailbox", EventObservation(
+                name = "mailbox",
+                persistent = spec.persistent && store is AgentMessageRepository,
+                load = { store.load(id, it) },
+                id = { it.id },
+                project = { Observation(it.at, message(it.copy(parentId = parentMailbox?.ownerId).render(render))) },
+            ))
+        }
         return agent
     }
 

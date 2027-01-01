@@ -10,7 +10,6 @@ import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageR
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentKind
-import ink.chyk.edelweiss.agent.ObservationSource
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
@@ -253,8 +252,9 @@ class ChatSession(
                     subagents = subagentSpec,
                 )
             }
-            val observation = repository.observation(messageIds, ChatItemProjection(zone, chatConfig.nicknameOverride))
-            val source = ObservationSource { wake.observedThrough(observation.observeThrough(it)) }
+            val source = repository.observation(
+                messageIds, ChatItemProjection(zone, chatConfig.nicknameOverride), wake::observedThrough,
+            )
             val running = createRunningState(agent, ChatAgentScheduler(agent, wake, source))
             state = running
             if (offline) running.scheduler.goOffline()

@@ -7,12 +7,14 @@ import kotlin.time.Instant
 import kotlinx.serialization.json.JsonObject
 
 /**
- * 持久化到数据库的后台任务存储。任务 ID 由数据库自增分配，完成通知的序号由全局时钟发放。
+ * 持久化到数据库的后台任务存储。任务 ID 由数据库自增分配，完成事件有自己的自增主键。
  */
 class PersistentBackgroundTaskStore(
     override val agentId: String,
     private val repository: BackgroundTaskRepository,
 ) : BackgroundTaskStore {
+    override suspend fun completedAfter(after: Long) = repository.loadCompleted(agentId, after)
+
     override suspend fun recordStarted(
         toolName: String,
         startedAt: Instant,
@@ -34,7 +36,7 @@ class PersistentBackgroundTaskStore(
         finalSummary: String,
         outputPath: String?,
     ): BackgroundTaskRecord {
-        repository.markFinished(
+        val completionId = repository.markFinished(
             taskId = taskId,
             status = status,
             completedAt = completedAt,
@@ -43,6 +45,7 @@ class PersistentBackgroundTaskStore(
         )
         return BackgroundTaskRecord(
             id = taskId,
+            completionId = completionId,
             agentId = agentId,
             toolName = toolName,
             metadata = metadata,
@@ -53,5 +56,4 @@ class PersistentBackgroundTaskStore(
             outputPath = outputPath,
         )
     }
-
 }

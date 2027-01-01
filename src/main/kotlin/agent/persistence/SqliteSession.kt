@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.agent.persistence
 
+import ink.chyk.edelweiss.agent.ObservationContext
 import ink.chyk.edelweiss.agent.session.COMPACTED
 import ink.chyk.edelweiss.agent.session.RESPONSE_ITEM
 import ink.chyk.edelweiss.agent.session.Session
@@ -32,6 +33,7 @@ import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
 class SqliteSession(
@@ -48,18 +50,18 @@ class SqliteSession(
         if (items.isEmpty()) emptyList() else inTransaction { insert(items) }
 
     /** 来源在同一个事务里读取事件、保存接收进度并返回要追加的条目。 */
-    internal suspend fun appendObservation(
-        source: Database,
-        collect: (lastCompactionId: Long?) -> List<Item>,
-    ) {
-        require(source === database) { "Observation and Session must share the same database" }
-        inTransaction {
-            val latest = Entries.select(Entries.id).where { Entries.agentId eq agentId }
-                .andWhere { Entries.type eq COMPACTED }
-                .orderBy(Entries.id to SortOrder.DESC).limit(1).singleOrNull()?.get(Entries.id)
-            insert(collect(latest))
+    override suspend fun appendObservation(collect: suspend (ObservationContext) -> List<Item>) =
+        withContext(Dispatchers.IO) {
+            val context = suspendTransaction(db = database) {
+                val latest = Entries.select(Entries.id).where { Entries.agentId eq agentId }
+                    .andWhere { Entries.type eq COMPACTED }
+                    .orderBy(Entries.id to SortOrder.DESC).limit(1).singleOrNull()?.get(Entries.id)
+                val scope = ObservationContext(agentId, latest, database)
+                insert(collect(scope))
+                scope
+            }
+            context.committed()
         }
-    }
 
     override suspend fun compact(through: Long, replacement: List<Item>): SessionRecord = inTransaction {
         val entry = Compaction(through, replacement)

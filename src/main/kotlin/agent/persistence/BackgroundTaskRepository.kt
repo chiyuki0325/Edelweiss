@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.background.BackgroundTaskStatus
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import ink.chyk.edelweiss.database.instantFromEpochNanos
+import ink.chyk.edelweiss.database.tables.BackgroundTaskCompletionsTable as Completions
 import ink.chyk.edelweiss.database.tables.BackgroundTasksTable
 import ink.chyk.edelweiss.database.toEpochNanos
 import kotlin.time.Instant
@@ -15,7 +16,8 @@ import kotlinx.serialization.json.jsonObject
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
-import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -41,7 +43,6 @@ class BackgroundTaskRepository(
                 it[BackgroundTasksTable.metadata] = metadata.toString()
                 it[status] = BackgroundTaskStatus.RUNNING.name
                 it[startedAtNs] = startedAt.toEpochNanos()
-                it[completedAtNs] = null
                 it[finalSummary] = null
                 it[outputPath] = null
             }[BackgroundTasksTable.id]
@@ -55,20 +56,30 @@ class BackgroundTaskRepository(
         completedAt: Instant,
         finalSummary: String,
         outputPath: String?,
-    ) {
+    ): Long = withContext(Dispatchers.IO) {
         require(status != BackgroundTaskStatus.RUNNING) { "Terminal status must not be RUNNING" }
-        return withContext(Dispatchers.IO) {
-            transaction(database) {
-                // 完成通知在进入终态这一刻才进入时间线，序号与终态更新同事务提交。
-                val updated = BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
-                    it[BackgroundTasksTable.status] = status.name
-                    it[completedAtNs] = completedAt.toEpochNanos()
-                    it[BackgroundTasksTable.finalSummary] = finalSummary
-                    it[BackgroundTasksTable.outputPath] = outputPath
-                }
-                check(updated == 1) { "Cannot finish missing background task: id=$taskId" }
-            }
+        transaction(database) { finish(taskId, status, completedAt, finalSummary, outputPath) }
+    }
+
+    private fun finish(
+        taskId: Long,
+        status: BackgroundTaskStatus,
+        completedAt: Instant,
+        summary: String,
+        path: String?,
+    ): Long {
+        val updated = BackgroundTasksTable.update({
+            (BackgroundTasksTable.id eq taskId) and (BackgroundTasksTable.status eq BackgroundTaskStatus.RUNNING.name)
+        }) {
+            it[BackgroundTasksTable.status] = status.name
+            it[finalSummary] = summary
+            it[outputPath] = path
         }
+        check(updated == 1) { "Cannot finish missing or settled background task: id=$taskId" }
+        return Completions.insert {
+            it[Completions.taskId] = taskId
+            it[atNs] = completedAt.toEpochNanos()
+        }[Completions.id]
     }
 
     /** 启动恢复时将上次进程遗留的 RUNNING 任务统一标记为 INTERRUPTED，返回更新行数。 */
@@ -82,34 +93,22 @@ class BackgroundTaskRepository(
                 .orderBy(BackgroundTasksTable.id to SortOrder.ASC)
                 .map { it[BackgroundTasksTable.id] }
             for (taskId in runningIds) {
-                BackgroundTasksTable.update({ BackgroundTasksTable.id eq taskId }) {
-                    it[status] = BackgroundTaskStatus.INTERRUPTED.name
-                    it[completedAtNs] = completedAt.toEpochNanos()
-                    it[finalSummary] = summary
-                }
+                finish(taskId, BackgroundTaskStatus.INTERRUPTED, completedAt, summary, null)
             }
             runningIds.size
         }
     }
 
-    /**
-     * 按完成序号升序加载指定压缩游标之后的已完成后台任务。
-     *
-     * 任务 ID 在启动时分配，完成顺序可以倒挂；完成通知在进入终态时领取自己的序号，
-     * 时间线和游标都只看这个序号。
-     */
-    suspend fun loadCompleted(
-        agentId: String,
-    ): List<BackgroundTaskRecord> = withContext(Dispatchers.IO) {
-        val rows = transaction(database) {
-            BackgroundTasksTable.selectAll()
-                .where { BackgroundTasksTable.agentId eq agentId }
-                .andWhere { BackgroundTasksTable.status neq BackgroundTaskStatus.RUNNING.name }
-                .orderBy(BackgroundTasksTable.completedAtNs to SortOrder.ASC, BackgroundTasksTable.id to SortOrder.ASC)
-                .toList()
+    suspend fun loadCompleted(agentId: String, after: Long = 0L): List<BackgroundTaskRecord> =
+        withContext(Dispatchers.IO) {
+            transaction(database) {
+                (Completions innerJoin BackgroundTasksTable).selectAll()
+                    .where { BackgroundTasksTable.agentId eq agentId }
+                    .andWhere { Completions.id greater after }
+                    .orderBy(Completions.id to SortOrder.ASC)
+                    .map(::toRecord)
+            }
         }
-        rows.map(::toRecord)
-    }
 
     private fun toRecord(row: ResultRow): BackgroundTaskRecord = BackgroundTaskRecord(
         id = row[BackgroundTasksTable.id],
@@ -118,7 +117,8 @@ class BackgroundTaskRepository(
         metadata = Json.parseToJsonElement(row[BackgroundTasksTable.metadata]).jsonObject,
         status = BackgroundTaskStatus.valueOf(row[BackgroundTasksTable.status]),
         startedAt = instantFromEpochNanos(row[BackgroundTasksTable.startedAtNs]),
-        completedAt = row[BackgroundTasksTable.completedAtNs]?.let(::instantFromEpochNanos),
+        completionId = row[Completions.id],
+        completedAt = instantFromEpochNanos(row[Completions.atNs]),
         finalSummary = row[BackgroundTasksTable.finalSummary],
         outputPath = row[BackgroundTasksTable.outputPath],
     )

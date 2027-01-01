@@ -1,8 +1,10 @@
 package ink.chyk.edelweiss.chat.persistence
 
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
-import ink.chyk.edelweiss.agent.persistence.SqliteSession
-import ink.chyk.edelweiss.agent.session.Session
+import ink.chyk.edelweiss.agent.Observation
+import ink.chyk.edelweiss.agent.ObservationContext
+import ink.chyk.edelweiss.agent.ObservationSource
+import kotlin.time.Instant
 import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
@@ -33,55 +35,51 @@ internal class ChatObservation(
     private val ids: MessageIdMapper,
     private val blocked: BlockedUserPolicy,
     private val items: ChatItemProjection,
-) {
+    private val onObserved: (Long) -> Unit,
+) : ObservationSource {
     private val chatId = ids.chatId
 
-    suspend fun observe(session: Session) {
-        observeThrough(session)
-    }
-
-    suspend fun observeThrough(session: Session): Long {
-        var through = 0L
-        require(session is SqliteSession) { "Chat observation requires a persistent Session" }
-        session.appendObservation(database) { compactionId ->
-            val state = Observations.selectAll().where {
-                (Observations.agentId eq session.agentId) and (Observations.chatId eq chatId)
-            }.singleOrNull()
-            val cursor = state?.get(Observations.cursor) ?: 0L
-            val incoming = Events.selectAll().where { (Events.chatId eq chatId) and (Events.id greater cursor) }
-                .orderBy(Events.id to SortOrder.ASC).map(::record)
-            through = incoming.lastOrNull()?.id ?: cursor
-            if (incoming.isEmpty() && state != null && state[Observations.lastCompactionId] == compactionId) {
-                return@appendObservation emptyList()
-            }
-            val seen = if (state != null && state[Observations.lastCompactionId] == compactionId) {
-                chatJson.decodeFromString<Map<String, ChatUser>>(state[Observations.seenUsers])
-            } else emptyMap()
-
-            val (prior, rowIds) = references(incoming, cursor)
-            val records = prior + incoming
-            val projection = projectChat(records, cursor, seen, rowIds, blocked)
-            val projector = if (ids.usesShortIds) items.withShortIds(userIds(records)) else items
-            val batch = buildList {
-                if (state == null) {
-                    val title = Chats.select(Chats.currentTitle).where { Chats.chatId eq chatId }
-                        .singleOrNull()?.get(Chats.currentTitle)
-                    add(items.meta(chatId, title))
-                }
-                for (node in projection.nodes) {
-                    projector.project(node, ids)?.let { add(it) }
-                }
-            }
-            Observations.upsert {
-                it[agentId] = session.agentId
-                it[Observations.chatId] = this@ChatObservation.chatId
-                it[Observations.cursor] = through
-                it[lastCompactionId] = compactionId
-                it[seenUsers] = chatJson.encodeToString(projection.seenUsers)
-            }
-            batch
+    override suspend fun observe(context: ObservationContext): List<Observation> {
+        require(context.database === database) { "Chat observation requires the same SQLite database" }
+        val compactionId = context.lastCompactionId
+        val state = Observations.selectAll().where {
+            (Observations.agentId eq context.agentId) and (Observations.chatId eq chatId)
+        }.singleOrNull()
+        val cursor = state?.get(Observations.cursor) ?: 0L
+        val incoming = Events.selectAll().where { (Events.chatId eq chatId) and (Events.id greater cursor) }
+            .orderBy(Events.id to SortOrder.ASC).map(::record)
+        val through = incoming.lastOrNull()?.id ?: cursor
+        context.afterCommit { onObserved(through) }
+        if (incoming.isEmpty() && state != null && state[Observations.lastCompactionId] == compactionId) {
+            return emptyList()
         }
-        return through
+        val seen = if (state != null && state[Observations.lastCompactionId] == compactionId) {
+            chatJson.decodeFromString<Map<String, ChatUser>>(state[Observations.seenUsers])
+        } else emptyMap()
+
+        val (prior, rowIds) = references(incoming, cursor)
+        val records = prior + incoming
+        val projection = projectChat(records, cursor, seen, rowIds, blocked)
+        val projector = if (ids.usesShortIds) items.withShortIds(userIds(records)) else items
+        val batch = buildList {
+            if (state == null) {
+                val title = Chats.select(Chats.currentTitle).where { Chats.chatId eq chatId }
+                    .singleOrNull()?.get(Chats.currentTitle)
+                add(Observation(Instant.DISTANT_PAST, items.meta(chatId, title)))
+            }
+            for (group in projection.nodes.groupBy { it.eventId }.values) {
+                val visible = group.mapNotNull { projector.project(it, ids) }
+                if (visible.isNotEmpty()) add(Observation(group.first().receivedAt, visible))
+            }
+        }
+        Observations.upsert {
+            it[agentId] = context.agentId
+            it[Observations.chatId] = this@ChatObservation.chatId
+            it[Observations.cursor] = through
+            it[lastCompactionId] = compactionId
+            it[seenUsers] = chatJson.encodeToString(projection.seenUsers)
+        }
+        return batch
     }
 
     private fun userIds(records: List<ChatRecord>): Map<String, String> = buildMap {

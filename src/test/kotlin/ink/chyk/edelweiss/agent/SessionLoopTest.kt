@@ -22,6 +22,7 @@ import ink.chyk.edelweiss.llm.responses.inputMessage
 import ink.chyk.edelweiss.llm.responses.toJson
 import java.nio.file.Path
 import kotlin.test.Test
+import kotlin.time.Instant
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -71,7 +72,7 @@ class SessionLoopTest {
             var observations = 0
             val agent = registry.getOrCreate("test") {
                 AgentSpec("fake", "room",
-                    observe = { it.append(ModelItem.of(inputMessage("user", "note-${++observations}"))) },
+                    observe = { listOf(Observation(Instant.DISTANT_PAST, ModelItem.of(inputMessage("user", "note-${++observations}")))) },
                     hooks = { listOf(object : AgentHook {
                         override suspend fun afterObserve(session: Session): ObserveDecision {
                             if (observations == 2) session.append(ModelItem.of(inputMessage("developer", "feedback")))
@@ -129,8 +130,8 @@ class SessionLoopTest {
                         tool("send") { executed += "send"; "sent" },
                     ) },
                     observe = {
-                        check(it.context("fake").unfinishedCalls().isEmpty())
-                        it.append(ModelItem.of(inputMessage("user", "new")))
+                        check(stored.context("fake").unfinishedCalls().isEmpty())
+                        listOf(Observation(Instant.DISTANT_PAST, ModelItem.of(inputMessage("user", "new"))))
                     },
                 )
             }
@@ -202,7 +203,7 @@ class SessionLoopTest {
             var observations = 0
             val agent = registry.getOrCreate("test") {
                 AgentSpec("fake", "room", tools = { listOf(send) }, hooks = { listOf(tracker) },
-                    observe = { it.append(ModelItem.of(inputMessage("user", "note-${++observations}"))) })
+                    observe = { listOf(Observation(Instant.DISTANT_PAST, ModelItem.of(inputMessage("user", "note-${++observations}")))) })
             }
             assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
             assertEquals(FunctionCallOutput("a", "sent"), agent.session.items().last())

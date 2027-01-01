@@ -11,6 +11,8 @@ chat_events + chat_messages + chat_observations
                ↓                      ↓
        ChatItemProjection             ↓
                ↓                      ↓
+         与其他来源归并                ↓
+               ↓                      ↓
         session_entries     chat_observations
 ```
 
@@ -24,7 +26,7 @@ chat_events + chat_messages + chat_observations
 
 ## 提交
 
-`ChatObservation` 在同一 SQLite 事务中追加 Session 条目、推进游标并保存资料集合。游标指向本批最后一个归档事件，即使整批都不可见也会推进。
+`ChatObservation` 按事件将资料和发言编为一组，以接收时间参与归并。消息显示仍用发生时间。Agent 将归并结果追加到 Session，和 Chat 的游标、资料集合一起提交。游标指向本批最后一个归档事件，即使整批都不可见也会推进。
 
 ## 渲染
 

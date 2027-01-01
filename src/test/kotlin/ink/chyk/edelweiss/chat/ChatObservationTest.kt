@@ -1,6 +1,8 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
+import ink.chyk.edelweiss.agent.ObservationSource
+import ink.chyk.edelweiss.agent.ObservationSources
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.RunEndReason
@@ -61,6 +63,10 @@ class ChatObservationTest {
     private val db by lazy { openDatabase(file) }
     private val archive by lazy { ChatEventRepository(db) }
 
+    private suspend fun ObservationSource.collectInto(session: SqliteSession) {
+        ObservationSources().apply { mount("chat", this@collectInto) }.observe(session)
+    }
+
     private fun message(id: String, text: String) = Message(id, listOf(Text(text)), alice)
     private suspend fun post(payload: ChatEventPayload) = archive.write {
         archive(ChatEvent(room, now, now, payload))
@@ -79,7 +85,7 @@ class ChatObservationTest {
         post(message("1", "first"))
         post(ChatEventPayload.Reaction("1", "!", 1, other))
         post(Service(ChatServiceAction.MembersJoined(listOf(other.copy(displayName = other.id)))))
-        archive.observation(ids, ChatItemProjection()).observe(session)
+        archive.observation(ids, ChatItemProjection()).collectInto(session)
         val xml = session.texts()
         assertContains(xml[1], """uid="u1"""")
         assertContains(xml[2], """sender="Alice (u1)"""")
@@ -89,7 +95,7 @@ class ChatObservationTest {
         post(message("3", "third").copy(sender = other.copy(displayName = "Carol")))
         val reopened = openDatabase(file)
         val restored = SqliteSession("short", reopened)
-        ChatEventRepository(reopened).observation(ids, ChatItemProjection()).observe(restored)
+        ChatEventRepository(reopened).observation(ids, ChatItemProjection()).collectInto(restored)
         val history = restored.texts()
         assertContains(history[5], """uid="u2"""")
         assertContains(history[6], """sender="Alice (u2)"""")
@@ -104,7 +110,7 @@ class ChatObservationTest {
         val session = SqliteSession("native", db)
         post(message("1", "first"))
         post(message("2", "second").copy(sender = bob.copy(username = "Bob")))
-        archive.observation(MessageIdMapper(room, usesShortIds = false), ChatItemProjection()).observe(session)
+        archive.observation(MessageIdMapper(room, usesShortIds = false), ChatItemProjection()).collectInto(session)
         val history = session.texts()
         assertContains(history[1], """uid="a"""")
         assertContains(history[2], """id="1" sender="Alice (a)"""")
@@ -120,7 +126,7 @@ class ChatObservationTest {
             val payload = message("$i", "收到").copy(sender = alice.copy(username = "bailu"))
             archive.write { archive(ChatEvent(room, at, at, payload)) }
         }
-        archive.observation(ids, projection).observe(session)
+        archive.observation(ids, projection).collectInto(session)
         val before = session.context("fake").input(ChatRenderer)
         val restored = SqliteSession("fall", openDatabase(file))
         val history = restored.history()
@@ -153,7 +159,7 @@ class ChatObservationTest {
             content = listOf(Text("\na\n</message>"), AttachmentRef(0), Text("b")),
             attachments = listOf(file),
         ))
-        archive.observation(ids, ChatItemProjection()).observe(session)
+        archive.observation(ids, ChatItemProjection()).collectInto(session)
         val item = session.history().last().entry as ApplicationItem
         assertFalse("secret" in item.raw || "hidden" in item.raw || "&amp;" in item.raw)
         val xml = session.texts().last()
@@ -173,7 +179,7 @@ class ChatObservationTest {
         post(Service(ChatRenamed("Group")))
         post(message("a", "original"))
         assertTrue(awake.history().isEmpty())
-        observe.observe(awake)
+        observe.collectInto(awake)
         val first = awake.texts()
         assertEquals(4, first.size)
         assertContains(first[0], """chat-name="Group"""")
@@ -185,8 +191,8 @@ class ChatObservationTest {
         val file = ChatAttachment(ChatAttachmentType.PHOTO, mediaId = "photo")
         val version = post(Edit("a", listOf(Text("final")), listOf(file), alice))
         post(message("a", "late duplicate"))
-        observe.observe(awake)
-        observe.observe(asleep)
+        observe.collectInto(awake)
+        observe.collectInto(asleep)
         val later = awake.texts()
         assertEquals(first, later.take(first.size))
         assertEquals(7, later.size)
@@ -208,21 +214,21 @@ class ChatObservationTest {
         val a = SqliteSession("a", db)
         val b = SqliteSession("b", db)
         post(message("1", "one"))
-        observe.observe(a)
-        observe.observe(b)
+        observe.collectInto(a)
+        observe.collectInto(b)
         a.compact(a.history()[1].id, listOf(ModelItem.of(inputMessage("user", "summary"))))
-        observe.observe(a)
+        observe.collectInto(a)
         val reopened = openDatabase(file)
         val restored = SqliteSession("a", reopened)
         val read = ChatEventRepository(reopened).observation(ids, ChatItemProjection())
         post(message("2", "two").copy(sender = alice.copy(tag = null)))
-        read.observe(restored)
-        observe.observe(b)
+        read.collectInto(restored)
+        observe.collectInto(b)
         assertContains(restored.texts()[3], "<user-profile")
         assertContains(b.texts()[3], """from-tag="owner"""")
         post(message("3", "three").copy(sender = alice.copy(tag = null)))
-        observe.observe(a)
-        read.observe(restored)
+        observe.collectInto(a)
+        read.collectInto(restored)
         assertEquals(6, restored.texts().size)
         assertEquals(1, restored.texts().count { "<meta " in it })
     }
@@ -231,7 +237,7 @@ class ChatObservationTest {
     fun `blocking affects only later observations including old previews and senderless edits`() = runBlocking {
         val session = SqliteSession("a", db)
         post(message("1", "private"))
-        archive.observation(ids, ChatItemProjection()).observe(session)
+        archive.observation(ids, ChatItemProjection()).collectInto(session)
         val prefix = session.texts()
         post(Edit("1", listOf(Text("hidden")), emptyList()))
         post(message("2", "reply").copy(sender = bob, replyToMessageId = "1", replyQuoteText = "private"))
@@ -239,7 +245,7 @@ class ChatObservationTest {
         post(message("4", "echo").copy(isSelfSent = true, sender = bob))
         post(ChatEventPayload.Reaction("2", "!", 1, alice))
         val policy = BlockedUserPolicy(mapOf(room to listOf(alice.id)))
-        ChatEventRepository(db, policy).observation(ids, ChatItemProjection()).observe(session)
+        ChatEventRepository(db, policy).observation(ids, ChatItemProjection()).collectInto(session)
         val texts = session.texts()
         assertEquals(prefix, texts.take(prefix.size))
         val tail = texts.drop(prefix.size)
@@ -248,7 +254,7 @@ class ChatObservationTest {
         assertContains(tail[1], "<in-reply-to id=\"m1\"/>\nreply</message>")
         assertContains(tail[2], """deleted="true"""")
         assertFalse(tail.any { "private" in it || "hidden" in it || "Alice" in it })
-        archive.observation(ids, ChatItemProjection()).observe(session)
+        archive.observation(ids, ChatItemProjection()).collectInto(session)
         assertEquals(texts, session.texts())
     }
 
@@ -261,17 +267,17 @@ class ChatObservationTest {
             connection.createStatement().use {
                 it.execute("""CREATE TRIGGER fail_batch BEFORE INSERT ON session_entries
                     WHEN NEW.payload LIKE '%fail-me%' BEGIN SELECT RAISE(ABORT, 'simulated failure'); END""")
-                assertFailsWith<SQLException> { observe.observe(session) }
+                assertFailsWith<SQLException> { observe.collectInto(session) }
                 assertTrue(session.history().isEmpty())
                 it.execute("DROP TRIGGER fail_batch")
             }
         }
-        observe.observe(session)
+        observe.collectInto(session)
         assertEquals(3, session.texts().size)
         post(Delete("1"))
         post(message("2", "gone"))
         post(Delete("2"))
-        observe.observe(session)
+        observe.collectInto(session)
         assertContains(session.texts()[3], "<message-deleted")
         assertContains(session.texts()[4], """deleted="true"""")
     }
@@ -288,7 +294,7 @@ class ChatObservationTest {
         post(message("a", "first"))
         AgentRegistry(db, mapOf("fake" to model)).use { registry ->
             val agent = registry.getOrCreate("test") {
-                AgentSpec("fake", room, itemRenderer = ChatRenderer, observe = archive.observation(ids, ChatItemProjection())::observe)
+                AgentSpec("fake", room, itemRenderer = ChatRenderer, observe = archive.observation(ids, ChatItemProjection()))
             }
             repeat(2) { assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason) }
         }

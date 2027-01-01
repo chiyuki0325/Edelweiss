@@ -8,7 +8,9 @@
 - `chat_observations` 按 agent 和聊天保存已观察到的事件 ID、已介绍的用户资料和最近一次观察时的压缩记录 ID。
 - `chat_messages` 保存平台消息身份、原始事件、当前正文事件和撤回事件的指针及回声标志。
 - `agent_messages` 保存信件，`runtime_events` 保存运行时事件。
-- `background_tasks` 保存后台任务的运行状态和终态摘要。
+- `observation_cursors` 按 agent 和来源保存信件、运行时事件及后台任务完成事件各自的观察进度。
+- `background_tasks` 保存后台任务的启动时间、运行状态和终态摘要。
+- `background_task_completions` 在任务结算时追加，记录自增 ID、任务引用和完成时间。
 - `chat_events` 按本地记录 ID 保存原始事件，同一消息可有多条事件。
 - `chats` 按聊天保存离线开关、当前群名。`chat_users` 以自增主键为成员编号，聊天 ID 和平台用户 ID 的组合唯一，含可选 `tag` 与 `role`。
 - `onebot_inbox`：尚未完成转换的原始事件。保存接收时间、下次重试时间、失败次数和最近异常类名，成功交接后删除。

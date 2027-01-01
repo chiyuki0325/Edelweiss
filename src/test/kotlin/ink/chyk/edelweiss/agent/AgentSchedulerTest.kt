@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
@@ -66,7 +67,7 @@ class AgentSchedulerTest {
             source.state.value = WakeState.Ready(listOf(BackgroundTaskCompleted(1)))
             old.close()
             val current = agent.mountObservation("feed") {
-                it.append(ModelItem.of(inputMessage("user", "kept")))
+                listOf(Observation(Instant.DISTANT_PAST, ModelItem.of(inputMessage("user", "kept"))))
             }
             old.close()
             assertEquals(AgentState.IDLE, agent.state.value)
@@ -105,9 +106,18 @@ class AgentSchedulerTest {
         val calls = mutableListOf<String>()
         agent.mountObservation("first") {
             calls.add("first")
-            if (agent.unmountObservation("second")) agent.mountObservation("third") { calls.add("third") }
+            if (agent.unmountObservation("second")) {
+                agent.mountObservation("third") {
+                    calls.add("third")
+                    emptyList()
+                }
+            }
+            emptyList()
         }
-        agent.mountObservation("second") { calls.add("second") }
+        agent.mountObservation("second") {
+            calls.add("second")
+            emptyList()
+        }
         repeat(2) { agent.runAndAwait() }
         assertEquals(listOf("first", "second", "first", "third"), calls)
     }

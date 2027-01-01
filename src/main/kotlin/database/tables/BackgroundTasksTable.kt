@@ -9,7 +9,6 @@ object BackgroundTasksTable : Table("background_tasks") {
     val toolName = text("tool_name")
     val status = text("status")
     val startedAtNs = long("started_at_ns")
-    val completedAtNs = long("completed_at_ns").nullable()
     val finalSummary = text("final_summary").nullable()
     val outputPath = text("output_path").nullable()
 
@@ -18,4 +17,12 @@ object BackgroundTasksTable : Table("background_tasks") {
     init {
         index(false, agentId, status, id)
     }
+}
+
+/** 任务可能逆序完成。完成事件的主键在结算事务里分配。 */
+object BackgroundTaskCompletionsTable : Table("background_task_completions") {
+    val id = long("id").autoIncrement()
+    val taskId = reference("task_id", BackgroundTasksTable.id).uniqueIndex()
+    val atNs = long("at_ns")
+    override val primaryKey = PrimaryKey(id)
 }

@@ -9,6 +9,8 @@ import kotlinx.serialization.json.JsonObject
 interface BackgroundTaskStore {
     val agentId: String
 
+    suspend fun completedAfter(after: Long): List<BackgroundTaskRecord>
+
     /** 任务升级为后台时登记一条 RUNNING 记录，返回任务 ID。 */
     suspend fun recordStarted(
         toolName: String,
@@ -35,6 +37,11 @@ class InMemoryBackgroundTaskStore(
     // 同一 step 里 PARALLEL 组的工具是并发跑的，
     // 两个长时工具（如 bash 与将来的 web_fetch）可能同时升级，所以发号必须是原子的
     private val nextTaskId = AtomicLong(0L)
+    private val completed = mutableListOf<BackgroundTaskRecord>()
+
+    override suspend fun completedAfter(after: Long) = synchronized(completed) {
+        completed.filter { it.completionId > after }
+    }
 
     override suspend fun recordStarted(
         toolName: String,
@@ -51,15 +58,18 @@ class InMemoryBackgroundTaskStore(
         completedAt: Instant,
         finalSummary: String,
         outputPath: String?,
-    ): BackgroundTaskRecord = BackgroundTaskRecord(
-        id = taskId,
-        agentId = agentId,
-        toolName = toolName,
-        metadata = metadata,
-        status = status,
-        startedAt = startedAt,
-        completedAt = completedAt,
-        finalSummary = finalSummary,
-        outputPath = outputPath,
-    )
+    ): BackgroundTaskRecord = synchronized(completed) {
+        BackgroundTaskRecord(
+            id = taskId,
+            agentId = agentId,
+            toolName = toolName,
+            metadata = metadata,
+            status = status,
+            startedAt = startedAt,
+            completionId = completed.size + 1L,
+            completedAt = completedAt,
+            finalSummary = finalSummary,
+            outputPath = outputPath,
+        ).also(completed::add)
+    }
 }

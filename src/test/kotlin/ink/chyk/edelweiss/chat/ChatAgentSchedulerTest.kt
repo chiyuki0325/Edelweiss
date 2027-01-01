@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.LlmCallDecision
+import ink.chyk.edelweiss.agent.Observation
 import ink.chyk.edelweiss.agent.ObservationSource
 import ink.chyk.edelweiss.llm.LlmCall
 import ink.chyk.edelweiss.llm.LlmResult
@@ -27,6 +28,7 @@ import ink.chyk.edelweiss.config.DebounceConfig
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.time.Instant
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
@@ -102,8 +104,9 @@ class ChatAgentSchedulerTest {
             val agent = registry.getOrCreate("chat") {
                 AgentSpec("fake", "chat", hooks = { listOf(StaleReplyHook(it, wake)) },
                     observe = {
-                        it.append(ModelItem.of(inputMessage("user", "event-${++cursor}")))
-                        wake.observedThrough(cursor)
+                        val id = ++cursor
+                        it.afterCommit { wake.observedThrough(id) }
+                        listOf(Observation(Instant.DISTANT_PAST, ModelItem.of(inputMessage("user", "event-$id"))))
                     })
             }
             val ended = CompletableDeferred<AgentEvent.RunEnded>()
@@ -142,7 +145,7 @@ class ChatAgentSchedulerTest {
     fun `only attached chat sources can reject casual replies and assigned work remains valid`() = runBlocking {
         val agent = newTestAgent("chat", GatedLlm()).also { agents += it }
         val wake = ChatWakeSource(debounce.copy(initialDelayMs = 5000))
-        val observation = ObservationSource { }
+        val observation = ObservationSource { emptyList() }
         ChatAgentScheduler(agent, wake, observation).use { chat ->
             val hook = StaleReplyHook(agent, wake, chat::chatActive)
             val send = ResponseItem.FunctionCall("a", "send_message", "{}").toJson()

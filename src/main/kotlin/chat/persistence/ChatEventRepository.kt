@@ -53,8 +53,8 @@ class ChatEventRepository(
     private val database: Database,
     private val blocked: BlockedUserPolicy = BlockedUserPolicy(emptyMap()),
 ) {
-    internal fun observation(ids: MessageIdMapper, items: ChatItemProjection) =
-        ChatObservation(database, ids, blocked, items)
+    internal fun observation(ids: MessageIdMapper, items: ChatItemProjection, onObserved: (Long) -> Unit = {}) =
+        ChatObservation(database, ids, blocked, items, onObserved)
 
     //region 事件归档与投影
 
