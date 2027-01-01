@@ -191,7 +191,7 @@ internal class ChatItemProjection(
         ApplicationItem(CHAT_ITEM, buildJsonObject {
             put("type", type)
             body()
-        }.toString())
+        })
 }
 
 /** 压缩切点以后的改名仍在原文中。群名只使用本次覆盖范围内最后一次改名，时区沿用原 meta。 */
@@ -200,13 +200,12 @@ internal fun chatSummaryPrefix(covered: List<Item>): List<Item> {
     var title: String? = null
     for (item in covered) {
         if (item !is ApplicationItem || item.type != CHAT_ITEM) continue
-        val data = Json.parseToJsonElement(item.raw).jsonObject
-        when (data.getValue("type").jsonPrimitive.content) {
+        when (item.itemType) {
             "meta" -> {
-                meta = data
-                title = data["chat_name"]?.jsonPrimitive?.content
+                meta = Json.parseToJsonElement(item.raw).jsonObject
+                title = meta["chat_name"]?.jsonPrimitive?.content
             }
-            "chat_renamed" -> title = data.getValue("to").jsonPrimitive.content
+            "chat_renamed" -> title = Json.parseToJsonElement(item.raw).jsonObject.getValue("to").jsonPrimitive.content
         }
     }
     val original = meta ?: return emptyList()
@@ -214,5 +213,5 @@ internal fun chatSummaryPrefix(covered: List<Item>): List<Item> {
         original.forEach { (key, value) -> if (key != "chat_name") put(key, value) }
         if (!title.isNullOrBlank()) put("chat_name", title)
     }
-    return listOf(ApplicationItem(CHAT_ITEM, updated.toString()))
+    return listOf(ApplicationItem(CHAT_ITEM, updated))
 }

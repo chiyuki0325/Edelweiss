@@ -51,7 +51,10 @@ class SessionExportTest {
             val agent = registry.owner()
             registry.getOrCreate("other") { AgentSpec("fake", "other") }
                 .session.append(ModelItem.of(inputMessage("user", "not-my-history")))
-            val entry = agent.session.append(ApplicationItem("chat_item", """{"type":"message","text":"一\n二"}"""))
+            val entry = agent.session.append(ApplicationItem("chat_item", """{
+                "type":"message",
+                "text":"一\n二"
+            }"""))
             agent.session.compact(entry.id, listOf(ModelItem.of(inputMessage("user", "summary"))))
             DriverManager.getConnection("jdbc:sqlite:$path").use { db ->
                 db.createStatement().use { it.execute("UPDATE sqlite_sequence SET seq=9999 WHERE name='session_entries'") }

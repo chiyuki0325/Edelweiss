@@ -26,7 +26,7 @@ import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
-private const val SCHEMA_VERSION = 16
+private const val SCHEMA_VERSION = 17
 
 fun openDatabase(config: DatabaseConfig): Database = openDatabase(config.path)
 

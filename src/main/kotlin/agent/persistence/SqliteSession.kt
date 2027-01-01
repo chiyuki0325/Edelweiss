@@ -23,11 +23,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -35,6 +38,8 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+
+internal fun Entries.excludingReasoning() = (type neq RESPONSE_ITEM) or (itemType neq "reasoning")
 
 class SqliteSession(
     override val agentId: String,
@@ -79,6 +84,7 @@ class SqliteSession(
                 is Item -> {
                     row[Entries.sourceModel] = (entry as? ModelItem)?.sourceModel
                     row[Entries.type] = entry.type
+                    row[Entries.itemType] = entry.itemType
                     row[Entries.payload] = entry.raw
                 }
                 is Compaction -> {
@@ -108,7 +114,8 @@ class SqliteSession(
 
     override suspend fun context(modelName: String) = inTransaction {
         val latest = latestCompaction()
-        SessionContext(latest, read(latest?.through ?: 0L, Long.MAX_VALUE, onlyItems = true), modelName)
+        val tail = read(latest?.through ?: 0L, Long.MAX_VALUE, onlyItems = true, modelName = modelName)
+        SessionContext(latest, tail)
     }
 
     private fun latestCompaction(): Compaction? = Entries.select(Entries.payload)
@@ -117,20 +124,24 @@ class SqliteSession(
         .orderBy(Entries.id to SortOrder.DESC).limit(1)
         .singleOrNull()?.let { decodeCompaction(it[Entries.payload]) }
 
-    private fun read(after: Long, through: Long, onlyItems: Boolean): List<SessionRecord> {
+    private fun read(after: Long, through: Long, onlyItems: Boolean, modelName: String? = null): List<SessionRecord> {
         val query = Entries.selectAll().where { Entries.agentId eq agentId }
             .andWhere { Entries.id greater after }
             .andWhere { Entries.id lessEq through }
         if (onlyItems) query.andWhere { Entries.type neq COMPACTED }
-        return query.orderBy(Entries.id to SortOrder.ASC).map { row ->
-            SessionRecord(row[Entries.id], decode(row[Entries.type], row[Entries.payload], row[Entries.sourceModel]))
+        if (modelName != null) query.andWhere {
+            Entries.excludingReasoning() or Entries.sourceModel.isNull() or (Entries.sourceModel eq modelName)
         }
+        return query.orderBy(Entries.id to SortOrder.ASC).map { row -> SessionRecord(row[Entries.id], decode(row)) }
     }
 
-    private fun decode(type: String, payload: String, sourceModel: String?): SessionEntry = when (type) {
-        RESPONSE_ITEM -> ModelItem.restore(payload, sourceModel)
-        COMPACTED -> decodeCompaction(payload)
-        else -> ApplicationItem(type, payload)
+    private fun decode(row: ResultRow): SessionEntry {
+        val raw = row[Entries.payload]
+        return when (val type = row[Entries.type]) {
+            RESPONSE_ITEM -> ModelItem.restore(raw, requireNotNull(row[Entries.itemType]), row[Entries.sourceModel])
+            COMPACTED -> decodeCompaction(raw)
+            else -> ApplicationItem(type, raw, row[Entries.itemType])
+        }
     }
 
     private fun decodeCompaction(payload: String): Compaction {
@@ -142,7 +153,7 @@ class SqliteSession(
                 when (val type = item["item_type"]?.jsonPrimitive?.content) {
                     null -> ModelItem.fromJson(item)
                     RESPONSE_ITEM -> ModelItem.fromJson(item.getValue("payload").jsonObject)
-                    else -> ApplicationItem(type, item.getValue("payload").toString())
+                    else -> ApplicationItem(type, item.getValue("payload"))
                 }
             },
         )

@@ -6,6 +6,7 @@ object SessionEntriesTable : Table("session_entries") {
     val id = long("id").autoIncrement()
     val agentId = text("agent_id")
     val type = text("type")
+    val itemType = text("item_type").nullable()
     val sourceModel = text("source_model").nullable()
     val payload = text("payload")
 

@@ -1,6 +1,5 @@
 package ink.chyk.edelweiss.agent.persistence
 
-import ink.chyk.edelweiss.agent.session.RESPONSE_ITEM
 import ink.chyk.edelweiss.database.tables.SessionEntriesTable as Entries
 import ink.chyk.edelweiss.database.tables.SessionExportsTable as Exports
 import java.io.OutputStream
@@ -10,10 +9,10 @@ import java.util.HexFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.put
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
@@ -55,22 +54,21 @@ internal class SessionExports(private val agentId: String, private val database:
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     fun write(shard: ExportShard, output: OutputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val writer = DigestOutputStream(output, digest).bufferedWriter()
         transaction(database) {
             maxAttempts = 1
             Entries.selectAll().where {
-                (Entries.agentId eq agentId) and (Entries.id greaterEq shard.start) and (Entries.id lessEq shard.through)
+                (Entries.agentId eq agentId) and (Entries.id greaterEq shard.start) and
+                    (Entries.id lessEq shard.through) and Entries.excludingReasoning()
             }.orderBy(Entries.id to SortOrder.ASC).forEach { row ->
-                val type = row[Entries.type]
-                val payload = Json.parseToJsonElement(row[Entries.payload])
-                if (type == RESPONSE_ITEM && payload.jsonObject["type"]?.jsonPrimitive?.content == "reasoning") {
-                    return@forEach
-                }
+                val raw = row[Entries.payload]
+                val payload = if ('\n' in raw || '\r' in raw) Json.parseToJsonElement(raw) else JsonUnquotedLiteral(raw)
                 val line = buildJsonObject {
                     put("id", row[Entries.id])
-                    put("type", type)
+                    put("type", row[Entries.type])
                     row[Entries.sourceModel]?.let { put("source_model", it) }
                     put("payload", payload)
                 }

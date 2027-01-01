@@ -4,7 +4,7 @@
 
 ## 数据约定
 
-- `session_entries` 按自增主键保存每个 agent 的原生 Item、应用 Item 和压缩记录。
+- `session_entries` 按自增主键保存每个 agent 的原生 Item、应用 Item 和压缩记录。`type` 区分记录种类，`item_type` 保存 payload 顶层的字符串 `type`，压缩记录留空。
 - `session_exports` 按 agent 和分片起始 ID 保存上次成功导出的进度和 SHA-256 校验值。
 - `chat_observations` 按 agent 和聊天保存已观察到的事件 ID、已介绍的用户资料和最近一次观察时的压缩记录 ID。
 - `chat_messages` 保存平台消息身份、原始事件、当前正文事件和撤回事件的指针及回声标志。

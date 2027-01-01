@@ -45,15 +45,8 @@ interface Session {
 /** 保留尾部条目的原始位置，供下一次选择压缩切点。 */
 class SessionContext internal constructor(
     val compaction: Compaction?,
-    records: List<SessionRecord>,
-    modelName: String,
+    val tail: List<SessionRecord>,
 ) {
-    val tail = records.filterNot { record ->
-        val item = record.entry as? ModelItem ?: return@filterNot false
-        item.sourceModel != null && item.sourceModel != modelName &&
-            LlmJson.decodeFromString<ItemHeader>(item.raw).type == "reasoning"
-    }
-
     internal fun unfinishedCalls(): List<ResponseItem.FunctionCall> =
         pendingCalls(tail).values.map { it.decode() as ResponseItem.FunctionCall }
 
@@ -71,7 +64,9 @@ internal fun Item.render(renderer: ItemRenderer?) = when (this) {
 }
 
 @Serializable
-private data class ItemHeader(val type: String, @SerialName("call_id") val callId: String? = null)
+private data class CallHeader(@SerialName("call_id") val callId: String)
+
+private fun ModelItem.callId() = LlmJson.decodeFromString<CallHeader>(raw).callId
 
 /** 压缩不能掩盖仍待恢复的调用，也不能把调用和结果分到切点两侧。 */
 internal fun Compaction.validate(previous: Compaction?, prefix: List<SessionRecord>) {
@@ -101,16 +96,15 @@ private fun pendingCalls(
             if (pending.isEmpty()) onComplete?.invoke(index + 1)
             continue
         }
-        val header = LlmJson.decodeFromString<ItemHeader>(item.raw)
-        when (header.type) {
-            "function_call" -> require(pending.put(requireNotNull(header.callId), item) == null) {
+        when (item.itemType) {
+            "function_call" -> require(pending.put(item.callId(), item) == null) {
                 "Duplicate pending call at id ${record.id}"
             }
-            "function_call_output" -> require(pending.remove(header.callId) != null) {
+            "function_call_output" -> require(pending.remove(item.callId()) != null) {
                 "Unmatched tool result at id ${record.id}"
             }
         }
-        if (pending.isEmpty() && header.type != "reasoning") onComplete?.invoke(index + 1)
+        if (pending.isEmpty() && item.itemType != "reasoning") onComplete?.invoke(index + 1)
     }
     return pending
 }
@@ -155,7 +149,10 @@ class InMemorySession(override val agentId: String) : Session {
     }
 
     override suspend fun context(modelName: String) = mutex.withLock {
-        SessionContext(latest, itemsThrough(Long.MAX_VALUE), modelName)
+        SessionContext(latest, itemsThrough(Long.MAX_VALUE).filterNot { record ->
+            val item = record.entry as? ModelItem ?: return@filterNot false
+            item.itemType == "reasoning" && item.sourceModel != null && item.sourceModel != modelName
+        })
     }
 
     private fun itemsThrough(through: Long): List<SessionRecord> {
