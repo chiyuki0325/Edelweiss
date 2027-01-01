@@ -8,6 +8,7 @@ import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
 import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
+import ink.chyk.edelweiss.agent.persistence.EventObservation
 import ink.chyk.edelweiss.agent.session.ItemRenderer
 import ink.chyk.edelweiss.agent.session.Session
 import ink.chyk.edelweiss.agent.subagent.AgentMailboxStore
@@ -186,8 +187,27 @@ class Agent internal constructor(
     lateinit var session: Session
         private set
 
+    internal var eventSources: List<EventObservation<*>> = emptyList()
+        private set
+    private var incomingMail: EventObservation<AgentMessage>? = null
+
+    internal fun mountEvents(
+        runtime: EventObservation<RuntimeEvent>,
+        background: EventObservation<BackgroundTaskRecord>?,
+        mail: EventObservation<AgentMessage>?,
+    ) {
+        eventSources = listOfNotNull(runtime, background, mail)
+        incomingMail = mail
+        for (source in eventSources) mountObservation(source.name, source)
+    }
+
+    internal fun mailArrived(message: AgentMessage) {
+        emitEvent(AgentEvent.MessageArrived(message))
+        incomingMail?.notifyArrival(message)
+    }
+
     internal suspend fun receive(from: String, type: AgentMessageType, content: String): AgentMessage =
-        requireNotNull(inbox).insert(from, id, type, content).also { emitEvent(AgentEvent.MessageArrived(it)) }
+        requireNotNull(inbox).insert(from, id, type, content).also(::mailArrived)
 
     private lateinit var loop: AgentLoop
     private var backgroundTasks: BackgroundTaskManager? = null

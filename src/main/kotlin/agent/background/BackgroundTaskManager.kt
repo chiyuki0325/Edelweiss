@@ -66,6 +66,7 @@ class BackgroundTaskManager(
     private val clock: Clock = Clock.System,
     private val runtimeEvents: RuntimeEventPublisher? = null,
     private val heartbeatConfig: BackgroundTaskHeartbeatConfig? = null,
+    private val onCompletion: (BackgroundTaskRecord) -> Unit = {},
 ) : AutoCloseable {
 
     //region 内部状态与对外属性
@@ -101,7 +102,7 @@ class BackgroundTaskManager(
 
     private val _taskCompletions = MutableSharedFlow<BackgroundTaskRecord>(extraBufferCapacity = 64)
 
-    /** 本 Agent 后台任务进入终态时发出，供外层唤醒调度器。订阅者随自身作用域取消即可。 */
+    /** 本 Agent 后台任务进入终态时发出。订阅者随自身作用域取消即可。 */
     val taskCompletions: SharedFlow<BackgroundTaskRecord> = _taskCompletions.asSharedFlow()
 
     /** 当前是否有后台任务在跑；[Agent.closeIfIdle] 据此拒绝淘汰仍有任务的 Agent。 */
@@ -400,11 +401,12 @@ class BackgroundTaskManager(
                 }
                 activeTasks.remove(managed.id)
                 owner.emitEvent(AgentEvent.TaskCompleted(record))
+                onCompletion(record)
                 logger.info(
                     "Background task finished: id={} agentId={} tool={} status={}",
                     managed.id, agentId, managed.toolName, status,
                 )
-                // 订阅者可能正卡在唤醒调度器里，收尾协程又处在 NonCancellable 中，这里不能挂起
+                // 收尾协程处在 NonCancellable 中，不能等待热流订阅者
                 if (!_taskCompletions.tryEmit(record)) {
                     logger.warn("Background task completion event dropped: agentId={} taskId={}", agentId, managed.id)
                 }

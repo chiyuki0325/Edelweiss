@@ -21,7 +21,7 @@ class AgentMailbox(
     val ownerId get() = owner.id
     private val arrivalsFlow = MutableSharedFlow<AgentMessage>(extraBufferCapacity = 64)
 
-    /** 发给持有者的新消息，replay = 0；持有者的调度器订阅它。 */
+    /** 发给持有者的新消息，replay = 0。 */
     val arrivals: Flow<AgentMessage> = arrivalsFlow.asSharedFlow()
 
     private val children = ConcurrentHashMap.newKeySet<String>()
@@ -29,8 +29,6 @@ class AgentMailbox(
 
     @Volatile
     private var childrenLoaded = false
-
-    /** 是否有写进来还没被持有者 `COMPLETED` 运行读完的信；为 true 时持有者不可淘汰。 */
 
     /** 持有者名下的子代理 id；第一次调用时读库，之后常驻内存。 */
     suspend fun childIds(): Set<String> {

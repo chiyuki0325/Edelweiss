@@ -57,18 +57,20 @@ class RuntimeEventPublisher(
     val agentId: String,
     private val store: RuntimeEventStore,
     private val clock: Clock = Clock.System,
+    private val onArrival: (RuntimeEvent) -> Unit = {},
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val _arrivals = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
 
-    /** 新运行时事件落盘后发出的热流（`replay = 0`），供调度器订阅唤醒。 */
+    /** 新运行时事件落盘后发出的热流（`replay = 0`）。 */
     val arrivals: SharedFlow<RuntimeEvent> = _arrivals.asSharedFlow()
 
     internal suspend fun append(payload: RuntimeEventPayload, at: Instant = clock.now()): RuntimeEvent =
         store.insert(agentId, payload, at)
 
-    /** 广播新事件给调度器。 */
+    /** 通知唤醒源并广播事件。 */
     internal fun notifyArrival(event: RuntimeEvent) {
+        onArrival(event)
         if (!_arrivals.tryEmit(event)) {
             logger.warn("Runtime event arrival dropped: agentId={} eventId={} type={}", agentId, event.id, event.type)
         }

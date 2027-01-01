@@ -1,7 +1,5 @@
 package ink.chyk.edelweiss.agent
 
-import ink.chyk.edelweiss.agent.events.RuntimeEventArrived
-import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
 import ink.chyk.edelweiss.agent.tool.EMPTY_METADATA
 import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +51,7 @@ data class BackgroundTaskCompleted(
 enum class HoldReason {
     /** 离线模式：不拉起任何运行，消息照常归档。 */
     OFFLINE,
+    STARTING,
 }
 
 internal data class ToolContinuation(val name: String, val callId: String) : RunTrigger {
@@ -81,6 +80,7 @@ interface WakeSource {
 class AgentScheduler(
     private val agent: Agent,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    startHeld: Boolean = false,
 ) : AutoCloseable {
     private class Mount(val source: WakeSource?) {
         var pending: WakeState = WakeState.Idle
@@ -118,10 +118,10 @@ class AgentScheduler(
     private var removeClose: (() -> Unit)? = null
 
     init {
-        mountWakeSource("background", agent.backgroundTaskCompletions) { BackgroundTaskCompleted(it.id, it.metadata) }
-        mountWakeSource("runtime", agent.runtimeEvents) { RuntimeEventArrived(it.id, it.type, it.metadata) }
-        mountWakeSource("mailbox", agent.arrivals) { AgentMessageArrived(it.id, it.metadata) }
+        holds.add(HoldReason.STARTING)
+        for (source in agent.eventSources) mountWakeSource(source.name, source)
         removeClose = agent.addCloseListener { close() }
+        if (!startHeld) release(HoldReason.STARTING)
     }
 
     //region 挂载与阻断

@@ -16,6 +16,7 @@ import ink.chyk.edelweiss.adapter.telegram.TelegramClient
 import ink.chyk.edelweiss.adapter.telegram.TelegramGroupAdapter
 import ink.chyk.edelweiss.adapter.telegram.persistence.TelegramInstantViewImageRepository
 import ink.chyk.edelweiss.agent.AgentRegistry
+import ink.chyk.edelweiss.agent.HoldReason
 import ink.chyk.edelweiss.agent.persistence.AgentMessageRepository
 import ink.chyk.edelweiss.agent.persistence.AgentRunRepository
 import ink.chyk.edelweiss.agent.persistence.BackgroundTaskRepository
@@ -219,6 +220,8 @@ class EdelweissApp(
 
         // 3. 平台连接开始接收事件前，各会话需要完成历史恢复并准备好调度队列
         chatSessionRegistry.start()
+        val sessions = chatSessionRegistry.all
+        sessions.forEach { it.scheduler?.control?.hold(HoldReason.STARTING) }
 
         // 4. 建立各启用平台的连接
         val startedClients = mutableListOf<PlatformClient>()
@@ -229,6 +232,10 @@ class EdelweissApp(
             }
             jsBridge?.start()
             inspector?.start()
+            runBlocking {
+                for (session in sessions) session.agent?.let { agentRegistry.restoreNotifications(it) }
+            }
+            sessions.forEach { it.scheduler?.control?.release(HoldReason.STARTING) }
         } catch (error: Throwable) {
             jsBridge?.stop()
             startedClients.asReversed().forEach { client ->

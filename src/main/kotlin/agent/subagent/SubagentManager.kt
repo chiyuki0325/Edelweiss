@@ -3,7 +3,6 @@ package ink.chyk.edelweiss.agent.subagent
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.llm.responses.itemType
 import ink.chyk.edelweiss.llm.responses.outputText
-import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.AgentKind
 import ink.chyk.edelweiss.agent.AgentLoop
@@ -11,6 +10,7 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentScheduler
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.AgentState
+import ink.chyk.edelweiss.agent.HoldReason
 import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.RunResult
 import ink.chyk.edelweiss.agent.RunTrigger
@@ -23,6 +23,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -51,6 +53,7 @@ class SubagentManager internal constructor(
         val scheduler: AgentScheduler,
         val removeCloseListener: () -> Unit,
         val removeCloseGuard: () -> Unit,
+        val startup: Mutex = Mutex(),
     )
 
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -86,49 +89,45 @@ class SubagentManager internal constructor(
         val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput), metadata)
         val childId = message.to
         mailbox.addChild(childId)
-        pin(childId)
-        try {
-            checkOpen()
-            val runtime = ensureResident(childId)
-            if (!isOpen()) {
-                cleanup(runtime)
-                error("Subagent manager is closed")
-            }
-            runtime.agent.emitEvent(AgentEvent.MessageArrived(message))
-            runtime.scheduler.requestRun(SubagentStarted(childId))
-            if (!isOpen()) {
-                cleanup(runtime)
-                error("Subagent manager is closed")
-            }
-            return childId
-        } finally {
-            unpin(childId)
+        deliver(childId, fresh = true) { agent ->
+            agent.mailArrived(message)
+            message
         }
+        return childId
     }
 
     /** 给持有者的某个子代理投一条消息并拉起它；返回已经写进表里的消息。 */
     suspend fun sendMessage(childId: String, content: String): AgentMessage {
         checkOpen()
         require(childId in mailbox.childIds()) { "Unknown subagent: $childId" }
+        return deliver(childId, fresh = false) { agent ->
+            agent.receive(mailbox.ownerId, AgentMessageType.MESSAGE, content)
+        }
+    }
+
+    private suspend fun deliver(
+        childId: String,
+        fresh: Boolean,
+        post: suspend (Agent) -> AgentMessage,
+    ): AgentMessage {
         pin(childId)
         try {
             checkOpen()
             val runtime = ensureResident(childId)
-            if (!isOpen()) {
-                cleanup(runtime)
-                error("Subagent manager is closed")
+            runtime.startup.withLock {
+                checkOpen()
+                if (!runtime.scheduler.isHeld(HoldReason.STARTING)) return post(runtime.agent)
+                try {
+                    if (!fresh) registry.restoreNotifications(runtime.agent)
+                    val message = post(runtime.agent)
+                    checkOpen()
+                    runtime.scheduler.release(HoldReason.STARTING)
+                    return message
+                } catch (error: Throwable) {
+                    cleanup(runtime)
+                    throw error
+                }
             }
-            val message = runtime.agent.receive(mailbox.ownerId, AgentMessageType.MESSAGE, content)
-            if (!isOpen()) {
-                cleanup(runtime)
-                error("Subagent manager is closed")
-            }
-            runtime.scheduler.requestRun(AgentMessageArrived(message.id))
-            if (!isOpen()) {
-                cleanup(runtime)
-                error("Subagent manager is closed")
-            }
-            return message
         } finally {
             unpin(childId)
         }
@@ -150,7 +149,7 @@ class SubagentManager internal constructor(
             error("Subagent $childId is already closed")
         }
         val removeCloseGuard = agent.addCloseGuard { (pins[childId]?.get() ?: 0) == 0 }
-        val scheduler = AgentScheduler(agent)
+        val scheduler = AgentScheduler(agent, startHeld = true)
         val created = ChildRuntime(childId, agent, scheduler, removeCloseListener, removeCloseGuard)
         runtime = created
 

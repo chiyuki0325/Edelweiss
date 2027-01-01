@@ -6,6 +6,10 @@ import ink.chyk.edelweiss.agent.background.KILL_TASK_TOOL_NAME
 import ink.chyk.edelweiss.agent.compaction.CompactionHook
 import ink.chyk.edelweiss.agent.compaction.safeContextWindow
 import ink.chyk.edelweiss.agent.events.InMemoryRuntimeEventStore
+import ink.chyk.edelweiss.agent.events.RuntimeEventArrived
+import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
+import ink.chyk.edelweiss.agent.subagent.AgentMessageType
+import ink.chyk.edelweiss.agent.subagent.SubagentStarted
 import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
 import ink.chyk.edelweiss.agent.session.InMemorySession
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
@@ -73,6 +77,10 @@ class AgentRegistry(
     val all: Collection<Agent> get() = agents.values
 
     fun find(id: String): Agent? = agents[id]
+
+    internal suspend fun restoreNotifications(agent: Agent) {
+        for (source in agent.eventSources) source.restore(agent.id, database)
+    }
 
     /**
      * 获取或按配方创建指定 [id] 的 [Agent]。
@@ -161,11 +169,33 @@ class AgentRegistry(
         val runtimeStore = if (spec.persistent && runtimeEventRepository != null) {
             runtimeEventRepository
         } else InMemoryRuntimeEventStore()
-        val runtimeEvents = RuntimeEventPublisher(agentId = id, store = runtimeStore)
+        val render = spec.renderWorkMetadata
+        fun message(xml: String) = ModelItem.of(inputMessage("user", xml))
+        val runtimeSource = EventObservation(
+            name = "runtime",
+            restorePending = false,
+            persistent = runtimeStore is RuntimeEventRepository,
+            load = { runtimeStore.loadAfter(id, it) },
+            id = { it.id },
+            reason = { RuntimeEventArrived(it.id, it.type, it.metadata) },
+            project = { Observation(it.at, message(it.renderXml(render))) },
+        )
+        val runtimeEvents = RuntimeEventPublisher(id, runtimeStore, onArrival = runtimeSource::notifyArrival)
         val persistentTasks = if (spec.backgroundThreshold != null && spec.persistent) {
             backgroundTaskRepository?.let { PersistentBackgroundTaskStore(agentId = id, repository = it) }
         } else null
         val taskStore = spec.backgroundThreshold?.let { persistentTasks ?: InMemoryBackgroundTaskStore(id) }
+        val backgroundSource = taskStore?.let { store ->
+            EventObservation(
+                name = "background",
+                restorePending = true,
+                persistent = persistentTasks != null,
+                load = store::completedAfter,
+                id = { it.completionId },
+                reason = { BackgroundTaskCompleted(it.id, it.metadata) },
+                project = { Observation(it.completedAt, message(it.renderCompletionXml(render))) },
+            )
+        }
         val backgroundTasks = if (taskStore != null) {
             BackgroundTaskManager(
                 owner = agent,
@@ -173,6 +203,7 @@ class AgentRegistry(
                 outputLimiter = spec.outputLimiter,
                 runtimeEvents = runtimeEvents,
                 heartbeatConfig = spec.backgroundHeartbeat,
+                onCompletion = checkNotNull(backgroundSource)::notifyArrival,
             )
         } else null
         val resolvedMailboxStore = mailboxStore ?: parentMailbox?.store
@@ -197,6 +228,20 @@ class AgentRegistry(
             null
         }
         agent.attachSubagentSupport(resolvedMailboxStore.takeIf { parentMailbox != null || mailbox != null }, subagentManager, mailbox?.arrivals ?: emptyFlow())
+        val mailSource = agent.inbox?.let { store ->
+            EventObservation(
+                name = "mailbox",
+                restorePending = true,
+                persistent = spec.persistent && store is AgentMessageRepository,
+                load = { store.load(id, it) },
+                id = { it.id },
+                reason = {
+                    if (it.type == AgentMessageType.TASK) SubagentStarted(id)
+                    else AgentMessageArrived(it.id, it.metadata)
+                },
+                project = { Observation(it.at, message(it.copy(parentId = parentMailbox?.ownerId).render(render))) },
+            )
+        }
         // 启用后台任务的 Agent 自动附带 kill_task，模型才能终止自己启动的长时任务
         var tools = spec.tools(agent)
         if (subagentManager != null && tools.none { it.name == SPAWN_AGENT_TOOL_NAME }) {
@@ -246,31 +291,7 @@ class AgentRegistry(
         // getting everything together... Bang!
         agent.assemble(session, loop, tools, backgroundTasks, runtimeEvents)
 
-        val render = spec.renderWorkMetadata
-        fun message(xml: String) = ModelItem.of(inputMessage("user", xml))
-        agent.mountObservation("runtime", EventObservation(
-            name = "runtime",
-            persistent = runtimeStore is RuntimeEventRepository,
-            load = { runtimeStore.loadAfter(id, it) },
-            id = { it.id },
-            project = { Observation(it.at, message(it.renderXml(render))) },
-        ))
-        if (taskStore != null) agent.mountObservation("background", EventObservation(
-            name = "background",
-            persistent = persistentTasks != null,
-            load = taskStore::completedAfter,
-            id = { it.completionId },
-            project = { Observation(it.completedAt, message(it.renderCompletionXml(render))) },
-        ))
-        agent.inbox?.let { store ->
-            agent.mountObservation("mailbox", EventObservation(
-                name = "mailbox",
-                persistent = spec.persistent && store is AgentMessageRepository,
-                load = { store.load(id, it) },
-                id = { it.id },
-                project = { Observation(it.at, message(it.copy(parentId = parentMailbox?.ownerId).render(render))) },
-            ))
-        }
+        agent.mountEvents(runtimeSource, backgroundSource, mailSource)
         return agent
     }
 
