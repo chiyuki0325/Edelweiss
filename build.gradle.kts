@@ -137,3 +137,10 @@ tasks.register<JavaExec>("qqBotOpenId") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass = "ink.chyk.edelweiss.cli.QQBotOpenIdCliKt"
 }
+
+tasks.register<JavaExec>("migrateV13") {
+    group = "application"
+    description = "将已停机且无待处理事件的 v13 快照迁移为独立的 v17 数据库"
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "ink.chyk.edelweiss.cli.migration.MigrateV13Kt"
+}
