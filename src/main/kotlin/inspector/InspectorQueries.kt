@@ -37,8 +37,6 @@ internal data class Node(
     val compacting: Boolean? = null,
     val connectedAtMs: Long? = null,
     val sessionCount: Int? = null,
-    val lastMessageAtMs: Long? = null,
-    val pendingMessages: Int? = null,
     @kotlinx.serialization.Transient val chatId: String? = null,
 )
 
@@ -130,6 +128,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
             nodes += Node(
                 "agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId,
                 chatId = agent.chatId,
+                compacting = agent.isCompacting,
                 modelName = app.config.models[agent.model]?.model ?: agent.model,
                 failure = runFailures[id] ?: failure?.let { row ->
                     row.error?.let { it.status?.let { code -> "HTTP $code" } ?: it.type.substringAfterLast('.') }
@@ -287,7 +286,7 @@ internal class InspectorQueries(private val app: EdelweissApp) {
                     val run = app.agentRuns.latest(id, limit = 1, runId = event.runId).firstOrNull() ?: return null
                     put("run", json(run))
                 }
-                is AgentEvent.RequestRetried -> requestRecord(id, event.seq, event.attempt)
+                is AgentEvent.RequestRetried -> requestRecord(id, event)
                 is AgentEvent.RequestFailed, is AgentEvent.CompactionFailed -> Unit
                 else -> return null
             }
@@ -297,8 +296,10 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         }
     }
 
-    private suspend fun JsonObjectBuilder.requestRecord(id: String, seq: Long, attempt: Int) {
-        put("requests", json(app.modelRequests.latest(agentId = id, seq = seq, attempt = attempt, limit = 1)))
+    private suspend fun JsonObjectBuilder.requestRecord(id: String, event: AgentEvent.RequestRetried) {
+        put("requests", json(app.modelRequests.latest(
+            agentId = id, runId = event.runId, seq = event.seq, attempt = event.attempt, limit = 1,
+        )))
     }
 
     suspend fun history(id: String, before: Long?, limit: Int): JsonObject {

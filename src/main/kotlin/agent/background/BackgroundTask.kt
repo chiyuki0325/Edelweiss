@@ -69,7 +69,7 @@ data class BackgroundTaskRecord(
 }
 
 /**
- * 运行中后台任务的只读快照，供尾部提示词渲染 `<active-background-tasks>`。
+ * 运行中后台任务的只读快照，供 Inspector 展示。
  *
  * 与持久化的 [BackgroundTaskRecord] 分离：[liveSummary] 每次快照时现取，反映工具当前上报的运行摘要。
  */
@@ -131,7 +131,7 @@ data class BackgroundTaskHeartbeatConfig(
 /**
  * 工具与 [BackgroundTaskManager] 之间的轻量进度桥梁，作为一种协程上下文元素随执行协程传递。
  *
- * 长时工具（如 `bash`）通过它上报实时摘要与输出文件路径，让尾部提示词和完成通知都能找到工作区里的输出文件。
+ * 长时工具（如 `bash`）通过它上报实时摘要与输出文件路径，让 Inspector 和完成通知都能找到工作区里的输出文件。
  *
  * 工具在自己的协程里用 `currentCoroutineContext()[ToolTaskProgress]` 取到它：
  * 只有经由 [BackgroundTaskManager.runOrBackground] 执行的调用才带着这个元素，

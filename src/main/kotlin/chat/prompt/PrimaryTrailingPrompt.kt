@@ -2,13 +2,9 @@ package ink.chyk.edelweiss.chat.prompt
 
 import ink.chyk.edelweiss.agent.BackgroundTaskCompleted
 import ink.chyk.edelweiss.agent.RunTrigger
-import ink.chyk.edelweiss.agent.WorkMetadataRenderer
-import ink.chyk.edelweiss.agent.background.ActiveBackgroundTask
 import ink.chyk.edelweiss.agent.subagent.AgentMessageArrived
 import ink.chyk.edelweiss.chat.ChatTrigger
 import ink.chyk.edelweiss.prompt.PromptRenderer
-import ink.chyk.edelweiss.util.escapeXmlAttr
-import ink.chyk.edelweiss.util.escapeXmlText
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.time.Instant
@@ -31,33 +27,6 @@ internal fun renderPrimaryTrailingPrompt(
             "mailReceived" to reasons.any { it is AgentMessageArrived },
         ),
     )
-}
-
-internal fun renderActiveBackgroundTasksXml(
-    tasks: List<ActiveBackgroundTask>,
-    renderMetadata: WorkMetadataRenderer,
-    zone: ZoneId,
-): String {
-    if (tasks.isEmpty()) return ""
-    return buildString {
-        append("<active-background-tasks>\n")
-        for (task in tasks) {
-            val startedAt = formatTrailingTime(task.startedAt, zone)
-            append("<task id=\"${task.id}\" tool=\"${escapeXmlAttr(task.toolName)}\" started-at=\"$startedAt\">\n")
-            append(renderMetadata(task.metadata))
-            if (!task.outputPath.isNullOrBlank()) {
-                append("<output-file>${escapeXmlText(task.outputPath)}</output-file>\n")
-            }
-            if (task.liveSummary.isNotBlank()) {
-                append("<live-summary>\n")
-                append(escapeXmlText(task.liveSummary))
-                if (!task.liveSummary.endsWith('\n')) append('\n')
-                append("</live-summary>\n")
-            }
-            append("</task>\n")
-        }
-        append("</active-background-tasks>")
-    }
 }
 
 private fun formatTrailingTime(instant: Instant, zone: ZoneId): String {

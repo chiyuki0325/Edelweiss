@@ -32,7 +32,7 @@ internal class SessionRequests(
             through == context.compaction?.through && context.tail.getOrNull(tailSize - 1)?.id == lastId
     }
 
-    private var measurement: Measurement? = null
+    @Volatile private var measurement: Measurement? = null
 
     fun recordUsage(snapshot: RequestSnapshot, saved: List<SessionRecord>, usage: LlmUsage?) {
         if (usage == null || usage.inputTokens <= 0 || usage.outputTokens < 0 ||

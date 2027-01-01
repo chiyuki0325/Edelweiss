@@ -29,7 +29,6 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -65,8 +64,8 @@ class BackgroundTaskManagerTest {
     @Test
     fun `completes within foregroundWait without touching store or activeTasks`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         try {
             val result = manager.runOrBackground(
                 toolName = "bash",
@@ -83,7 +82,6 @@ class BackgroundTaskManagerTest {
             assertFalse(manager.hasActiveTasks)
             assertNull(completions.tryReceive().getOrNull())
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -115,8 +113,8 @@ class BackgroundTaskManagerTest {
     @Test
     fun `background exception records FAILED status with error summary`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         val allowFail = CompletableDeferred<Unit>()
         try {
             val result = manager.runOrBackground(
@@ -139,7 +137,6 @@ class BackgroundTaskManagerTest {
             assertTrue(record.finalSummary.orEmpty().contains("boom background"))
             assertFalse(manager.hasActiveTasks)
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -147,8 +144,8 @@ class BackgroundTaskManagerTest {
     @Test
     fun `killTask terminates running background task and records KILLED with live summary`(): Unit = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         val cleanedUp = CompletableDeferred<Unit>()
         try {
             val result = manager.runOrBackground(
@@ -184,7 +181,6 @@ class BackgroundTaskManagerTest {
             assertFalse(manager.hasActiveTasks)
             assertIs<KillTaskResult.NotFound>(manager.killTask(backgrounded.taskId))
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -206,8 +202,8 @@ class BackgroundTaskManagerTest {
                 allowRecordStartedFinish.await()
             },
         )
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         try {
             val call = async {
                 manager.runOrBackground(
@@ -239,7 +235,6 @@ class BackgroundTaskManagerTest {
             assertEquals(1, store.recordFinishedCount.get())
             assertFalse(manager.hasActiveTasks)
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -260,8 +255,8 @@ class BackgroundTaskManagerTest {
                     allowRecordStartedFinish.await()
                 },
             )
-            val manager = BackgroundTaskManager(owner, store)
-            val (completions, collector) = collectCompletions(manager)
+            val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+            val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
             val stopAttacker = CompletableDeferred<Unit>()
             val attacker = launch(Dispatchers.Default) {
                 startKillRace.await()
@@ -304,7 +299,6 @@ class BackgroundTaskManagerTest {
                 stopAttacker.complete(Unit)
                 startKillRace.complete(Unit)
                 attacker.cancel()
-                collector.cancel()
                 withContext(Dispatchers.IO) { manager.close() }
             }
         }
@@ -352,8 +346,8 @@ class BackgroundTaskManagerTest {
     @Test
     fun `cancelling caller after promotion does not affect running background task`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         val allowFinish = CompletableDeferred<Unit>()
         try {
             val promotedId = CompletableDeferred<Long>()
@@ -384,7 +378,6 @@ class BackgroundTaskManagerTest {
             assertEquals("still alive", record.finalSummary)
             assertFalse(manager.hasActiveTasks)
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -542,8 +535,8 @@ class BackgroundTaskManagerTest {
     @Test
     fun `close during background execution drains tool cleanup without writing terminal status`() = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         var cleanedUp = false
         try {
             val result = manager.runOrBackground(
@@ -570,7 +563,6 @@ class BackgroundTaskManagerTest {
             assertEquals(0, store.recordFinishedCount.get())
             assertNull(completions.tryReceive().getOrNull())
         } finally {
-            collector.cancel()
         }
     }
 
@@ -602,8 +594,8 @@ class BackgroundTaskManagerTest {
 
     @Test
     fun `parallel tasks are listed by id while their notifications follow completion order`(): Unit = runBlocking {
-        val manager = BackgroundTaskManager(owner, HookedBackgroundTaskStore())
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, HookedBackgroundTaskStore(), onCompletion = { completions.trySend(it) })
         val tools = listOf("bash", "web_fetch", "bash")
         val summaries = tools.indices.map { AtomicReference("phase-$it") }
         val started = tools.map { CompletableDeferred<Unit>() }
@@ -647,7 +639,6 @@ class BackgroundTaskManagerTest {
             }
             assertFalse(manager.hasActiveTasks)
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -661,8 +652,8 @@ class BackgroundTaskManagerTest {
                 throw IllegalStateException("disk full")
             },
         )
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         val allowFinish = CompletableDeferred<Unit>()
         try {
             val result = manager.runOrBackground(
@@ -690,7 +681,6 @@ class BackgroundTaskManagerTest {
             assertTrue(manager.activeTasks().isEmpty())
             assertNull(completions.tryReceive().getOrNull())
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -698,8 +688,8 @@ class BackgroundTaskManagerTest {
     @Test
     fun `killTaskTool validates task_id and returns expected json for killed and missing tasks`(): Unit = runBlocking {
         val store = HookedBackgroundTaskStore()
-        val manager = BackgroundTaskManager(owner, store)
-        val (completions, collector) = collectCompletions(manager)
+        val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+        val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
         try {
             val tool = manager.killTaskTool
             assertTrue(tool.prepare(buildJsonObject { put("task_id", 0) }) is ToolPreparation.Rejected)
@@ -730,7 +720,6 @@ class BackgroundTaskManagerTest {
             assertTrue(missingOutcome.stillWorking)
             assertTrue(missingOutcome.singleText().contains("9999"))
         } finally {
-            collector.cancel()
             withContext(Dispatchers.IO) { manager.close() }
         }
     }
@@ -739,8 +728,8 @@ class BackgroundTaskManagerTest {
     fun `internal CancellationException inside background block records INTERRUPTED and cleans up activeTasks`(): Unit =
         runBlocking {
             val store = HookedBackgroundTaskStore()
-            val manager = BackgroundTaskManager(owner, store)
-            val (completions, collector) = collectCompletions(manager)
+            val completions = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
+            val manager = BackgroundTaskManager(owner, store, onCompletion = { completions.trySend(it) })
             val triggerInternalCancel = CompletableDeferred<Unit>()
             try {
                 val backgrounded = assertIs<RunOrBackgroundResult.Backgrounded>(
@@ -764,7 +753,6 @@ class BackgroundTaskManagerTest {
                 assertTrue(record.finalSummary.orEmpty().contains("fetching..."))
                 assertFalse(manager.hasActiveTasks)
             } finally {
-                collector.cancel()
                 withContext(Dispatchers.IO) { manager.close() }
             }
         }
@@ -773,7 +761,8 @@ class BackgroundTaskManagerTest {
     fun `heartbeat wakes quickly on quiet stall with backoff and slowly while output keeps growing`(): Unit =
         runBlocking {
             val clock = MutableClock(Instant.fromEpochMilliseconds(10_000L))
-            val publisher = RuntimeEventPublisher(owner.id, InMemoryRuntimeEventStore(), clock = clock)
+            val arrivals = Channel<RuntimeEvent>(Channel.UNLIMITED)
+            val publisher = RuntimeEventPublisher(owner.id, InMemoryRuntimeEventStore(), clock = clock) { arrivals.trySend(it) }
             val manager = BackgroundTaskManager(
                 owner = owner,
                 store = HookedBackgroundTaskStore(),
@@ -787,10 +776,6 @@ class BackgroundTaskManagerTest {
                     recentOutputMaxBytes = 512,
                 ),
             )
-            val arrivals = Channel<RuntimeEvent>(Channel.UNLIMITED)
-            val collector = launch(start = CoroutineStart.UNDISPATCHED) {
-                publisher.arrivals.collect { arrivals.send(it) }
-            }
             val size = AtomicLong(100L)
             val tail = AtomicReference("Do you want to continue? [Y/n]")
             val monitorReady = CompletableDeferred<Unit>()
@@ -862,7 +847,6 @@ class BackgroundTaskManagerTest {
 
                 manager.killTask(backgrounded.taskId)
             } finally {
-                collector.cancel()
                 withContext(Dispatchers.IO) { manager.close() }
             }
         }
@@ -920,16 +904,6 @@ class BackgroundTaskManagerTest {
                 outputPath = outputPath,
             )
         }
-    }
-
-    private fun CoroutineScope.collectCompletions(
-        manager: BackgroundTaskManager,
-    ): Pair<Channel<BackgroundTaskRecord>, Job> {
-        val channel = Channel<BackgroundTaskRecord>(Channel.UNLIMITED)
-        val job = launch(start = CoroutineStart.UNDISPATCHED) {
-            manager.taskCompletions.collect { channel.send(it) }
-        }
-        return channel to job
     }
 
     private fun ToolOutcome.singleText(): String {

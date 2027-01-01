@@ -2,9 +2,6 @@ package ink.chyk.edelweiss.agent.subagent
 
 import ink.chyk.edelweiss.agent.Agent
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -19,10 +16,6 @@ class AgentMailbox(
     internal val store: AgentMailboxStore,
 ) {
     val ownerId get() = owner.id
-    private val arrivalsFlow = MutableSharedFlow<AgentMessage>(extraBufferCapacity = 64)
-
-    /** 发给持有者的新消息，replay = 0。 */
-    val arrivals: Flow<AgentMessage> = arrivalsFlow.asSharedFlow()
 
     private val children = ConcurrentHashMap.newKeySet<String>()
     private val loadMutex = Mutex()
@@ -49,13 +42,11 @@ class AgentMailbox(
         children += childId
     }
 
-    /** 投一封信给持有者；from 必须是持有者的某个子代理。先写表，再发热流。 */
+    /** 投一封信给持有者；from 必须是持有者的某个子代理。落盘后通知持有者。 */
     suspend fun post(from: String, type: AgentMessageType, content: String): AgentMessage {
         require(from in childIds()) {
             "Agent $from is not a subagent of mailbox owner $ownerId"
         }
-        val message = owner.receive(from, type, content)
-        arrivalsFlow.emit(message)
-        return message
+        return owner.receive(from, type, content)
     }
 }

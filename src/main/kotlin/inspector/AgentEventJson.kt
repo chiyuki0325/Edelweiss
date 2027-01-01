@@ -49,6 +49,7 @@ internal fun AgentEvent.toJson(detailed: Boolean) = buildJsonObject {
         }
         is AgentEvent.RequestRetried -> {
             request("requestRetried", event.seq, event.attempt)
+            put("runId", event.runId)
             put("aborted", event.aborted)
         }
         is AgentEvent.ToolCallStarted -> {

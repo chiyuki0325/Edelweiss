@@ -436,7 +436,7 @@ class AgentLoop(
                 }
                 checkNotNull(completed) { "LLM stream finished without Completed event" }
             } catch (signal: RetrySignal) {
-                emitEvent(AgentEvent.RequestRetried(seq, attempt, aborted = true))
+                emitEvent(AgentEvent.RequestRetried(runId, seq, attempt, aborted = true))
                 call = signal.nextCall
                 attempt++
                 continue
@@ -466,7 +466,7 @@ class AgentLoop(
             }
             if (retry != null) {
                 llm.markRetried(invocation)
-                emitEvent(AgentEvent.RequestRetried(seq, attempt, aborted = false))
+                emitEvent(AgentEvent.RequestRetried(runId, seq, attempt, aborted = false))
                 call = retry
                 attempt++
                 continue

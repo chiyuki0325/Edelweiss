@@ -5,6 +5,7 @@ import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.background.BackgroundTaskManager
 import ink.chyk.edelweiss.agent.background.BackgroundTaskRecord
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
+import ink.chyk.edelweiss.agent.compaction.CompactionHook
 import ink.chyk.edelweiss.agent.events.RuntimeEvent
 import ink.chyk.edelweiss.agent.events.RuntimeEventPayload
 import ink.chyk.edelweiss.agent.events.RuntimeEventPublisher
@@ -27,9 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import org.slf4j.LoggerFactory
 
 /**
@@ -180,10 +179,6 @@ class Agent internal constructor(
     var inbox: AgentMailboxStore? = null
         private set
 
-    /** 子代理发来的新消息，replay = 0；没有子代理时为空。 */
-    var arrivals: Flow<AgentMessage> = emptyFlow()
-        private set
-
     lateinit var session: Session
         private set
 
@@ -211,6 +206,11 @@ class Agent internal constructor(
 
     private lateinit var loop: AgentLoop
     private var backgroundTasks: BackgroundTaskManager? = null
+    private var compactor: CompactionHook? = null
+    val isCompacting get() = compactor?.isCompacting == true
+
+    internal suspend fun compact(onStart: () -> Unit = {}) = checkNotNull(compactor).manual(onStart)
+
     private var runtimePublisher: RuntimeEventPublisher? = null
 
     /** 实际装配给 loop 的工具列表，含启用后台任务时自动追加的 `kill_task`。 */
@@ -234,11 +234,9 @@ class Agent internal constructor(
     internal fun attachSubagentSupport(
         inbox: AgentMailboxStore?,
         subagents: SubagentManager?,
-        arrivals: Flow<AgentMessage>,
     ) {
         this.inbox = inbox
         this.subagents = subagents
-        this.arrivals = arrivals
     }
 
     /** 装配最终工具列表；由 [AgentRegistry] 在调用 [AgentSpec.systemPrompt] 之前设置。 */
@@ -252,6 +250,7 @@ class Agent internal constructor(
         tools: List<AgentTool>,
         backgroundTasks: BackgroundTaskManager?,
         runtimeEvents: RuntimeEventPublisher? = null,
+        compactor: CompactionHook? = null,
     ) {
         require(session.agentId == id) {
             "Session belongs to ${session.agentId}, expected $id"
@@ -264,6 +263,7 @@ class Agent internal constructor(
         this.tools = tools
         this.backgroundTasks = backgroundTasks
         this.runtimePublisher = runtimeEvents
+        this.compactor = compactor
     }
 
     internal val requests get() = loop.requests
@@ -289,14 +289,6 @@ class Agent internal constructor(
 
     /** 当前仍在运行的后台任务；未启用后台任务时为空列表。 */
     val activeBackgroundTasks: List<ActiveBackgroundTask> get() = backgroundTasks?.activeTasks().orEmpty()
-
-    /** 后台任务进入终态的事件流；未启用后台任务时为空。 */
-    val backgroundTaskCompletions: Flow<BackgroundTaskRecord>
-        get() = backgroundTasks?.taskCompletions ?: emptyFlow()
-
-    /** 系统运行时事件到达流（如后台任务运行中检查、未来定时提醒等）；未装配发布器时为空。 */
-    val runtimeEvents: Flow<RuntimeEvent>
-        get() = runtimePublisher?.arrivals ?: emptyFlow()
 
     /** 向本 agent 投递一条持久化运行时事件并唤醒调度器。 */
     suspend fun publishRuntimeEvent(payload: RuntimeEventPayload): RuntimeEvent =
@@ -384,7 +376,7 @@ class Agent internal constructor(
         synchronized(closeLock) {
             if (closeState != CloseState.OPEN) return false
             if (!loop.beginClose(canClose = {
-                    backgroundTasks?.hasActiveTasks != true &&
+                    !isCompacting && backgroundTasks?.hasActiveTasks != true &&
                         subagents?.hasActiveChildren != true &&
                         closeGuards.all { guard ->
                             runCatching { guard() }.getOrDefault(false)

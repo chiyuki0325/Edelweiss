@@ -57,7 +57,7 @@ class InspectorSubscriptionTest {
 
     @Test
     fun `history read failure preserves the event and following frames`() = runBlocking {
-        val event = InspectorEvent("agent", "chat", "a", event = AgentEvent.RequestRetried(7, 0, true))
+        val event = InspectorEvent("agent", "chat", "a", event = AgentEvent.RequestRetried("run", 7, 0, true))
         InspectorConnection(history = { throw java.sql.SQLException("busy") }) {}.use { client ->
             client.command("""{"type":"subscribe","agentId":"a"}""")
             client.publish(event)
@@ -87,7 +87,7 @@ class InspectorSubscriptionTest {
         activity.update(AgentEvent.RequestDelta(8, 0, LlmEvent.ReasoningDelta("下一步")))
         activity.update(AgentEvent.ToolCallEnded(7, "b", "bash", null, 80))
         assertEquals("下一步", activity.preview?.text)
-        activity.update(AgentEvent.RequestRetried(8, 0, true))
+        activity.update(AgentEvent.RequestRetried("run", 8, 0, true))
         assertNull(activity.preview)
     }
 }

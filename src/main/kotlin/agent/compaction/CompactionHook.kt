@@ -31,11 +31,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
+
+internal enum class CompactionOutcome { COMPACTED, NOTHING_TO_COMPACT, BUSY }
 
 internal class CompactionHook(
     private val agent: Agent,
@@ -55,53 +59,71 @@ internal class CompactionHook(
 
     //region 调度
 
-    /** 只有 agent 的观察循环会发起任务。已发起的压缩随 agent 存活，可以跨越多次运行。 */
-    private var active: Deferred<Unit>? = null
+    private val scheduling = Mutex()
+    @Volatile private var active: Deferred<CompactionOutcome>? = null
     @Volatile private var failedRun: String? = null
+    val isCompacting get() = active?.isCompleted == false
+
+    suspend fun manual(onStart: () -> Unit): CompactionOutcome {
+        val task = scheduling.withLock {
+            if (isCompacting) return CompactionOutcome.BUSY
+            val snapshot = agent.requests.snapshot()
+            val prefix = snapshot.context.compaction?.replacement.orEmpty().size
+            if (snapshot.retainedTokens(prefix) <= spec.workingWindowTokens) {
+                return CompactionOutcome.NOTHING_TO_COMPACT
+            }
+            onStart()
+            start(snapshot, runId = null, blocking = false)
+        }
+        return task.await()
+    }
 
     override suspend fun afterObserve(session: Session): ObserveDecision {
         val execution = checkNotNull(currentCoroutineContext()[AgentRunContext])
         val runId = execution.id
         while (true) {
             currentCoroutineContext().ensureActive()
-            val pending = active?.takeUnless { it.isCompleted }
-            val snapshot = agent.requests.snapshot(execution.trailingPrompt)
-            val blocking = snapshot.tokens > limit
-            if (!blocking && snapshot.tokens <= spec.maxContextTokens) break
-            if (pending != null) {
-                if (!blocking) break
-                pending.await()
-                continue
-            }
-            if (failedRun == runId) {
-                check(!blocking) { "Compaction already failed in this run, input still exceeds $limit tokens" }
-                break
-            }
-            val task = agent.backgroundScope.async {
-                try {
-                    compact(snapshot, runId, blocking)
-                } catch (error: CancellationException) {
-                    agent.emitEvent(AgentEvent.CompactionCancelled)
-                    throw error
-                } catch (error: Exception) {
-                    failedRun = runId
-                    agent.emitEvent(AgentEvent.CompactionFailed(error.toString(), willRetry = false))
-                    logger.warn("Compaction failed: agentId={}", agent.id, error)
-                    throw error
+            val task = scheduling.withLock {
+                val pending = active?.takeUnless { it.isCompleted }
+                val snapshot = agent.requests.snapshot(execution.trailingPrompt)
+                val blocking = snapshot.tokens > limit
+                if (!blocking && snapshot.tokens <= spec.maxContextTokens) return ObserveDecision.CONTINUE
+                if (pending != null) {
+                    if (!blocking) return ObserveDecision.CONTINUE
+                    return@withLock pending
                 }
+                if (failedRun == runId) {
+                    check(!blocking) { "Compaction already failed in this run, input still exceeds $limit tokens" }
+                    return ObserveDecision.CONTINUE
+                }
+                val started = start(snapshot, runId, blocking)
+                if (!blocking) return ObserveDecision.CONTINUE
+                started
             }
-            active = task
-            if (!blocking) break
             task.await()
         }
-        return ObserveDecision.CONTINUE
     }
+
+    private fun start(snapshot: RequestSnapshot, runId: String?, blocking: Boolean) =
+        agent.backgroundScope.async {
+            try {
+                compact(snapshot, runId, blocking)
+            } catch (error: CancellationException) {
+                agent.emitEvent(AgentEvent.CompactionCancelled)
+                throw error
+            } catch (error: Exception) {
+                if (runId != null) failedRun = runId
+                agent.emitEvent(AgentEvent.CompactionFailed(error.toString(), willRetry = false))
+                logger.warn("Compaction failed: agentId={}", agent.id, error)
+                throw error
+            }
+        }.also { active = it }
 
     //endregion
 
     //region 切点
 
-    private suspend fun compact(snapshot: RequestSnapshot, runId: String, blocking: Boolean) {
+    private suspend fun compact(snapshot: RequestSnapshot, runId: String?, blocking: Boolean): CompactionOutcome {
         val instruction = spec.instructionPrompt(agent).trim() + carrier?.let {
             "\n\nCall ${it.name} once with the complete summary in the ${it.argument} argument."
         }.orEmpty()
@@ -118,7 +140,7 @@ internal class CompactionHook(
             check(!blocking) {
                 "No complete prefix fits the compaction request (budget=$limit, first item=${context.tail.firstOrNull()?.id})"
             }
-            return
+            return CompactionOutcome.NOTHING_TO_COMPACT
         }
         val count = cuts.firstOrNull {
             snapshot.retainedTokens(prefixSize + it) <= spec.workingWindowTokens &&
@@ -132,6 +154,7 @@ internal class CompactionHook(
         currentCoroutineContext().ensureActive()
         val saved = agent.session.compact(through, replacement)
         agent.emitEvent(AgentEvent.CompactionCompleted(saved.entry as Compaction))
+        return CompactionOutcome.COMPACTED
     }
 
     //endregion
@@ -140,7 +163,7 @@ internal class CompactionHook(
 
     private suspend fun summarize(
         call: LlmCall,
-        runId: String,
+        runId: String?,
         previous: Compaction?,
         through: Long,
         prefix: List<Item>,

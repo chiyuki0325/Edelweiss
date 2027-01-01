@@ -1,5 +1,6 @@
 package ink.chyk.edelweiss.llm
 
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.AgentHook
 import ink.chyk.edelweiss.agent.LlmCallDecision
 import ink.chyk.edelweiss.agent.LlmEventDecision
@@ -57,13 +58,32 @@ class ModelRequestsTest {
     }
 
     @Test
+    fun `a queued retry still identifies its request after another run reuses the step number`() = runBlocking {
+        val llm = model { flow {
+            emit(LlmEvent.Completed(LlmResult(listOf(inputMessage("assistant", "reply").toJson()), LlmUsage(), "stop")))
+        } }
+        val hook = object : AgentHook {
+            override suspend fun afterLlmCall(call: LlmCall, result: LlmResult, attempt: Int) =
+                if (attempt == 0) LlmCallDecision.Retry(call) else LlmCallDecision.Accept(result)
+        }
+        val retries = mutableListOf<AgentEvent.RequestRetried>()
+        newTestAgent("chat:a", llm, hooks = listOf(hook)).use { agent ->
+            agent.addEventListener { if (it is AgentEvent.RequestRetried) retries.add(it) }
+            repeat(2) { agent.runAndAwait() }
+        }
+        val first = retries.first()
+        val row = records.latest("chat:a", seq = first.seq, attempt = first.attempt, runId = first.runId, limit = 1).single()
+        assertEquals(records.latest("chat:a").last().id, row.id)
+    }
+
+    @Test
     fun `hook retries share a snapshot and retain only usage actually returned`() = runBlocking {
         var calls = 0
         val llm = model {
             flow {
                 val n = calls++
                 emit(LlmEvent.TextDelta("part"))
-                val usage = if (n == 1) LlmUsage(100, 10, 20, 60) else LlmUsage(120, 12)
+                val usage = if (n == 1) LlmUsage(100, 10, cacheReadTokens = 60) else LlmUsage(120, 12)
                 emit(LlmEvent.Completed(LlmResult(listOf(inputMessage("assistant", "reply").toJson()), usage, "stop")))
             }
         }
@@ -82,7 +102,6 @@ class ModelRequestsTest {
         assertNotNull(rows.map { it.runId }.distinct().single())
         assertNotNull(rows.map { it.seq }.distinct().single())
         assertNull(rows.first().inputTokens)
-        assertEquals(20L, rows[1].cacheCreationTokens)
         assertEquals("stop", rows.last().finishReason)
         val buckets = records.usage(0, Long.MAX_VALUE)
         assertEquals(3L, buckets.sumOf { it.calls })

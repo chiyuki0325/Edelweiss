@@ -1,6 +1,6 @@
 # 统一聊天模型
 
-描述平台转换后的事件、正文内容和附件，供事件归档和时间线投影使用。
+描述平台转换后的事件、正文内容和附件，供事件归档和观察时的投影使用。
 
 ## 事件不是消息快照
 
@@ -8,7 +8,7 @@
 
 chat ID包含平台前缀，例如`telegram:-100123`、`onebot:123`、`onebot:private:456`、`qqbot:group:xxx`和`qqbot:c2c:xxx`。消息ID保留平台原始字符串，结合chat ID定位消息。`receivedAt`在平台数据到达时记录，`occurredAt`表达平台事件时间，二者可能不同。
 
-会话把事件投影成[时间线条目](../timeline/README.md)。新增的外部普通消息以 `ChatNode.Message` 进入调度队列，节点的 `seq` 用于调度。
+新收到的外部普通消息以 `ChatNode.Message` 进入调度队列。观察时，[聊天投影](../observation/ChatProjection.kt)按归档事件 ID 处理增量，生成的聊天条目写入 Session。
 
 ## 正文和附件
 

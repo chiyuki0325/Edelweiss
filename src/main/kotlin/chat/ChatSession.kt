@@ -14,6 +14,7 @@ import ink.chyk.edelweiss.agent.AgentRegistry
 import ink.chyk.edelweiss.agent.AgentSpec
 import ink.chyk.edelweiss.agent.background.BackgroundTaskHeartbeatConfig
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
+import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
 import ink.chyk.edelweiss.agent.compaction.ForcedSummaryTool
 import ink.chyk.edelweiss.agent.subagent.MESSAGE_AGENT_TOOL_NAME
 import ink.chyk.edelweiss.agent.subagent.SubagentSpec
@@ -518,6 +519,25 @@ class ChatSession(
                 if (running.scheduler.isOffline) {
                     setOffline(running, offline = false)
                     running.notice(ONLINE_NOTICE)
+                }
+                true
+            }
+
+            "compact" -> {
+                if (!running.scheduler.isOffline) running.scope.launch {
+                    val notice = try {
+                        when (running.agent.compact { running.notice(COMPACT_START_NOTICE) }) {
+                            CompactionOutcome.COMPACTED -> COMPACT_DONE_NOTICE
+                            CompactionOutcome.NOTHING_TO_COMPACT -> COMPACT_NOTHING_NOTICE
+                            CompactionOutcome.BUSY -> COMPACT_BUSY_NOTICE
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        logger.warn("Manual compaction failed: chatId={}", chatId, error)
+                        COMPACT_FAILED_NOTICE
+                    }
+                    running.notice(notice)
                 }
                 true
             }

@@ -59,7 +59,7 @@ class ModelRequestLog(
         val row = record.copy(
             endedAt = end, status = outcome.name, finishReason = result?.finishReason,
             inputTokens = result?.usage?.inputTokens, outputTokens = result?.usage?.outputTokens,
-            cacheReadTokens = result?.usage?.cacheReadTokens, cacheCreationTokens = result?.usage?.cacheCreationTokens,
+            cacheReadTokens = result?.usage?.cacheReadTokens,
             error = failure,
         )
         write {
@@ -70,7 +70,6 @@ class ModelRequestLog(
                 it[inputTokens] = row.inputTokens
                 it[outputTokens] = row.outputTokens
                 it[cacheReadTokens] = row.cacheReadTokens
-                it[cacheCreationTokens] = row.cacheCreationTokens
                 it[error] = row.error?.let { detail -> Json.encodeToString(detail) }
             }
         }?.takeIf { it > 0 }?.let { onChange?.invoke(row) }

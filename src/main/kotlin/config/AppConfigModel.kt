@@ -556,9 +556,6 @@ data class ModelConfig(
     val effectiveContextWindowPercent: Int = 80,
 ) {
     init {
-        require(apiFormat == ModelApiFormat.RESPONSES) {
-            "模型 $model 仅支持 RESPONSES，请检查 apiFormat=$apiFormat 和端点配置"
-        }
         require(maxConcurrency == null || maxConcurrency > 0) {
             "maxConcurrency 必须为正整数"
         }

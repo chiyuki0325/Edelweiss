@@ -19,6 +19,6 @@
 
 应用为各模型配置绑定 `ModelRequestLog`。`LlmApi.execute` 在收集流时记录一次请求，普通推理、重试和上下文压缩都写入 `model_requests`。请求记录独立于 Session，失败的请求也能查询。请求明细不保存完整输入输出。
 
-`LlmUsage.inputTokens` 包含命中缓存和写入缓存的输入。`cacheReadTokens == null` 表示提供方没有上报缓存命中，不等同于命中 0；`cacheCreationTokens` 只记提供方明确上报的缓存写入。收到完整响应后重试，已经产生的用量仍计入统计。
+`LlmUsage.inputTokens` 包含命中缓存和写入缓存的输入。`cacheReadTokens == null` 表示提供方没有上报缓存命中，与命中 0 有区别。旧请求记录里的 `cacheCreationTokens` 仍可查询。收到完整响应后重试，已经产生的用量仍计入统计。
 
 协议细节见 [Responses](responses/README.md)，HTTP 分帧见 [transport](transport/README.md)。独立的 System One 判别式打分客户端见 [SystemOneClient.kt](SystemOneClient.kt)。

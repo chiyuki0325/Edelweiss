@@ -69,10 +69,10 @@ abstract class LlmApi(
                     result = event.result
                     val usage = event.result.usage
                     logger.info(
-                        "LLM response: model={} elapsedMs={} finishReason={} content={} inputTokens={} outputTokens={} cacheReadTokens={} cacheCreationTokens={}",
+                        "LLM response: model={} elapsedMs={} finishReason={} content={} inputTokens={} outputTokens={} cacheReadTokens={}",
                         config.model, elapsedMs(), event.result.finishReason,
                         event.result.output.joinToString(",") { it["type"].toString() },
-                        usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheCreationTokens,
+                        usage.inputTokens, usage.outputTokens, usage.cacheReadTokens,
                     )
                 }
             }
@@ -208,8 +208,6 @@ data class LlmUsage(
     /** 总输入 token，包含命中缓存的输入与写入缓存的输入。 */
     val inputTokens: Long = 0,
     val outputTokens: Long = 0,
-    /** 提供方明确上报的缓存写入输入；没上报时为 null。 */
-    val cacheCreationTokens: Long? = null,
     /** 提供方明确上报的缓存命中输入；没上报时为 null。 */
     val cacheReadTokens: Long? = null,
 )

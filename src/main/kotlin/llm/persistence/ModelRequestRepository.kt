@@ -133,6 +133,7 @@ class ModelRequestRepository(private val database: Database) {
         issuesOnly: Boolean = false,
         seq: Long? = null,
         attempt: Int? = null,
+        runId: String? = null,
     ): List<RequestRecord> = withContext(Dispatchers.IO) {
         transaction(database) {
             val query = Requests.selectAll()
@@ -141,6 +142,7 @@ class ModelRequestRepository(private val database: Database) {
             if (from != null) query.andWhere { Requests.startedAtNs greaterEq from.toEpochNanos() }
             if (until != null) query.andWhere { Requests.startedAtNs less until.toEpochNanos() }
             if (before != null) query.andWhere { Requests.id less before }
+            if (runId != null) query.andWhere { Requests.runId eq runId }
             if (seq != null) query.andWhere { Requests.seq eq seq }
             if (attempt != null) query.andWhere { Requests.attempt eq attempt }
             if (issuesOnly) query.andWhere { Requests.status inList listOf("FAILED", "RETRIED", "INTERRUPTED") }

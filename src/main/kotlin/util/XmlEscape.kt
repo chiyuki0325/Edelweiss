@@ -1,7 +1,7 @@
 package ink.chyk.edelweiss.util
 
 /**
- * 拼装交给模型的伪 XML（`<message>`、`<runtime-event>`、`<active-background-tasks>` 等）时用的转义。
+ * 拼装交给模型的伪 XML（`<message>`、`<runtime-event>` 等）时用的转义。
  *
  * 模型读的是文本，不做真正的 XML 解析，但尖括号和引号留在原文里会让它误判标签边界，
  * 所以这些字符统一转成实体。两种入口对应两种位置：

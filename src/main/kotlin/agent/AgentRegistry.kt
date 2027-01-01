@@ -32,7 +32,6 @@ import ink.chyk.edelweiss.agent.subagent.spawnAgentTool
 import ink.chyk.edelweiss.llm.LlmApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
@@ -227,7 +226,7 @@ class AgentRegistry(
         } else {
             null
         }
-        agent.attachSubagentSupport(resolvedMailboxStore.takeIf { parentMailbox != null || mailbox != null }, subagentManager, mailbox?.arrivals ?: emptyFlow())
+        agent.attachSubagentSupport(resolvedMailboxStore.takeIf { parentMailbox != null || mailbox != null }, subagentManager)
         val mailSource = agent.inbox?.let { store ->
             EventObservation(
                 name = "mailbox",
@@ -261,10 +260,11 @@ class AgentRegistry(
         } else {
             safeContextWindow(contextWindowTokens, llm.config.effectiveContextWindowPercent)
         }
+        val compactor = spec.compaction?.let { CompactionHook(agent, llm, it, inputLimit) }
         val hooks = buildList {
             addAll(spec.hooks(agent))
             if (parentMailbox != null) add(SubagentResultHook(agent.id, parentMailbox, spec.maxSteps))
-            spec.compaction?.let { add(CompactionHook(agent, llm, it, inputLimit)) }
+            compactor?.let { add(it) }
         }
         val loop = AgentLoop(
             session = session,
@@ -289,7 +289,7 @@ class AgentRegistry(
         )
 
         // getting everything together... Bang!
-        agent.assemble(session, loop, tools, backgroundTasks, runtimeEvents)
+        agent.assemble(session, loop, tools, backgroundTasks, runtimeEvents, compactor)
 
         agent.mountEvents(runtimeSource, backgroundSource, mailSource)
         return agent

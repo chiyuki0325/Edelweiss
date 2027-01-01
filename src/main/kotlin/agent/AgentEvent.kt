@@ -28,7 +28,7 @@ sealed interface AgentEvent {
     data class RequestFailed(
         val seq: Long, val attempt: Int, val error: String, val durationMs: Long, val cancelled: Boolean,
     ) : AgentEvent
-    data class RequestRetried(val seq: Long, val attempt: Int, val aborted: Boolean) : AgentEvent
+    data class RequestRetried(val runId: String, val seq: Long, val attempt: Int, val aborted: Boolean) : AgentEvent
 
     /** 通过校验、取得执行名额后才发出。后台工具跑完时，原来的 step 可能早已结束。 */
     data class ToolCallStarted(val seq: Long, val call: ResponseItem.FunctionCall) : AgentEvent {

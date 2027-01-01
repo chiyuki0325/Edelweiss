@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.agent.compaction.AgentCompactionSpec
+import ink.chyk.edelweiss.agent.compaction.CompactionOutcome
 import ink.chyk.edelweiss.agent.compaction.DestroyOnOverflowHook
 import ink.chyk.edelweiss.agent.session.ItemRenderer
 import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
@@ -42,6 +43,38 @@ class CompactionTest {
     private fun answer(text: String) = listOf(ResponseItem.Message("assistant", listOf(OutputText(text))).toJson())
     private fun note(text: String) = ModelItem.of(inputMessage("user", text))
     private val spec = AgentCompactionSpec(480, 100, instructionPrompt = { "SUMMARIZE" }, maxAttempts = 1)
+
+    @Test
+    fun `manual compaction bypasses the trigger and keeps new arrivals outside its cutoff`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val llm = scriptedLlm { _, call ->
+            assertContains(call.input.last().toString(), "SUMMARIZE")
+            started.complete(Unit)
+            release.await()
+            answer("summary")
+        }
+        registry(llm).use { registry ->
+            val agent = registry.getOrCreate("manual") {
+                AgentSpec("fake", "room", contextWindowTokens = 2000, compaction = spec.copy(maxContextTokens = 1500))
+            }
+            val first = agent.session.append(note("x".repeat(1200)))
+            val tail = agent.session.append(note("tail"))
+            assertTrue(agent.requests.snapshot().tokens < 1500)
+            withTimeout(5000) {
+                val manual = async { agent.compact() }
+                started.await()
+                assertEquals(CompactionOutcome.BUSY, agent.compact())
+                val later = agent.session.append(note("later"))
+                release.complete(Unit)
+                assertEquals(CompactionOutcome.COMPACTED, manual.await())
+                val context = agent.session.context("fake")
+                assertEquals(first.id, context.compaction?.through)
+                assertEquals(listOf(tail.id, later.id), context.tail.map { it.id })
+                assertEquals(CompactionOutcome.NOTHING_TO_COMPACT, agent.compact())
+            }
+        }
+    }
 
     @Test
     fun `only the accepted attempt calibrates the prefix and only new records add to it`() = runBlocking {
@@ -206,6 +239,7 @@ class CompactionTest {
             withTimeout(5000) {
                 assertEquals(RunEndReason.COMPLETED, agent.runAndAwait().reason)
                 started.await()
+                assertEquals(CompactionOutcome.BUSY, agent.compact())
                 val next = async { agent.runAndAwait() }
                 second.await()
                 assertFalse(next.isCompleted)

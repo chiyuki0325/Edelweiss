@@ -6,13 +6,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import kotlin.time.Instant
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.slf4j.LoggerFactory
 
 data class RuntimeEventArrived(
     val eventId: Long,
@@ -59,22 +55,10 @@ class RuntimeEventPublisher(
     private val clock: Clock = Clock.System,
     private val onArrival: (RuntimeEvent) -> Unit = {},
 ) {
-    private val logger = LoggerFactory.getLogger(javaClass)
-    private val _arrivals = MutableSharedFlow<RuntimeEvent>(extraBufferCapacity = 64)
-
-    /** 新运行时事件落盘后发出的热流（`replay = 0`）。 */
-    val arrivals: SharedFlow<RuntimeEvent> = _arrivals.asSharedFlow()
-
     internal suspend fun append(payload: RuntimeEventPayload, at: Instant = clock.now()): RuntimeEvent =
         store.insert(agentId, payload, at)
 
-    /** 通知唤醒源并广播事件。 */
-    internal fun notifyArrival(event: RuntimeEvent) {
-        onArrival(event)
-        if (!_arrivals.tryEmit(event)) {
-            logger.warn("Runtime event arrival dropped: agentId={} eventId={} type={}", agentId, event.id, event.type)
-        }
-    }
+    internal fun notifyArrival(event: RuntimeEvent) = onArrival(event)
 
     /** 完整投递一条运行时事件：落盘后通知调度器。 */
     suspend fun publish(payload: RuntimeEventPayload, at: Instant = clock.now()): RuntimeEvent {

@@ -33,9 +33,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -99,11 +96,6 @@ class BackgroundTaskManager(
     private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
     private val activeTasks = ConcurrentHashMap<Long, ManagedTask>()
     private val closed = AtomicBoolean(false)
-
-    private val _taskCompletions = MutableSharedFlow<BackgroundTaskRecord>(extraBufferCapacity = 64)
-
-    /** 本 Agent 后台任务进入终态时发出。订阅者随自身作用域取消即可。 */
-    val taskCompletions: SharedFlow<BackgroundTaskRecord> = _taskCompletions.asSharedFlow()
 
     /** 当前是否有后台任务在跑；[Agent.closeIfIdle] 据此拒绝淘汰仍有任务的 Agent。 */
     val hasActiveTasks: Boolean get() = activeTasks.isNotEmpty()
@@ -406,10 +398,6 @@ class BackgroundTaskManager(
                     "Background task finished: id={} agentId={} tool={} status={}",
                     managed.id, agentId, managed.toolName, status,
                 )
-                // 收尾协程处在 NonCancellable 中，不能等待热流订阅者
-                if (!_taskCompletions.tryEmit(record)) {
-                    logger.warn("Background task completion event dropped: agentId={} taskId={}", agentId, managed.id)
-                }
             } catch (error: Throwable) {
                 activeTasks.remove(managed.id)
                 logger.error(
