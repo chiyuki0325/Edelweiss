@@ -15,6 +15,7 @@ class Feed {
   status = '连接中'
   ready?: string
   private calls = new Map<string, RuntimeEvent>()
+  stepText = ''
   private taskCalls = new Map<number, RuntimeEvent>()
   previews: Record<string, ActivityPreview> = {}
   private activity = new Map<string, number>()
@@ -65,8 +66,7 @@ class Feed {
   }
   select(node?: Item) {
     this.send('unsubscribe', this.focus)
-    this.calls.clear()
-    this.taskCalls.clear()
+    this.resetWork()
     this.focus = node
     this.ready = undefined
     this.send('subscribe', node)
@@ -91,6 +91,7 @@ class Feed {
         if (stopped) return
         this.ready = undefined
         this.previews = {}
+        this.resetWork()
         window.dispatchEvent(new Event('inspector-disconnected'))
         this.status = '重新连接中'
         this.change()
@@ -107,15 +108,36 @@ class Feed {
   taskCall(id: number) {
     return this.taskCalls.get(id)
   }
-  private trackCall(u: Update) {
+  private resetWork() {
+    this.stepText = ''
+    this.calls.clear()
+    this.taskCalls.clear()
+  }
+  runningCalls() {
+    return [...this.calls.values()]
+  }
+  private trackWork(u: Update) {
     const e = u.event
-    if (!e?.callId || !u.instanceId || u.instanceId !== this.focus?.instanceId) return
+    if (!e || !u.instanceId || u.instanceId !== this.focus?.instanceId) return
+    if (['runStarted', 'requestStarted', 'requestRetried', 'requestFailed', 'stepCompleted', 'runEnded'].includes(e.type)) {
+      this.stepText = ''
+      this.calls.clear()
+    }
+    const d = e.delta
+    if (d) {
+      const chunk = d.type === 'toolCallDelta'
+        ? (d.name ? '\n→ ' + d.name + ' ' : '') + (d.argumentsDelta ?? '')
+        : d.text ?? ''
+      this.stepText = (this.stepText + chunk).slice(-12000)
+    }
+    if (!e.callId) return
     const key = e.seq + ':' + e.callId
     if (e.type === 'toolCallStarted' && e.arguments != null) this.calls.set(key, e)
     if (e.type === 'toolCallEnded') this.calls.delete(key)
     if (e.type === 'taskStarted' && e.taskId != null) {
       const call = this.calls.get(key)
       if (call) this.taskCalls.set(e.taskId, call)
+      this.calls.delete(key)
     }
   }
   active(id: string) {
@@ -171,7 +193,7 @@ class Feed {
       this.change()
       return
     }
-    this.trackCall(u)
+    this.trackWork(u)
     if (u.agentId) {
       this.light('agent:' + u.agentId)
       if (u.event?.taskId) this.light('task:' + u.agentId + ':' + u.event.taskId)
@@ -256,6 +278,7 @@ const changes: Changes = {
     if (u.state) next.state = u.state
     if (u.records?.run && (!data.lastRun || u.records.run.id >= data.lastRun.id)) next.lastRun = u.records.run
     if (u.records && 'failure' in u.records) next.failure = u.records.failure ?? null
+    if (e?.type === 'runStarted' || e?.type === 'stepCompleted') next.lastRequestSeq = null
     if (e?.request) {
       next.attempt = e.request.attempt
       next.lastRequestSeq = e.request.seq
@@ -334,7 +357,6 @@ interface Result<T> {
   data?: T
   error?: string
 }
-export type PageResult<K extends Page> = Result<Pages[K]> & { reload: () => void }
 
 export function usePage<K extends Page>(node: Item, page: K, before?: number, enabled = true) {
   const [result, setResult] = useState<Result<Pages[K]>>({})
@@ -355,7 +377,7 @@ export function usePage<K extends Page>(node: Item, page: K, before?: number, en
     const off = feed.listen((u) => {
       if (before || u.event?.type === 'requestDelta') return
       if (!(page === 'mailbox' && u.parentId === key) && !relevant(node, u)) return
-      if (page === 'history' && ['requestStarted', 'toolCallStarted', 'stepCompleted', 'compactionCompleted', 'runEnded'].includes(u.event?.type ?? '')) {
+      if (page === 'history' && ['requestStarted', 'toolCallStarted', 'toolCallEnded', 'stepCompleted', 'compactionCompleted', 'runEnded'].includes(u.event?.type ?? '')) {
         refresh ??= window.setTimeout(() => setRetry((i) => i + 1), 250)
       }
       if (u.records?.unavailable && (page === 'info' || page === 'runs')) {

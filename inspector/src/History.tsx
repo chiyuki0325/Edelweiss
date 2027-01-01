@@ -27,98 +27,41 @@ export function Load<T>({
   return children(result.data)
 }
 
-//region 推理步骤
+//region 运行记录
 
-function StepOutput({ node }: { node: Item }) {
-  const [text, set] = useState('')
-  useEffect(() => {
-    set('')
-    let buffer = '',
-      frame = 0
-    const off = feed.listen((u) => {
-      const e = u.event
-      if (u.agentId !== node.key || !e) return
-      if (e.type === 'stepCompleted' || e.type === 'runEnded' || e.type === 'requestFailed') {
-        buffer = ''
-        set('')
-        return
-      }
-      const d = e.delta
-      if (e.type === 'requestStarted') {
-        buffer = '尝试 ' + ((e.attempt ?? 0) + 1) + '\n'
-      } else if (d) {
-        buffer +=
-          d.type === 'toolCallDelta'
-            ? '\n[' + d.index + '] ' + (d.name ?? '') + (d.argumentsDelta ?? '')
-            : (d.text ?? '')
-      } else if (e.type === 'toolCallStarted')
-        buffer += '\n→ ' + e.toolName + '  ' + e.callId + '\n' + JSON.stringify(e.arguments, null, 2) + '\n'
-      else if (e.type === 'toolCallEnded')
-        buffer +=
-          '\n← ' +
-          e.toolName +
-          '  ' +
-          e.callId +
-          '  ' +
-          e.durationMs +
-          ' ms\n' +
-          JSON.stringify(e.content ?? e.error, null, 2) +
-          '\n'
-      else return
-      if (!frame)
-        frame = requestAnimationFrame(() => {
-          frame = 0
-          buffer = buffer.slice(-60000)
-          set(buffer)
-        })
-    })
-    return () => {
-      off()
-      cancelAnimationFrame(frame)
-    }
-  }, [node.key, node.instanceId])
-  return text ? (
-    <Block name="实时输出">
-      <Code value={text.slice(-12000)} />
-    </Block>
-  ) : null
-}
-
-export function useHistory(node: Item) {
-  return { runs: usePage(node, 'runs') }
-}
-
-function ArchivedSteps({ node }: { node: Item }) {
-  const history = useHistory(node)
-  return <Steps node={node} history={history} />
-}
-
-export function Steps({ node, history }: { node: Item; history: ReturnType<typeof useHistory> }) {
-  const [pages, set] = useState<number[]>([])
-  const older = usePage(node, 'runs', pages.at(-1), pages.length > 0)
-  const result = pages.length ? older : history.runs
+export function RunHistory({ node, compact = false }: { node: Item; compact?: boolean }) {
+  const [pages, setPages] = useState<number[]>([])
+  const [expanded, setExpanded] = useState(!compact)
+  const result = usePage(node, 'runs', pages.at(-1))
   return (
-    <>
-      {!pages.length && <StepOutput node={node} />}
+    <Block
+      name="运行记录"
+      action={compact && (expanded || (result.data?.runs.length ?? 0) > 3) && (
+        <button className="link" onClick={() => {
+          setPages([])
+          setExpanded(!expanded)
+        }}>
+          {expanded ? '收起' : '查看全部'}
+        </button>
+      )}
+    >
       <Load result={result}>
         {(page) => (
           <>
-            <div className="block">
-              {page.runs.length ? (
-                page.runs.map((run) => <RunRow key={run.runId} run={run} />)
-              ) : (
-                <Empty>暂无运行记录</Empty>
-              )}
-            </div>
-            <Pager
-              page={pages.length + 1}
-              previous={pages.length ? () => set(pages.slice(0, -1)) : undefined}
-              next={page.nextBefore ? () => set([...pages, page.nextBefore!]) : undefined}
-            />
+            {page.runs.length ? (
+              (expanded ? page.runs : page.runs.slice(0, 3)).map((run) => <RunRow key={run.runId} run={run} />)
+            ) : <Empty>暂无运行记录</Empty>}
+            {expanded && (pages.length > 0 || page.nextBefore != null) && (
+              <Pager
+                page={pages.length + 1}
+                previous={pages.length ? () => setPages(pages.slice(0, -1)) : undefined}
+                next={page.nextBefore ? () => setPages([...pages, page.nextBefore!]) : undefined}
+              />
+            )}
           </>
         )}
       </Load>
-    </>
+    </Block>
   )
 }
 
@@ -358,11 +301,11 @@ export function Mailbox({ node, pick }: { node: Item; pick: (id: string) => void
     return (
       <>
         <Button onClick={() => set(undefined)}>返回信箱</Button>
-        <h3>{archive.id} · {archive.history ? '会话历史' : '活动轨迹'}</h3>
+        <h3>{archive.id}{archive.history && ' · 会话历史'}</h3>
         {archive.history ? (
           <SessionHistory key={archive.id} node={{ ...node, key: archive.id }} />
         ) : (
-          <ArchivedSteps key={archive.id} node={{ ...node, key: archive.id }} />
+          <RunHistory key={archive.id} node={{ ...node, key: archive.id }} />
         )}
       </>
     )
@@ -380,7 +323,7 @@ export function Mailbox({ node, pick }: { node: Item; pick: (id: string) => void
                       会话历史
                     </button>{' '}
                     <button className="link" onClick={() => set({ id, history: false })}>
-                      活动轨迹
+                      运行记录
                     </button>
                     {graph.nodes.some((n) => n.id === 'agent:' + id) && (
                       <button className="link" onClick={() => pick('agent:' + id)}>

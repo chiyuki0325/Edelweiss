@@ -112,3 +112,48 @@
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
+
+.live-work {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 36%;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.live-heading {
+  flex: none;
+  padding: 5px clamp(12px, 2.3vw, 32px);
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+.live-heading strong {
+  color: var(--accent);
+}
+.live-body {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-inline: clamp(12px, 2.3vw, 32px);
+}
+.live-body > * + * {
+  border-top: 1px solid var(--hair);
+}
+.live-body > .fold > summary {
+  padding: 6px 0;
+  min-height: 34px;
+}
+.live-preview,
+.live-text {
+  margin: 0;
+  padding: 8px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.55 var(--mono);
+  max-height: 16vh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.overview .block .pager {
+  padding: 12px 0;
+}
