@@ -71,6 +71,17 @@ AgentRegistry ── Agent ── Session ─┬─ InMemorySession
 
 平台启动后，主聊天从各自的观察游标恢复未接收的后台任务完成通知和信件。离线状态仍阻止运行。子代理在被加载时恢复自己的通知。旧的后台任务心跳等到下次观察时接收，不会单独唤醒 agent。
 
+## 历史导出
+
+主聊天和子代理可以调用 `export_history` 导出自己的 Session。每次导出只处理开始时已有的条目，包含压缩前的历史，跳过独立的 reasoning 条目。工具返回目录、文件数和已处理到的 Session ID。
+
+```text
+session_entries → JSONL → 工作区的 sessions/<agent_id>/<分片起始 ID>.jsonl
+session_exports → 校验 → 复用已有文件或重新导出对应分片
+```
+
+每片覆盖 10,000 个连续的 ID。ID 可以不连续，没有可导出内容的分片不生成文件。修改工作区文件不会改变 SQLite 中的经历。下次导出会重新校验，修复被修改或删除的分片，并移除不属于当前导出清单的数字分片。
+
 ## 运行记录
 
 `agent_runs`、`agent_errors` 和 `model_requests` 独立记录运行、错误与请求用量。

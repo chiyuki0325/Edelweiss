@@ -40,6 +40,8 @@ class SqliteSession(
     override val agentId: String,
     private val database: Database,
 ) : Session {
+    internal val exports = SessionExports(agentId, database)
+
     private suspend fun <T> inTransaction(block: () -> T): T = withContext(Dispatchers.IO) {
         transaction(database) { block() }
     }

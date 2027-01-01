@@ -647,11 +647,13 @@ data class RuntimeConfig(
     val readFile: List<String> = DEFAULT_READ_FILE,
     val writeFile: List<String> = DEFAULT_WRITE_FILE,
     val scratchpad: String = DEFAULT_SCRATCHPAD,
+    val sessions: String = "./sessions",
 ) {
     init {
         require(shell.isNotEmpty() && shell.all { it.isNotBlank() }) { "runtime.shell不能为空" }
         require(readFile.isNotEmpty() && readFile.all { it.isNotBlank() }) { "runtime.readFile不能为空" }
         require(writeFile.isNotEmpty() && writeFile.all { it.isNotBlank() }) { "runtime.writeFile不能为空" }
+        require(sessions.isNotBlank()) { "runtime.sessions 不能为空" }
         require(scratchpad.isNotBlank()) { "runtime.scratchpad不能为空" }
     }
 

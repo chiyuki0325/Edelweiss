@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -145,6 +146,12 @@ class WorkspaceRuntime(
         path: String,
         bytes: ByteArray,
         timeout: Duration = DEFAULT_IO_TIMEOUT,
+    ) = writeFile(path, timeout) { it.write(bytes) }
+
+    internal suspend fun writeFile(
+        path: String,
+        timeout: Duration = DEFAULT_IO_TIMEOUT,
+        write: (OutputStream) -> Unit,
     ) {
         require(path.isNotBlank()) { "Workspace file path must not be blank" }
         require(timeout.isPositive()) { "writeFile timeout must be positive" }
@@ -161,7 +168,7 @@ class WorkspaceRuntime(
                     val writeResult = withTimeoutOrNull(timeout) {
                         runInterruptible {
                             process.outputStream.use { out ->
-                                out.write(bytes)
+                                write(out)
                                 out.flush()
                             }
                             process.waitFor()

@@ -33,6 +33,7 @@ import ink.chyk.edelweiss.media.MediaDescriber
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.WorkTool
 import ink.chyk.edelweiss.tools.bashTool
+import ink.chyk.edelweiss.tools.exportHistoryTool
 import ink.chyk.edelweiss.tools.web.DeepSeekLink
 import ink.chyk.edelweiss.tools.web.DeepSeekSearchProvider
 import ink.chyk.edelweiss.tools.web.HostSubstitutionLink
@@ -102,6 +103,7 @@ fun chatToolGroups(
     val instantView = session.adapter as? InstantViewAdapter
     val shared = buildList {
         add(bashTool(workspaceRuntime, outputLimiter, toolsConfig.maxOutputBytes))
+        add(exportHistoryTool(agent, workspaceRuntime))
         toolsConfig.webSearch?.let { add(webSearchTool(buildWebSearchProvider(it, webHttpClient))) }
         toolsConfig.webFetch?.let {
             add(webFetchTool(buildWebFetchLinks(it, webHttpClient, instantView, instantViewImages)))

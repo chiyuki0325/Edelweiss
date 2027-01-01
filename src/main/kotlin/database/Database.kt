@@ -17,6 +17,7 @@ import ink.chyk.edelweiss.database.tables.ModelRequestsTable
 import ink.chyk.edelweiss.database.tables.OneBotInboxTable
 import ink.chyk.edelweiss.database.tables.RuntimeEventsTable
 import ink.chyk.edelweiss.database.tables.SessionEntriesTable
+import ink.chyk.edelweiss.database.tables.SessionExportsTable
 import ink.chyk.edelweiss.database.tables.TelegramInstantViewImagesTable
 import java.sql.DriverManager
 import kotlin.io.path.Path
@@ -65,6 +66,7 @@ fun openDatabase(path: String): Database {
             AgentMessagesTable,
             RuntimeEventsTable,
             SessionEntriesTable,
+            SessionExportsTable,
             TelegramInstantViewImagesTable,
         )
         (connection.connection as java.sql.Connection).createStatement().use { it.execute("PRAGMA user_version = $SCHEMA_VERSION") }

@@ -412,7 +412,12 @@ chats:
 - **`shell`**：把要执行的命令字符串作为**最后一个参数**直接追加到数组末尾（不经额外 shell 拼接），合并采集 stdout/stderr。
 - **`readFile`**：把工作区文件路径作为**最后一个参数**追加，从 stdout 读取文件原始字节，退出码非 0 视为失败。
 - **`writeFile`**：把工作区文件路径作为**最后一个参数**追加，从 stdin 写入文件原始字节；命令本身需要按需创建父目录。
+- **`sessions`**：历史导出目录，默认是工作区里的 `./sessions`。每个 agent 使用独立的子目录，和 `scratchpad` 分开。
 - **`scratchpad`**：工作区内供 agent 存放临时文件和超长工具输出的目录路径，同时会作为 `{{ scratchpad }}` 传入系统提示词。
+
+`export_history` 在工作区用 Python 3 标准库校验并发布分片，沿用 `writeFile` 传入内容，无需 sudo。两个命令需要访问相同的目录。请将 `sessions` 留给导出工具使用。目录中的数字文件名（如 `0000000000000000.jsonl`）由工具管理。模型可在两次导出间修改缓存。
+
+共享工作区的 agent 可能通过 Shell 读取彼此导出的历史。需要隔离时，由部署者配置不同的工作区和文件访问权限。将 [reading-session](../skills/reading-session/SKILL.md) 放在工作区配置的 skill 根目录下即可提供格式说明。
 
 例如，将工作区指向一个已经运行中的 Docker 容器 `edelweiss-sandbox`：
 
