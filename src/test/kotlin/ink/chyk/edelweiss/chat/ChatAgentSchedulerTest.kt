@@ -66,7 +66,7 @@ class ChatAgentSchedulerTest {
     @TempDir lateinit var dir: Path
 
     @Test
-    fun `a late notification does not wake an observed event or reset the deadline`() {
+    fun `arrival before the deadline invalidates even a late output and observation clears the invalidation`() {
         var now = 1000L
         ChatWakeSource(debounce, now = { now }).use { source ->
             source.onMessage(ChatTrigger.Message(eventId = 11))
@@ -75,9 +75,11 @@ class ChatAgentSchedulerTest {
             assertEquals(WakeState.Idle, source.state.value)
             now = 2000
             source.onMessage(ChatTrigger.Message(eventId = 12))
-            assertTrue(source.shouldDiscard())
             now = 6001
-            assertFalse(source.shouldDiscard())
+            source.onMessage(ChatTrigger.Message(eventId = 13))
+            assertFalse(source.tryAcceptOutput(discardable = true))
+            source.observedThrough(12)
+            assertTrue(source.tryAcceptOutput(discardable = true))
         }
     }
 
@@ -139,7 +141,7 @@ class ChatAgentSchedulerTest {
         AgentRegistry(openDatabase(dir.resolve("chat.db").toString()), mapOf("fake" to llm)).use { registry ->
             var cursor = 0L
             val agent = registry.getOrCreate("chat") {
-                AgentSpec("fake", "chat", hooks = { listOf(StaleReplyHook(it, wake)) },
+                AgentSpec("fake", "chat", hooks = { listOf(StaleOutputHook(it, wake)) },
                     observe = {
                         val id = ++cursor
                         it.afterCommit { wake.observedThrough(id) }
@@ -179,15 +181,16 @@ class ChatAgentSchedulerTest {
     }
 
     @Test
-    fun `only attached chat sources can reject casual replies and assigned work remains valid`() = runBlocking {
+    fun `pending chat invalidates a silent decision before debounce ends unless detached or assigned`() = runBlocking {
         val agent = newTestAgent("chat", GatedLlm()).also { agents += it }
         val wake = ChatWakeSource(debounce.copy(initialDelayMs = 5000))
         val observation = ObservationSource { emptyList() }
         ChatAgentScheduler(agent, wake, observation).use { chat ->
-            val hook = StaleReplyHook(agent, wake, chat::chatActive)
-            val send = ResponseItem.FunctionCall("a", "send_message", "{}").toJson()
-            suspend fun decide() = hook.afterLlmCall(LlmCall(JsonArray(emptyList())), LlmResult(listOf(send)), 0)
+            val hook = StaleOutputHook(agent, wake, chat::chatActive)
+            val silent = ResponseItem.FunctionCall("a", "stay_silent", "{}").toJson()
+            suspend fun decide() = hook.afterLlmCall(LlmCall(JsonArray(emptyList())), LlmResult(listOf(silent)), 0)
             chat.onMessage(ChatTrigger.Message(eventId = 10))
+            assertTrue(wake.state.value is WakeState.Waiting)
             assertEquals(LlmCallDecision.Discard, decide())
             assertTrue(chat.control.unmountWakeSource("chat"))
             assertTrue(decide() is LlmCallDecision.Accept)

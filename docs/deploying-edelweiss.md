@@ -75,6 +75,8 @@ Edelweiss 的大部分配置项（数据库路径、媒体缓存、防抖、拟�
 
 模型调用仅支持 Responses API。升级前请逐项检查模型端点和 `extraBody`。旧配置省略 `apiFormat` 时默认走 Chat Completions，升级后会请求 `apiBaseUrl` 下的 `/responses`。
 
+升级时请从聊天配置和共享配置档中删除 `interruptInFlight`。旧键会触发严格配置校验。新消息使输出失效时，模型请求仍会执行到结束。
+
 在工作目录下创建 `config.yaml`：
 
 ```yaml

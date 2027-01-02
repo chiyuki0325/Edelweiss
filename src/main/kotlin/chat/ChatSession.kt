@@ -207,8 +207,8 @@ class ChatSession(
                     trailingPrompt = { reasons, now -> renderPrimaryTrailingPrompt(prompts, reasons, now) },
                     renderWorkMetadata = ::renderChatWorkMetadata,
                     hooks = { owner ->
-                        listOf(AssignedWorkHook(owner), humanLikenessTracker, StaleReplyHook(owner, wake) {
-                            chatConfig.interruptInFlight && scheduler?.chatActive() == true
+                        listOf(AssignedWorkHook(owner), humanLikenessTracker, StaleOutputHook(owner, wake) {
+                            scheduler?.chatActive() == true
                         })
                     },
                     model = chatConfig.model,

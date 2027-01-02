@@ -55,7 +55,8 @@ class ChatWakeSource(
     private val status = MutableStateFlow<WakeState>(WakeState.Idle)
     override val state: StateFlow<WakeState> get() = status
     private var committedCursor = 0L
-    private val pending = TreeMap<Long, ChatTrigger.Message>()
+    private data class Pending(val trigger: ChatTrigger.Message, val invalidatesOutput: Boolean)
+    private val pending = TreeMap<Long, Pending>()
     private var debounced = false
     private var deadline: Long? = null
     private var lastTyping: Long? = null
@@ -66,18 +67,21 @@ class ChatWakeSource(
     @Synchronized
     fun onMessage(trigger: ChatTrigger.Message): Boolean {
         if (closed || trigger.eventId <= committedCursor) return false
-        if (pending.putIfAbsent(trigger.eventId, trigger) != null) return false
-        if (deadline == null) deadline = now() + debounce.maxDelayMs
+        if (trigger.eventId in pending) return false
+        val arrived = now()
+        val until = deadline ?: (arrived + debounce.maxDelayMs).also { deadline = it }
+        // 按消息到达时的防抖上限判定，模型返回得晚也不会让过时的输出重新生效。
+        pending[trigger.eventId] = Pending(trigger, trigger.immediate || arrived < until)
         if (!offline || trigger.immediate || status.value is WakeState.Ready) refresh(extend = pending.size > 1)
         return true
     }
 
     private fun reason(): ChatTrigger.Message = ChatTrigger.Message(
         eventId = pending.lastKey(),
-        isMentioned = pending.values.any { it.isMentioned },
-        isReplied = pending.values.any { it.isReplied },
-        isAssociatedChannelPost = pending.values.any { it.isAssociatedChannelPost },
-        isReplyToOther = pending.values.any { it.isReplyToOther },
+        isMentioned = pending.values.any { it.trigger.isMentioned },
+        isReplied = pending.values.any { it.trigger.isReplied },
+        isAssociatedChannelPost = pending.values.any { it.trigger.isAssociatedChannelPost },
+        isReplyToOther = pending.values.any { it.trigger.isReplyToOther },
     )
 
     private fun refresh(extend: Boolean) {
@@ -117,12 +121,10 @@ class ChatWakeSource(
     }
 
     @Synchronized
-    internal fun shouldDiscard(): Boolean =
-        !closed && pending.isNotEmpty() && (deadline?.let { now() < it } == true)
-
-    @Synchronized
-    internal fun accepted() {
+    internal fun tryAcceptOutput(discardable: Boolean): Boolean {
+        if (discardable && pending.values.any { it.invalidatesOutput }) return false
         deadline = if (pending.isEmpty()) null else now() + debounce.maxDelayMs
+        return true
     }
 
     @Synchronized

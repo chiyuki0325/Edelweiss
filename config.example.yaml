@@ -111,9 +111,6 @@ chats:
 
       eventQueueCapacity: 256
 
-      # 收到新消息时允许丢弃过时的闲聊回复，推理请求照常完成。
-      interruptInFlight: true
-
       # 入站消息防抖（单位毫秒）
       debounce:
         initialDelayMs: 5_000

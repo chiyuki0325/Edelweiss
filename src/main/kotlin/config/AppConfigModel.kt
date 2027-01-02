@@ -140,8 +140,6 @@ data class ChatConfig(
     val skills: SkillsConfig = SkillsConfig(),
     // 按新增外部消息的条数限制调度队列。队列满时记录错误，消息已保存在历史中。
     val eventQueueCapacity: Int = 256,
-    /** 新消息使待发送的闲聊回复过时时，在模型返回后放弃这批输出。 */
-    val interruptInFlight: Boolean = true,
     /** 入站消息防抖配置，控制新消息到达与对方正在输入时的等待窗口。 */
     val debounce: DebounceConfig = DebounceConfig(),
     /**
