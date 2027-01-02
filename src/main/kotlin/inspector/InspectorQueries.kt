@@ -34,6 +34,7 @@ internal data class Node(
     val debounceWindow: ChatAgentScheduler.DebounceWindow? = null,
     val failure: String? = null,
     val modelName: String? = null,
+    val identityName: String? = null,
     val compacting: Boolean? = null,
     val connectedAtMs: Long? = null,
     val sessionCount: Int? = null,
@@ -124,19 +125,20 @@ internal class InspectorQueries(private val app: EdelweissApp) {
         val failures = app.modelRequests.lastFailures(agents.keys)
         val runFailures = app.agentRuns.lastFailureTypes(agents.keys)
         for ((id, agent) in agents) {
+            val chat = sessions[agent.chatId]
             val failure = failures[id]
             nodes += Node(
                 "agent:$id", "agent", id, agent.kind.name, agent.state.value.name, agent.instanceId,
                 chatId = agent.chatId,
                 compacting = agent.isCompacting,
                 modelName = app.config.models[agent.model]?.model ?: agent.model,
+                identityName = chat?.takeIf { it.agent === agent }?.chatConfig?.identityName,
                 failure = runFailures[id] ?: failure?.let { row ->
                     row.error?.let { it.status?.let { code -> "HTTP $code" } ?: it.type.substringAfterLast('.') }
                         ?: row.status
                 },
             )
             val parent = agent.parentMailbox?.ownerId
-            val chat = sessions[agent.chatId]
             if (parent != null && parent in agents) {
                 edges += Edge("agent:$parent", "agent:$id", "child")
             } else if (chat != null) {

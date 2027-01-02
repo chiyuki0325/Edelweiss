@@ -10,6 +10,7 @@ export interface Item {
   instanceId: string | null
   taskId: number | null
   modelName?: string | null
+  identityName?: string | null
   compacting?: boolean | null
   connectedAtMs?: number | null
   sessionCount?: number | null

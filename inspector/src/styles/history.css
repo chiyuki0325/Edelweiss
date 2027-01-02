@@ -98,19 +98,37 @@
   min-width: 0;
   flex: 1;
 }
-.entry-id {
+.session-entries > .fold > summary {
+  padding: 11px 20px;
+  gap: 12px;
+}
+.session-entries > .fold > summary > svg:first-child {
   color: var(--accent);
+  font-size: 19px;
+}
+.entry-title > :not(:first-child) {
+  margin-inline-start: 10px;
+}
+.entry-stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: end;
   font-variant-numeric: tabular-nums;
-  margin-right: 10px;
+}
+.entry-stamp time {
+  color: var(--colorNeutralForeground1);
+}
+[data-selected-entry] {
+  background: var(--accent-soft);
+  outline: 3px solid var(--accent-soft);
+  border-radius: 2px;
+  scroll-margin-block: 80px;
 }
 .entry-meta {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12px;
   flex-wrap: wrap;
-}
-.session-entries .fold > summary > small {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
 }
 
 .live-work {
@@ -156,4 +174,29 @@
 }
 .overview .block .pager {
   padding: 12px 0;
+}
+
+.session-entries .call-preview .tool-label {
+  max-width: max(36%, min(140px, 55%));
+}
+.session-entries > .activity > summary {
+  padding-inline: 20px;
+}
+.session-entries .activity-author,
+.session-entries .silent > summary {
+  gap: 12px;
+}
+.activity-author {
+  font-size: 13px;
+}
+.activity-author > svg:first-child {
+  color: var(--accent);
+  font-size: 19px;
+}
+.activity-author > b {
+  max-width: 50%;
+}
+.session-entries .activity .caret {
+  color: var(--muted);
+  font-size: 15px;
 }

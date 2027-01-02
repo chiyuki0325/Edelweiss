@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDownRegular, ChevronUpRegular } from '@fluentui/react-icons'
+import { BotRegular, ChevronDownRegular, ChevronUpRegular } from '@fluentui/react-icons'
 import { TaskRow } from './Activity'
 import { Load } from './History'
 import { feed, useFeed, usePage } from './live'
@@ -58,7 +58,7 @@ export function LiveWork({ node }: { node: Item }) {
     active && stateName(state),
     compacting && '压缩中',
     tasks.length > 0 && tasks.length + ' 个后台任务',
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('、')
   return (
     <section className="live-work" aria-label="正在进行">
       <div className="row live-heading">
@@ -71,7 +71,11 @@ export function LiveWork({ node }: { node: Item }) {
       {expanded && (
         <div className="live-body">
           {active && info?.lastRequestSeq != null && (
-            <Fold title={info.modelName || info.model} tag={<small>第 {info.lastRequestSeq} 步 · 尝试 {(info.attempt ?? 0) + 1}</small>}>
+            <Fold
+              icon={<BotRegular />}
+              title={info.modelName || info.model}
+              tag={<small>第 {info.lastRequestSeq} 步{info.attempt ? '（第 ' + (info.attempt + 1) + ' 次尝试）' : ''}</small>}
+            >
               <CurrentRequest node={node} />
             </Fold>
           )}

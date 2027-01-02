@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { DocumentTextRegular, MailRegular, WrenchRegular } from '@fluentui/react-icons'
+import {
+  ArrowReplyRegular, ChatRegular, ChatSettingsRegular, DeleteRegular, DocumentTextRegular,
+  EditRegular, EmojiRegular, MailRegular, PersonRegular, TextCollapseRegular, WrenchRegular,
+} from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
-import { time, type Item, type SessionEntry } from './protocol'
+import { time, title, type Item, type SessionEntry } from './protocol'
+import { groupSessionEntries } from './sessionGroups'
 import { RunRow } from './Runs'
-import { TaskRow } from './Activity'
+import { ActivityRow, itemText, TaskRow } from './Activity'
 import { MessageText } from './MessageContent'
 import { RenderedMessage } from './Conversation'
 import { feed, useFeed, usePage } from './live'
@@ -78,21 +82,24 @@ const entryNames: Record<string, string> = {
   message_edited: '编辑消息',
   reaction_added: '表情回应',
   chat_renamed: '群名变更',
-  reasoning: '推理',
-  function_call: '工具调用',
   function_call_output: '工具结果',
   compacted: '上下文压缩',
 }
 
-function itemText(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (Array.isArray(value)) return value.map(itemText).join('')
-  if (!value || typeof value !== 'object') return ''
-  const part = value as Record<string, unknown>
-  return itemText(part.text ?? part.refusal ?? part.description ?? part.content)
+const entryIcons: Record<string, typeof ChatRegular> = {
+  meta: ChatSettingsRegular,
+  chat_renamed: ChatSettingsRegular,
+  user_profile: PersonRegular,
+  user_updated: PersonRegular,
+  message: ChatRegular,
+  message_deleted: DeleteRegular,
+  message_edited: EditRegular,
+  reaction_added: EmojiRegular,
+  function_call_output: ArrowReplyRegular,
+  compacted: TextCollapseRegular,
 }
 
-function EntryRow({ entry, jump }: { entry: SessionEntry; jump: (id: number) => void }) {
+function EntryRow({ entry, jump, open }: { entry: SessionEntry; open: boolean; jump: (id: number) => void }) {
   const { id, type, itemType, sourceModel, payload: p } = entry
   const kind = itemType ?? type
   const compacted = type === 'compacted'
@@ -102,19 +109,34 @@ function EntryRow({ entry, jump }: { entry: SessionEntry; jump: (id: number) => 
     : ''
   const name = itemText(p.sender ?? p.name ?? p.role ?? p.actor ?? p.chat_name ?? p.uid)
   const messageId = type === 'chat_item' ? itemText(p.id ?? p.message_id) : ''
-  const detail = compacted ? '覆盖至 #' + through : name || itemText(p.call_id)
+  const Icon = entryIcons[kind] ?? DocumentTextRegular
+  const label = entryNames[kind] ?? kind
   const text = summary || itemText(p.text ?? p.content ?? p.output ?? p.arguments ?? p.summary ?? p.emoji ?? p.to)
   const at = typeof p.time === 'string' ? p.time : undefined
+  const title = kind === 'message' && name ? name : label
   return (
     <Fold
-      title={<><span className="entry-id">#{id}</span>{entryNames[kind] ?? kind}{detail && ' · ' + detail}</>}
-      sub={text.slice(0, 240).replace(/\s+/g, ' ') || sourceModel || type}
-      tag={at ? <small title={at}>{time(at)}</small> : undefined}
+      open={open}
+      icon={<Icon />}
+      title={
+        <span className="entry-title" data-selected-entry={open || undefined}>
+          <b>{title}</b>
+          {compacted && <small>覆盖至 #{through}</small>}
+          {name && name !== title && <small>{name}</small>}
+        </span>
+      }
+      sub={text.slice(0, 240).replace(/\s+/g, ' ')}
+      tag={
+        <small className="entry-stamp">
+          {at && <time title={at}>{time(at)}</time>}
+          <span>#{id}</span>
+        </small>
+      }
     >
       <div className="row entry-meta">
         <span>{[type, itemType, sourceModel].filter(Boolean).join(' / ')}</span>
         {messageId && <span>消息 #{messageId}</span>}
-        {kind === 'function_call' && <span>{itemText(p.call_id)}</span>}
+        {itemText(p.call_id) && <span>{itemText(p.call_id)}</span>}
         {compacted && <button className="link" onClick={() => jump(through)}>查看切点 #{through}</button>}
       </div>
       {text && <Code value={text} />}
@@ -124,17 +146,25 @@ function EntryRow({ entry, jump }: { entry: SessionEntry; jump: (id: number) => 
 }
 
 export function SessionHistory({ node }: { node: Item }) {
-  const [pages, setPages] = useState<number[]>([])
+  const [pages, setPages] = useState<{ before?: number; focus?: number }[]>([])
   const [target, setTarget] = useState('')
-  const before = pages.at(-1)
+  const { before, focus } = pages.at(-1) ?? {}
   const result = usePage(node, 'history', before)
+  const author = node.label === 'SUBAGENT' ? node.key.split('/').at(-1)! : node.identityName || title(node)
   const toolbar = useRef<HTMLFormElement>(null)
   const valid = /^[1-9]\d*$/.test(target) && Number.isSafeInteger(Number(target) + 1)
   useLayoutEffect(() => {
     toolbar.current?.closest('.panel-body')?.scrollTo(0, 0)
-  }, [before])
+  }, [pages])
+  const loaded = result.data != null
+  useLayoutEffect(() => {
+    if (loaded && focus) {
+      toolbar.current?.closest('.panel-body')?.querySelector('[data-selected-entry]')?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [pages, loaded, focus])
   function jump(id: number) {
-    setPages([...pages, id + 1])
+    const onPage = result.data?.entries.some((entry) => entry.id === id)
+    setPages([...pages, { before: onPage ? before : id + 1, focus: id }])
     setTarget('')
   }
   return (
@@ -152,24 +182,37 @@ export function SessionHistory({ node }: { node: Item }) {
         <Button type="submit" size="small" disabled={!valid}>
           定位
         </Button>
-        <Button type="button" size="small" onClick={() => before ? setPages([]) : result.reload()}>
-          {before ? '回到最新' : '刷新'}
+        <Button type="button" size="small" onClick={() => pages.length ? setPages([]) : result.reload()}>
+          {pages.length ? '回到最新' : '刷新'}
         </Button>
       </form>
       <Load result={result}>
         {({ entries, nextBefore }) => (
           <>
             <div className="row entry-nav">
-              <Button size="small" disabled={!before} onClick={() => setPages(pages.slice(0, -1))}>返回</Button>
+              <Button size="small" disabled={!pages.length} onClick={() => setPages(pages.slice(0, -1))}>返回</Button>
               <small>{entries.length ? '#' + entries[0].id + ' → #' + entries.at(-1)!.id : '无记录'}</small>
-              <Button size="small" disabled={!nextBefore} onClick={() => nextBefore && setPages([...pages, nextBefore])}>更早</Button>
+              <Button size="small" disabled={!nextBefore} onClick={() => nextBefore && setPages([...pages, { before: nextBefore }])}>更早</Button>
             </div>
             {entries.length ? (
-              <div className="block session-entries">
-                {entries.map((entry) => <EntryRow key={entry.id} entry={entry} jump={jump} />)}
+              <div className="block session-entries" key={pages.length}>
+                {groupSessionEntries(entries).map((group) => {
+                  if ('items' in group) {
+                    const selected = group.items.some((entry) => entry.id === focus)
+                    return (
+                      <ActivityRow
+                        key={group.items[0].id}
+                        group={group}
+                        author={author}
+                        focus={selected ? focus : undefined}
+                      />
+                    )
+                  }
+                  return <EntryRow key={group.id} entry={group} jump={jump} open={group.id === focus} />
+                })}
               </div>
             ) : <Empty>{before ? '此位置及之前没有记录' : '暂无会话记录'}</Empty>}
-            {nextBefore && <button className="link more" onClick={() => setPages([...pages, nextBefore])}>更早的记录</button>}
+            {nextBefore && <button className="link more" onClick={() => setPages([...pages, { before: nextBefore }])}>更早的记录</button>}
           </>
         )}
       </Load>
@@ -301,9 +344,9 @@ export function Mailbox({ node, pick }: { node: Item; pick: (id: string) => void
     return (
       <>
         <Button onClick={() => set(undefined)}>返回信箱</Button>
-        <h3>{archive.id}{archive.history && ' · 会话历史'}</h3>
+        <h3>{archive.id}{archive.history && <small> 会话历史</small>}</h3>
         {archive.history ? (
-          <SessionHistory key={archive.id} node={{ ...node, key: archive.id }} />
+          <SessionHistory key={archive.id} node={{ ...node, key: archive.id, label: 'SUBAGENT' }} />
         ) : (
           <RunHistory key={archive.id} node={{ ...node, key: archive.id }} />
         )}
