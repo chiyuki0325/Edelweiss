@@ -3,6 +3,7 @@ package ink.chyk.edelweiss.agent.persistence
 import ink.chyk.edelweiss.agent.subagent.AgentMailboxStore
 import ink.chyk.edelweiss.agent.subagent.AgentMessage
 import ink.chyk.edelweiss.agent.subagent.AgentMessageType
+import ink.chyk.edelweiss.agent.subagent.allocateChildId
 import ink.chyk.edelweiss.database.instantFromEpochNanos
 import ink.chyk.edelweiss.database.tables.AgentMessagesTable
 import ink.chyk.edelweiss.database.toEpochNanos
@@ -27,7 +28,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 /**
  * agent 消息表的 DB 访问层。
  *
- * 插入任务时在同一事务内把 `to_agent` 回填为 `sa-{主键}`，外面读不到占位值。
+ * 在写入任务信的同一事务内检查重名并回填完整 ID。
  */
 class AgentMessageRepository(
     private val database: Database,
@@ -72,6 +73,7 @@ class AgentMessageRepository(
         from: String,
         content: String,
         metadata: JsonObject,
+        localId: String?,
     ): AgentMessage = withContext(Dispatchers.IO) {
         val at = clock.now()
         transaction(database) {
@@ -84,7 +86,12 @@ class AgentMessageRepository(
                 it[AgentMessagesTable.content] = content
                 it[AgentMessagesTable.atNs] = atNs
             }[AgentMessagesTable.id]
-            val childId = "sa-$rowId"
+            val childId = allocateChildId(from, localId, rowId) { target ->
+                AgentMessagesTable.select(AgentMessagesTable.id)
+                    .where { AgentMessagesTable.toAgent eq target }
+                    .andWhere { AgentMessagesTable.type eq AgentMessageType.TASK.wireName }
+                    .limit(1).any()
+            }
             val updated = AgentMessagesTable.update({ AgentMessagesTable.id eq rowId }) {
                 it[toAgent] = childId
             }

@@ -74,8 +74,8 @@ class SubagentManager internal constructor(
             return false
         }
 
-    /** 持有者名下的子代理 id；第一次调用时从库中读取。 */
-    suspend fun childIds(): Set<String> = mailbox.childIds()
+    /** 返回可用于投信的局部 ID。 */
+    suspend fun childIds(): Set<String> = mailbox.childIds().mapTo(mutableSetOf()) { localChildId(mailbox.ownerId, it) }
 
     /** 创建一个子代理并拉起第一轮，返回新子代理的 id。 */
     suspend fun spawn(
@@ -83,24 +83,26 @@ class SubagentManager internal constructor(
         context: String? = null,
         expectedOutput: String? = null,
         metadata: JsonObject = EMPTY_METADATA,
+        id: String? = null,
     ): String {
         require(task.isNotBlank()) { "task must not be blank" }
         checkOpen()
-        val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput), metadata)
+        val message = store.insertTask(mailbox.ownerId, renderTask(task, context, expectedOutput), metadata, localId = id)
         val childId = message.to
         mailbox.addChild(childId)
         deliver(childId, fresh = true) { agent ->
             agent.mailArrived(message)
             message
         }
-        return childId
+        return localChildId(mailbox.ownerId, childId)
     }
 
     /** 给持有者的某个子代理投一条消息并拉起它；返回已经写进表里的消息。 */
     suspend fun sendMessage(childId: String, content: String): AgentMessage {
         checkOpen()
-        require(childId in mailbox.childIds()) { "Unknown subagent: $childId" }
-        return deliver(childId, fresh = false) { agent ->
+        val target = mailbox.childIds().firstOrNull { localChildId(mailbox.ownerId, it) == childId }
+            ?: throw IllegalArgumentException("Unknown subagent: $childId")
+        return deliver(target, fresh = false) { agent ->
             agent.receive(mailbox.ownerId, AgentMessageType.MESSAGE, content)
         }
     }

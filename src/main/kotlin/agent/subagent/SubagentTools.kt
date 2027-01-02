@@ -17,6 +17,7 @@ const val MESSAGE_AGENT_TOOL_NAME = "message_agent"
 @Serializable
 private data class SpawnAgentArgs(
     val task: String,
+    val id: String? = null,
     val context: String? = null,
     @SerialName("expected_output")
     val expectedOutput: String? = null,
@@ -37,6 +38,12 @@ fun spawnAgentTool(manager: SubagentManager): AgentTool = typedTool(
     description = "Create a subagent to complete a task. Returns the new agent's id.",
     parameters = objectSchema {
         string(
+            name = "id",
+            description = "Local id unique among your subagents. Letters, digits, hyphens and underscores only. " +
+                "The names parent and sa-<digits> are reserved. Omit for an automatic id.",
+            minLength = 1,
+        )
+        string(
             name = "task",
             description = "The task for the subagent to complete.",
             required = true,
@@ -53,12 +60,13 @@ fun spawnAgentTool(manager: SubagentManager): AgentTool = typedTool(
     },
     validate = { args ->
         buildList {
+            args.id?.let(::localIdError)?.let { add(it) }
             if (args.task.isBlank()) add("task must not be blank")
         }
     },
     execute = { args, metadata ->
         try {
-            val childId = manager.spawn(args.task, args.context, args.expectedOutput, metadata)
+            val childId = manager.spawn(args.task, args.context, args.expectedOutput, metadata, id = args.id)
             ToolOutcome.json(
                 element = buildJsonObject { put("agent_id", childId) },
                 stillWorking = true,
@@ -78,7 +86,7 @@ fun messageAgentTool(agent: Agent): AgentTool = typedTool<MessageAgentArgs>(
     parameters = objectSchema {
         string(
             name = "to",
-            description = "`parent`, or the agent id of a subagent.",
+            description = "`parent`, or the local id of one of your direct subagents.",
             required = true,
             minLength = 1,
         )

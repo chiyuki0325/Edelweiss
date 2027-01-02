@@ -31,14 +31,32 @@ chats:
 
 持有者和子代理都使用持久化会话。子代理使用单独的 `subagent` 常驻池。达到深度上限的子代理仍可给父级写信。
 
+## 局部 ID
+
+每个持有者独立给直接子代理起名。两个群可以各自创建 `historian`，它们拥有不同的会话。父级给自己的子代理写信用局部 ID，子代理给父级写信用 `parent`。
+
+```text
+chat:room-a
+├── historian             → chat:room-a/historian
+│   └── reader            → chat:room-a/historian/reader
+└── sa-127                → sa-127
+    └── reader            → sa-127/reader
+chat:room-b
+└── historian             → chat:room-b/historian
+```
+
+`spawn_agent` 的可选参数 `id` 可以使用字母、数字、汉字、连字符和下划线，区分大小写。`parent` 和 `sa-数字` 为保留名称。省略时，系统沿用任务信主键生成 `sa-数字`。旧的自动编号仍可直接使用。
+
+同一持有者再次创建同名子代理会收到重名错误。要继续原任务，可以用 `message_agent` 给原来的局部 ID 写信。子代理被淘汰或进程重启后，管理器会按任务信中的完整 ID 重新加载它的会话。
+
 ## 派发和通信
 
 | 工具 | 接收方和参数 | 结果 |
 | --- | --- | --- |
-| `spawn_agent` | 用 `task` 说明任务，可附带 `context` 和 `expected_output`。主聊天还要提供 `task_basis` | 返回新建的 `agent_id` |
+| `spawn_agent` | 用 `task` 说明任务，可附带 `id`、`context` 和 `expected_output`。主聊天还要提供 `task_basis` | 返回局部 ID，例如 `{"agent_id":"historian"}` |
 | `message_agent` | `to` 填 `parent` 或自己的直接子代理 ID，`message` 填正文 | 成功后返回 `ok`，`still_working` 控制发送方是否要求继续运行 |
 
-创建时，信箱将第一封任务信写入 `agent_messages`，用该行的主键生成 `sa-<id>`。持有者给同一子代理追加任务时沿用这个 ID。子代理已被淘汰时，管理器先重新加载它。
+信箱在同一事务中检查重名并写入第一封任务信。`agent_messages`、Session 和 Inspector 使用完整 ID。来自 `historian` 的信在持有者的会话中显示为 `<agent-message from="historian" ...>`。
 
 每封信只有一位收件人。收件人的信箱按信件 ID 拉取增量，观察时将信件渲染为消息，和其他来源一起追加到 Session。双方独立压缩各自的会话。子代理的工具执行过程保留在它自己的会话中。
 

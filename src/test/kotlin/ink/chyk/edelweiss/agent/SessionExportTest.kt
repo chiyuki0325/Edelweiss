@@ -4,6 +4,7 @@ import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.config.RuntimeConfig
 import ink.chyk.edelweiss.database.openDatabase
+import ink.chyk.edelweiss.llm.LlmInputContent
 import ink.chyk.edelweiss.llm.responses.inputMessage
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
 import ink.chyk.edelweiss.tools.exportHistoryTool
@@ -27,6 +28,28 @@ import org.junit.jupiter.api.io.TempDir
 
 class SessionExportTest {
     @TempDir lateinit var dir: Path
+
+    @Test
+    fun `named descendants export to separate sibling folders even with long unicode ids`() = runBlocking {
+        val root = dir.resolve("sessions")
+        val workspace = WorkspaceRuntime(RuntimeConfig(sessions = root.toString()))
+        val llm = scriptedLlm { _, _ -> error("unexpected inference") }
+        AgentRegistry(openDatabase(dir.resolve("db").toString()), mapOf("fake" to llm)).use { registry ->
+            val ids = listOf("chat:a", "chat:a/reader", "chat:a%2Freader", "chat:a/reader/" + "史官".repeat(50))
+            val folders = ids.map { id ->
+                val agent = registry.getOrCreate(id) { AgentSpec("fake", "chat") }
+                agent.session.append(ModelItem.of(inputMessage("user", id)))
+                val result = exportHistoryTool(agent, workspace).execute(buildJsonObject {})
+                assertFalse(result.isError, result.toString())
+                val body = (result.content.single() as LlmInputContent.Text).text
+                val path = Path.of(Json.parseToJsonElement(body).jsonObject.getValue("path").jsonPrimitive.content)
+                assertEquals(root, path.parent)
+                assertEquals(1, path.toFile().listFiles()!!.size)
+                path
+            }
+            assertEquals(ids.size, folders.toSet().size)
+        }
+    }
 
     @Test
     fun `export repairs modified shards across restarts without exposing other histories or following links`() = runBlocking {

@@ -7,6 +7,7 @@ import ink.chyk.edelweiss.agent.tool.ToolExecutionLane
 import ink.chyk.edelweiss.agent.tool.ToolOutcome
 import ink.chyk.edelweiss.agent.tool.ToolRecoveryPolicy
 import ink.chyk.edelweiss.runtime.WorkspaceRuntime
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
@@ -40,10 +41,17 @@ private val script by lazy {
 
 private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
+// 每个会话独占一层目录，递归搜索持有者的导出时不会读到子代理的分片。
+private fun exportFolder(id: String): String {
+    require(id.isNotBlank() && id != "." && id != ".." && '\u0000' !in id)
+    val folder = id.replace("%", "%25").replace("/", "%2F")
+    if (folder.toByteArray().size <= 255) return folder
+    return "%H" + MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).toHexString()
+}
+
 private suspend fun exportHistory(session: SqliteSession, workspace: WorkspaceRuntime): ToolOutcome {
     val root = workspace.config.sessions.trimEnd('/').ifEmpty { "/" }
-    val agent = session.agentId
-    require(agent.isNotBlank() && agent != "." && agent != ".." && '/' !in agent && '\u0000' !in agent)
+    val agent = exportFolder(session.agentId)
     val path = root.trimEnd('/') + "/" + agent
     suspend fun command(action: String, args: JsonObjectBuilder.() -> Unit = {}): String {
         val json = buildJsonObject {

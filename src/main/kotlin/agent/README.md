@@ -76,9 +76,11 @@ AgentRegistry ── Agent ── Session ─┬─ InMemorySession
 主聊天和子代理可以调用 `export_history` 导出自己的 Session。每次导出只处理开始时已有的条目，包含压缩前的历史，跳过独立的 reasoning 条目。工具返回目录、文件数和已处理到的 Session ID。
 
 ```text
-session_entries → JSONL → 工作区的 sessions/<agent_id>/<分片起始 ID>.jsonl
+session_entries → JSONL → 工作区的 sessions/<目录名>/<分片起始 ID>.jsonl
 session_exports → 校验 → 复用已有文件或重新导出对应分片
 ```
+
+目录名取自完整 agent ID，其中 `%` 和 `/` 分别编码为 `%25` 和 `%2F`。超过 255 字节时使用 `%H` 加完整 ID 的 SHA-256。父子会话的导出目录彼此平级。
 
 每片覆盖 10,000 个连续的 ID。ID 可以不连续，没有可导出内容的分片不生成文件。修改工作区文件不会改变 SQLite 中的经历。下次导出会重新校验，修复被修改或删除的分片，并移除不属于当前导出清单的数字分片。
 

@@ -49,7 +49,7 @@ data class AgentMessage(
 
     /** 渲染成模型上下文里的一条 `<agent-message>` user 消息。 */
     fun render(renderMetadata: WorkMetadataRenderer, zone: ZoneId = ZoneId.systemDefault()): String {
-        val displayedFrom = if (isFromParent(parentId)) "parent" else from
+        val displayedFrom = if (isFromParent(parentId)) "parent" else localChildId(to, from)
         return buildString {
             append("<agent-message from=\"")
             append(escapeXmlAttr(displayedFrom))

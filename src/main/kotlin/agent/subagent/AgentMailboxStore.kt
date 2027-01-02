@@ -10,8 +10,13 @@ import kotlinx.serialization.json.JsonObject
 interface AgentMailboxStore {
     suspend fun insert(from: String, to: String, type: AgentMessageType, content: String): AgentMessage
 
-    /** 写 task 行：先插占位行拿到主键，回填 to_agent，同一事务；返回这封任务信。 */
-    suspend fun insertTask(from: String, content: String, metadata: JsonObject = EMPTY_METADATA): AgentMessage
+    /** 创建时在持有者名下登记局部 ID。省略时用任务信的主键分配 sa-数字。 */
+    suspend fun insertTask(
+        from: String,
+        content: String,
+        metadata: JsonObject = EMPTY_METADATA,
+        localId: String? = null,
+    ): AgentMessage
 
     /** 恢复指定收件人尚未压缩的来信。 */
     suspend fun load(agentId: String, after: Long): List<AgentMessage>
@@ -53,9 +58,12 @@ class InMemoryAgentMailboxStore(
         from: String,
         content: String,
         metadata: JsonObject,
+        localId: String?,
     ): AgentMessage = mutex.withLock {
         val id = nextId.incrementAndGet()
-        val childId = "sa-$id"
+        val childId = allocateChildId(from, localId, id) { target ->
+            messages.any { it.type == AgentMessageType.TASK && it.to == target }
+        }
         val message = AgentMessage(
             id = id,
             from = from,
