@@ -1,36 +1,20 @@
 import { useState, type ReactNode } from 'react'
-import { WrenchRegular } from '@fluentui/react-icons'
-import { AttachmentLabel, MessageLink, MessageText } from './MessageContent'
-import { Contents } from './Activity'
-import { isJson, JsonText } from './JsonText'
-import { Code, Fold, Raw } from './ui'
-import { contentText, time, type Attachment, type Content, type RequestData } from './protocol'
+import { AttachmentLabel, MessageText } from './MessageContent'
+import { Code } from './ui'
+import { time, type SessionEntry } from './protocol'
 
-
-//region 气泡和服务提示
-
-function Bubble({
-  name,
-  tag,
-  senderRole,
-  outgoing,
-  mail,
-  at,
-  messageId,
-  children,
-  details,
-}: {
+export function Bubble({ name, outgoing, model, at, id, messageId, focus, children, details }: {
   name: string
-  tag?: string
-  senderRole?: string | null
   outgoing?: boolean
-  mail?: boolean
+  model?: string | null
   at?: string
+  id: number
   messageId?: string
+  focus?: number
   children: ReactNode
   details: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(focus != null)
   return (
     <details
       className={'message-row' + (outgoing ? ' outgoing' : '')}
@@ -38,146 +22,103 @@ function Bubble({
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>
-        <div className={mail ? 'bubble agent-mail' : 'bubble'}>
+        <div className="bubble">
           <div className="bubble-meta">
             <span className="bubble-sender">
               <strong>{name}</strong>
-              {tag && (
-                <span className="sender-tag" data-role={senderRole}>
-                  {tag}
-                </span>
-              )}
+              {model && <small>{model}</small>}
             </span>
-            {(at || messageId) && (
-              <small>
-                {at && <time title={new Date(at).toLocaleString()}>{time(at)}</time>}
-                {messageId && <span title="消息 ID">#{messageId}</span>}
-              </small>
-            )}
+            <small>
+              {at && <time title={at}>{time(at)}</time>}
+              <span title="会话条目 ID" data-selected-entry={focus === id || undefined}>#{id}</span>
+            </small>
           </div>
           <div className="bubble-text">{children}</div>
         </div>
       </summary>
-      {open && <div className="bubble-details">{details}</div>}
+      {open && <div className="bubble-details">
+        {messageId && <small>消息 ID {messageId}</small>}
+        {details}
+      </div>}
     </details>
   )
 }
 
-function TextBlocks({ items, raw = false, files }: {
-  items: Content[]
-  raw?: boolean
-  files?: (Attachment | null)[]
-}) {
-  if (!raw && items.every((part) => part.type === 'text')) return <MessageText text={contentText(items)} />
-  return items.map((part, i) => {
-    const nested = part.children?.length ? <TextBlocks items={part.children} raw /> : part.text
+function text(value: unknown) {
+  return typeof value === 'string' ? value : ''
+}
+
+function body(p: Record<string, unknown>): ReactNode {
+  if (typeof p.text === 'string') return <MessageText text={p.text} />
+  if (!Array.isArray(p.content)) return null
+  return p.content.map((part, i) => {
+    if (typeof part === 'string') return <MessageText key={i} text={part} inline />
     switch (part.type) {
-      case 'text':
-        if (raw) return part.text
-        return <MessageText key={i} text={part.text} inline />
-      case 'command':
-        return (
-          <code key={i}>
-            /{part.name}
-            {part.target && '@' + part.target}
-          </code>
-        )
-      case 'pre':
-        return (
-          <pre key={i}>
-            {part.text && (/^jsonc?$/i.test(part.language ?? '') || isJson(part.text)) ? (
-              <JsonText text={part.text} />
-            ) : (
-              part.text
-            )}
-          </pre>
-        )
-      case 'code':
-        return <code key={i}>{part.text}</code>
-      case 'bold':
-        return <strong key={i}>{nested}</strong>
-      case 'italic':
-        return <em key={i}>{nested}</em>
-      case 'strikethrough':
-        return <del key={i}>{nested}</del>
-      case 'underline':
-        return <u key={i}>{nested}</u>
-      case 'blockquote':
-        return <blockquote key={i}>{nested}</blockquote>
-      case 'link':
-        return (
-          <MessageLink key={i} href={part.url}>
-            {nested || part.url}
-          </MessageLink>
-        )
-      case 'mention':
-        return (
-          <span className="chat-link" key={i} title={part.url}>
-            {nested || part.url}
-          </span>
-        )
       case 'link_preview':
-        return (
-          <blockquote key={i}>
-            {part.title || part.url}
-            {part.description && '\n' + part.description}
-          </blockquote>
-        )
-      case 'forward':
-        return part.messages?.map((m, j) => (
-          <blockquote key={i + '-' + j}>
-            <b>{m.senderName}</b>
-            {'\n'}
-            <TextBlocks items={m.content} />
-          </blockquote>
-        ))
-      case 'attachment_ref': {
-        const file = part.index != null && files?.[part.index]
-        return file ? <AttachmentLabel key={i} file={file} /> : '[Attachment]'
-      }
-      case 'image':
-        return <AttachmentLabel key={i} file={{ type: 'photo' }} />
+        return <blockquote key={i}><b>{part.title ?? part.site}</b>{part.text && '\n' + part.text}</blockquote>
+      case 'forwarded_messages':
+        return <div key={i}>{body(part)}</div>
+      case 'forwarded_message':
+        return <blockquote key={i}><b>{part.sender}</b>{body(part)}</blockquote>
+      case 'custom_emoji':
+        return <span key={i} title={part.pack}>{part.text || '[表情]'}</span>
       default:
-        return nested ?? part.altText ?? part.refusal ?? '[' + part.type + ']'
+        return <AttachmentLabel key={i} file={{ type: part.media_type ?? part.type, fileName: part.name, altText: part.text }} />
     }
   })
 }
 
+function notice(kind: string, p: Record<string, unknown>) {
+  const who = text(p.sender ?? p.actor)
+  const member = text(p.member)
+  switch (kind) {
+    case 'meta': return text(p.chat_name ?? p.chat_id)
+    case 'message': return '消息 #' + p.id + ' 不可用'
+    case 'message_deleted': return '消息 #' + p.id + ' 已撤回'
+    case 'reaction_added': return [who, '对 #' + p.message_id + ' 回应了', p.emoji, p.count && '×' + p.count].filter(Boolean).join(' ')
+    case 'user_profile': return [p.name ?? p.uid, p.username && '@' + p.username, p.tag, p.role].filter(Boolean).join('　')
+    case 'user_updated': return [p.to_name ?? p.from_name ?? p.uid, '更新了资料', p.to_tag, p.to_role].filter(Boolean).join(' ')
+    case 'chat_renamed': return who + ' 将群名改为 ' + p.to
+    case 'members_joined': return p.members + ' 加入了群聊'
+    case 'member_left': return member + ' 离开了群聊'
+    case 'member_muted': return member + ' 被禁言'
+    case 'member_unmuted': return member + ' 被解除禁言'
+    case 'chat_muted': return '开启全员禁言'
+    case 'chat_unmuted': return '解除全员禁言'
+    case 'member_role_changed': return member + ' 的角色变更为 ' + p.role
+    case 'chat_photo_changed': return who + ' 更新了群头像'
+    case 'chat_photo_deleted': return who + ' 移除了群头像'
+    case 'message_pinned': return who + ' 置顶了消息 #' + p.message_id
+    default: return kind
+  }
+}
 
-//endregion
-
-//region 结构化上下文
-
-export function RenderedMessage({ item }: { item: RequestData['rendered']['input'][number] }) {
-  if (item.type === 'function_call_output' || item.type === 'function_call') {
-    const call = item.type === 'function_call'
+export function ChatEntry({ entry, selected }: { entry: SessionEntry; selected: boolean }) {
+  const { id, payload: p } = entry
+  const kind = entry.itemType ?? entry.type
+  const [open, setOpen] = useState(selected)
+  const at = text(p.time)
+  if ((kind === 'message' || kind === 'message_edited') && !p.deleted) {
+    const reply = p.reply_to as { id: string; sender?: string; text?: string } | undefined
     return (
-      <div className="context-tool">
-        <Fold title={call ? item.name : '工具结果'} sub={item.call_id} icon={<WrenchRegular />}>
-          {call ? <JsonText text={item.arguments} /> :
-            typeof item.output === 'string' ? <Code value={item.output} /> : <Contents items={item.output} />}
-          <Raw value={item} />
-        </Fold>
-      </div>
+      <Bubble name={text(p.sender) || '消息'} outgoing={p.myself === true} at={at} id={id}
+        focus={selected ? id : undefined} messageId={text(p.id)} details={<Code value={entry} />}>
+        {!!p.forwarded_from && <small className="forward">转发自 {text(p.forwarded_from)}</small>}
+        {reply && <blockquote>
+          {reply.sender && <strong>{reply.sender}{'\n'}</strong>}
+          {reply.text || '回复 #' + reply.id}
+        </blockquote>}
+        {body(p)}
+        {kind === 'message_edited' && <small>已编辑</small>}
+      </Bubble>
     )
   }
-  if (item.type === 'reasoning')
-    return (
-      <Fold title="推理内容">
-        <Contents items={item.content ?? item.summary ?? []} />
-        <Raw value={item} />
-      </Fold>
-    )
-  if (item.type !== 'message') return <Raw value={item} />
-  const parts = item.content.map((part) => {
-    if (part.type === 'input_text' || part.type === 'output_text') return { ...part, type: 'text' }
-    if (part.type === 'input_image') return { ...part, type: 'image' }
-    return part
-  })
   return (
-    <Bubble name={item.role} outgoing={item.role === 'assistant'}
-      details={<><Contents items={parts} /><Raw value={item} /></>}>
-      <TextBlocks items={parts} raw />
-    </Bubble>
+    <details className="chat-notice" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary title={at} data-selected-entry={selected || undefined}>
+        {notice(kind, p)} <small>#{id}</small>
+      </summary>
+      {open && <Code value={entry} />}
+    </details>
   )
 }

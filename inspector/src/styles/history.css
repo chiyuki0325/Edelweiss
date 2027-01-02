@@ -21,83 +21,6 @@
   background: color-mix(in srgb, var(--muted) 30%, transparent);
 }
 
-.context-header,
-.context-prompt {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.context-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-}
-.context-header .context-prompt {
-  margin-bottom: 7px;
-}
-.prompt-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-}
-.prompt-toggle[aria-expanded='true'] svg {
-  transform: rotate(180deg);
-}
-.prompt-text {
-  white-space: pre-wrap;
-}
-.prompt-text.preview {
-  max-height: 3lh;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.app .context-users button {
-  text-align: left;
-  overflow-wrap: anywhere;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
-}
-.app .context-users button:hover,
-.app .context-users button[aria-expanded='true'] {
-  text-decoration-color: currentColor;
-}
-.context-header .context-id {
-  color: color-mix(in srgb, var(--muted) 75%, var(--soft));
-}
-.profile-info {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-}
-.context-options {
-  flex-wrap: wrap;
-}
-.context-options .fui-Select {
-  margin-inline-start: auto;
-}
-
-.prompt-text.preview .markdown {
-  line-height: inherit;
-}
-.app .prompt-text.preview .markdown :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6) {
-  margin-block: 0;
-  padding-block: 0;
-  font-size: inherit;
-  line-height: inherit;
-}
-.app .prompt-text .markdown :is(h1, h2, h3, h4, h5, h6, strong) {
-  color: inherit;
-}
-
-.entry-controls .fui-Input {
-  min-width: 0;
-  flex: 1;
-}
 .session-entries > .fold > summary {
   padding: 11px 20px;
   gap: 12px;
@@ -176,27 +99,88 @@
   padding: 12px 0;
 }
 
+.session-entries > .activity > summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: min(85%, 850px);
+  margin-inline-start: var(--agent-margin, auto);
+  padding: 9px 14px;
+  gap: 10px;
+  border-radius: 8px;
+}
+.session-entries .call-preview {
+  margin-top: 0;
+}
 .session-entries .call-preview .tool-label {
   max-width: max(36%, min(140px, 55%));
 }
-.session-entries > .activity > summary {
-  padding-inline: 20px;
-}
-.session-entries .activity-author,
-.session-entries .silent > summary {
-  gap: 12px;
-}
-.activity-author {
-  font-size: 13px;
-}
-.activity-author > svg:first-child {
+.session-entries > .activity > summary > svg:first-child {
   color: var(--accent);
   font-size: 19px;
-}
-.activity-author > b {
-  max-width: 50%;
 }
 .session-entries .activity .caret {
   color: var(--muted);
   font-size: 15px;
+}
+.session-entries > .activity:not(.silent) > summary,
+.session-entries > .activity > .fold-body,
+.session-entries > .fold {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.session-entries > .activity > summary:hover,
+.session-entries > .activity[open] > summary {
+  background: var(--hover);
+}
+.session-entries > .silent > summary {
+  padding: 4px 8px;
+}
+.session-entries > .activity > .fold-body {
+  max-width: min(96%, 960px);
+  margin-inline-start: var(--agent-margin, auto);
+  margin-top: 6px;
+}
+.session-entries .bubble-details,
+.session-entries .activity > .fold-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container conversation (max-width: 479px) {
+  .session-entries > .activity > summary {
+    max-width: 100%;
+  }
+}
+.panel-body:has(> .session-scroll) {
+  overflow: hidden;
+  padding-block: 0;
+}
+.panel-body > .session-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-inline: -4px;
+}
+.session-scroll > [data-virtuoso-scroller] {
+  scrollbar-width: thin;
+  overflow-anchor: none;
+}
+.session-entries {
+  padding: 6px 4px;
+}
+.session-scroll .session-latest,
+.session-scroll .session-retry {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+}
+.session-scroll .session-latest {
+  bottom: 12px;
+}
+.session-scroll .session-retry {
+  top: 12px;
 }

@@ -1,17 +1,17 @@
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowReplyRegular, ChatRegular, ChatSettingsRegular, DeleteRegular, DocumentTextRegular,
-  EditRegular, EmojiRegular, MailRegular, PersonRegular, TextCollapseRegular, WrenchRegular,
+  ArrowDownRegular, ArrowReplyRegular, ChatRegular, DocumentTextRegular, MailRegular, TextCollapseRegular, WrenchRegular,
 } from '@fluentui/react-icons'
-import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
-import { time, title, type Item, type SessionEntry } from './protocol'
+import { time, title, type Item, type Pages, type RequestData, type SessionEntry } from './protocol'
+import { ToolIcon } from './tools'
 import { groupSessionEntries } from './sessionGroups'
 import { RunRow } from './Runs'
 import { ActivityRow, itemText, TaskRow } from './Activity'
 import { MessageText } from './MessageContent'
-import { RenderedMessage } from './Conversation'
+import { ChatEntry } from './Conversation'
 import { feed, useFeed, usePage } from './live'
-import { Block, Button, Code, Empty, Fold, Input, Pager, Raw, Select, Spinner } from './ui'
+import { Block, Button, Code, Empty, Fold, Pager, Raw, ReasoningIcon, Spinner } from './ui'
 
 export function Load<T>({
   result,
@@ -74,27 +74,13 @@ export function RunHistory({ node, compact = false }: { node: Item; compact?: bo
 //region 会话历史
 
 const entryNames: Record<string, string> = {
-  meta: '聊天信息',
-  user_profile: '用户资料',
-  user_updated: '资料变更',
   message: '消息',
-  message_deleted: '撤回消息',
-  message_edited: '编辑消息',
-  reaction_added: '表情回应',
-  chat_renamed: '群名变更',
   function_call_output: '工具结果',
   compacted: '上下文压缩',
 }
 
 const entryIcons: Record<string, typeof ChatRegular> = {
-  meta: ChatSettingsRegular,
-  chat_renamed: ChatSettingsRegular,
-  user_profile: PersonRegular,
-  user_updated: PersonRegular,
   message: ChatRegular,
-  message_deleted: DeleteRegular,
-  message_edited: EditRegular,
-  reaction_added: EmojiRegular,
   function_call_output: ArrowReplyRegular,
   compacted: TextCollapseRegular,
 }
@@ -108,7 +94,6 @@ function EntryRow({ entry, jump, open }: { entry: SessionEntry; open: boolean; j
     ? p.replacement.map((r) => itemText(r.payload)).filter(Boolean).join('\n')
     : ''
   const name = itemText(p.sender ?? p.name ?? p.role ?? p.actor ?? p.chat_name ?? p.uid)
-  const messageId = type === 'chat_item' ? itemText(p.id ?? p.message_id) : ''
   const Icon = entryIcons[kind] ?? DocumentTextRegular
   const label = entryNames[kind] ?? kind
   const text = summary || itemText(p.text ?? p.content ?? p.output ?? p.arguments ?? p.summary ?? p.emoji ?? p.to)
@@ -135,7 +120,6 @@ function EntryRow({ entry, jump, open }: { entry: SessionEntry; open: boolean; j
     >
       <div className="row entry-meta">
         <span>{[type, itemType, sourceModel].filter(Boolean).join(' / ')}</span>
-        {messageId && <span>消息 #{messageId}</span>}
         {itemText(p.call_id) && <span>{itemText(p.call_id)}</span>}
         {compacted && <button className="link" onClick={() => jump(through)}>查看切点 #{through}</button>}
       </div>
@@ -145,78 +129,148 @@ function EntryRow({ entry, jump, open }: { entry: SessionEntry; open: boolean; j
   )
 }
 
-export function SessionHistory({ node }: { node: Item }) {
-  const [pages, setPages] = useState<{ before?: number; focus?: number }[]>([])
-  const [target, setTarget] = useState('')
-  const { before, focus } = pages.at(-1) ?? {}
-  const result = usePage(node, 'history', before)
-  const author = node.label === 'SUBAGENT' ? node.key.split('/').at(-1)! : node.identityName || title(node)
-  const toolbar = useRef<HTMLFormElement>(null)
-  const valid = /^[1-9]\d*$/.test(target) && Number.isSafeInteger(Number(target) + 1)
+const endGap = 24
+
+type HistoryPage = Pages['history']
+
+function timeline(page: HistoryPage, first = page.entries[0]?.id ?? 1) {
+  return { ...page, first, groups: groupSessionEntries(page.entries) }
+}
+
+function Timeline({ node, head, focus, jump }: {
+  node: Item
+  head: HistoryPage
+  focus?: number
+  jump: (id?: number) => void
+}) {
+  const [list, setList] = useState(() => timeline(head))
+  const [atBottom, setAtBottom] = useState(true)
+  const [unread, setUnread] = useState(false)
+  const [error, setError] = useState('')
+  const loading = useRef<AbortController | null>(null)
+  const view = useRef<VirtuosoHandle>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLElement | null>(null)
+  const gap = head.entries.length > 0 && !head.entries.some((entry) => entry.id === list.entries[0]?.id)
+
+  useEffect(() => () => loading.current?.abort(), [])
   useLayoutEffect(() => {
-    toolbar.current?.closest('.panel-body')?.scrollTo(0, 0)
-  }, [pages])
-  const loaded = result.data != null
-  useLayoutEffect(() => {
-    if (loaded && focus) {
-      toolbar.current?.closest('.panel-body')?.querySelector('[data-selected-entry]')?.scrollIntoView({ block: 'nearest' })
+    if (head.entries[0]?.id === list.entries[0]?.id) return
+    const overlap = head.entries.findIndex((entry) => entry.id === list.entries[0]?.id)
+    if (overlap < 0) {
+      if (atBottom) setList(timeline(head))
+      return
     }
-  }, [pages, loaded, focus])
-  function jump(id: number) {
-    const onPage = result.data?.entries.some((entry) => entry.id === id)
-    setPages([...pages, { before: onPage ? before : id + 1, focus: id }])
-    setTarget('')
+    if (!atBottom) setUnread(true)
+    setList(timeline({ entries: [...head.entries.slice(0, overlap), ...list.entries], nextBefore: list.nextBefore }, list.first))
+  }, [head, list, atBottom])
+
+  useEffect(() => {
+    const container = root.current
+    if (!container) return
+    function reveal(event: Event) {
+      const detail = event.target
+      if (!(detail instanceof HTMLDetailsElement) || !detail.open) return
+      requestAnimationFrame(() => {
+        const panel = scroller.current
+        if (!panel || !detail.isConnected || !detail.open) return
+        const area = panel.getBoundingClientRect()
+        const row = detail.getBoundingClientRect()
+        // 只滚动被遮住的部分，详情超过一屏时保留气泡开头。
+        const gap = detail.closest('[data-session-end]') ? endGap : 6
+        const delta = Math.min(row.bottom - area.bottom + gap, row.top - area.top - 6)
+        if (delta > 0) panel.scrollBy({ top: delta, behavior: 'smooth' })
+      })
+    }
+    container.addEventListener('toggle', reveal, true)
+    return () => container.removeEventListener('toggle', reveal, true)
+  }, [])
+
+  async function older() {
+    const before = list.nextBefore
+    if (!before || loading.current) return
+    const controller = new AbortController()
+    loading.current = controller
+    setError('')
+    try {
+      const path = 'api/agents/' + encodeURIComponent(node.key) + '/history?before=' + before + '&limit=50'
+      const response = await fetch(path, { signal: controller.signal })
+      if (!response.ok) throw Error('读取失败 HTTP ' + response.status)
+      const page: HistoryPage = await response.json()
+      setList((current) => {
+        if (current.nextBefore !== before) return current
+        const next = timeline({ ...page, entries: [...current.entries, ...page.entries] })
+        // 跨批次配对后，新增的可见行数可能小于新增的条目数。
+        next.first = current.first - (next.groups.length - current.groups.length)
+        return next
+      })
+    } catch (err) {
+      if (!controller.signal.aborted) setError(String(err))
+    } finally {
+      loading.current = null
+    }
   }
+
+  const author = title(node)
   return (
-    <>
-      <form
-        className="row entry-controls"
-        ref={toolbar}
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (valid) jump(Number(target))
+    <div className="session-scroll conversation" ref={root}>
+      <Virtuoso
+        ref={view}
+        scrollerRef={(element) => { scroller.current = element instanceof HTMLElement ? element : null }}
+        data={list.groups}
+        firstItemIndex={list.first}
+        initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
+        increaseViewportBy={{ top: 400, bottom: 200 }}
+        startReached={older}
+        atBottomThreshold={24}
+        atBottomStateChange={(bottom) => {
+          setAtBottom(bottom)
+          if (bottom) setUnread(false)
         }}
-      >
-        <Input size="small" placeholder="条目 ID" aria-label="条目 ID" value={target}
-          onChange={(_, d) => setTarget(d.value)} />
-        <Button type="submit" size="small" disabled={!valid}>
-          定位
-        </Button>
-        <Button type="button" size="small" onClick={() => pages.length ? setPages([]) : result.reload()}>
-          {pages.length ? '回到最新' : '刷新'}
-        </Button>
-      </form>
-      <Load result={result}>
-        {({ entries, nextBefore }) => (
-          <>
-            <div className="row entry-nav">
-              <Button size="small" disabled={!pages.length} onClick={() => setPages(pages.slice(0, -1))}>返回</Button>
-              <small>{entries.length ? '#' + entries[0].id + ' → #' + entries.at(-1)!.id : '无记录'}</small>
-              <Button size="small" disabled={!nextBefore} onClick={() => nextBefore && setPages([...pages, { before: nextBefore }])}>更早</Button>
+        followOutput={(bottom) => bottom && !root.current?.querySelector('.session-entries > details[open]')}
+        computeItemKey={(_, group) => 'items' in group ? group.items[0].id : group.id}
+        itemContent={(_, group) => {
+          const last = group === list.groups.at(-1)
+          const selected = 'items' in group ? group.items.some((item) => item.id === focus) : group.id === focus
+          return (
+            <div className="session-entries" data-session-end={last || undefined} style={last ? { paddingBottom: endGap } : undefined}>
+              {'items' in group ? (
+                <ActivityRow group={group} author={author} focus={selected ? focus : undefined} />
+              ) : group.type === 'chat_item' ? (
+                <ChatEntry entry={group} selected={selected} />
+              ) : (
+                <EntryRow entry={group} jump={jump} open={selected} />
+              )}
             </div>
-            {entries.length ? (
-              <div className="block session-entries" key={pages.length}>
-                {groupSessionEntries(entries).map((group) => {
-                  if ('items' in group) {
-                    const selected = group.items.some((entry) => entry.id === focus)
-                    return (
-                      <ActivityRow
-                        key={group.items[0].id}
-                        group={group}
-                        author={author}
-                        focus={selected ? focus : undefined}
-                      />
-                    )
-                  }
-                  return <EntryRow key={group.id} entry={group} jump={jump} open={group.id === focus} />
-                })}
-              </div>
-            ) : <Empty>{before ? '此位置及之前没有记录' : '暂无会话记录'}</Empty>}
-            {nextBefore && <button className="link more" onClick={() => setPages([...pages, { before: nextBefore }])}>更早的记录</button>}
-          </>
-        )}
-      </Load>
-    </>
+          )
+        }}
+      />
+      {error && <Button className="session-retry" onClick={older}>{error}，重试</Button>}
+      {(focus || !atBottom) && (
+        <Button
+          className="session-latest"
+          icon={<ArrowDownRegular />}
+          aria-label="回到最新"
+          title="回到最新"
+          onClick={() => {
+            if (focus || gap) jump()
+            else view.current?.scrollToIndex({ index: 'LAST', align: 'end' })
+          }}
+        >{unread || gap ? '有新消息' : undefined}</Button>
+      )}
+    </div>
+  )
+}
+
+export function SessionHistory({ node }: { node: Item }) {
+  const [focus, jump] = useState<number>()
+  const result = usePage(node, 'history', focus == null ? undefined : focus + 1)
+  return (
+    <Load result={result}>
+      {(head) => head.entries.length ? (
+        <Timeline key={focus ?? 'latest'} node={node} head={head} focus={focus} jump={jump} />
+      ) : focus ? <Button onClick={() => jump(undefined)}>回到最新</Button> : <Empty>暂无会话记录</Empty>}
+    </Load>
   )
 }
 
@@ -224,75 +278,53 @@ export function SessionHistory({ node }: { node: Item }) {
 
 //region 上下文
 
-function Windowed<T>({ items, render }: { items: T[]; render: (v: T, index: number) => ReactNode }) {
-  const [limit, setLimit] = useState(50)
-  const start = Math.max(0, items.length - limit)
+function InputItem({ item, index }: { item: RequestData['rendered']['input'][number]; index: number }) {
+  const tag = <small>input[{index}]</small>
+  if (item.type === 'message') {
+    const text = itemText(item.content)
+    return (
+      <Fold icon={<ChatRegular />} title={item.role} tag={tag} sub={text.slice(0, 180)}>
+        {text && <Code value={text} />}
+        <Raw label="条目 JSON" value={item} />
+      </Fold>
+    )
+  }
+  const icon = item.type === 'function_call' ? <ToolIcon name={item.name} />
+    : item.type === 'reasoning' ? <ReasoningIcon /> : <ArrowReplyRegular />
   return (
-    <>
-      {start > 0 && (
-        <button className="link more" onClick={() => setLimit(limit + 100)}>
-          加载更早的记录（剩余 {start}）
-        </button>
-      )}
-      {items.slice(start).map((e, i) => render(e, start + i))}
-    </>
+    <Fold icon={icon} title={item.type === 'function_call' ? item.name : item.type} tag={tag}>
+      <Code value={item} />
+    </Fold>
   )
 }
 
-const chatLayout = () => localStorage.getItem('inspector.chatLayout') ?? 'auto'
-
 export function Context({ node }: { node: Item }) {
-  const [layout, setLayout] = useState(chatLayout)
-  useEffect(() => setLayout(chatLayout()), [])
   const result = usePage(node, 'context')
-  const options = useRef<HTMLDivElement>(null)
-  const positioned = useRef<string>(null)
-  const loaded = result.data != null
-  useLayoutEffect(() => {
-    if (!loaded || positioned.current === node.key) return
-    const panel = options.current?.closest<HTMLElement>('.panel-body')
-    if (!panel) return
-    panel.scrollTop = panel.scrollHeight
-    positioned.current = node.key
-  }, [loaded, node.key])
-
+  const [limit, setLimit] = useState(50)
   return (
     <Load result={result}>
       {(request) => {
         if (!request) return <Empty>此实例尚未发起推理请求</Empty>
         const { rendered: r } = request
+        const start = Math.max(0, r.input.length - limit)
         return (
           <>
-            <div ref={options} className="row context-options">
-              <Select
-                size="small"
-                aria-label="消息布局"
-                value={layout}
-                onChange={(e) => {
-                  localStorage.setItem('inspector.chatLayout', e.target.value)
-                  setLayout(e.target.value)
-                }}
-              >
-                <option value="auto">自动布局</option>
-                <option value="left">全部靠左</option>
-                <option value="split">左右分列</option>
-              </Select>
+            <div className="block">
+              <Fold title="系统提示词" icon={<DocumentTextRegular />}>
+                <Code value={r.system} />
+              </Fold>
+              <Fold title="工具定义" icon={<WrenchRegular />} tag={<small>{r.tools.length}</small>}>
+                <Code value={r.tools} />
+              </Fold>
             </div>
-                <div className="settings-list">
-                  <SettingsExpander header="System" icon={<DocumentTextRegular />}>
-                    <Code value={r.system} />
-                  </SettingsExpander>
-                  <SettingsExpander header={'Tools (' + r.tools.length + ')'} icon={<WrenchRegular />}>
-                    <Code value={r.tools} />
-                  </SettingsExpander>
-                </div>
-                <div className="conversation" data-layout={layout} key="rendered">
-                  <Windowed
-                    items={r.input}
-                    render={(item, i) => <RenderedMessage key={i} item={item} />}
-                  />
-                </div>
-            <Raw label="完整 LlmCall JSON" value={r} />
+            <Raw label="完整请求 JSON" value={r} />
+            <strong>输入条目 ({r.input.length})</strong>
+            <div className="block">
+              {start > 0 && (
+                <button className="link more" onClick={() => setLimit(limit + 100)}>加载前面的条目（剩余 {start}）</button>
+              )}
+              {r.input.slice(start).map((item, i) => <InputItem key={start + i} item={item} index={start + i} />)}
+            </div>
           </>
         )
       }}

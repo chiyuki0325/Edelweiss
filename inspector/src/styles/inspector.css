@@ -101,10 +101,15 @@
   font-size: 11.5px;
 }
 .panel-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-shrink: 0;
   background: var(--canvas);
   border-bottom: 1px solid var(--line);
   padding: 0 12px 2px;
+}
+.panel-tabs > [role='tablist'] {
   overflow-x: auto;
   scrollbar-width: none;
 }

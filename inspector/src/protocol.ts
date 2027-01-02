@@ -377,7 +377,11 @@ export const title = (n: Item) => {
     if (n.key.startsWith('telegram:')) return n.key.startsWith('telegram:-') ? 'Telegram 群聊' : 'Telegram 私聊'
     return n.key.startsWith('onebot:private:') || n.key.startsWith('qqbot:c2c:') ? 'QQ 私聊' : 'QQ 群聊'
   }
-  if (n.kind === 'agent') return agentNames[n.label] ?? n.label
+  if (n.kind === 'agent') {
+    if (n.label === 'CHAT' && n.identityName) return n.identityName
+    if (n.label === 'SUBAGENT') return n.key.split('/').at(-1)!
+    return agentNames[n.label] ?? n.label
+  }
   if (n.kind === 'task') return n.label + ' #' + n.taskId
   return n.label
 }

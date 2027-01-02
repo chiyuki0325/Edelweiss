@@ -1,44 +1,15 @@
 import { useState, type ReactNode } from 'react'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
-import { BotRegular, ChevronRightRegular, ChatRegular, LockClosedRegular } from '@fluentui/react-icons'
+import { ChevronRightRegular, ChatRegular, LockClosedRegular } from '@fluentui/react-icons'
 import { time, type Attachment, type SessionEntry, type Content, type Task, type RuntimeEvent } from './protocol'
+import { Bubble } from './Conversation'
 import { AttachmentLabel, MessageText } from './MessageContent'
 import type { ActivityGroup } from './sessionGroups'
 import { ToolIcon, describeCall } from './tools'
 import { Code, Raw, Status, ReasoningIcon } from './ui'
 
-export function Contents({ items }: { items: Content[] }) {
-  if (!items.length) return null
-  return (
-    <div className="settings-list step-contents">
-      {items.map((b, i) => {
-        if (b.type === 'reasoning')
-          return (
-            <SettingsExpander
-              key={i}
-              icon={<ReasoningIcon />}
-              header="推理内容"
-              description={b.text?.trim().replace(/\s+/g, ' ') || undefined}
-            >
-              <Code value={b.text} />
-            </SettingsExpander>
-          )
-        if (b.type === 'image') return <Code key={i} value={b} />
-        return <Code key={i} value={b.text ?? b.refusal ?? b} />
-      })}
-    </div>
-  )
-}
-
 function CallPreview({ call }: { call: Content }) {
   const { body, notes, name, monospace } = describeCall(call)
-  if (name === 'stay_silent')
-    return (
-      <div className="silent-line" title={body}>
-        <ToolIcon name={name} />
-        <span className="ellipsis">{body}</span>
-      </div>
-    )
   if (name === 'send_message' || name === 'message_agent') {
     const args = call.arguments as { text?: string; attachments?: Attachment[] } | null
     const files =
@@ -65,11 +36,13 @@ function CallPreview({ call }: { call: Content }) {
 }
 
 function Preview({
+  icon,
   name,
   body,
   notes,
   monospace,
 }: {
+  icon?: ReactNode
   name: string
   body: ReactNode
   notes: string[]
@@ -78,7 +51,7 @@ function Preview({
   return (
     <div className="call-preview">
       <div className="tool-label">
-        <ToolIcon name={name} />
+        {icon}
         <b>{name}</b>
       </div>
       <div className="clip">
@@ -109,6 +82,7 @@ export function TaskRow({ task, call, open }: { task: Task; call?: RuntimeEvent;
           <ChevronRightRegular className="caret" />
         </div>
         <Preview
+          icon={<ToolIcon name={task.toolName} />}
           name={task.toolName}
           body={input?.body || result || task.outputPath || ''}
           notes={notes}
@@ -170,7 +144,7 @@ export function itemText(value: unknown): string {
   return itemText(part.text ?? part.refusal ?? part.description ?? part.content)
 }
 
-function callArguments(value: unknown) {
+function parseJson(value: unknown) {
   if (typeof value !== 'string') return value
   try {
     return JSON.parse(value)
@@ -211,7 +185,7 @@ function ReasoningDetail({ entry, focus }: { entry: SessionEntry; focus?: number
 }
 
 function asCall(entry: SessionEntry): Content {
-  return { type: 'tool_call', name: itemText(entry.payload.name), arguments: callArguments(entry.payload.arguments) }
+  return { type: 'tool_call', name: itemText(entry.payload.name), arguments: parseJson(entry.payload.arguments) }
 }
 
 function ToolDetail({ entry, result, focus }: { entry: SessionEntry; result?: SessionEntry; focus?: number }) {
@@ -229,7 +203,7 @@ function ToolDetail({ entry, result, focus }: { entry: SessionEntry; result?: Se
         </div>
         <div>
           <strong>工具结果 {result && <EntryId id={result.id} focus={focus} />}</strong>
-          {result ? <Code value={result.payload.output} /> : <small>本页未配对</small>}
+          {result ? <Code value={result.payload.output} /> : <small>暂无匹配结果</small>}
         </div>
       </div>
     </SettingsExpander>
@@ -243,6 +217,44 @@ export function ActivityRow({ group, author, focus }: { group: ActivityGroup; au
   const primary = visible[0] ?? items[0]
   const silent = visible.length === 1 && primary.payload.name === 'stay_silent'
   const onlyReasoning = !visible.length && reasoning(primary)
+  const tool = visible.find((entry) => entry.itemType === 'function_call')
+  const details = (
+    <>
+      <div className="settings-list step-contents">
+        {items.map((entry) => {
+          switch (entry.itemType) {
+            case 'reasoning':
+              return <ReasoningDetail key={entry.id} entry={entry} focus={focus} />
+            case 'function_call':
+              return <ToolDetail key={entry.id} entry={entry} result={results.get(entry.id)} focus={focus} />
+            case 'message':
+              return (
+                <div key={entry.id}>
+                  <EntryId id={entry.id} focus={focus} />
+                  <MessageText text={itemText(entry.payload.content)} />
+                </div>
+              )
+          }
+        })}
+      </div>
+      <Raw label="原始条目" value={items} />
+    </>
+  )
+  if (visible.length === 1 && tool?.payload.name === 'send_message') {
+    const output = results.get(tool.id)?.payload.output
+    const sent = parseJson(Array.isArray(output) ? itemText(output[0]) : output)
+    if (sent?.ok === true) {
+      const args = asCall(tool).arguments as { text?: string; attachments?: Attachment[]; reply_to?: string }
+      return (
+        <Bubble name={author} outgoing id={tool.id} model={tool.sourceModel} messageId={sent.message_id}
+          focus={focus} details={details}>
+          {args.reply_to && <blockquote>回复 #{args.reply_to}</blockquote>}
+          <MessageText text={args.text} />
+          {args.attachments?.map((file, i) => <AttachmentLabel key={i} file={file} />)}
+        </Bubble>
+      )
+    }
+  }
   return (
     <details className={'activity' + (silent || onlyReasoning ? ' silent' : '')}
       open={expanded} onToggle={(e) => set(e.currentTarget.open)}>
@@ -254,48 +266,35 @@ export function ActivityRow({ group, author, focus }: { group: ActivityGroup; au
                 {onlyReasoning.icon}
                 <span className="ellipsis">{onlyReasoning.title} {onlyReasoning.text}</span>
               </div>
-            ) : <CallPreview call={asCall(primary)} />}
+            ) : (
+              <div className="silent-line">
+                <ToolIcon name="stay_silent" />
+                <span className="ellipsis">{describeCall(asCall(primary)).body}</span>
+              </div>
+            )}
             <small>#{primary.id}</small>
             <ChevronRightRegular className="caret" />
           </>
         ) : (
           <>
-            <div className="row activity-author">
-              <BotRegular />
-              <b className="ellipsis" title={author}>{author}</b>
-              <small className="clip ellipsis" title={primary.sourceModel ?? undefined}>{primary.sourceModel}</small>
-              <small>#{primary.id}</small>
-              <ChevronRightRegular className="caret" />
+            {tool ? <ToolIcon name={itemText(tool.payload.name)} /> : <ChatRegular />}
+            <div className="clip">
+              {!tool && <b>{author}</b>}
+              {visible.map((entry) => entry.itemType === 'function_call'
+                ? <CallPreview key={entry.id} call={asCall(entry)} />
+                : <div className="preview-text" key={entry.id}>
+                    <MessageText text={itemText(entry.payload.content)} />
+                  </div>)}
             </div>
-            {visible.map((entry) => entry.itemType === 'function_call'
-              ? <CallPreview key={entry.id} call={asCall(entry)} />
-              : <div className="call-preview" key={entry.id}>
-                  <div className="tool-label"><ChatRegular /><b>模型回复</b></div>
-                  <div className="preview-text"><MessageText text={itemText(entry.payload.content)} /></div>
-                </div>)}
+            <small>#{primary.id}</small>
+            <ChevronRightRegular className="caret" />
           </>
         )}
       </summary>
       {expanded && (
         <div className="fold-body">
-          <div className="settings-list step-contents">
-            {items.map((entry) => {
-              switch (entry.itemType) {
-                case 'reasoning':
-                  return <ReasoningDetail key={entry.id} entry={entry} focus={focus} />
-                case 'function_call':
-                  return <ToolDetail key={entry.id} entry={entry} result={results.get(entry.id)} focus={focus} />
-                case 'message':
-                  return (
-                    <div key={entry.id}>
-                      <EntryId id={entry.id} focus={focus} />
-                      <MessageText text={itemText(entry.payload.content)} />
-                    </div>
-                  )
-              }
-            })}
-          </div>
-          <Raw label="原始条目" value={items} />
+          {primary.sourceModel && <small>{primary.sourceModel}</small>}
+          {details}
         </div>
       )}
     </details>

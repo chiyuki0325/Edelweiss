@@ -6,6 +6,7 @@ import {
   ChatOffRegular,
   DismissCircleRegular,
   DocumentArrowDownRegular,
+  EditRegular,
   EmojiAddRegular,
   GlobeRegular,
   ImageRegular,
@@ -17,29 +18,36 @@ import {
   WindowConsoleRegular,
   type FluentIcon,
 } from '@fluentui/react-icons'
-import type { Content } from './protocol'
+import { capabilityNames, type Content } from './protocol'
 
-const icons = new Map<string, FluentIcon>([
-  ['bash', WindowConsoleRegular],
-  ['web_search', SearchRegular],
-  ['web_fetch', GlobeRegular],
-  ['export_history', DocumentArrowDownRegular],
-  ['send_message', SendRegular],
-  ['react_message', EmojiAddRegular],
-  ['call_platform_api', PlugConnectedRegular],
-  ['download_attachment', ArrowDownloadRegular],
-  ['read_image', ImageRegular],
-  ['ask_about_image', ImageSearchRegular],
-  ['stay_silent', ChatOffRegular],
-  ['spawn_agent', BotAddRegular],
-  ['message_agent', ChatArrowBackRegular],
-  ['kill_task', DismissCircleRegular],
-  ['list_mcp_resources', AppsListRegular],
-  ['read_mcp_resource', DocumentArrowDownRegular],
+const tools = new Map<string, { title: string; icon: FluentIcon }>([
+  ['bash', { title: '执行 Shell 命令', icon: WindowConsoleRegular }],
+  ['web_search', { title: '搜索网页', icon: SearchRegular }],
+  ['web_fetch', { title: '读取网页', icon: GlobeRegular }],
+  ['export_history', { title: '导出会话历史', icon: DocumentArrowDownRegular }],
+  ['send_message', { title: '发送消息', icon: SendRegular }],
+  ['edit_message', { title: '编辑消息', icon: EditRegular }],
+  ['react_message', { title: capabilityNames.reaction, icon: EmojiAddRegular }],
+  ['call_platform_api', { title: capabilityNames.platformApi, icon: PlugConnectedRegular }],
+  ['download_attachment', { title: '下载附件', icon: ArrowDownloadRegular }],
+  ['read_image', { title: '查看图片', icon: ImageRegular }],
+  ['ask_about_image', { title: '向视觉模型提问', icon: ImageSearchRegular }],
+  ['stay_silent', { title: '保持沉默', icon: ChatOffRegular }],
+  ['spawn_agent', { title: '创建子代理', icon: BotAddRegular }],
+  ['message_agent', { title: '向其他 Agent 发信', icon: ChatArrowBackRegular }],
+  ['kill_task', { title: '终止后台任务', icon: DismissCircleRegular }],
+  ['list_mcp_tools', { title: '列出 MCP 工具', icon: AppsListRegular }],
+  ['call_mcp_tool', { title: '调用 MCP 工具', icon: PlugConnectedRegular }],
+  ['list_mcp_resources', { title: '列出 MCP 资源', icon: AppsListRegular }],
+  ['read_mcp_resource', { title: '读取 MCP 资源', icon: DocumentArrowDownRegular }],
 ])
 
+export function toolTitle(name: string) {
+  return tools.get(name)?.title ?? name
+}
+
 export function ToolIcon({ name }: { name?: string }) {
-  const Icon = icons.get(name ?? '') ?? PuzzlePieceRegular
+  const Icon = tools.get(name ?? '')?.icon ?? PuzzlePieceRegular
   return <Icon aria-hidden />
 }
 
@@ -58,7 +66,7 @@ function preview(name: string, args: Record<string, unknown>) {
     case 'bash':
       return text(args.command)
     case 'export_history':
-      return '导出会话历史'
+      return toolTitle(name)
     case 'web_search':
       return text(args.query)
     case 'web_fetch':
@@ -83,7 +91,7 @@ function preview(name: string, args: Record<string, unknown>) {
     case 'kill_task':
       return '终止任务 #' + text(args.task_id)
     case 'list_mcp_resources':
-      return text(args.server) || '列出 MCP 资源'
+      return text(args.server) || toolTitle(name)
     case 'read_mcp_resource':
       return text(args.uri)
     default:

@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { CalendarClockRegular, ChevronRightRegular, DatabaseRegular, FlashRegular, ClockRegular, LayerRegular, Memory16Regular } from '@fluentui/react-icons'
+import { ArrowAutofitWidthRegular, CheckmarkRegular, OrganizationRegular, TextAlignLeftRegular, CalendarClockRegular, ChevronRightRegular, DatabaseRegular, FlashRegular, ClockRegular, LayerRegular, Memory16Regular } from '@fluentui/react-icons'
 import { SettingsExpander } from '@pstrikez/fluent-winui-theme'
 import { ModelIcon } from './ModelIcon'
 import { RunFailure, runStatus } from './Runs'
 import { RequestFailure } from './ModelRequests'
 
-import { ToolIcon } from './tools'
+import { ToolIcon, toolTitle } from './tools'
 import { LiveWork } from './LiveWork'
 import { feed, useFeed, usePage } from './live'
 import { adapterNames, capabilityNames, kindNames, platformNames, primaryChat, num, time, title, triggerLabels, percent, type AgentInfo, type Graph, type Item } from './protocol'
-import { Block, Code, Copy, Empty, Field, Glyph, Raw, Section, Status, Tab, TabList } from './ui'
+import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Block, Code, Copy, Empty, Field, Glyph, Raw, Section, Status, Tab, TabList } from './ui'
 import { Context, Load, Mailbox, RunHistory, SessionHistory, Tasks } from './History'
 
 //region Agent 概览
@@ -111,12 +111,20 @@ function Overview({
       <Section name="可用工具" action={<small>{info.tools.length} 个</small>}>
         <div className="settings-list">
           {!info.tools.length && <Empty>未配置工具</Empty>}
-          {info.tools.map((t) => (
-            <SettingsExpander key={t.name} icon={<ToolIcon name={t.name} />} header={t.name}>
-              <p>{t.description}</p>
-              <Code value={t.parameters} />
-            </SettingsExpander>
-          ))}
+          {info.tools.map((t) => {
+            const label = toolTitle(t.name)
+            return (
+              <SettingsExpander
+                key={t.name}
+                icon={<ToolIcon name={t.name} />}
+                header={label}
+                description={label === t.name ? undefined : t.name}
+              >
+                <p>{t.description}</p>
+                <Code value={t.parameters} />
+              </SettingsExpander>
+            )
+          })}
         </div>
       </Section>
     </>
@@ -129,10 +137,10 @@ function Overview({
 
 const labels: Record<string, string> = {
   overview: '概览',
-  context: '上下文',
   history: '会话',
   tasks: '后台任务',
   mailbox: '信箱',
+  context: '模型输入',
 }
 function AgentPanel({
   node,
@@ -271,13 +279,14 @@ interface Props {
 }
 export function Inspector({ node, chart, pick }: Props) {
   const [tab, go] = useState('overview')
+  const [layout, setLayout] = useState(() => localStorage.getItem('inspector.chatLayout') ?? 'auto')
   const body = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => body.current?.scrollTo(0, 0), [tab])
   const heading = title(primaryChat(node, chart) ?? node)
-  const tabs = node.kind === 'agent' ? ['overview', 'context', 'history', 'tasks', 'mailbox'] : ['overview']
+  const tabs = node.kind === 'agent' ? ['overview', 'history', 'tasks', 'mailbox', 'context'] : ['overview']
   const status = useFeed(() => feed.status)
   return (
-    <section className="inspector" aria-label={heading + ' 详情'}>
+    <section className="inspector" data-layout={layout} aria-label={heading + ' 详情'}>
       <div className="panel-head">
         <Glyph node={node} />
         <div className="clip">
@@ -296,13 +305,41 @@ export function Inspector({ node, chart, pick }: Props) {
         </div>
       </div>
       {tabs.length > 1 && (
-        <TabList className="panel-tabs" selectedValue={tab} onTabSelect={(_, d) => go(String(d.value))}>
-          {tabs.map((t) => (
-            <Tab value={t} key={t}>
-              {labels[t]}
-            </Tab>
-          ))}
-        </TabList>
+        <div className="panel-tabs">
+          <TabList selectedValue={tab} onTabSelect={(_, d) => go(String(d.value))}>
+            {tabs.map((t) => (
+              <Tab value={t} key={t}>
+                {labels[t]}
+              </Tab>
+            ))}
+          </TabList>
+          {tab === 'history' && (
+            <Menu>
+              <MenuTrigger disableButtonEnhancement>
+                <Button icon={<OrganizationRegular />} appearance="subtle" aria-label="消息布局">
+                  <span className="wide">布局</span>
+                </Button>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  {([
+                    ['auto', '自动布局', OrganizationRegular],
+                    ['left', '全部靠左', TextAlignLeftRegular],
+                    ['split', '左右分列', ArrowAutofitWidthRegular],
+                  ] as const).map(([value, label, Icon]) => (
+                    <MenuItem key={value} icon={<Icon />} secondaryContent={layout === value ? <CheckmarkRegular /> : null}
+                      onClick={() => {
+                        localStorage.setItem('inspector.chatLayout', value)
+                        setLayout(value)
+                      }}>
+                      {label}
+                    </MenuItem>
+                  ))}
+                </MenuList>
+              </MenuPopover>
+            </Menu>
+          )}
+        </div>
       )}
       {node.kind === 'agent' && tab === 'history' && <LiveWork node={node} />}
       <div ref={body} className={'panel-body ' + (tab === 'overview' ? 'overview ' + node.kind : '')}>

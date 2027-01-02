@@ -12,7 +12,7 @@ function isOutput(entry: SessionEntry) {
   )
 }
 
-// 页内按写入顺序配对，遇到观察或其他独立条目就结束这一组。
+// 按写入顺序配对，遇到观察或其他独立条目就结束这一组。
 export function groupSessionEntries(entries: SessionEntry[]) {
   const groups: (SessionEntry | ActivityGroup)[] = []
   let group: ActivityGroup | undefined
@@ -44,5 +44,5 @@ export function groupSessionEntries(entries: SessionEntry[]) {
     group = undefined
     groups.push(entry)
   }
-  return groups.reverse()
+  return groups
 }

@@ -1,16 +1,13 @@
 .conversation {
   container: conversation / inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   min-width: 0;
 }
-.conversation[data-layout='left'] {
+.inspector[data-layout='left'] .conversation {
   --agent-margin: 0;
   --agent-corners: 4px 15px 15px 15px;
 }
-@container conversation (min-width: 900px) {
-  .conversation[data-layout='auto'] > * {
+@container conversation (max-width: 479px) {
+  .inspector[data-layout='auto'] .session-entries {
     --agent-margin: 0;
     --agent-corners: 4px 15px 15px 15px;
   }
@@ -19,15 +16,10 @@
   display: flex;
 }
 .outgoing .bubble,
-.outgoing > .bubble-details,
-.context-tool > details > summary,
-.context-tool > details > .fold-body,
-.task-return > summary,
-.task-return > .bubble-details {
+.outgoing > .bubble-details {
   margin-inline-start: var(--agent-margin, auto);
 }
-.conversation .bubble-details,
-.context-tool > details > .fold-body {
+.conversation .bubble-details {
   max-width: min(92%, 960px);
 }
 .bubble {
@@ -44,13 +36,6 @@
   border-radius: var(--agent-corners, 15px 4px 15px 15px);
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 13%, var(--accent-soft));
-}
-.bubble.agent-mail {
-  background: var(--mail-soft);
-  border-color: color-mix(in srgb, var(--mail) 16%, var(--mail-soft));
-}
-.agent-mail .bubble-meta strong {
-  color: var(--mail);
 }
 .message-row[open] .bubble,
 .bubble:hover {
@@ -86,8 +71,7 @@
   user-select: text;
 }
 .bubble-text code,
-.bubble-text pre,
-.rendered-call {
+.bubble-text pre {
   font: 13px/1.5 var(--mono);
   white-space: pre-wrap;
 }
@@ -142,27 +126,6 @@
 .chat-notice > .code {
   margin-top: 8px;
 }
-.conversation > .fold,
-.context-tool > details > summary,
-.context-tool .fold-body {
-  border-radius: 8px;
-  overflow: hidden;
-}
-.conversation > details.fold[open] {
-  background: var(--surface);
-}
-.context-tool > details > summary {
-  width: fit-content;
-  max-width: min(76%, 850px);
-}
-.context-tool > .silent > summary {
-  padding: 3px 8px;
-}
-.context-tool > details > .fold-body {
-  margin-top: 6px;
-  border: 1px solid var(--line);
-}
-
 .bubble-sender {
   display: flex;
   align-items: baseline;
@@ -170,86 +133,7 @@
   gap: 2px 8px;
   min-width: 0;
 }
-.sender-tag {
-  font-size: 11px;
-  line-height: 17px;
-  padding: 0 5px;
-  background: color-mix(in srgb, var(--muted) 10%, transparent);
-  color: var(--muted);
-  border-radius: 4px;
-  overflow-wrap: anywhere;
-}
-.sender-tag[data-role='owner'] {
-  color: #ad5000;
-  background: #ffedd5;
-}
-.sender-tag[data-role='admin'] {
-  color: #14733f;
-  background: #dcf5e6;
-}
-.dark .sender-tag[data-role='owner'] {
-  color: #ffb664;
-  background: #50351c;
-}
-.dark .sender-tag[data-role='admin'] {
-  color: #78dda0;
-  background: #1b422e;
-}
-.task-return > summary {
-  width: fit-content;
-  max-width: min(76%, 850px);
-  border-inline-start: 3px solid var(--connector);
-  border-radius: 4px 10px 10px 4px;
-  padding: 9px 13px;
-  background: color-mix(in srgb, var(--connector) 11%, transparent);
-}
-.task-return > summary:hover,
-.task-return[open] > summary {
-  background: color-mix(in srgb, var(--connector) 18%, transparent);
-}
-.return-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 13px;
-}
-.return-head > svg {
-  font-size: 17px;
-  color: var(--muted);
-}
-.return-head span:not(.status) {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.return-head small {
-  margin-inline-start: auto;
-  padding-inline-start: 8px;
-  white-space: nowrap;
-  font-size: 11px;
-}
-.task-return pre {
-  font: 13px/1.55 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.task-return > summary pre {
-  margin: 5px 0 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
-  overflow: hidden;
-}
-.return-notes {
-  display: block;
-  margin-top: 5px;
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 760px) {
-  .context-tool > details > summary {
-    max-width: 100%;
-  }
   .bubble {
     max-width: 90%;
     padding: 7px 10px 9px;
@@ -259,8 +143,5 @@
   }
   .bubble-meta small {
     font-size: 10px;
-  }
-  .task-return > summary {
-    max-width: 100%;
   }
 }
