@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.agent
 
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
+import ink.chyk.edelweiss.agent.session.InMemorySession
 import ink.chyk.edelweiss.agent.session.Session
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.agent.tool.AgentTool
@@ -181,6 +182,28 @@ class SessionLoopTest {
             assertEquals("interrupted", result.callId)
             assertContains(result.output.toString(), "unknown whether")
         }
+    }
+
+    @Test
+    fun `only current hits trigger feedback but counts include earlier sends`() = runBlocking {
+        val tracker = HumanLikenessTracker(HumanLikenessConfig(reducePersonaWords = mapOf("喵" to 2)))
+        val session = InMemorySession("chat")
+        suspend fun send(text: String) {
+            tracker.afterSend(SendMessageContext(text, null, false, false, false, TemporaryStates()), "42")
+            tracker.afterObserve(session)
+        }
+        send("晚安喵。")
+        send("收到")
+        send("喵")
+        send("好的。")
+        val feedback = session.items().map {
+            ((it as ResponseItem.Message).content.single() as ContentItem.InputText).text
+        }
+        assertEquals(3, feedback.size)
+        assertContains(feedback[1], "喵")
+        assertFalse("trailing-period" in feedback[1])
+        assertContains(feedback[2], "name=\"trailing-period\" count=\"2\"")
+        assertFalse("喵" in feedback[2])
     }
 
     @Test

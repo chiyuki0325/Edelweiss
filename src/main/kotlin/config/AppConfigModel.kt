@@ -365,7 +365,7 @@ data class HumanLikenessConfig(
     val markdownHeader: Boolean = true,
     /** 检测单条消息里包含换行符。 */
     val newline: Boolean = true,
-    /** 人设词 -> 近 5 条消息累计出现达到该次数后提醒减少使用，避免生硬「卖人设」。 */
+    /** 人设词 -> 最新消息用到该词且近 5 条累计达到该次数时提醒减少使用。 */
     val reducePersonaWords: Map<String, Int> = emptyMap(),
     val userScripts: List<String> = emptyList(),
 ) {

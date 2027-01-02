@@ -176,7 +176,7 @@ chats:
         markdownHeader: true           # Markdown 标题
         newline: true                  # 换行符
 
-        # 人设词超频提醒：近 5 条消息累计达到指定次数后提醒减少使用，避免生硬「卖人设」
+        # 人设词超频提醒：最新消息使用了该词，且近 5 条累计达到指定次数时提醒
         reducePersonaWords:
           棉花: 2
           爪子: 2
@@ -193,6 +193,8 @@ systemOne:
   timeoutMs: 5_000
   # proxy: "socks5://127.0.0.1:1080"
 ```
+
+内置软反馈只提醒最近一次成功发送的消息中出现的特征，频次按最近 5 条成功发送的消息统计。例如，发完「晚安。」再发「好」，不会因为上一条的句号再次收到提醒。
 
 如果你的群聊偏技术讨论、经常需要发多行列表或严谨说明，可以把 `markdownList`、`newline`、`multipleMarkdownBold` 等软反馈按需关掉。
 

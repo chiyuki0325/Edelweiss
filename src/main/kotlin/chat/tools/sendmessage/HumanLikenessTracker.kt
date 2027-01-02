@@ -78,7 +78,7 @@ fun assessHumanLikeness(
 /**
  * 纯内存的最近 [windowSize] 条 `send_message` 拟人化软反馈追踪器。
  *
- * 成功发送后记录特征，下一次观察结束时将反馈作为 developer 消息追加到 Session。
+ * 只反馈最近一次成功发送命中的特征，窗口内的旧消息只参与计数。
  */
 class HumanLikenessTracker(
     private val config: HumanLikenessConfig,
@@ -166,15 +166,14 @@ class HumanLikenessTracker(
     }
 
     private fun renderXml(): String? {
-        if (recent.isEmpty()) return null
+        val latest = recent.last()
         val checkedCount = recent.size
 
-        val featureCounts = HumanLikenessFeature.entries.mapNotNull { feature ->
-            val count = recent.count { feature in it.features }
-            if (count > 0) feature to count else null
+        val featureCounts = latest.features.map { feature ->
+            feature to recent.count { feature in it.features }
         }
         val personaAlerts = config.reducePersonaWords.entries.mapNotNull { (word, threshold) ->
-            if (threshold <= 0) return@mapNotNull null
+            if (word !in latest.personaWordCounts) return@mapNotNull null
             val count = recent.sumOf { it.personaWordCounts[word] ?: 0 }
             if (count >= threshold) word to count else null
         }
