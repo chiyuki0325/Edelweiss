@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b,.bh,.bd,.a,.h{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.bh,.bd{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.7}
+.bd{stroke-dasharray:6 5;stroke:#3b82c4;stroke-width:1.6}
+.t{font-size:15.5px;font-weight:650;fill:#1f2328}
+.kt{font-size:15.5px;font-weight:650;fill:#2f6fb3}
+.m{font-size:13.5px;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k,.kt{fill:#6cb6ff}.b,.a{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Column titles -->
+<text class="s" x="20" y="24">agent 包（通用观察与调度）</text>
+<text class="s" x="536" y="24">chat 包（聊天归档、防抖与失效判定）</text>
+
+<!-- Top-Left: Agent & ObservationSources -->
+<rect class="b" x="20" y="38" width="444" height="254"/>
+<text class="t" x="38" y="66">Agent</text>
+<text class="s" x="96" y="66">数据面：按需观察并写入 Session</text>
+
+<rect class="b" x="38" y="84" width="408" height="92"/>
+<text class="m" x="54" y="108" font-weight="600">ObservationSources（保序归并）</text>
+<text class="s" x="54" y="130">每路只取队首参与比较，按时间升序、挂载序决平</text>
+<text class="s" x="54" y="150">内置 mailbox / background / runtime 三路 EventObservation</text>
+<text class="s" x="54" y="168">同事务写 session_entries 与游标，提交后触发 afterCommit</text>
+
+<rect class="b" x="38" y="190" width="408" height="84"/>
+<text class="m" x="54" y="214" font-weight="600">AgentLoop 与 StaleOutputHook</text>
+<text class="s" x="54" y="236">步初触发观察并渲染尾部临时提示词（时间与 4 类唤醒标记）</text>
+<text class="s" x="54" y="256">模型返回后经 StaleOutputHook 判定采纳或整批丢弃</text>
+
+<!-- Top-Right: ChatSession & ChatObservation -->
+<rect class="b" x="536" y="38" width="444" height="254"/>
+<text class="t" x="554" y="66">ChatSession</text>
+<text class="s" x="658" y="66">归档平台事件，提供 chat 观察源</text>
+
+<rect class="b" x="554" y="84" width="408" height="84"/>
+<text class="m" x="570" y="108" font-weight="600">ChatSession.accept()</text>
+<text class="s" x="570" y="130">单事务写入 chat_events、更新 chat_users 与 chat_messages</text>
+<text class="s" x="570" y="150">提交后仅把外部普通消息和编辑送入 schedulingQueue</text>
+
+<rect class="b" x="554" y="182" width="408" height="92"/>
+<text class="m" x="570" y="206" font-weight="600">ChatObservation（挂载名 "chat"）</text>
+<text class="s" x="570" y="228">按游标读增量，用 projectChat 纯函数折叠未读编辑与引用</text>
+<text class="s" x="570" y="248">压缩切点变化后重新介绍成员，提交后回调 observedThrough</text>
+<text class="s" x="570" y="266">记录本步刚观察到的外部消息供编辑失效判定</text>
+
+<!-- Bottom-Left: AgentScheduler -->
+<rect class="bd" x="20" y="346" width="444" height="134"/>
+<text class="kt" x="38" y="374">AgentScheduler</text>
+<text class="s" x="170" y="374">控制面：汇总 WakeSource</text>
+<text class="s" x="38" y="400">订阅各路 WakeState（Idle / Waiting / Ready）</text>
+<text class="s" x="38" y="422">同一个 Ready 实例只派发一次，支持 OFFLINE / STARTING 阻断</text>
+<text class="s" x="38" y="444">空闲时 start()，步末通过 nextStep() 合并工具延续与就绪源</text>
+<text class="k" x="38" y="466">监听 RunEnded 后清空本轮状态并重新评估</text>
+
+<!-- Bottom-Right: ChatWakeSource -->
+<rect class="bd" x="536" y="346" width="444" height="134"/>
+<text class="kt" x="554" y="374">ChatWakeSource</text>
+<text class="s" x="692" y="374">由 ChatAgentScheduler 挂载</text>
+<text class="s" x="554" y="400">@ / 回复 / 频道帖立即 Ready；普通消息进入 Waiting 防抖</text>
+<text class="s" x="554" y="422">输入状态与本批待观察消息的编辑按 typingExtendMs 顺延</text>
+<text class="s" x="554" y="444">新消息或编辑本步刚观察消息在截止前登记 invalidatesOutput</text>
+<text class="k" x="554" y="466">afterCommit 清除已覆盖待办，tryAcceptOutput 决定是否丢弃</text>
+
+<!-- 4 crisp, straight, non-crossing arrows -->
+<path class="h" d="M536 165H466"/>
+<text class="k" x="501" y="155" text-anchor="middle">挂载观察</text>
+
+<path class="h" d="M536 413H466"/>
+<text class="k" x="501" y="403" text-anchor="middle">挂载唤醒</text>
+
+<path class="h" d="M168 346V294"/>
+<text class="k" x="158" y="324" text-anchor="end">start / nextStep</text>
+
+<path class="a" d="M316 292V344"/>
+<text class="s" x="326" y="324">RunEnded</text>
+
+<path class="a" d="M680 292V344"/>
+<text class="s" x="692" y="324">onMessage / onEdit / observedThrough</text>
+</svg>

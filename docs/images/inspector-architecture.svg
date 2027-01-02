@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b,.bh,.a,.h{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.bh{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.7}
+.t{font-size:15px;font-weight:650;fill:#1f2328}
+.kt{font-size:15px;font-weight:650;fill:#2f6fb3}
+.m{font-size:13.5px;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k,.kt{fill:#6cb6ff}.b,.a{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Left: Clients -->
+<rect class="b" x="20" y="24" width="230" height="122"/>
+<text class="t" x="38" y="52">管理员浏览器</text>
+<text class="s" x="38" y="78">密码登录，无自动过期</text>
+<text class="s" x="38" y="100">可见全部聊天、agent、模型</text>
+<text class="s" x="38" y="122">系统信息与工作区文件</text>
+
+<rect class="b" x="20" y="174" width="230" height="122"/>
+<text class="t" x="38" y="202">群访客浏览器</text>
+<text class="s" x="38" y="228">/inspect 一次性票据（5 分钟）</text>
+<text class="s" x="38" y="250">会话有效 30 分钟，到期断连</text>
+<text class="s" x="38" y="272">仅限目标聊天与归属子代理</text>
+
+<!-- Middle: InspectorServer -->
+<rect class="bh" x="352" y="24" width="310" height="272"/>
+<text class="kt" x="370" y="54">InspectorServer</text>
+<text class="s" x="506" y="54">127.0.0.1:port</text>
+
+<rect class="b" x="370" y="72" width="274" height="44"/>
+<text class="m" x="386" y="99">InspectorAuth（Cookie 与票据鉴权）</text>
+
+<rect class="b" x="370" y="126" width="274" height="44"/>
+<text class="m" x="386" y="153">InspectorQueries（HTTP 只读查询）</text>
+
+<rect class="b" x="370" y="180" width="274" height="44"/>
+<text class="m" x="386" y="207">InspectorEvents（WS 按需订阅）</text>
+
+<rect class="b" x="370" y="234" width="274" height="44"/>
+<text class="m" x="386" y="261">SandboxQueries（工作区文件浏览）</text>
+
+<!-- Right: Data sources -->
+<rect class="b" x="750" y="24" width="230" height="122"/>
+<text class="t" x="768" y="52">进程内运行态</text>
+<text class="s" x="768" y="78">AgentRegistry 与调度快照</text>
+<text class="s" x="768" y="100">AgentEvent 实时流式增量</text>
+<text class="s" x="768" y="122">最近一次模型请求输入</text>
+
+<rect class="b" x="750" y="174" width="230" height="122"/>
+<text class="t" x="768" y="202">SQLite 与工作区</text>
+<text class="s" x="768" y="228">session_entries 历史分页</text>
+<text class="s" x="768" y="250">agent_runs / model_requests</text>
+<text class="s" x="768" y="272">隔离工作区只读文件</text>
+
+<!-- Clean straight horizontal arrows -->
+<path class="h" d="M250 85H350"/>
+<text class="s" x="300" y="76" text-anchor="middle">HTTP 查询</text>
+
+<path class="h" d="M352 215H252"/>
+<text class="k" x="302" y="206" text-anchor="middle">WS 实时增量</text>
+
+<path class="a" d="M250 255H350"/>
+<text class="s" x="300" y="274" text-anchor="middle">subscribe</text>
+
+<path class="a" d="M662 85H748"/>
+<path class="a" d="M662 235H748"/>
+</svg>

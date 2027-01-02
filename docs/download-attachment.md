@@ -113,13 +113,10 @@ path      string  必填  "Destination file path in the workspace."
 
 ### 3. 取字节
 
-```text
-ChatAttachment
-├─ mediaId == null → 按 fileRef 去平台现取        入站时没归档（失败，或超过 20M）
-└─ mediaId != null → MediaCache.get(mediaId)
-     ├─ 命中 → 直接用
-     └─ 未命中 → 字节已被 TTL 清理，按 fileRef 去平台现取
-```
+取回 `ChatAttachment` 原始字节按两级查找：
+
+- `mediaId == null`（入站时没归档，如归档失败或超过 20M）：直接按 `fileRef` 去平台现取；
+- `mediaId != null`：先查 `MediaCache.get(mediaId)`，命中直接返回；未命中（字节已被 TTL 清理）再按 `fileRef` 去平台现取。
 
 附件记录上有 `mediaId`，只说明这份内容当年归档过、sha256 是多少。`media_cache` 里的字节按 TTL 清理，事件里的 `mediaId` 是永久的，两者生命周期不一样。所以这里判断的是「用 `mediaId` 能不能捞回原始 blob」，不是「有没有 `mediaId`」。
 

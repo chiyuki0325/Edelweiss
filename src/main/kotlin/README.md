@@ -19,7 +19,12 @@
 | [agent](agent/README.md) | `AgentRegistry` 装配 agent，`AgentLoop` 执行，`Session` 管理历史，`AgentScheduler` 调度 |
 | [chat](chat/README.md) | `ChatSession` 连接平台、聊天档案、提示词和工具 |
 | [adapter](adapter/README.md) | Telegram、OneBot 和 QQ 官方 Bot 客户端、平台接口及出站格式转换 |
-| [llm](llm/README.md) | 模型协议、流式传输和用量记录 |
+| [config](config/README.md) | 配置模型加载、profile 合并与装配契约 |
+| [llm](llm/README.md) | Responses 协议、流式传输和用量记录 |
 | [media](media/README.md) | 媒体缓存、描述和视觉会话 |
-| `tools` | 命令执行、休眠和 Web 工具。聊天专用工具在 `chat.tools`，工具契约在 `agent.tool` |
+| [skills](skills/README.md) | 内置 Skill 打包物化与工作区 Skill 扫描 |
+| [inspector](inspector/README.md) | 内嵌只读观测服务、鉴权、HTTP 查询与 WebSocket 事件推送 |
+| `tools` | 命令执行、历史导出（`export_history`）、休眠和 Web 工具。聊天专用工具在 `chat.tools`，工具契约在 `agent.tool` |
+| `runtime` | 隔离工作区命令执行与文件读写封装（`WorkspaceRuntime`） |
 | [database](database/README.md) | SQLite 初始化和表定义。各业务的仓库在对应的 `persistence` 子包 |
+| `cli` | 离线工具入口：QQ 官方 Bot OpenID 查询与 [旧库离线迁移](cli/migration/README.md) |

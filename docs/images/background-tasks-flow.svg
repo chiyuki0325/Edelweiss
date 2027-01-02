@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b,.bh,.bd,.a,.h,.ad{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.bh,.bd{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.7}
+.bd{stroke-dasharray:6 5;stroke:#3b82c4;stroke-width:1.6}
+.t{font-size:15px;font-weight:650;fill:#1f2328}
+.kt{font-size:15px;font-weight:650;fill:#2f6fb3}
+.m{font-size:13.5px;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+.ad{stroke-dasharray:5 4;marker-end:url(#g)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k,.kt{fill:#6cb6ff}.b,.a,.ad{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Left: Entry -->
+<rect class="b" x="20" y="54" width="210" height="206"/>
+<text class="t" x="125" y="132" text-anchor="middle">runOrBackground()</text>
+<text class="s" x="125" y="158" text-anchor="middle">并行工具先取信号量许可</text>
+<text class="s" x="125" y="180" text-anchor="middle">挂 ToolTaskProgress 后等待</text>
+
+<!-- Branch 1: Foreground fast return -->
+<path class="a" d="M230 85H328"/>
+<text class="s" x="279" y="75" text-anchor="middle">窗口内完成</text>
+
+<rect class="b" x="330" y="54" width="650" height="62"/>
+<text class="m" x="350" y="80" font-weight="600">同步直接返回 ToolOutcome</text>
+<text class="s" x="350" y="102">不写入 background_tasks，直接作为本步工具结果落盘并归还许可</text>
+
+<!-- Branch 2: Promoted to background -->
+<path class="h" d="M230 203H328"/>
+<text class="k" x="279" y="193" text-anchor="middle">超时转后台</text>
+
+<!-- 3 clean stages in a single straight row -->
+<rect class="bd" x="330" y="146" width="196" height="114"/>
+<text class="kt" x="428" y="174" text-anchor="middle">1. 登记并释放当前步</text>
+<text class="s" x="428" y="198" text-anchor="middle">写 background_tasks</text>
+<text class="s" x="428" y="218" text-anchor="middle">返回 running_in_background</text>
+<text class="s" x="428" y="238" text-anchor="middle">stillWorking = false</text>
+
+<path class="h" d="M526 203H558"/>
+
+<rect class="bh" x="560" y="146" width="206" height="114"/>
+<text class="kt" x="663" y="174" text-anchor="middle">2. 独立收尾落盘</text>
+<text class="s" x="663" y="198" text-anchor="middle">先取消心跳监控协程</text>
+<text class="s" x="663" y="218" text-anchor="middle">单事务更新任务终态并追加</text>
+<text class="s" x="663" y="238" text-anchor="middle">background_task_completions</text>
+
+<path class="h" d="M766 203H798"/>
+
+<rect class="b" x="800" y="146" width="180" height="114"/>
+<text class="t" x="890" y="174" text-anchor="middle">3. 观察回流</text>
+<text class="s" x="890" y="198" text-anchor="middle">按 completionId 保序读</text>
+<text class="s" x="890" y="218" text-anchor="middle">唤醒调度器</text>
+<text class="s" x="890" y="238" text-anchor="middle">追加完成消息进 Session</text>
+
+<!-- Bottom notes -->
+<text class="s" x="20" y="294">运行期间：kill_task 仅可终止本 agent 的任务；存在活跃任务时阻止 LRU 淘汰；空闲且注册探针时按安静/活跃退避发 runtime_events 心跳。</text>
+</svg>

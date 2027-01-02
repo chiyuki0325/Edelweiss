@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 210" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">可检验条件取代原本意图</title>
+<desc id="description">原本模糊的「说得简短些」在收到 512 字节上限报错后，转化为可反复测量的字节长度约束。</desc>
+<style>
+.b,.bh,.a,.h{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.bh{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.7}
+.t{font-size:15px;font-weight:650;fill:#1f2328}
+.kt{font-size:15px;font-weight:650;fill:#2f6fb3}
+.m{font-size:13.5px;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k,.kt{fill:#6cb6ff}.b,.a{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Left: Original intent -->
+<rect class="b" x="20" y="24" width="190" height="162"/>
+<text class="t" x="115" y="96" text-anchor="middle">「说得简短些」</text>
+<text class="s" x="115" y="122" text-anchor="middle">原始要求</text>
+
+<!-- Top branch: Hard to verify -->
+<path class="a" d="M210 58H330"/>
+<text class="s" x="270" y="48" text-anchor="middle">原意</text>
+
+<rect class="b" x="332" y="24" width="568" height="68"/>
+<text class="m" x="616" y="53" text-anchor="middle" font-weight="600">哪些内容可以省略？</text>
+<text class="s" x="616" y="76" text-anchor="middle">缺少明确回执，难以自动判定成败</text>
+
+<!-- Bottom branch: Verifiable loop -->
+<path class="h" d="M210 152H330"/>
+<text class="k" x="270" y="142" text-anchor="middle">收到长度报错</text>
+
+<rect class="bh" x="332" y="118" width="240" height="68"/>
+<text class="kt" x="452" y="147" text-anchor="middle">草稿是否超过 512 字节？</text>
+<text class="k" x="452" y="170" text-anchor="middle">可精确测量与验证</text>
+
+<path class="h" d="M572 138H676"/>
+<text class="k" x="624" y="128" text-anchor="middle">超长就改写</text>
+
+<path class="h" d="M678 166H574"/>
+<text class="k" x="626" y="186" text-anchor="middle">重新测量</text>
+
+<rect class="bh" x="678" y="118" width="222" height="68"/>
+<text class="m" x="789" y="147" text-anchor="middle" font-weight="600">改写直到满足上限</text>
+<text class="s" x="789" y="170" text-anchor="middle">细节仍在，句子被压得难读</text>
+</svg>

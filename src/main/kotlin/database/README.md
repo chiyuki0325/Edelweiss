@@ -11,12 +11,12 @@ chat_events ← chat_messages          session_entries
 
 ## 数据归属
 
-- `chat.persistence` 在同一事务内归档规范化事件、更新用户资料和消息指针。OneBot 收件箱也在该事务中确认。
+- `chat.persistence` 在同一事务内归档规范化事件、更新用户资料和消息指针（`chat_messages` 只存指向 `chat_events` 的指针，不重复保存第三份正文）。OneBot 收件箱也在该事务中确认。
 - `agent.persistence` 管理 Session、运行记录、后台任务、信件与运行时事件。
 - `llm.persistence` 管理模型请求及用量。
 
 表定义见 [tables](tables/README.md)。时间字段使用 Unix 纳秒，供展示、查询和审计使用。
 
-## 初始化
+## 初始化与迁移
 
-旧库迁移留到新系统能在空库上运行后处理。在此之前仅使用独立的新库验证。
+`openDatabase` 先以只读模式核对已有库的版本，只允许打开空库或当前架构版本的数据库，不会在线自动迁移旧库；随后启用 WAL 模式并建表。从 `next` 分支升级时，需停机制作独立快照并通过 [cli.migration](../cli/migration/README.md) 离线迁入新库。

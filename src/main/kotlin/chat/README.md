@@ -16,7 +16,7 @@ agent 发起观察 → ChatObservation → 投影为 chat_item → 追加 Sessio
 
 `ChatWakeSource` 用 `chat_messages.id` 匹配编辑目标。原消息仍在防抖时，编辑延长等待。观察事务提交后，聊天记下本步刚看到的外部消息。推理期间编辑其中一条，调度器在原截止时间内按编辑事件 ID 登记下一次观察，并让本次闲聊输出失效。编辑不会执行命令。
 
-`ChatWakeSource` 在新消息登记时记录它能否使旧输出失效。`StaleOutputHook` 在请求完成后决定是否采纳整批输出。失效的输出不会追加到 Session，也不会执行工具。已标记的受托工作继续执行。详见[输出采纳](../../../../docs/session.md#输出采纳)。
+`ChatWakeSource` 在新消息登记时记录它能否使旧输出失效。`StaleOutputHook` 在请求完成后决定是否采纳整批输出。失效的输出不会追加到 Session，也不会执行工具。已标记的受托工作继续执行。详见[输出采纳与两种失效条件](../../../../docs/observation-and-scheduling.md#输出采纳与两种失效条件)。
 
 | 包 | 职责 |
 |---|---|

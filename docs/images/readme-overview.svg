@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 380" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">控制面与数据面分离的 Session 架构</title>
+<desc id="description">外部事件来源分别向控制面提供唤醒状态、向数据面按独立游标归并进只追加的 Session，由调度器驱动 AgentLoop 经 Responses API 完成推理与工具执行。</desc>
+<style>
+.b,.bh,.bd,.a,.h{fill:none;stroke:#8a8f98;stroke-width:1.6}
+.b,.bh,.bd{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.8}
+.bd{stroke:#3b82c4;stroke-width:1.7;stroke-dasharray:6 5}
+.t{font-size:16px;font-weight:650;fill:#1f2328}
+.kt{font-size:16px;font-weight:650;fill:#2f6fb3}
+.m{font-size:14px;fill:#1f2328}
+.k{font-size:14px;font-weight:600;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.k,.kt{fill:#6cb6ff}.b,.a{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Column headers -->
+<text class="t" x="116" y="30" text-anchor="middle">外部世界</text>
+<text class="kt" x="480" y="30" text-anchor="middle">内部世界</text>
+<text class="t" x="860" y="30" text-anchor="middle">执行与模型</text>
+
+<!-- Left: External sources container -->
+<rect class="b" x="20" y="48" width="192" height="310"/>
+
+<rect class="b" x="36" y="68" width="160" height="74"/>
+<text class="t" x="116" y="100" text-anchor="middle">群聊消息</text>
+<text class="m" x="116" y="124" text-anchor="middle">Telegram / QQ</text>
+
+<rect class="b" x="36" y="166" width="160" height="74"/>
+<text class="t" x="116" y="198" text-anchor="middle">后台任务</text>
+<text class="m" x="116" y="222" text-anchor="middle">完成通知与心跳</text>
+
+<rect class="b" x="36" y="264" width="160" height="74"/>
+<text class="t" x="116" y="296" text-anchor="middle">子代理信箱</text>
+<text class="m" x="116" y="320" text-anchor="middle">任务与结果来信</text>
+
+<!-- Middle-Top: Control Plane -->
+<rect class="bd" x="316" y="48" width="328" height="114"/>
+<text class="kt" x="480" y="78" text-anchor="middle">控制面：Agent 调度器</text>
+<text class="m" x="480" y="110" text-anchor="middle">决定 agent loop 何时启动与是否延续</text>
+<text class="m" x="480" y="138" text-anchor="middle">及是否接受当前 step 结果</text>
+
+<!-- Middle-Bottom: Data Plane -->
+<rect class="bh" x="316" y="198" width="328" height="160"/>
+<text class="kt" x="480" y="228" text-anchor="middle">数据面：append-only session</text>
+
+<rect class="b" x="336" y="244" width="288" height="30"/>
+<text class="m" x="480" y="264" text-anchor="middle">外部世界的观察输入</text>
+
+<rect class="b" x="336" y="280" width="288" height="30"/>
+<text class="m" x="480" y="300" text-anchor="middle">模型输出与工具结果</text>
+
+<rect class="b" x="336" y="316" width="288" height="30"/>
+<text class="m" x="480" y="336" text-anchor="middle">压缩记录、系统消息等</text>
+
+<!-- Right-Top: AgentLoop -->
+<rect class="b" x="740" y="48" width="240" height="114"/>
+<text class="t" x="860" y="84" text-anchor="middle">Agent Loop</text>
+<text class="m" x="860" y="114" text-anchor="middle">Idle -> Reasoning -> Acting</text>
+<text class="m" x="860" y="140" text-anchor="middle">负责调用模型及执行工具</text>
+
+<!-- Right-Bottom: Responses API -->
+<rect class="bh" x="740" y="226" width="240" height="132"/>
+<text class="kt" x="860" y="262" text-anchor="middle">Responses API</text>
+<text class="m" x="860" y="294" text-anchor="middle">支持流式推理与上游用量校准</text>
+<text class="m" x="860" y="324" text-anchor="middle">Responses Item 作为 session item</text>
+
+<!-- Straight horizontal arrows (zero crossings) -->
+<path class="h" d="M212 105H314"/>
+<text class="k" x="263" y="95" text-anchor="middle">唤醒状态</text>
+
+<path class="h" d="M212 278H314"/>
+<text class="k" x="263" y="268" text-anchor="middle">游标归并</text>
+
+<path class="h" d="M644 105H738"/>
+<text class="k" x="691" y="95" text-anchor="middle">启动 / 延续</text>
+
+<path class="h" d="M644 268H738"/>
+<text class="k" x="691" y="258" text-anchor="middle">有效上下文</text>
+
+<path class="a" d="M740 318H646"/>
+<text class="m" x="693" y="338" text-anchor="middle">写回输出</text>
+
+<!-- Straight vertical arrows between AgentLoop and Responses API -->
+<path class="h" d="M824 162V224"/>
+<text class="k" x="814" y="198" text-anchor="end">发起推理</text>
+
+<path class="a" d="M896 226V164"/>
+<text class="m" x="906" y="198">返回结果</text>
+</svg>

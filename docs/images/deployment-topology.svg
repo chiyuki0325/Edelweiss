@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" role="img" aria-labelledby="title description" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<title id="title">Edelweiss 运行时部署拓扑</title>
+<desc id="description">Telegram 经由 Node JS Bridge、QQ 经由 NapCat 反向 WebSocket、QQ 官方 Bot 经由官方网关接入 Edelweiss 主进程，主进程连接 LLM API、SQLite 数据库和本地媒体缓存。</desc>
+<style>
+.b,.bh,.a,.h{fill:none;stroke:#8a8f98;stroke-width:1.6}
+.b,.bh{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.8}
+.t{font-size:15.5px;font-weight:650;fill:#1f2328}
+.kt{font-size:16px;font-weight:650;fill:#2f6fb3}
+.m{font-size:13.5px;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:13px;font-weight:600;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k,.kt{fill:#6cb6ff}.b,.a{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Column headers -->
+<text class="t" x="155" y="28" text-anchor="middle">聊天平台</text>
+<text class="kt" x="500" y="28" text-anchor="middle">主服务</text>
+<text class="t" x="850" y="28" text-anchor="middle">模型与本地存储</text>
+
+<!-- Left: Platforms -->
+<rect class="b" x="20" y="48" width="270" height="68"/>
+<text class="t" x="155" y="76" text-anchor="middle">Telegram → JS Bridge</text>
+<text class="s" x="155" y="100" text-anchor="middle">独立 Node.js 进程</text>
+
+<rect class="b" x="20" y="136" width="270" height="68"/>
+<text class="t" x="155" y="164" text-anchor="middle">QQ（NapCat）</text>
+<text class="s" x="155" y="188" text-anchor="middle">OneBot 11 反向 WebSocket</text>
+
+<rect class="b" x="20" y="224" width="270" height="68"/>
+<text class="t" x="155" y="252" text-anchor="middle">QQ 官方 Bot</text>
+<text class="s" x="155" y="276" text-anchor="middle">官方 API v2 网关</text>
+
+<!-- Middle: Edelweiss JVM -->
+<rect class="bh" x="392" y="48" width="216" height="244"/>
+<text class="kt" x="500" y="146" text-anchor="middle">Edelweiss 主进程</text>
+<text class="m" x="500" y="176" text-anchor="middle">JVM（Java 21）</text>
+<text class="s" x="500" y="206" text-anchor="middle">内嵌 Inspector Web</text>
+
+<!-- Right: LLM & Storage -->
+<rect class="b" x="710" y="48" width="270" height="68"/>
+<text class="t" x="845" y="76" text-anchor="middle">LLM API（Responses）</text>
+<text class="s" x="845" y="100" text-anchor="middle">主聊天模型与视觉模型</text>
+
+<rect class="b" x="710" y="136" width="270" height="68"/>
+<text class="t" x="845" y="164" text-anchor="middle">./data/edelweiss.db</text>
+<text class="s" x="845" y="188" text-anchor="middle">SQLite（会话、归档与索引）</text>
+
+<rect class="b" x="710" y="224" width="270" height="68"/>
+<text class="t" x="845" y="252" text-anchor="middle">./data/media_cache/</text>
+<text class="s" x="845" y="276" text-anchor="middle">附件原文件本地缓存</text>
+
+<!-- Straight horizontal arrows -->
+<path class="h" d="M392 82H292"/>
+<text class="k" x="342" y="72" text-anchor="middle">主动连 WS</text>
+
+<path class="a" d="M290 170H390"/>
+<text class="s" x="340" y="160" text-anchor="middle">反向 WS</text>
+
+<path class="a" d="M290 258H390"/>
+<text class="s" x="340" y="248" text-anchor="middle">官方网关</text>
+
+<path class="h" d="M608 82H708"/>
+<path class="a" d="M608 170H708"/>
+<path class="a" d="M608 258H708"/>
+</svg>

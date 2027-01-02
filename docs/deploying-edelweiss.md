@@ -4,13 +4,7 @@
 
 运行中的 Edelweiss 由以下几部分组成：
 
-```text
-聊天平台                                     Edelweiss 主进程（JVM）
-├─ Telegram ──► JS Bridge (Node)       ◄──WS──┤
-├─ QQ (NapCat) ─────── 反向 WS ──────────────►├──► LLM API（主模型 + 视觉模型）
-└─ QQ 官方 Bot ─────── 官方网关 ──────────────►├──► ./data/edelweiss.db（SQLite）
-                                              └──► ./data/media_cache/（附件缓存）
-```
+![Edelweiss 运行时部署拓扑](images/deployment-topology.svg)
 
 只有 `config.yaml` 的 `chats` 里实际引用到的平台才会被启动；你可以只接一个平台，也可以同时接多个。
 
@@ -18,11 +12,13 @@
 
 ## 1. 环境与依赖
 
-目前发行包面向 **Linux（`x64` / `arm64`）**。仓库已预置这两个架构的 SQLite 原生扩展，Skiko 图像运行时也会按目标架构自动打包。
+目前发行包面向 **Linux（`x64` / `arm64`）**，Skiko 图像运行时会按目标架构自动打包。
 
 - **运行机器必需**：
   - **Java 21**
   - **`ffmpeg` 与 `ffprobe`**：启用动图、视频贴纸或动态自定义表情描述时必需（静态图与 `.tgs` Lottie 贴纸不依赖 ffmpeg）。
+- **工作区按需依赖**：
+  - **Python 3**（标准库，无需额外三方包）：agent 调用 `export_history` 导出会话历史时在工作区内运行校验和发布脚本。
 - **接入 Telegram 时额外需要**：
   - **Node.js 22+** 与 **pnpm**（用于运行独立的 `js-bridge/` 进程）。
 - **从源码构建发行包时需要**：
@@ -73,9 +69,7 @@ Edelweiss 的大部分配置项（数据库路径、媒体缓存、防抖、拟�
 
 ### 最小配置示例
 
-模型调用仅支持 Responses API。升级前请逐项检查模型端点和 `extraBody`。旧配置省略 `apiFormat` 时默认走 Chat Completions，升级后会请求 `apiBaseUrl` 下的 `/responses`。
-
-升级时请从聊天配置和共享配置档中删除 `interruptInFlight`。旧键会触发严格配置校验。新消息使输出失效时，模型请求仍会执行到结束。
+模型调用仅支持 Responses API。新配置可直接参考下方示例；若从 `next` 分支升级，请先阅读[从 `next` 分支升级](upgrade-from-next-branch.md)检查配置与数据库。
 
 在工作目录下创建 `config.yaml`：
 
@@ -229,19 +223,6 @@ OneBot 11 使用 **Universal 反向 WebSocket**：由 Edelweiss 监听端口，N
 ---
 
 ## 5. 启动、验证与常驻运行
-
-### 从 v13 快照迁移
-
-当前版本使用 v17 数据库。已有 v13 数据时，先停机并保留原库。在源码目录运行以下命令，路径以实际部署为准。
-
-```sh
-sqlite3 ./data/edelweiss.db ".backup './data/v13-snapshot.db'"
-./gradlew migrateV13 --args="./data/v13-snapshot.db ./data/v17.db"
-```
-
-迁移器只读打开独立快照，目标文件必须尚未存在。它要求旧库的运行和工具已经结束，信件、聊天和后台完成事件已观察，OneBot 收件箱为空。若检查失败，按报错核对原库的待处理工作，保留原始记录。
-
-迁移会舍弃旧 Chat Completions 的推理内容和 opaque 字段，按旧顺序生成会话条目并恢复压缩切点。迁移器重新打开新库验证历史后才发布目标文件。确认成功后，将部署配置中的 `database.path` 指向新库。若运行目录不同，请使用绝对路径。
 
 ### 启动与验证
 

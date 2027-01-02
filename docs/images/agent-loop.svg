@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 185" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b,.bh,.a,.h{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.bh{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.7}
+.bh{stroke-dasharray:6 4}
+.t{font-size:15px;font-weight:650;fill:#1f2328}
+.m{font-size:13.5px;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:13px;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k{fill:#6cb6ff}.b,.a{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<text class="t" x="20" y="28">一轮运行中的一个 Step（开始前先恢复上次未完成的工具调用）</text>
+
+<!-- 5 clean boxes in one straight row -->
+<rect class="b" x="20" y="48" width="166" height="72"/>
+<text class="m" x="103" y="78" text-anchor="middle" font-weight="600">1. 观察与归并</text>
+<text class="s" x="103" y="100" text-anchor="middle">onStepStart 后追加</text>
+
+<path class="a" d="M186 84H218"/>
+
+<rect class="bh" x="220" y="48" width="166" height="72"/>
+<text class="k" x="303" y="78" text-anchor="middle" font-weight="600">2. afterObserve</text>
+<text class="k" x="303" y="100" text-anchor="middle" style="font-size:12px">尾部提示 / 反馈 / 压缩</text>
+
+<path class="h" d="M386 84H418"/>
+
+<rect class="b" x="420" y="48" width="166" height="72"/>
+<text class="m" x="503" y="78" text-anchor="middle" font-weight="600">3. 请求模型</text>
+<text class="s" x="503" y="100" text-anchor="middle">REASONING（可打断）</text>
+
+<path class="h" d="M586 84H618"/>
+
+<rect class="b" x="620" y="48" width="166" height="72"/>
+<text class="m" x="703" y="78" text-anchor="middle" font-weight="600">4. 落盘并执行工具</text>
+<text class="s" x="703" y="100" text-anchor="middle">ACTING（不可打断）</text>
+
+<path class="a" d="M786 84H818"/>
+
+<rect class="b" x="820" y="48" width="160" height="72"/>
+<text class="m" x="900" y="78" text-anchor="middle" font-weight="600">5. 步末调度</text>
+<text class="s" x="900" y="100" text-anchor="middle">下一步或结束运行</text>
+
+<!-- Clean bottom annotations aligned under each stage -->
+<text class="k" x="303" y="144" text-anchor="middle" style="font-size:12px">返回 STOP 提前结束本轮</text>
+<text class="s" x="503" y="144" text-anchor="middle">Discard 时不写 Session</text>
+<text class="s" x="503" y="164" text-anchor="middle">也不执行工具</text>
+<text class="s" x="703" y="144" text-anchor="middle">整批写输出，双泳道执行</text>
+<text class="s" x="703" y="164" text-anchor="middle">各自完成后立即追加结果</text>
+<text class="s" x="900" y="144" text-anchor="middle">结束调 onRunEnd</text>
+<text class="s" x="900" y="164" text-anchor="middle">回 IDLE 发 RunEnded</text>
+</svg>

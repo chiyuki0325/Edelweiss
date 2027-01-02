@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" style="width:100%;height:auto;font-family:system-ui,-apple-system,'Segoe UI','Noto Sans CJK SC',sans-serif">
+<style>
+.b,.bh,.bd,.a,.h,.ad{fill:none;stroke:#8a8f98;stroke-width:1.5}
+.b,.bh,.bd{rx:10}
+.bh,.h{stroke:#3b82c4;stroke-width:1.7}
+.bd{stroke-dasharray:5 5}
+.t{font-size:15px;font-weight:650;fill:#1f2328}
+.kt{font-size:15px;font-weight:650;fill:#2f6fb3}
+.m{font-size:13.5px;fill:#1f2328}
+.s{font-size:12.5px;fill:#59636e}
+.k{font-size:12.5px;fill:#2f6fb3}
+.a{marker-end:url(#g)}
+.h{marker-end:url(#p)}
+.ad{stroke-dasharray:5 4;marker-end:url(#g)}
+@media (prefers-color-scheme: dark){
+.t,.m{fill:#e6edf3}.s{fill:#9198a1}.k,.kt{fill:#6cb6ff}.b,.bd,.a,.ad{stroke:#6e7681}
+}
+</style>
+<defs>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker>
+<marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3b82c4"/></marker>
+</defs>
+
+<!-- Top band: Static Hooks in one clean horizontal pipeline -->
+<text class="kt" x="20" y="28">静态切点 AgentHook（装配期固定，同步介入执行决策）</text>
+
+<rect class="b" x="20" y="44" width="166" height="68"/>
+<text class="m" x="103" y="72" text-anchor="middle" font-weight="600">onRunStart / Step</text>
+<text class="s" x="103" y="94" text-anchor="middle">清理记录 / 标受托</text>
+
+<path class="h" d="M186 78H218"/>
+
+<rect class="bh" x="220" y="44" width="166" height="68"/>
+<text class="k" x="303" y="72" text-anchor="middle" font-weight="600">afterObserve</text>
+<text class="k" x="303" y="94" text-anchor="middle" style="font-size:12px">反馈 / 超窗 / 压缩</text>
+
+<path class="h" d="M386 78H418"/>
+
+<rect class="b" x="420" y="44" width="166" height="68"/>
+<text class="m" x="503" y="72" text-anchor="middle" font-weight="600">before / onLlmEvent</text>
+<text class="s" x="503" y="94" text-anchor="middle">改写请求 / 流式重试</text>
+
+<path class="h" d="M586 78H618"/>
+
+<rect class="bh" x="620" y="44" width="166" height="68"/>
+<text class="k" x="703" y="72" text-anchor="middle" font-weight="600">afterLlmCall</text>
+<text class="k" x="703" y="94" text-anchor="middle" style="font-size:12px">Accept / Retry / Discard</text>
+
+<path class="a" d="M786 78H818"/>
+
+<rect class="b" x="820" y="44" width="160" height="68"/>
+<text class="m" x="900" y="72" text-anchor="middle" font-weight="600">beforeTools / End</text>
+<text class="s" x="900" y="94" text-anchor="middle">校验后 / 子代理回信</text>
+
+<!-- Clean downward event arrows -->
+<path class="ad" d="M170 118V178"/>
+<path class="ad" d="M500 118V178"/>
+<path class="ad" d="M830 118V178"/>
+<text class="s" x="335" y="154" text-anchor="middle">emitEvent() 只读旁路（异常不影响主循环）</text>
+
+<!-- Bottom band: Dynamic Event Listeners -->
+<text class="t" x="20" y="204">动态只读事件 AgentEvent（通过 addEventListener 注册）</text>
+
+<rect class="b" x="20" y="220" width="300" height="80"/>
+<text class="m" x="38" y="248" font-weight="600">AgentScheduler</text>
+<text class="s" x="38" y="272">监听 RunEnded（此时已回 IDLE 释锁）</text>
+<text class="s" x="38" y="290">清空状态并重新评估就绪唤醒源</text>
+
+<rect class="b" x="350" y="220" width="300" height="80"/>
+<text class="m" x="368" y="248" font-weight="600">WorkingTypingIndicator</text>
+<text class="s" x="368" y="272">监听 StepCompleted / ToolCall / RunEnded</text>
+<text class="s" x="368" y="290">首步后续跑每 5 秒续发 typing 状态</text>
+
+<rect class="bh" x="680" y="220" width="300" height="80"/>
+<text class="k" x="698" y="248" font-weight="600">InspectorEvents → WS /api/events</text>
+<text class="s" x="698" y="272">全局推送拓扑与状态摘要</text>
+<text class="s" x="698" y="290">按 agentId / chatId 订阅流式增量</text>
+</svg>

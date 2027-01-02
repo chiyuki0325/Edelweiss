@@ -4,15 +4,11 @@
 
 在 Edelweiss 里，每个群聊或私聊对应 `config.yaml` 中 `chats` 下的一条配置（下文简称 chat）。定制一个 chat 的行为，改动分布在三个位置：
 
-```text
-工作目录
-├─ config.yaml                配置文件（也可通过环境变量 EDELWEISS_CONFIG 指定）
-│   ├─ models / mcpServers    可复用的模型与 MCP 服务定义
-│   └─ chats                  每个 chat 的人设名、拟人化、工具、节奏、工作区与覆盖目录
-├─ prompts/                   默认提示词覆盖目录（每个 chat 可用 promptOverrideDir 单独指定）
-└─ <workspace>                agent 执行命令和读写文件的工作区（本机或容器/远程环境）
-    └─ skills/                工作区内的 Skill 目录（位置由 chat.skills.folders 指定）
-```
+| 位置 | 作用 |
+| --- | --- |
+| `config.yaml`（或 `EDELWEISS_CONFIG` 指定路径） | 定义可复用的 `models` / `mcpServers`，以及每个 `chat` 的人设名、拟人化、工具、节奏、工作区与覆盖目录 |
+| `prompts/`（或 `chat.promptOverrideDir`） | 默认提示词覆盖目录，可按文件局部替换内置提示词与 `IDENTITY.md` |
+| `<workspace>`（含 `skills/`） | agent 执行命令和读写文件的工作区（本机或容器/远程环境），其中用户 Skill 目录由 `chat.skills.folders` 指定 |
 
 大多数配置与文件都在启动时读取一次，修改后需要重启 Edelweiss 生效。
 
@@ -102,11 +98,7 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 
 上面列出的每一个文件都可以在不改动源码的情况下被替换。（Pebble 渲染时已关闭 HTML 自动转义，Markdown 和 XML 标签会原样输出。）
 
-每个 chat 可以通过 `promptOverrideDir` 指定自己的覆盖目录（相对于工作目录）；不写时默认是 `./prompts`。渲染任何模板时，查找顺序固定为两级：
-
-```text
-该 chat 的 promptOverrideDir（未配置时为 ./prompts）  →  内置提示词
-```
+每个 chat 可以通过 `promptOverrideDir` 指定自己的覆盖目录（相对于工作目录）；不写时默认是 `./prompts`。渲染任何模板时，查找顺序固定为两级：优先读取该 chat 的 `promptOverrideDir`（未配置时为 `./prompts`），找不到再回退到内置提示词。
 
 入口模板通过 `{% include "xxx" %}` 引入的子文件也走同一套顺序。因此你可以只覆盖其中一个片段（比如只放一个 `IDENTITY.md` 或 `primary-workspace.peb.md`），其余部分继续使用内置模板。
 
@@ -200,13 +192,7 @@ systemOne:
 
 ### 用 JavaScript 给近期发言提供软反馈
 
-UserScript 是一个定义了 `assess(messages)` 的 JavaScript 文件。每个聊天可单独选择脚本，默认列表为空。启用后，主程序把这个聊天最近 5 条成功发送的文字及附带信息交给 JS Bridge，一次调用执行所选的全部脚本。脚本不触发额外的模型请求。
-
-```text
-send_message 成功 → 该聊天的最近发言 → JS Bridge 执行 assess
-                                             ↓
-下次观察末尾追加 developer 消息 ← human-likeness 收集反馈
-```
+UserScript 是一个定义了 `assess(messages)` 的 JavaScript 文件。每个聊天可单独选择脚本，默认列表为空。启用后，每当 `send_message` 发送成功，主程序就把该聊天最近 5 条成功发送的文字及附带信息交给 JS Bridge 一次执行所选脚本，再把收集到的反馈在下次观察末尾以 `developer` 消息追加到 Session；整个过程不触发额外的模型请求。
 
 先配置顶层 `jsBridge` 并启动 [JS Bridge](telegram-adapter.md#运行)。仅使用脚本时无需 Telegram 凭据。启用脚本不会关闭 System One 审查。
 
@@ -243,7 +229,7 @@ function assess(messages) {
 }
 ```
 
-`messages` 按从旧到新排列，包含刚发出的消息。每项有原文 `text`、是否有受托工作 `hasAssignedWork`、是否带附件 `hasAttachments` 和回复目标 `replyToMessageId`（没有时为 `null`）。脚本同步返回给模型看的反馈字符串，或返回 `undefined`。最新一次发送产生的脚本反馈随下一步模型请求送出。请求前刷新快照会保留这批反馈。[查询命中和反馈记录](../src/main/kotlin/database/README.md#存储边界)。内置格式提醒仍按原窗口统计。
+`messages` 按从旧到新排列，包含刚发出的消息。每项有原文 `text`、是否有受托工作 `hasAssignedWork`、是否带附件 `hasAttachments` 和回复目标 `replyToMessageId`（没有时为 `null`）。脚本同步返回给模型看的反馈字符串，或返回 `undefined`。本批工具结果齐全后，脚本反馈与内置格式提醒一起作为 developer 消息追加到 Session（详见[会话与观察](../src/main/kotlin/agent/README.md#工具调用和恢复)）。内置格式提醒仍按原窗口统计。
 
 脚本在同一 Worker 内逐个执行，每次都有新的 `node:vm` 上下文。只加载自己信任且审阅过的本地代码。脚本可以看到消息原文，返回文字会进入模型提示词。脚本超时或报错时查看桥接端日志，已发出的消息仍算发送成功。
 
@@ -276,11 +262,11 @@ chats:
 | `compaction.maxContextTokens` | 200,000 | 整次请求的逻辑窗口，超过时启动后台压缩 |
 | `compaction.workingWindowTokens` | 8,000 | 压缩时为近期原文保留的预算 |
 
-在线时，提及机器人、回复机器人和关联频道发帖会直接就绪。防抖控制下一次运行何时开始。新消息一进入调度器就可能使当前推理的输出失效，详见[输出采纳](session.md#输出采纳)。
+在线时，提及机器人、回复机器人和关联频道发帖会直接就绪。防抖控制下一次运行何时开始。新消息一进入调度器就可能使当前推理的输出失效，详见[输出采纳与两种失效条件](observation-and-scheduling.md#输出采纳与两种失效条件)。
 
 启用压缩时，模型的 `contextWindowTokens` 乘以 `effectiveContextWindowPercent`（默认 80%）得到安全输入上限。超过上限后，主请求等待压缩完成并重新检查预算。主请求和摘要请求共用这个上限。
 
-例如，物理窗口为 1,000,000、逻辑窗口为 128,000 时，输入达到 150,000 可以边推理边压缩。输入达到 810,000 时则先等待压缩。想提前整理已观察的历史，可以在聊天里发送 [`/compact`](session.md#手动压缩)。
+例如，物理窗口为 1,000,000、逻辑窗口为 128,000 时，输入达到 150,000 可以边推理边压缩。输入达到 810,000 时则先等待压缩。想提前整理已观察的历史，可以在聊天里发送 [`/compact`](session.md#手动压缩-compact)。
 
 ---
 
@@ -288,13 +274,7 @@ chats:
 
 当你想教 agent 记住某项固定流程、某个项目的内部约定，或者某个垂直领域的背景知识时，没必要把大段说明全塞进系统提示词。可以使用 **Skills**。
 
-每个 Skill 都是工作区里的一个目录，入口文件为 `SKILL.md`。主聊天与子代理共享一份清单。默认提示词列出名称、简介和入口文件的绝对路径，模型按需读取正文。
-
-```text
-发行包里的 system-skills.zip → 工作区 .edelweiss/skills/ ─┐
-                                                         ├→ 清单 → 主聊天、子代理
-chat.skills.folders 指定的用户目录 ───────────────────────┘
-```
+每个 Skill 都是工作区里的一个目录，入口文件为 `SKILL.md`。启动时，程序先把发行包里的 `system-skills.zip` 物化到工作区 `.edelweiss/skills/`，再与 `chat.skills.folders` 指定的用户目录合并生成清单，主聊天与子代理共享同一份清单。默认提示词列出名称、简介和入口文件的绝对路径，模型按需读取正文。
 
 ### 内置 Skill
 
@@ -487,3 +467,5 @@ chats:
       inspector:
         enabledUsers: ["10001", "10002"]      # 填 ["everyone"] 则允许群内所有人使用 /inspect
 ```
+
+关于 Inspector 的权限边界、各个页签的用途以及会话视图和请求检查视图，见 [Inspector 调试界面](inspector.md)。
