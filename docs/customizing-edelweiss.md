@@ -268,7 +268,7 @@ chats:
 | 聊天配置 | 默认值 | 作用 |
 | --- | --- | --- |
 | `debounce.initialDelayMs` | 5,000 | 收到第一条普通消息后等待的毫秒数 |
-| `debounce.typingExtendMs` | 5,000 | 等待期间有新消息或输入活动时延长等待 |
+| `debounce.typingExtendMs` | 5,000 | 等待期间收到新消息、本批消息的编辑或输入活动时延长等待 |
 | `debounce.maxDelayMs` | 30,000 | 这一批消息最多等待的毫秒数 |
 | `debounce.typingExemptUsers` | 空列表 | 忽略指定用户的输入状态 |
 | `compaction.maxContextTokens` | 200,000 | 整次请求的逻辑窗口，超过时启动后台压缩 |

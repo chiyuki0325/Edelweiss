@@ -138,7 +138,7 @@ data class ChatConfig(
     /** 系统提示词里 `You are {{ identityName }}.` 用的名字。 */
     val identityName: String = "Edelweiss",
     val skills: SkillsConfig = SkillsConfig(),
-    // 按新增外部消息的条数限制调度队列。队列满时记录错误，消息已保存在历史中。
+    // 按新消息和编辑事件的总条数限制调度队列。队列满时记录错误，消息已保存在历史中。
     val eventQueueCapacity: Int = 256,
     /** 入站消息防抖配置，控制新消息到达与对方正在输入时的等待窗口。 */
     val debounce: DebounceConfig = DebounceConfig(),
@@ -448,7 +448,7 @@ data class CustomEmojiToTextConfig(
 /**
  * 单个 chat 的消息防抖配置，字段对齐旧版 Edelweiss。
  *
- * 首条消息到达时等待 [initialDelayMs]；等待期间继续来消息或收到 typing 信号时按 [typingExtendMs] 顺延；
+ * 首条消息到达时等待 [initialDelayMs]；等待期间收到新消息、本批消息的编辑或 typing 信号时按 [typingExtendMs] 顺延；
  * 整批消息最晚不超过 [maxDelayMs] 就会拉起 agent。[typingExemptUsers] 中的用户触发的 typing 不延长等待。
  */
 data class DebounceConfig(

@@ -8,7 +8,7 @@
 
 chat ID包含平台前缀，例如`telegram:-100123`、`onebot:123`、`onebot:private:456`、`qqbot:group:xxx`和`qqbot:c2c:xxx`。消息ID保留平台原始字符串，结合chat ID定位消息。`receivedAt`在平台数据到达时记录，`occurredAt`表达平台事件时间，二者可能不同。
 
-新收到的外部普通消息以 `ChatNode.Message` 进入调度队列。观察时，[聊天投影](../observation/ChatProjection.kt)按归档事件 ID 处理增量，生成的聊天条目写入 Session。
+外部普通消息和编辑事件归档后按顺序进入调度队列。观察时，[聊天投影](../observation/ChatProjection.kt)按归档事件 ID 处理增量，生成的聊天条目写入 Session。
 
 ## 正文和附件
 

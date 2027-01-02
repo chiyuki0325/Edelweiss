@@ -5,7 +5,7 @@
 ```text
 平台事件 → ChatSession.accept()
                ├─ 数据库事务 → 更新用户资料、归档事件、更新消息指针
-               └─ 提交后 → 新增的外部消息进入 schedulingQueue → 处理命令或通知调度器
+               └─ 提交后 → 新消息和编辑进入 schedulingQueue → 按顺序处理
 
 输入状态 → ChatSession.onTyping() → ChatWakeSource → AgentScheduler
 
@@ -13,6 +13,8 @@ agent 发起观察 → ChatObservation → 投影为 chat_item → 追加 Sessio
 ```
 
 聊天在数据面和控制面分别以 `chat` 挂载。Chat 在内存中按事件 ID 保留待处理通知。观察事务提交后，Chat 清除游标已覆盖的通知，用剩余通知推导唤醒原因。重启时恢复观察游标，旧聊天通知不重新触发唤醒。防抖可以与推理同时进行。
+
+编辑只在防抖等待期间生效。`ChatWakeSource` 用 `chat_messages.id` 匹配等待中的原消息，命中时延长等待。编辑不执行命令，不增加唤醒原因，也不会单独使推理失效。
 
 `ChatWakeSource` 在新消息登记时记录它能否使旧输出失效。`StaleOutputHook` 在请求完成后决定是否采纳整批输出。失效的输出不会追加到 Session，也不会执行工具。已标记的受托工作继续执行。详见[输出采纳](../../../../docs/session.md#输出采纳)。
 

@@ -84,6 +84,32 @@ class ChatAgentSchedulerTest {
     }
 
     @Test
+    fun `editing a pending message extends only its current debounce and respects the original deadline`() {
+        var now = 1000L
+        val config = DebounceConfig(initialDelayMs = 5000, typingExtendMs = 4000, maxDelayMs = 8000)
+        ChatWakeSource(config, now = { now }).use { wake ->
+            val first = ChatTrigger.Message(eventId = 10)
+            wake.onMessage(first, messageRowId = 42)
+            fun waiting() = wake.state.value as WakeState.Waiting
+            wake.onEdit(42)
+            assertEquals(6000L, waiting().untilMs)
+            now = 4500
+            wake.onEdit(10)
+            assertEquals(6000L, waiting().untilMs)
+            wake.onEdit(42)
+            assertEquals(8500L, waiting().untilMs)
+            now = 7000
+            wake.onEdit(42)
+            assertEquals(9000L, waiting().untilMs)
+            assertEquals(listOf(first), waiting().reasons)
+            wake.observedThrough(10)
+            wake.onEdit(42)
+            assertEquals(WakeState.Idle, wake.state.value)
+            assertTrue(wake.tryAcceptOutput(discardable = true))
+        }
+    }
+
+    @Test
     fun `partial observation removes only the covered wake reasons`() {
         val mention = ChatTrigger.Message(eventId = 101, isMentioned = true)
         val reply = ChatTrigger.Message(eventId = 102, isReplied = true)

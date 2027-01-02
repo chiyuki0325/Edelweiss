@@ -51,11 +51,16 @@ class ChatWakeSource(
     private val onDebounceStateChange: (Boolean) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
 ) : WakeSource, AutoCloseable {
+    private data class Pending(
+        val trigger: ChatTrigger.Message,
+        val messageRowId: Long?,
+        val invalidatesOutput: Boolean,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val status = MutableStateFlow<WakeState>(WakeState.Idle)
     override val state: StateFlow<WakeState> get() = status
     private var committedCursor = 0L
-    private data class Pending(val trigger: ChatTrigger.Message, val invalidatesOutput: Boolean)
     private val pending = TreeMap<Long, Pending>()
     private var debounced = false
     private var deadline: Long? = null
@@ -65,13 +70,13 @@ class ChatWakeSource(
     private var closed = false
 
     @Synchronized
-    fun onMessage(trigger: ChatTrigger.Message): Boolean {
+    fun onMessage(trigger: ChatTrigger.Message, messageRowId: Long? = null): Boolean {
         if (closed || trigger.eventId <= committedCursor) return false
         if (trigger.eventId in pending) return false
         val arrived = now()
         val until = deadline ?: (arrived + debounce.maxDelayMs).also { deadline = it }
         // 按消息到达时的防抖上限判定，模型返回得晚也不会让过时的输出重新生效。
-        pending[trigger.eventId] = Pending(trigger, trigger.immediate || arrived < until)
+        pending[trigger.eventId] = Pending(trigger, messageRowId, trigger.immediate || arrived < until)
         if (!offline || trigger.immediate || status.value is WakeState.Ready) refresh(extend = pending.size > 1)
         return true
     }
@@ -97,6 +102,15 @@ class ChatWakeSource(
             offline -> update(WakeState.Idle)
             else -> waitForTyping(extend, message)
         }
+    }
+
+    @Synchronized
+    internal fun onEdit(messageRowId: Long) {
+        val waiting = status.value as? WakeState.Waiting ?: return
+        if (pending.values.none { it.messageRowId == messageRowId }) return
+        val extended = minOf(checkNotNull(deadline), now() + debounce.typingExtendMs)
+        if (extended <= checkNotNull(waiting.untilMs)) return
+        waitForTyping(extend = true)
     }
 
     @Synchronized
@@ -219,7 +233,8 @@ class ChatAgentScheduler(
         control.release(HoldReason.OFFLINE)
     }
 
-    fun onMessage(trigger: ChatTrigger.Message) = chat.onMessage(trigger)
+    fun onMessage(trigger: ChatTrigger.Message, messageRowId: Long? = null) = chat.onMessage(trigger, messageRowId)
+    internal fun onEdit(messageRowId: Long) = chat.onEdit(messageRowId)
     fun onTyping(userId: String?) = chat.onTyping(userId)
 
     override fun close() {

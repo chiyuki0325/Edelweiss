@@ -10,7 +10,7 @@
 
 ## 收发流程
 
-平台 Client 转换入站事件后，`EdelweissApp` 按 `chatId` 查找会话。`ChatSession.accept()` 归档事件并更新索引，事务提交后只将新增的外部普通消息投到本会话的有界队列。Telegram 的输入状态通过单独的回调交给 `ChatSession.onTyping()`。
+平台 Client 转换入站事件后，`EdelweissApp` 按 `chatId` 查找会话。`ChatSession.accept()` 归档事件并更新索引，事务提交后将新增的外部普通消息和编辑事件投到本会话的有界队列。Telegram 的输入状态通过单独的回调交给 `ChatSession.onTyping()`。
 
 启动时先加载各会话的聊天资料，再建立平台连接。关闭时先停止平台客户端，再排空各会话的调度队列。
 
