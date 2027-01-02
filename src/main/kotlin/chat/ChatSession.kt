@@ -30,6 +30,7 @@ import ink.chyk.edelweiss.chat.model.plainText
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
 import ink.chyk.edelweiss.chat.persistence.ChatModeRepository
 import ink.chyk.edelweiss.chat.prompt.renderPrimarySystemPrompt
+import ink.chyk.edelweiss.chat.prompt.renderSubagentSystemPrompt
 import ink.chyk.edelweiss.chat.prompt.renderPrimaryTrailingPrompt
 import ink.chyk.edelweiss.adapter.PlatformApiAdapter
 import ink.chyk.edelweiss.chat.persistence.ArchivedChatEvent
@@ -74,8 +75,6 @@ import org.slf4j.LoggerFactory
 
 private const val INSPECT_LABEL = "打开 Edelweiss Inspector"
 private val inspectorTicket = Regex("""#inspect=[A-Za-z0-9_-]{43}""")
-
-private const val SUBAGENT_SYSTEM_PROMPT_TEMPLATE = "subagent-system.peb.md"
 
 /**
  * 单个聊天的完整运行时会话，连接外部世界投影与内部 agent 循环。
@@ -165,12 +164,7 @@ class ChatSession(
                 SubagentSpec(
                     renderWorkMetadata = ::renderWorkMotivation,
                     model = config.model,
-                    systemPrompt = {
-                        prompts.render(
-                            SUBAGENT_SYSTEM_PROMPT_TEMPLATE,
-                            mapOf("scratchpad" to scratchpad),
-                        )
-                    },
+                    systemPrompt = { renderSubagentSystemPrompt(prompts, scratchpad, skillCatalog) },
                     tools = { childAgent ->
                         chatToolGroups(
                             agent = childAgent,

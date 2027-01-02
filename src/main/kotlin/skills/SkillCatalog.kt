@@ -18,10 +18,10 @@ data class Skill(
 )
 
 /**
- * 启动时扫描出的 skill 目录。
+ * 启动时先安装内置 Skill，再按配置顺序扫描用户目录。
  *
  * [folders] 是 workspace 里的绝对路径，顺序同配置的优先级（扫描失败时原样保留配置值）；
- * [skills] 按目录名排序，同名 skill 只保留靠后文件夹里的那一份。
+ * [skills] 按目录名排序。用户目录中同名的 Skill 覆盖内置版本。
  */
 data class SkillCatalog(
     val folders: List<String>,
@@ -29,7 +29,7 @@ data class SkillCatalog(
 )
 
 private val logger = LoggerFactory.getLogger("ink.chyk.edelweiss.skills.SkillCatalog")
-private val frontMatterYaml = Yaml()
+private val frontMatterYaml = ThreadLocal.withInitial { Yaml() }
 private val SCAN_TIMEOUT = 30.seconds
 
 /**
@@ -41,7 +41,8 @@ private val SCAN_TIMEOUT = 30.seconds
 suspend fun scanSkills(runtime: WorkspaceRuntime, folders: List<String>): SkillCatalog {
     val resolvedFolders = mutableListOf<String>()
     val skillsByName = LinkedHashMap<String, Skill>()
-    for (folder in folders) {
+    val system = installSystemSkills(runtime)
+    for (folder in listOfNotNull(system) + folders) {
         val (root, skills) = scanFolder(runtime, folder)
         resolvedFolders += root
         for (skill in skills) {
@@ -107,7 +108,7 @@ private fun scanCommand(root: String, nonce: String): String = buildString {
 }
 
 /** POSIX shell 单引号转义：单引号本身写成 `'\''`，其余字符原样保留。 */
-private fun shellSingleQuote(value: String): String = "'" + value.replace("'", """'\''""") + "'"
+internal fun shellSingleQuote(value: String): String = "'" + value.replace("'", """'\''""") + "'"
 
 /** 解析 `SKILL.md` 的 YAML front matter；不合规时记日志并返回 null。 */
 private fun parseSkill(id: String, path: String, text: String): Skill? {
@@ -122,7 +123,7 @@ private fun parseSkill(id: String, path: String, text: String): Skill? {
     if (closing < 0) return reject("unterminated front matter")
 
     val fields = try {
-        frontMatterYaml.load<Any?>(lines.subList(1, closing + 1).joinToString("\n"))
+        frontMatterYaml.get().load<Any?>(lines.subList(1, closing + 1).joinToString("\n"))
     } catch (error: Exception) {
         return reject("invalid front matter YAML: ${error.message}")
     } as? Map<*, *> ?: return reject("front matter is not a mapping")

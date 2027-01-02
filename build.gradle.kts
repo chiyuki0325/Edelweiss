@@ -64,9 +64,17 @@ val buildInspector by tasks.registering(Exec::class) {
     commandLine("pnpm", "run", "build")
 }
 
+val bundleSkills by tasks.registering(Zip::class) {
+    from("skills")
+    archiveFileName.set("system-skills.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("bundled-skills"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
 tasks.processResources {
     from(buildInspector) { into("inspector") }
-
+    from(bundleSkills.flatMap { it.archiveFile })
 }
 
 dependencies {

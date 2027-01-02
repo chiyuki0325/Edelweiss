@@ -59,7 +59,7 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 
 #### 主系统提示词（会话启动时渲染一次）
 
-主系统提示词的入口文件是 `primary-system.peb.md`。它在装配 agent 时渲染一次，整个会话生命周期内保持不变（群名、群 ID 等动态信息放在时间线头部，不写死在系统提示词里）。
+主系统提示词的入口文件是 `primary-system.peb.md`。它在装配 agent 时渲染一次，整个会话生命周期内保持不变（群名、群 ID 等动态信息放在会话头部，不写死在系统提示词里）。
 
 它开头写着 `You are {{ identityName }}.`，中间通过 `{% include %}` 拼装出几个独立子模块：
 
@@ -92,9 +92,9 @@ Edelweiss 的所有内置提示词都打包在仓库的 [src/main/resources/prom
 
 | 文件名 | 渲染时机 | 可用变量 |
 |---|---|---|
-| `primary-trailing.peb.md` | 每次调用主模型前拼在消息列表末尾（不落盘，不影响前缀 KV 缓存） | `timeNow`（当前时间字符串）、`isInterrupted`、`isMentioned`、`isReplied`、`isReplyToOther`、`isAssociatedChannelPost`。后台任务数据单独以 user 消息放在尾部指令之前，旧模板中的 `backgroundTasksXml` 为空。 |
+| `primary-trailing.peb.md` | 主聊天每步请求的尾部提示词，不写入 Session | `timeNow`、`isMentioned`、`isReplied`、`taskCompleted`、`mailReceived` |
 | `compaction-trailing.peb.md` | 手动和自动压缩共用的摘要指令 | 无 |
-| `subagent-system.peb.md` | 创建子代理时的系统提示词 | `scratchpad` |
+| `subagent-system.peb.md` | 创建子代理时的系统提示词 | `scratchpad`、`skillsRoots`、`skills` |
 | `image-to-text-system.peb.md`<br>`static-sticker-to-text-system.peb.md`<br>`static-emoji-to-text-system.peb.md` | 静图、静态贴纸、静态自定义表情的描述提示词 | `detail`（`"low"` / `"high"`）、`stickerSetName`、`fallbackEmoji` |
 | `animation-to-text-system.peb.md`<br>`animated-sticker-to-text-system.peb.md`<br>`animated-emoji-to-text-system.peb.md` | 动图、动态贴纸、动态自定义表情的描述提示词 | `frameCount`、`duration`、`frameTimestamps`、`stickerSetName`、`fallbackEmoji` |
 
@@ -286,18 +286,32 @@ chats:
 
 当你想教 agent 记住某项固定流程、某个项目的内部约定，或者某个垂直领域的背景知识时，没必要把大段说明全塞进系统提示词。可以使用 **Skills**。
 
-Skill 是放在工作区磁盘上的目录：启动时 Edelweiss 只扫描每个 Skill 的标题和简介，放进系统提示词的 `Available skills` 清单里；只有聊到相关话题时，agent 才会自己去读对应的 `SKILL.md` 正文。
+每个 Skill 都是工作区里的一个目录，入口文件为 `SKILL.md`。主聊天与子代理共享一份清单。默认提示词列出名称、简介和入口文件的绝对路径，模型按需读取正文。
 
-一个 chat 可以配置多个 skills 根目录，`chat.skills.folders` 按顺序列出它们：
+```text
+发行包里的 system-skills.zip → 工作区 .edelweiss/skills/ ─┐
+                                                         ├→ 清单 → 主聊天、子代理
+chat.skills.folders 指定的用户目录 ───────────────────────┘
+```
+
+### 内置 Skill
+
+构建时，Gradle 将[仓库的 skills 目录](../skills/)及其附属文件打包到应用 JAR 中。会话启动时，Edelweiss 通过 `runtime.shell` 和 `runtime.writeFile` 将文件安装到工作区。两条命令需要指向同一工作目录。部署者无需在容器里另行检出源码或复制 Skill。
+
+`.edelweiss/skills` 由程序管理。启动时检查 `.marker` 中的版本指纹和内置文件是否齐全。版本变化或文件缺失时，程序先写入临时目录，再替换已安装的版本。多个聊天可以共用同一个工作区。安装失败时，程序记录警告并继续扫描用户目录。
+
+### 自定义 Skill
+
+在聊天配置里指定用户目录。例如，以下配置会先加载内置 Skill，再扫描工作区的 `./skills` 和 `/root/skills-next`。
 
 ```yaml
 skills:
   folders: ["./skills", "/root/skills-next"]
 ```
 
-同名 Skill（front matter 的 `name`，缺省为目录名）出现在多个文件夹时，靠后的文件夹优先。
+同名 Skill 以靠后的目录为准，名称取自文件头的 `name`，省略时使用目录名。要覆盖内置版本，请把同名 Skill 放进用户目录。修改后重启会话即可生效。
 
-Skills 在会话启动时被扫描一次，增删或修改后需要重启生效。
+自行覆盖 `primary-system.peb.md` 或 `subagent-system.peb.md` 时，可用 `{% include "skills.peb.md" %}` 引入同一份清单。
 
 ---
 
@@ -427,7 +441,7 @@ chats:
 
 `export_history` 在工作区用 Python 3 标准库校验并发布分片，沿用 `writeFile` 传入内容，无需 sudo。两个命令需要访问相同的目录。请将 `sessions` 留给导出工具使用。目录中的数字文件名（如 `0000000000000000.jsonl`）由工具管理。模型可在两次导出间修改缓存。
 
-共享工作区的 agent 可能通过 Shell 读取彼此导出的历史。需要隔离时，由部署者配置不同的工作区和文件访问权限。将 [reading-session](../skills/reading-session/SKILL.md) 放在工作区配置的 skill 根目录下即可提供格式说明。
+共享工作区的 agent 可能通过 Shell 读取彼此导出的历史。需要隔离时，由部署者配置不同的工作区和文件访问权限。内置的 [reading-session](../skills/reading-session/SKILL.md) 提供导出格式和查询说明。
 
 例如，将工作区指向一个已经运行中的 Docker 容器 `edelweiss-sandbox`：
 

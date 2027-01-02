@@ -13,7 +13,7 @@ import ink.chyk.edelweiss.skills.SkillCatalog
  * `scratchpad`（工作区临时文件目录，已去掉末尾 `/`）、
  * `skillsRoots`（按优先级排列的绝对路径列表）、`skills`（`name` / `description` / `path`）。
  *
- * 仅在装配 agent 时渲染一次：群 ID 与稳定群名走时间线头部 `<meta>`，系统提示词在整个会话生命周期内保持不变。
+ * 仅在装配 agent 时渲染一次：群 ID 与稳定群名写入会话头部 `<meta>`，系统提示词在整个会话生命周期内保持不变。
  */
 internal fun renderPrimarySystemPrompt(
     prompts: PromptRenderer,
@@ -33,13 +33,22 @@ internal fun renderPrimarySystemPrompt(
             "currentChannel" to currentChannel,
             "toolChoice" to toolChoice,
             "tools" to tools.associateWith { true },
-            "scratchpad" to scratchpad.trimEnd('/').ifEmpty { "/" },
-            "skillsRoots" to skillCatalog.folders,
-            "skills" to skillCatalog.skills.map {
-                mapOf("name" to it.name, "description" to it.description, "path" to it.path)
-            },
-        ),
+        ) + workspacePromptVariables(scratchpad, skillCatalog),
     )
 }
+
+internal fun renderSubagentSystemPrompt(
+    prompts: PromptRenderer,
+    scratchpad: String,
+    skillCatalog: SkillCatalog,
+): String = prompts.render("subagent-system.peb.md", workspacePromptVariables(scratchpad, skillCatalog))
+
+private fun workspacePromptVariables(scratchpad: String, catalog: SkillCatalog) = mapOf(
+    "scratchpad" to scratchpad.trimEnd('/').ifEmpty { "/" },
+    "skillsRoots" to catalog.folders,
+    "skills" to catalog.skills.map {
+        mapOf("name" to it.name, "description" to it.description, "path" to it.path)
+    },
+)
 
 private const val PRIMARY_SYSTEM_PROMPT_TEMPLATE = "primary-system.peb.md"

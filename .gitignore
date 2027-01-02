@@ -3,6 +3,7 @@ build/
 /config.yaml
 /data/
 /sessions/
+/.edelweiss/
 /prompts/
 /docs/local-prod.md
 /deploy.sh
