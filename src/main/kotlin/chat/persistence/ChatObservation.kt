@@ -9,6 +9,7 @@ import ink.chyk.edelweiss.chat.MessageIdMapper
 import ink.chyk.edelweiss.chat.model.ChatEventPayload
 import ink.chyk.edelweiss.chat.model.ChatServiceAction
 import ink.chyk.edelweiss.chat.model.ChatUser
+import ink.chyk.edelweiss.chat.observation.ChatNode
 import ink.chyk.edelweiss.chat.observation.ChatRecord
 import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.chat.observation.projectChat
@@ -35,7 +36,7 @@ internal class ChatObservation(
     private val ids: MessageIdMapper,
     private val blocked: BlockedUserPolicy,
     private val items: ChatItemProjection,
-    private val onObserved: (Long) -> Unit,
+    private val onObserved: (Long, Set<Long>) -> Unit,
 ) : ObservationSource {
     private val chatId = ids.chatId
 
@@ -49,7 +50,8 @@ internal class ChatObservation(
         val incoming = Events.selectAll().where { (Events.chatId eq chatId) and (Events.id greater cursor) }
             .orderBy(Events.id to SortOrder.ASC).map(::record)
         val through = incoming.lastOrNull()?.id ?: cursor
-        context.afterCommit { onObserved(through) }
+        val observedMessages = mutableSetOf<Long>()
+        context.afterCommit { onObserved(through, observedMessages) }
         if (incoming.isEmpty() && state != null && state[Observations.lastCompactionId] == compactionId) {
             return emptyList()
         }
@@ -68,7 +70,13 @@ internal class ChatObservation(
                 add(Observation(Instant.DISTANT_PAST, items.meta(chatId, title)))
             }
             for (group in projection.nodes.groupBy { it.eventId }.values) {
-                val visible = group.mapNotNull { projector.project(it, ids) }
+                val visible = group.mapNotNull { node ->
+                    val item = projector.project(node, ids) ?: return@mapNotNull null
+                    if (node is ChatNode.Message && !node.message.isMyself && node.deletedAt == null) {
+                        node.messageRowId?.let(observedMessages::add)
+                    }
+                    item
+                }
                 if (visible.isNotEmpty()) add(Observation(group.first().receivedAt, visible))
             }
         }

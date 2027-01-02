@@ -91,21 +91,44 @@ class ChatAgentSchedulerTest {
             val first = ChatTrigger.Message(eventId = 10)
             wake.onMessage(first, messageRowId = 42)
             fun waiting() = wake.state.value as WakeState.Waiting
-            wake.onEdit(42)
+            wake.onEdit(11, 42, discardable = true)
             assertEquals(6000L, waiting().untilMs)
             now = 4500
-            wake.onEdit(10)
+            wake.onEdit(12, 10, discardable = true)
             assertEquals(6000L, waiting().untilMs)
-            wake.onEdit(42)
+            wake.onEdit(13, 42, discardable = true)
             assertEquals(8500L, waiting().untilMs)
             now = 7000
-            wake.onEdit(42)
+            wake.onEdit(14, 42, discardable = true)
             assertEquals(9000L, waiting().untilMs)
             assertEquals(listOf(first), waiting().reasons)
             wake.observedThrough(10)
-            wake.onEdit(42)
+            wake.onEdit(15, 42, discardable = true)
             assertEquals(WakeState.Idle, wake.state.value)
             assertTrue(wake.tryAcceptOutput(discardable = true))
+        }
+    }
+
+    @Test
+    fun `only an unaccepted observation can be invalidated by its edits within the original deadline`() {
+        var now = 1000L
+        ChatWakeSource(debounce, now = { now }).use { wake ->
+            wake.onMessage(ChatTrigger.Message(1, isReplied = true), 42)
+            wake.observedThrough(1, setOf(42))
+            wake.onEdit(2, 41, discardable = true)
+            wake.onEdit(3, 42, discardable = false)
+            assertEquals(WakeState.Idle, wake.state.value)
+            wake.onEdit(4, 42, discardable = true)
+            assertFalse(wake.tryAcceptOutput(discardable = true))
+            wake.observedThrough(4)
+            wake.onEdit(5, 42, discardable = true)
+            assertFalse(wake.tryAcceptOutput(discardable = true))
+            wake.observedThrough(5)
+            now = 6001
+            wake.onEdit(6, 42, discardable = true)
+            assertTrue(wake.tryAcceptOutput(discardable = true))
+            wake.onEdit(7, 42, discardable = true)
+            assertEquals(WakeState.Idle, wake.state.value)
         }
     }
 

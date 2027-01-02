@@ -165,7 +165,7 @@ class ObservationTest {
         var ack = 0L
         AgentRegistry(db, mapOf("fake" to llm), tasks, runtime, mail).use { registry ->
             val agent = registry.getOrCreate(owner) { spec }
-            agent.mountObservation("chat", chat.observation(MessageIdMapper(room, false), ChatItemProjection()) { ack = it })
+            agent.mountObservation("chat", chat.observation(MessageIdMapper(room, false), ChatItemProjection()) { through, _ -> ack = through })
             registry.restoreNotifications(agent)
             val pending = agent.eventSources.map { it.state.value }
             assertEquals(2, pending.count { it is WakeState.Ready })

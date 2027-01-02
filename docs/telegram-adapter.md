@@ -75,7 +75,7 @@ Kotlin进程需要单独设置`JS_BRIDGE_KEY`环境变量；它不会读取Node�
 - `isMyself`指Bot身份，不是用于旁观的UserBot账号。
 - Kotlin 在 WebSocket 接收入口记录 `receivedAt`，将消息原始时间或编辑时间转换为 `occurredAt`。
 - `EdelweissApp` 按 `chatId` 找到会话，调用 `ChatSession.accept()`。会话在同一个事务中归档事件、更新用户资料和消息索引。重启后按观察游标继续接收。屏蔽名单影响后续观察和档案查询，已经进入 Session 的记录保持原样。
-- 每个会话从调度队列 `schedulingQueue` 中按顺序取出新消息和编辑。新消息参与命令和触发判定，编辑只延长本批消息的防抖等待。撤回、反应、服务事件、屏蔽占位、已判重的投递和自身消息都跳过队列。队列默认容量为 256，可通过聊天配置的 `eventQueueCapacity` 调整。队列满可能丢失通知，历史仍然可见。
+- 每个会话从调度队列 `schedulingQueue` 中按顺序取出新消息和编辑。新消息参与命令和触发判定，编辑可以延长本批消息的防抖等待，或让基于本步原文的[闲聊输出失效](session.md#输出采纳)。撤回、反应、服务事件、屏蔽占位、已判重的投递和自身消息都跳过队列。队列默认容量为 256，可通过聊天配置的 `eventQueueCapacity` 调整。队列满可能丢失通知，历史仍然可见。
 - `TelegramClient` 将 typing 信号经回调交给对应的 `ChatSession.onTyping()`。输入状态只影响防抖，跳过事件表和调度队列。
 - 机器人运行期间，会话在第一个 step 之后若循环还会继续，就通过 `TypingAdapter.sendTyping` 每 5 秒续一次 `typing`；`send_message` 开始执行时暂停发送，带 `still_working` 结束时恢复，运行结束或会话关闭时停止。Telegram 服务端一次 typing 驻留 5 秒，桥接端只负责转发 `sendTyping`，无需高频调用。桥接端不把机器人自己的 typing 更新转发为入站 typing 信号，避免聊天防抖把机器人自己当成对方仍在输入。
 - Bot私聊与UserBot私聊不是同一个对话，即使对方用户ID相同也不能合并。因此UserBot只接入群和频道，历史和按ID查询也只支持群和频道。Bot私聊可以独立收发。

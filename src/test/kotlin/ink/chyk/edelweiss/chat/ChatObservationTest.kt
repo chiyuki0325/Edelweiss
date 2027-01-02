@@ -1,6 +1,7 @@
 package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.adapter.BlockedUserPolicy
+import ink.chyk.edelweiss.agent.AgentEvent
 import ink.chyk.edelweiss.agent.ObservationSource
 import ink.chyk.edelweiss.agent.ObservationSources
 import ink.chyk.edelweiss.agent.AgentRegistry
@@ -9,6 +10,7 @@ import ink.chyk.edelweiss.agent.RunEndReason
 import ink.chyk.edelweiss.agent.persistence.SqliteSession
 import ink.chyk.edelweiss.agent.scriptedLlm
 import ink.chyk.edelweiss.agent.session.SessionEntry.ApplicationItem
+import ink.chyk.edelweiss.agent.session.SessionEntry.Item
 import ink.chyk.edelweiss.agent.session.SessionEntry.ModelItem
 import ink.chyk.edelweiss.chat.model.ChatAttachment
 import ink.chyk.edelweiss.chat.model.ChatAttachmentType
@@ -27,6 +29,7 @@ import ink.chyk.edelweiss.chat.model.ChatUser
 import ink.chyk.edelweiss.chat.observation.ChatItemProjection
 import ink.chyk.edelweiss.chat.observation.ChatRenderer
 import ink.chyk.edelweiss.chat.persistence.ChatEventRepository
+import ink.chyk.edelweiss.config.DebounceConfig
 import ink.chyk.edelweiss.database.openDatabase
 import ink.chyk.edelweiss.llm.responses.ContentItem.InputText
 import ink.chyk.edelweiss.llm.responses.ContentItem.OutputText
@@ -45,7 +48,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -280,6 +285,46 @@ class ChatObservationTest {
         observe.collectInto(session)
         assertContains(session.texts()[3], "<message-deleted")
         assertContains(session.texts()[4], """deleted="true"""")
+    }
+
+    @Test
+    fun `editing a just observed reply discards the stale call and wakes the agent to read the correction`() = runBlocking {
+        val wake = ChatWakeSource(DebounceConfig(initialDelayMs = 20))
+        val observation = archive.observation(ids, ChatItemProjection(), wake::observedThrough)
+        val original = post(message("a", "你又用这个技能吗"))
+        val ended = CompletableDeferred<Unit>()
+        val requests = mutableListOf<String>()
+        lateinit var scheduler: ChatAgentScheduler
+        val model = scriptedLlm { step, request ->
+            requests += request.input.toString()
+            if (step == 1) {
+                val edit = post(Edit("a", listOf(Text("你有这个技能吗")), emptyList(), alice))
+                scheduler.onEdit(edit.eventId, checkNotNull(edit.messageRowId))
+                listOf(ResponseItem.FunctionCall("stale", "send_message", "{}").toJson())
+            } else listOf(inputMessage("assistant", "fresh").toJson())
+        }
+        AgentRegistry(db, mapOf("fake" to model)).use { registry ->
+            val agent = registry.getOrCreate("edit") {
+                AgentSpec("fake", room, itemRenderer = ChatRenderer, hooks = {
+                    listOf(StaleOutputHook(it, wake) { scheduler.chatActive() })
+                })
+            }
+            agent.addEventListener {
+                if (it is AgentEvent.StepCompleted && !it.discarded) ended.complete(Unit)
+            }
+            scheduler = ChatAgentScheduler(agent, wake, observation)
+            scheduler.use {
+                it.onMessage(ChatTrigger.Message(original.eventId, isReplied = true), original.messageRowId)
+                withTimeout(5000) { ended.await() }
+                assertEquals(2, requests.size)
+                assertFalse("你有这个技能吗" in requests.first())
+                assertContains(requests.last(), "你有这个技能吗")
+                val items = agent.session.history().map { it.entry as Item }
+                assertEquals(listOf("message", "message_edited", "message"), items.takeLast(3).map { it.itemType })
+                assertContains(items[items.lastIndex - 2].raw, "你又用这个技能吗")
+                assertFalse(items.any { item -> "stale" in item.raw })
+            }
+        }
     }
 
     @Test

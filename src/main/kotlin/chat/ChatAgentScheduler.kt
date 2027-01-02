@@ -2,6 +2,7 @@ package ink.chyk.edelweiss.chat
 
 import ink.chyk.edelweiss.agent.Agent
 import ink.chyk.edelweiss.agent.AgentScheduler
+import ink.chyk.edelweiss.agent.AgentState
 import ink.chyk.edelweiss.agent.HoldReason
 import ink.chyk.edelweiss.agent.ObservationSource
 import ink.chyk.edelweiss.agent.RunTrigger
@@ -55,6 +56,7 @@ class ChatWakeSource(
         val trigger: ChatTrigger.Message,
         val messageRowId: Long?,
         val invalidatesOutput: Boolean,
+        val isEdit: Boolean = false,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -62,6 +64,7 @@ class ChatWakeSource(
     override val state: StateFlow<WakeState> get() = status
     private var committedCursor = 0L
     private val pending = TreeMap<Long, Pending>()
+    private var observedMessages = emptySet<Long>()
     private var debounced = false
     private var deadline: Long? = null
     private var lastTyping: Long? = null
@@ -74,12 +77,15 @@ class ChatWakeSource(
         if (closed || trigger.eventId <= committedCursor) return false
         if (trigger.eventId in pending) return false
         val arrived = now()
-        val until = deadline ?: (arrived + debounce.maxDelayMs).also { deadline = it }
+        val until = batchDeadline(arrived)
         // 按消息到达时的防抖上限判定，模型返回得晚也不会让过时的输出重新生效。
         pending[trigger.eventId] = Pending(trigger, messageRowId, trigger.immediate || arrived < until)
         if (!offline || trigger.immediate || status.value is WakeState.Ready) refresh(extend = pending.size > 1)
         return true
     }
+
+    private fun batchDeadline(arrived: Long) =
+        deadline ?: (arrived + debounce.maxDelayMs).also { deadline = it }
 
     private fun reason(): ChatTrigger.Message = ChatTrigger.Message(
         eventId = pending.lastKey(),
@@ -105,12 +111,21 @@ class ChatWakeSource(
     }
 
     @Synchronized
-    internal fun onEdit(messageRowId: Long) {
-        val waiting = status.value as? WakeState.Waiting ?: return
-        if (pending.values.none { it.messageRowId == messageRowId }) return
-        val extended = minOf(checkNotNull(deadline), now() + debounce.typingExtendMs)
-        if (extended <= checkNotNull(waiting.untilMs)) return
-        waitForTyping(extend = true)
+    internal fun onEdit(eventId: Long, messageRowId: Long, discardable: Boolean) {
+        if (closed || eventId <= committedCursor) return
+        if (pending.values.any { it.messageRowId == messageRowId }) {
+            val waiting = status.value as? WakeState.Waiting ?: return
+            val extended = minOf(checkNotNull(deadline), now() + debounce.typingExtendMs)
+            if (extended > checkNotNull(waiting.untilMs)) waitForTyping(extend = true)
+            return
+        }
+        if (!discardable || messageRowId !in observedMessages) return
+        val arrived = now()
+        val until = batchDeadline(arrived)
+        if (arrived >= until) return
+        // 编辑有自己的归档 ID，原消息的观察游标不能把这次重读一并确认。
+        pending[eventId] = Pending(ChatTrigger.Message(eventId), messageRowId, invalidatesOutput = true, isEdit = true)
+        refresh(extend = pending.size > 1)
     }
 
     @Synchronized
@@ -121,10 +136,12 @@ class ChatWakeSource(
     }
 
     @Synchronized
-    fun observedThrough(eventId: Long) {
-        if (eventId <= committedCursor) return
+    fun observedThrough(eventId: Long, messages: Set<Long> = emptySet()) {
+        if (closed || eventId < committedCursor) return
         committedCursor = eventId
         val covered = pending.headMap(eventId, true)
+        // 只跟踪本步的新消息和上一次失效后重新观察的编辑，历史消息的编辑不会重新进入窗口。
+        observedMessages = messages + covered.values.mapNotNull { if (it.isEdit) it.messageRowId else null }
         if (covered.isEmpty()) return
         covered.clear()
         // 部分观察只改变剩余通知的内容，不能推迟正在进行的防抖。
@@ -135,7 +152,13 @@ class ChatWakeSource(
     }
 
     @Synchronized
+    internal fun clearObservation() {
+        observedMessages = emptySet()
+    }
+
+    @Synchronized
     internal fun tryAcceptOutput(discardable: Boolean): Boolean {
+        observedMessages = emptySet()
         if (discardable && pending.values.any { it.invalidatesOutput }) return false
         deadline = if (pending.isEmpty()) null else now() + debounce.maxDelayMs
         return true
@@ -186,6 +209,7 @@ class ChatWakeSource(
     override fun close() {
         closed = true
         pending.clear()
+        observedMessages = emptySet()
         update(WakeState.Idle)
         scope.cancel()
     }
@@ -234,7 +258,13 @@ class ChatAgentScheduler(
     }
 
     fun onMessage(trigger: ChatTrigger.Message, messageRowId: Long? = null) = chat.onMessage(trigger, messageRowId)
-    internal fun onEdit(messageRowId: Long) = chat.onEdit(messageRowId)
+
+    internal fun onEdit(eventId: Long, messageRowId: Long) {
+        val discardable = agent.state.value == AgentState.REASONING &&
+            agent.tempStates[ASSIGNED_WORK] != true && chatActive()
+        chat.onEdit(eventId, messageRowId, discardable)
+    }
+
     fun onTyping(userId: String?) = chat.onTyping(userId)
 
     override fun close() {

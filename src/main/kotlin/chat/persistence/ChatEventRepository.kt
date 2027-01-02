@@ -62,8 +62,11 @@ class ChatEventRepository(
         }
     }
 
-    internal fun observation(ids: MessageIdMapper, items: ChatItemProjection, onObserved: (Long) -> Unit = {}) =
-        ChatObservation(database, ids, blocked, items, onObserved)
+    internal fun observation(
+        ids: MessageIdMapper,
+        items: ChatItemProjection,
+        onObserved: (Long, Set<Long>) -> Unit = { _, _ -> },
+    ) = ChatObservation(database, ids, blocked, items, onObserved)
 
     //region 事件归档与投影
 

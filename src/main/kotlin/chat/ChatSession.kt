@@ -433,7 +433,7 @@ class ChatSession(
         try {
             when (payload) {
                 is ChatEventPayload.Message -> handleMessage(running, archived, payload)
-                is ChatEventPayload.Edit -> running.scheduler.onEdit(checkNotNull(archived.messageRowId))
+                is ChatEventPayload.Edit -> running.scheduler.onEdit(archived.eventId, checkNotNull(archived.messageRowId))
                 else -> return
             }
         } catch (error: CancellationException) {
